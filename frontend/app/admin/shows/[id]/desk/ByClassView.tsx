@@ -1,9 +1,10 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import AddEntryForm from './AddEntryForm';
-import { COLORS, entryBackNumber, formatShowDate } from './types';
+import { alsoReleasedIfRemoved, COLORS, entryBackNumber, formatShowDate } from './types';
 import type { Desk, DeskEntry } from './types';
+import { errorMessage } from '@/lib/api-error';
 import { horseLabel, NAME_JOINER, teamShortLabel } from '@/lib/teams';
 
 /**
@@ -18,6 +19,11 @@ import { horseLabel, NAME_JOINER, teamShortLabel } from '@/lib/teams';
  * short class calling for more riders is thinking about the class, not about
  * each person's whole account — so an expanded class carries the same entry
  * form the exhibitor panel does, with the class pinned instead of the rider.
+ * The same goes the other way: an entry comes out of the class here, with
+ * **Remove**. Unlike the panel's, it asks first — this table lists everybody,
+ * so a press on the wrong row scratches somebody who is not at the counter —
+ * and the question says what else the scratch gives back (a side pot's buy-in,
+ * a futurity enrollment).
  */
 
 type Row = DeskEntry & { exhibitor_id: string; exhibitor_name: string; back_number: number | null };
@@ -47,7 +53,7 @@ export default function ByClassView({
 }: {
   showId: string;
   desk: Desk;
-  /** Re-reads the desk after an entry is added here. */
+  /** Re-reads the desk after an entry is added or removed here. */
   onChanged: () => Promise<void>;
   /** Clicking a name jumps back to that person's desk panel — the by-class view
    *  is where you notice something is wrong, and fixing it happens over there. */
@@ -58,6 +64,33 @@ export default function ByClassView({
   // One open form at a time: with Expand all on a 21-class show, a form per
   // class turns the program listing into a wall of dropdowns.
   const [addingTo, setAddingTo] = useState<string | null>(null);
+  // The entry whose Remove is asking "are you sure?", the one being removed,
+  // and why the last removal failed (keyed to its class, so it shows there).
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<{ classId: string; message: string } | null>(null);
+
+  async function removeEntry(row: Row) {
+    setRemoving(row.entry_id);
+    setRemoveError(null);
+    try {
+      const res = await fetch(
+        `/api/entries/${row.entry_id}?showId=${showId}&classId=${row.class_id}`,
+        { method: 'DELETE' },
+      );
+      if (!res.ok && res.status !== 204) {
+        const body = await res.json().catch(() => null);
+        setRemoveError({ classId: row.class_id, message: errorMessage(body, 'Could not remove that entry.') });
+        return;
+      }
+      setConfirming(null);
+      await onChanged();
+    } catch {
+      setRemoveError({ classId: row.class_id, message: 'Could not remove that entry.' });
+    } finally {
+      setRemoving(null);
+    }
+  }
 
   const rowsByClass = useMemo(() => {
     const map = new Map<string, Row[]>();
@@ -219,11 +252,17 @@ export default function ByClassView({
                                 <th className="text-left font-semibold pb-1 pr-3">Owner</th>
                                 <th className="text-left font-semibold pb-1 pr-3">Sire</th>
                                 <th className="text-left font-semibold pb-1 pr-3">Dam</th>
+                                <th className="pb-1"><span className="sr-only">Remove</span></th>
                               </tr>
                             </thead>
                             <tbody>
-                              {rows.map((row) => (
-                                <tr key={row.entry_id} className="border-t align-top" style={{ borderColor: COLORS.borderSoft }}>
+                              {rows.map((row) => {
+                                const exhibitor = desk.exhibitors.find((ex) => ex.exhibitor_id === row.exhibitor_id);
+                                const released = exhibitor ? alsoReleasedIfRemoved(desk, exhibitor, row) : '';
+                                const who = `${row.exhibitor_name}${row.horse_name ? ` and ${row.horse_name}` : ''}`;
+                                return (
+                                <Fragment key={row.entry_id}>
+                                <tr className="border-t align-top" style={{ borderColor: COLORS.borderSoft }}>
                                   <td className="py-1.5 pr-3 font-mono whitespace-nowrap" style={{ color: COLORS.accent }}>
                                     {row.back_number != null ? `#${row.back_number}` : '—'}
                                     {row.is_disqualified && (
@@ -276,11 +315,71 @@ export default function ByClassView({
                                   <td className="py-1.5 pr-3" style={{ color: 'var(--text-deep)' }}>{row.owner_name || '—'}</td>
                                   <td className="py-1.5 pr-3" style={{ color: COLORS.muted }}>{row.sire_name || '—'}</td>
                                   <td className="py-1.5 pr-3" style={{ color: COLORS.muted }}>{row.dam_name || '—'}</td>
+                                  <td className="py-1.5 text-right whitespace-nowrap">
+                                    {confirming !== row.entry_id && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setConfirming(row.entry_id);
+                                          setRemoveError(null);
+                                        }}
+                                        disabled={removing !== null}
+                                        className="text-xs hover:underline disabled:opacity-50"
+                                        style={{ color: 'var(--error)' }}
+                                        title={`Take ${who} out of this class`}
+                                      >
+                                        Remove
+                                      </button>
+                                    )}
+                                  </td>
                                 </tr>
-                              ))}
+                                {confirming === row.entry_id && (
+                                  <tr>
+                                    <td colSpan={7} className="pb-2">
+                                      <div
+                                        className="rounded border px-3 py-2 text-sm space-y-2"
+                                        style={{ borderColor: 'var(--error)', backgroundColor: 'var(--bg-subtle)' }}
+                                      >
+                                        <p style={{ color: COLORS.text }}>
+                                          Remove {who} from {cls.class_number} — {cls.class_name}?
+                                          {released && <> {released}</>}
+                                        </p>
+                                        <div className="flex gap-3">
+                                          <button
+                                            type="button"
+                                            onClick={() => void removeEntry(row)}
+                                            disabled={removing !== null}
+                                            className="rounded px-3 py-1 text-sm font-medium disabled:opacity-50"
+                                            style={{ backgroundColor: 'var(--error)', color: 'var(--surface)' }}
+                                          >
+                                            {removing === row.entry_id ? 'Removing…' : 'Yes, remove'}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => setConfirming(null)}
+                                            disabled={removing !== null}
+                                            className="text-sm hover:underline disabled:opacity-50"
+                                            style={{ color: COLORS.muted }}
+                                          >
+                                            Keep them in
+                                          </button>
+                                        </div>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                                </Fragment>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
+                      )}
+
+                      {removeError?.classId === cls.id && (
+                        <p className="text-sm" style={{ color: 'var(--error)' }} role="alert">
+                          {removeError.message}
+                        </p>
                       )}
 
                       {cls.status === 'CLOSED' ? (

@@ -8,11 +8,13 @@ import {
   enrollHorse,
   type EnrollmentChoice,
 } from './FuturityEnrollment';
+import SearchPicker, { type PickerOption } from './SearchPicker';
 import {
   COLORS,
   exhibitorNumbers,
   futurityEnrollment,
   futurityForClass,
+  numbersHorses,
   potsForClass,
   unmetPotsForClass,
 } from './types';
@@ -198,6 +200,38 @@ export default function AddEntryForm({
     () => (cls ? horses.filter((h) => !takenInClass.horseIds.has(h.id)) : horses),
     [cls, horses, takenInClass],
   );
+
+  // Both pickers are found by name or back number. An exhibitor is also found
+  // by their horses' names, which are listed under the name so two people of
+  // one name can be told apart.
+  const exhibitorOptions = useMemo<PickerOption[]>(
+    () =>
+      selectableExhibitors.map((e) => {
+        const horseNames = e.horses.map((h) => h.horse_name).filter(Boolean);
+        return {
+          id: e.exhibitor_id,
+          label: e.exhibitor_name,
+          numbers: exhibitorNumbers(e),
+          hint: horseNames.length > 0 ? horseNames.join(' · ') : undefined,
+          text: e.horses.map((h) => h.barn_name ?? '').join(' '),
+        };
+      }),
+    [selectableExhibitors],
+  );
+  // A horse's number is its own at a show that numbers horses or pairs; at one
+  // that numbers exhibitors every horse wears the rider's, so it tells nothing.
+  const horseOptions = useMemo<PickerOption[]>(() => {
+    const onDesk = numbersHorses(desk) ? person?.horses ?? [] : [];
+    return selectableHorses.map((h) => {
+      const number = onDesk.find((d) => d.horse_id === h.id)?.back_number;
+      return {
+        id: h.id,
+        label: h.name,
+        numbers: number != null ? [number] : undefined,
+        hint: h.barn_name && h.barn_name !== h.name ? `“${h.barn_name}”` : undefined,
+      };
+    });
+  }, [desk, person, selectableHorses]);
 
   // ── The pinned exhibitor: what this horse may still enter ─────────────────
 
@@ -416,21 +450,23 @@ export default function AddEntryForm({
         : selectableHorses.length === 0
           ? 'All their horses are already in'
           : exhibitor
-            ? 'Enter classes on which horse…'
-            : 'On which horse…';
+            ? 'Enter classes on which horse… (type a name or back #)'
+            : 'Horse — type a name or back #…';
 
   const horsePicker = (
-    <select
+    <SearchPicker
+      options={horseOptions}
       value={horseId}
-      onChange={(e) => {
-        setHorseId(e.target.value);
+      onChange={(id) => {
+        setHorseId(id);
         setTicked([]);
         setError(null);
         setNotice(null);
         setWarnings([]);
       }}
       disabled={!exhibitorId || horsesLoading || selectableHorses.length === 0}
-      aria-label="Horse"
+      placeholder={horsePlaceholder}
+      ariaLabel="Horse"
       title={
         !exhibitorId
           ? 'Pick an exhibitor first'
@@ -440,16 +476,8 @@ export default function AddEntryForm({
               ? 'Loading horses…'
               : undefined
       }
-      className="flex-1 min-w-[180px] border rounded px-3 py-2 text-sm disabled:opacity-50"
-      style={{ borderColor: COLORS.border }}
-    >
-      <option value="">{horsePlaceholder}</option>
-      {selectableHorses.map((h) => (
-        <option key={h.id} value={h.id}>
-          {h.name}
-        </option>
-      ))}
-    </select>
+      className="flex-1 min-w-[180px]"
+    />
   );
 
   const blocked = !exhibitorId || !horseId
@@ -480,23 +508,19 @@ export default function AddEntryForm({
         <div className="flex flex-wrap gap-2">{horsePicker}</div>
       ) : (
         <div className="flex flex-wrap gap-2">
-          <select
+          <SearchPicker
+            options={exhibitorOptions}
             value={pickedExhibitorId}
-            onChange={(e) => setPickedExhibitorId(e.target.value)}
-            aria-label="Exhibitor"
-            className="flex-1 min-w-[220px] border rounded px-3 py-2 text-sm"
-            style={{ borderColor: COLORS.border }}
-          >
-            <option value="">
-              {selectableExhibitors.length === 0 ? 'Everyone on the roster is already in' : 'Add an exhibitor…'}
-            </option>
-            {selectableExhibitors.map((e) => (
-              <option key={e.exhibitor_id} value={e.exhibitor_id}>
-                {exhibitorNumbers(e).length > 0 ? `#${exhibitorNumbers(e).join(', #')} ` : ''}
-                {e.exhibitor_name}
-              </option>
-            ))}
-          </select>
+            onChange={setPickedExhibitorId}
+            placeholder={
+              selectableExhibitors.length === 0
+                ? 'Everyone on the roster is already in'
+                : 'Exhibitor — type a name or back #…'
+            }
+            disabled={selectableExhibitors.length === 0}
+            ariaLabel="Exhibitor"
+            className="flex-1 min-w-[220px]"
+          />
           {horsePicker}
         </div>
       )}

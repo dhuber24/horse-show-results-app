@@ -15,6 +15,7 @@ import { rowFrame, ToDo } from './NeedsAction';
 import StaffAddHorseForm, { type AssociationOption, type LookupOption } from './StaffAddHorseForm';
 import WaiverRow from './WaiverRow';
 import {
+  alsoReleasedIfRemoved,
   COLORS,
   futurityEnrollment,
   futurityForClass,
@@ -754,64 +755,6 @@ export default function ExhibitorPanel({
   const alerts = healthAlerts(exhibitor);
   const potCount = exhibitor.side_pot_ids.length;
 
-  /** What scratching this entry would also give back, as a sentence — empty
-   *  when nothing is released. Mirrors `pots_to_release`: only pots that bundle
-   *  this class, only where the exhibitor keeps no other entry in that pot's
-   *  classes, and only pots still open. The backend is the authority; this is
-   *  so a money change does not arrive unannounced under a "Remove" link. */
-  const releasedPotsIfRemoved = (entry: DeskExhibitor['entries'][number]): string => {
-    const remaining = exhibitor.entries.filter((e) => e.entry_id !== entry.entry_id);
-    const released = desk.side_pots.filter(
-      (pot) =>
-        pot.status === 'open' &&
-        (pot.per_run
-          ? // A pot paid on time holds this run itself (migration 205).
-            (entry.run_side_pot_ids ?? []).includes(pot.id)
-          : exhibitor.side_pot_ids.includes(pot.id) &&
-            (pot.class_ids ?? []).includes(entry.class_id) &&
-            !remaining.some((e) => (pot.class_ids ?? []).includes(e.class_id))),
-    );
-    if (released.length === 0) return '';
-    const named = (pots: typeof released) =>
-      pots.map((pot) => `${pot.name} (${formatMoney(pot.entry_fee_cents)} buy-in back)`).join(' and ');
-    const runPots = released.filter((pot) => pot.per_run);
-    const classPots = released.filter((pot) => !pot.per_run);
-    return [
-      runPots.length > 0 ? `Also takes this run out of ${named(runPots)}.` : '',
-      classPots.length > 0
-        ? `Also takes them out of ${named(classPots)} — it was their last class in it.`
-        : '',
-    ]
-      .filter(Boolean)
-      .join(' ');
-  };
-
-  /** The same warning for a futurity entry, which a scratch releases the
-   *  same way. Mirrors `enrollments_to_release`, and note the difference from
-   *  the pots above: this is keyed on the **horse**, because two horses of one
-   *  exhibitor in the same futurity are two futurity entries. */
-  const releasedFuturitiesIfRemoved = (entry: DeskExhibitor['entries'][number]): string => {
-    if (!entry.horse_id) return '';
-    const remaining = exhibitor.entries.filter(
-      (e) => e.entry_id !== entry.entry_id && e.horse_id === entry.horse_id,
-    );
-    const released = (desk.futurities ?? []).filter(
-      (f) =>
-        f.class_ids.includes(entry.class_id) &&
-        futurityEnrollment(exhibitor, f.id, entry.horse_id) !== undefined &&
-        !remaining.some((e) => f.class_ids.includes(e.class_id)),
-    );
-    if (released.length === 0) return '';
-    return `Also withdraws ${entry.horse_name ?? 'this horse'} from ${released
-      .map((f) => f.name)
-      .join(' and ')} — it was their last class in it.`;
-  };
-
-  /** Both releases as one tooltip, so a scratch never changes money silently. */
-  const alsoReleasedIfRemoved = (entry: DeskExhibitor['entries'][number]): string =>
-    [releasedPotsIfRemoved(entry), releasedFuturitiesIfRemoved(entry)]
-      .filter(Boolean)
-      .join(' ');
   const backNumberDirty = (exhibitor.back_number?.toString() ?? '') !== backNumber.trim();
   // Somebody else already wears the number being typed. Said before Save rather
   // than after a 409, and named, because "who has 42?" is the next question.
@@ -1299,7 +1242,7 @@ export default function ExhibitorPanel({
                              press labelled "Remove" — so the press says so
                              first. Worked out the same way the backend does,
                              over this exhibitor's other entries. */
-                          title={alsoReleasedIfRemoved(entry) || undefined}
+                          title={alsoReleasedIfRemoved(desk, exhibitor, entry) || undefined}
                           className="text-xs hover:underline text-red-600 disabled:opacity-50"
                         >
                           {busy.has(`entry-${entry.entry_id}`) ? 'Removing…' : 'Remove'}

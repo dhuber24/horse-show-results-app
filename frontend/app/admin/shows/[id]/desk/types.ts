@@ -10,6 +10,7 @@ import type { TeamMember } from '@/lib/teams';
 import type { ClubPointsSetup, RiderClubs } from '@/lib/clubs';
 import type { VerificationCheck } from './CheckRow';
 import type { Bill, BillFuturityLine } from '@/lib/my-shows';
+import { formatMoney } from '@/lib/financials';
 import {
   numbersEachHorse,
   sameHorseNumber,
@@ -364,6 +365,59 @@ export function futurityEnrollment(
   return (exhibitor.bill?.futurity_lines ?? []).find(
     (l) => l.futurity_id === futurityId && l.horse_id === horseId,
   );
+}
+
+/**
+ * What scratching this entry would also give back, as a sentence — empty when
+ * nothing is released. A scratch can take the exhibitor out of a side pot or a
+ * futurity, which is money changing on a press labelled "Remove", so the press
+ * says so first (the panel's tooltip, the by-class confirm).
+ *
+ * Side pots mirror `pots_to_release`: only pots that bundle this class, only
+ * where the exhibitor keeps no other entry in that pot's classes, and only pots
+ * still open; a pot paid on time holds the run itself (migration 205).
+ * Futurities mirror `enrollments_to_release`, keyed on the **horse**, because
+ * two horses of one exhibitor in the same futurity are two futurity entries.
+ * The backend is the authority; this is so the change does not arrive
+ * unannounced.
+ */
+export function alsoReleasedIfRemoved(desk: Desk, exhibitor: DeskExhibitor, entry: DeskEntry): string {
+  const remaining = exhibitor.entries.filter((e) => e.entry_id !== entry.entry_id);
+  const pots = desk.side_pots.filter(
+    (pot) =>
+      pot.status === 'open' &&
+      (pot.per_run
+        ? (entry.run_side_pot_ids ?? []).includes(pot.id)
+        : exhibitor.side_pot_ids.includes(pot.id) &&
+          (pot.class_ids ?? []).includes(entry.class_id) &&
+          !remaining.some((e) => (pot.class_ids ?? []).includes(e.class_id))),
+  );
+  const named = (list: typeof pots) =>
+    list.map((pot) => `${pot.name} (${formatMoney(pot.entry_fee_cents)} buy-in back)`).join(' and ');
+  const runPots = pots.filter((pot) => pot.per_run);
+  const classPots = pots.filter((pot) => !pot.per_run);
+
+  const sameHorse = remaining.filter((e) => e.horse_id === entry.horse_id);
+  const futurities = entry.horse_id
+    ? (desk.futurities ?? []).filter(
+        (f) =>
+          f.class_ids.includes(entry.class_id) &&
+          futurityEnrollment(exhibitor, f.id, entry.horse_id) !== undefined &&
+          !sameHorse.some((e) => f.class_ids.includes(e.class_id)),
+      )
+    : [];
+
+  return [
+    runPots.length > 0 ? `Also takes this run out of ${named(runPots)}.` : '',
+    classPots.length > 0 ? `Also takes them out of ${named(classPots)} — it was their last class in it.` : '',
+    futurities.length > 0
+      ? `Also withdraws ${entry.horse_name ?? 'this horse'} from ${futurities
+          .map((f) => f.name)
+          .join(' and ')} — it was their last class in it.`
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 /**
