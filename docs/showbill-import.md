@@ -153,7 +153,7 @@ one of the two notes.
 | Venue, when one on file has exactly its name; otherwise as the person finds or adds it | Awards and hi-point prizes, sponsors, refund and scratch policy, arrival and grounds rules — show notes |
 | Judges, as the person settles them on the confirm page | |
 | Club sanctioning and each club's separate fee | |
-| Every class: day, name, discipline, division, class code, price, which clubs sanction it, whether it is a Grand & Reserve call-back | |
+| Every class: day, name, discipline, division, class code, price, which clubs sanction it, whether it is a Grand & Reserve call-back. A division is matched ignoring periods, case and spacing (`division_names.division_key`), so a bill that prints "Jr." on one page and "Jr" on the next makes one division; "Jr 17 & Under" stays its own, since it names a different age group (migration 211). The riders' ages the bill states for a division — in a legend ("PW 10 & under, Jr 11-13") or in the division itself — are read too and set on the division (`age_min`/`age_max`, migration 212), so it prints as "Jr. (11-13)" | |
 | Health paperwork required, the outside-shavings ban | |
 | Stalls, shavings, camping and the show's own charges, with units | |
 | Each **futurity**: its name, description, deadline, late fee, office fees, per-class fee tiers, entry instructions, award, rules and refund wording, and the classes the bill marks for it (created at $0, as a futurity class must be) | |

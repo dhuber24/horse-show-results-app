@@ -119,7 +119,7 @@ export default function FeesClient({
             futurities were their own programme.
             {futurityCount > 0
               ? ' It is charged on top of the futurity’s own pricing, so every entrant is being billed twice.'
-              : ' Remove it if you set up a futurity in Step 6, or entrants will be billed for both.'}
+              : ' Remove it if you set up a futurity on the Futurities & Side Pots step, or entrants will be billed for both.'}
           </p>
           <button
             type="button"

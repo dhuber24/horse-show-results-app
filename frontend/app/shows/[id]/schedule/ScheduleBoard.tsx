@@ -21,6 +21,8 @@ export type ScheduleClass = {
   ring_sort_order: number | null;
   discipline_name: string | null;
   division_name: string | null;
+  /** The division with its riders' ages, "Jr. (11-13)" (migration 212). */
+  division_label?: string | null;
   /** Reached by placing first or second in a qualifying class rather than by
    *  entering (migration 129). Marked on the programme so somebody comparing
    *  the schedule against their entry form can see why it is not on offer. */
@@ -417,7 +419,7 @@ export default function ScheduleBoard({
                 const hits = matchingEntries(cls.id);
                 const meta = [
                   cls.discipline_name,
-                  cls.division_name,
+                  cls.division_label ?? cls.division_name,
                   !showRingHeaders && cls.ring_name ? cls.ring_name : null,
                 ].filter(Boolean).join(' · ');
 

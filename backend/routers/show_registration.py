@@ -114,6 +114,15 @@ from billing import (
 )
 from database import get_db
 from class_numbers import class_label
+from horse_rider_rules import (
+    EntryRules,
+    class_facts,
+    discipline_names,
+    picker_limits,
+    refusal as horse_rider_refusal,
+    rides_several_horses,
+    show_rules,
+)
 from dependencies import INTERNAL_API_KEY, require_authenticated, safe_uuid
 from models import (
     Association,
@@ -1764,6 +1773,12 @@ async def preview_registration(
         .order_by(Class.class_date, Class.sort_order.nullslast(), Class.class_number)
     )
     classes = classes_result.scalars().all()
+    # Which classes take several horses from one exhibitor, and the show's
+    # ceiling where one does (migration 210) -- read from the same
+    # `horse_rider_rules` answers the POST holds the exhibitor to.
+    preview_disciplines = await discipline_names(db, (c.discipline_id for c in classes))
+    preview_facts = await class_facts(db, classes)
+    preview_rules = show_rules(show)
 
     # The horses on this show's registration -- the profile's until the horses
     # step is changed here, its own rows after (migration 145) -- with the
@@ -1914,11 +1929,17 @@ async def preview_registration(
                 "class_number": c.class_number,
                 "class_name": c.class_name,
                 "class_date": c.class_date,
-                # The screen needs this to know where a second horse is
-                # allowed: a pattern class is judged run by run, so one
-                # exhibitor may show two horses in it. Everything else is
-                # once per exhibitor and the POST enforces that.
                 "score_type": c.score_type,
+                # Where a second horse is allowed: an individually worked class
+                # -- pattern or timed -- is judged one horse at a time, so one
+                # exhibitor may show several in it; everything else is once per
+                # exhibitor. `horse_limit` is the most different horses one
+                # rider may show where this class is counted (migration 210),
+                # None for none; classes sharing a `horse_scope` are counted
+                # together. Only what a picker needs -- the POST holds the
+                # exhibitor to every rule.
+                "several_horses": rides_several_horses(c, preview_disciplines.get(c.discipline_id)),
+                **picker_limits(preview_rules, preview_facts[c.id]),
                 "entry_fee_cents": c.entry_fee_cents,
                 # The office made it free (migration 166), so the picker says
                 # "Free" rather than leaving the price blank.
@@ -2059,6 +2080,11 @@ async def preview_registration(
                 "id": str(e.id),
                 "class_id": str(e.class_id),
                 "horse_id": str(e.horse_id) if e.horse_id else None,
+                # A scratch the office made at the desk stays on file as
+                # WITHDRAWN. It still holds the horse's place in the class, but
+                # it is not a horse being shown, so it does not count toward
+                # the show's ceiling on horses (migration 210).
+                "status": e.status,
                 # Why the exhibitor can no longer scratch this entry themselves
                 # -- the class is finished, or the horse has a result -- or
                 # null. The same rule `DELETE /entries/{id}` refuses on.
@@ -2238,8 +2264,15 @@ async def register_for_show(
     shared_context["exhibitor_views"] = {exhibitor.id: ShowExhibitorView(exhibitor, copy)}
 
     # Pull all of this exhibitor's existing entries for the requested classes
-    # so we can pre-check "exhibitor already in this non-pattern class" rules
-    # and reject duplicates inside the submitted batch too.
+    # so we can pre-check "one horse per exhibitor" in the classes that allow
+    # only one, and reject duplicates inside the submitted batch too. An
+    # individually worked class -- pattern or timed -- allows several, up to the
+    # show's own ceiling (migration 210, `horse_rider_rules`).
+    discipline_by_id = await discipline_names(db, (c.discipline_id for c in classes_by_id.values()))
+    several_allowed: set[UUID] = {
+        cid for cid, cls in classes_by_id.items()
+        if rides_several_horses(cls, discipline_by_id.get(cls.discipline_id))
+    }
     existing_entries_result = await db.execute(
         select(Entry.class_id).where(
             Entry.exhibitor_id == exhibitor.id,
@@ -2248,9 +2281,13 @@ async def register_for_show(
     )
     existing_non_pattern_classes: set[UUID] = {
         cid for (cid,) in existing_entries_result.all()
-        if classes_by_id[cid].score_type != "pattern"
+        if cid not in several_allowed
     }
     batch_non_pattern_classes: set[UUID] = set()
+    # The show's own Horses & Riders rules (migration 210) and every live entry
+    # they read -- added to as the batch goes, so horses entered together count
+    # against each other.
+    horse_rules = await EntryRules.load(db, show, classes_by_id.values())
 
     # Side pot buy-ins for this batch. Validated up front and joined once, ahead
     # of the entry loop, so the pot requirement each class is checked against
@@ -2309,13 +2346,26 @@ async def register_for_show(
         if not horse:
             raise HTTPException(404, "Horse not found")
 
-        if cls.score_type != "pattern":
+        if cls.id not in several_allowed:
             if cls.id in existing_non_pattern_classes or cls.id in batch_non_pattern_classes:
                 raise HTTPException(
                     409,
                     f"You can only enter {class_label(cls)} once.",
                 )
             batch_non_pattern_classes.add(cls.id)
+
+        # The show's own rules, set on its Horses & Riders step: an exhibitor
+        # entering online is held to them. Only the desk may make an exception.
+        new_entry = horse_rules.new_entry(
+            cls.id,
+            exhibitor.id,
+            item.horse_id,
+            rider_name=exhibitor.full_name or "",
+            horse_name=horse.name or "",
+        )
+        breaches = horse_rules.check(new_entry, you=True)
+        if breaches:
+            raise horse_rider_refusal(cls.id, breaches, desk=False)
 
         # A rail team class has every team in the ring at once (migration 192):
         # somebody already named on another team in it cannot enter one too.
@@ -2385,6 +2435,7 @@ async def register_for_show(
 
         db.add(entry)
         created.append(entry)
+        horse_rules.add(new_entry)
         # Count this one against the rest of the batch. Nothing is flushed until
         # the end, so without this six horses submitted in one request would each
         # be validated against a show that has none of the other five in it.

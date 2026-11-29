@@ -66,6 +66,7 @@ from rules.apha import (
     show_minimums,
 )
 import standard_classes
+from horse_rider_rules import rules_summary
 from venue_rings import adopt_venue_rings, apply_venue_change
 from self_entry import ON_DATE, class_entry_open, signup_open
 from show_access import SHOW_OFFICE_TABLES, show_office_users, worked_show_ids, works_show
@@ -191,6 +192,9 @@ def _serialize(show: Show) -> dict:
         # A stall inspection before checkout, and its fee (migration 209).
         "stall_inspection_required": show.stall_inspection_required,
         "stall_inspection_fee_cents": show.stall_inspection_fee_cents,
+        # The show's Horses & Riders answers (migration 210), None until it
+        # answers: rules exhibitors are held to, so they are public.
+        "horse_rider_rules": rules_summary(show),
         # When exhibitors may move into their stalls (migration 181).
         "stalls_open_date": show.stalls_open_date,
         "stalls_open_time": show.stalls_open_time,

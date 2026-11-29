@@ -48,11 +48,14 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
+
+from division_names import division_key
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import (
     Association,
     ClassSanctioning,
+    Division,
     Futurity,
     FuturityClass,
     FuturityFeeTier,
@@ -958,6 +961,19 @@ async def apply_import(
     # Otherwise 1..N down the schedule, which `made_classes` already is, with
     # the qualifying classes left unnumbered -- set above, after the create.
     number_in_order(made_classes, as_printed=show.class_numbers_as_printed)
+
+    # The riders' ages the bill states for its divisions (migration 212), put
+    # on the divisions the classes just made -- matched as the importer
+    # matched them, so a legend's "Jr" finds the "Jr." the classes filed under.
+    if body.divisions:
+        made_divisions = (
+            await db.execute(select(Division).where(Division.show_id == show.id))
+        ).scalars().all()
+        by_key = {division_key(d.name): d for d in made_divisions}
+        for stated in body.divisions:
+            division = by_key.get(division_key(stated.name))
+            if division is not None and division.age_min is None and division.age_max is None:
+                division.age_min, division.age_max = stated.age_min, stated.age_max
 
     # --- Fees ---
     fee_rows: list[ShowFee] = []

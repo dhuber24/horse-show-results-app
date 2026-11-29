@@ -4,6 +4,7 @@ import Breadcrumbs from '@/components/Breadcrumbs';
 import WizardStepper, { type WizardStepKey } from '../../_wizard/WizardStepper';
 import { buildSteps, type WizardStepsInput } from '../../_wizard/steps';
 import { fetchStepCounts } from './_lib/fetchStepCounts';
+import { rulesHint } from '@/lib/horse-rider-rules';
 
 const COLORS = {
   text: 'var(--foreground)',
@@ -125,6 +126,8 @@ function stepHint(key: WizardStepKey, counts: WizardStepsInput): string {
       return counts.judgeCount === 0
         ? 'No judges added yet.'
         : `${counts.judgeCount} judge${counts.judgeCount === 1 ? '' : 's'} added.`;
+    case 'horses':
+      return rulesHint(counts.horseRiderRules ?? null);
     case 'sanctioning':
       return counts.sanctioningCount === 0
         ? 'No clubs sanction this show. Skip if none apply.'

@@ -54,6 +54,9 @@ export type Standing = {
  *  "Amateur". */
 export type DivisionStandings = {
   name: string;
+  /** The name with its riders' ages, for the heading: "Jr. (11-13)"
+   *  (migration 212). Optional for a payload from before it. */
+  label?: string;
   standings: Standing[];
 };
 
@@ -70,6 +73,8 @@ export type HighPointClass = {
   class_name: string;
   class_date: string;
   division_name: string | null;
+  /** The division with its riders' ages, "Jr. (11-13)" (migration 212). */
+  division_label?: string | null;
   discipline_name?: string | null;
   posted: boolean;
   /** Whether its placings earn high-point points; the office may leave a class out. */

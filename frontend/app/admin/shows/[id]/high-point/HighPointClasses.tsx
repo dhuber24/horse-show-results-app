@@ -36,6 +36,11 @@ export default function HighPointClasses({
   const [discipline, setDiscipline] = useState('');
 
   const divisions = useMemo(() => distinctNames(classes.map((c) => c.division_name)), [classes]);
+  // Each division's name with its riders' ages, for the picker (migration 212).
+  const divisionLabels = useMemo(
+    () => new Map(classes.map((c) => [c.division_name, c.division_label ?? c.division_name])),
+    [classes],
+  );
   const disciplines = useMemo(() => distinctNames(classes.map((c) => c.discipline_name)), [classes]);
   const counted = classes.filter((c) => c.eligible).length;
 
@@ -111,7 +116,7 @@ export default function HighPointClasses({
             >
               <option value="">Any division</option>
               {divisions.map((d) => (
-                <option key={d} value={d}>{d}</option>
+                <option key={d} value={d}>{divisionLabels.get(d) ?? d}</option>
               ))}
             </select>
           )}

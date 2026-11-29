@@ -636,3 +636,11 @@ def test_a_move_in_reads_as_a_day_and_an_hour_or_is_left_out(printed, day, hour)
     read = normalize_showbill(_stalls(_period("Full show", printed)))
     [p] = read["stall_periods"]
     assert (p["move_in_date"], p["move_in_time"]) == (day, hour)
+
+
+def test_the_draft_carries_division_ages():
+    read = raw_read(divisions=[{"name": "Jr.", "age_min": 11, "age_max": 13}])
+    draft, _ = build(read)
+    assert draft.divisions == [{"name": "Jr.", "age_min": 11, "age_max": 13}]
+    payload = draft.payload(attach_showbill=False, public_notes=None, office_notes=None)
+    assert payload["divisions"] == [{"name": "Jr.", "age_min": 11, "age_max": 13}]

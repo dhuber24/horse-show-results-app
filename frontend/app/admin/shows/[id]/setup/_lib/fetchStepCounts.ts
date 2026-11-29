@@ -114,6 +114,9 @@ export const fetchStepCounts = cache(async function fetchStepCounts(
     lodgingFeeCount,
     feesCount: feesDone ? 1 : 0,
     classCount: classes.length,
+    // Answered once the show saves its Horses & Riders rules (migration 210);
+    // "no rules" counts.
+    horseRiderRules: show.horse_rider_rules ?? null,
     futurityCount: futurities.length,
     sidePotCount: sidePots.length,
     highPointChosen: highPoint.point_system != null,

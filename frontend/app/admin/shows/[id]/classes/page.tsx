@@ -9,6 +9,7 @@ import ClassWizardClient, {
   type StandardItem,
   type RingItem,
 } from './_wizard/ClassWizardClient';
+import DivisionAgesClient, { type DivisionAgeRow } from './DivisionAgesClient';
 
 async function fetchAuthed<T>(url: string, fallback: T): Promise<T> {
   const headers = await getAuthHeaders();
@@ -136,6 +137,9 @@ export default async function ShowClassesPage({
         numbersAsPrinted={Boolean(show.class_numbers_as_printed)}
         rings={rings as RingItem[]}
       />
+      {/* The riders' ages each division is for (migration 212), printed beside
+          the division wherever it is shown on its own and on the show bill. */}
+      <DivisionAgesClient showId={id} divisions={divisions as DivisionAgeRow[]} />
     </StepLayout>
   );
 }

@@ -20,9 +20,18 @@ export type PreviewClass = {
   class_number: string;
   class_name: string;
   class_date: string;
-  /** `pattern` classes are judged run by run, so one exhibitor may show two
-   *  horses in them. Everything else is once per exhibitor. */
   score_type: string;
+  /** Whether one exhibitor may show several horses in this class: an
+   *  individually worked class (pattern or timed) is judged one horse at a
+   *  time; everything else is once per exhibitor. `horse_limit` is the show's
+   *  ceiling on how many (migration 210), null for none. Optional for a
+   *  frontend deployed ahead of the backend, which falls back on the class's
+   *  own description (`ridesSeveralHorses`). */
+  several_horses?: boolean;
+  horse_limit?: number | null;
+  /** Where `horse_limit` is counted: classes sharing a scope are counted
+   *  together (migration 210). Null where there is no limit. */
+  horse_scope?: string | null;
   entry_fee_cents: number;
   /** The office made it free (migration 166): nothing at all is owed on an
    *  entry. Optional for a frontend deployed ahead of the backend. */
@@ -139,6 +148,10 @@ export type ExistingEntry = {
   id: string;
   class_id: string;
   horse_id: string | null;
+  /** `WITHDRAWN` where the office scratched it at the desk. It still holds the
+   *  horse's place in the class but does not count toward the show's ceiling
+   *  on horses. Optional for a frontend deployed ahead of the backend. */
+  status?: string;
   /** Why the exhibitor can no longer scratch this themselves — the class is
    *  finished or the horse has a result — or null. Only the show office takes
    *  them out then. */
