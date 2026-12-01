@@ -101,6 +101,15 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 # error and reads like an outage.
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
+# Cloudflare answers a browser-like User-Agent with a 403 "Just a moment..."
+# challenge page when it cannot run its JavaScript, and PowerShell's default
+# User-Agent starts "Mozilla/5.0". On 2026-12-01 every health check read 403
+# while curl got 200 -- the release stopped as "production is not healthy"
+# with production fine. A User-Agent that names a tool is let through, so the
+# health checks and build fingerprints all send this one. (The GitHub call sets
+# its own in its headers; the Neon API is not behind this challenge.)
+$PSDefaultParameterValues['Invoke-WebRequest:UserAgent'] = 'gaitdesk-release/1.0'
+
 # The PowerShell that runs database/migrate.ps1 for this script: Windows
 # PowerShell (`powershell`) wherever there is one, as there always has been.
 # WSL has only `pwsh`, so there it is whichever PowerShell is running this file.
