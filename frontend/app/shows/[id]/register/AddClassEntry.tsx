@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { isTeamClass, teamSizeLabel } from '@/lib/teams';
+import { ridesSeveralHorses } from '@/lib/horse-rider-rules';
 import Link from 'next/link';
 import {
   ATTESTATION_REQUIRED_DIVISIONS,
@@ -189,18 +190,39 @@ export default function AddClassEntry({
     [classes],
   );
 
-  // What this horse can still enter. Mirrors `selectableClasses` on the desk
-  // form; the backend 409s on the rest either way. Being entered finishes a
-  // class — the horse's own entry always (`entries_class_horse_uniq`), the
-  // exhibitor's entry on another horse unless it is a pattern class.
+  // The horses this exhibitor shows where each class is counted — a scratch
+  // the office made at the desk left out — which is what the show's horses per
+  // rider rule counts (migration 210). Classes sharing a `horse_scope` are
+  // counted together: a division, an event, or an event within a division.
+  const horsesByScope = useMemo(() => {
+    const scopeOf = new Map(classes.map((c) => [c.id, c.horse_scope ?? null]));
+    const map = new Map<string, Set<string>>();
+    for (const e of existingEntries) {
+      if (e.status === 'WITHDRAWN' || !e.horse_id) continue;
+      const scope = scopeOf.get(e.class_id);
+      if (!scope) continue;
+      map.set(scope, (map.get(scope) ?? new Set()).add(e.horse_id));
+    }
+    return map;
+  }, [classes, existingEntries]);
+
+  // What this horse can still enter. Mirrors the desk form; the backend
+  // refuses the rest either way, and alone knows about other riders. Being
+  // entered on this horse finishes a class; being entered on another one does
+  // too, unless it is an individually worked class (pattern or timed); and a
+  // class is left out once this rider shows as many horses where it is counted
+  // as the show allows — unless this horse is one of them.
   const offered = useMemo(() => {
     if (!activeHorseId) return [];
     return openClasses.filter((c) => {
       const taken = horseIdsByClass.get(c.id) ?? [];
       if (taken.includes(activeHorseId)) return false;
-      return taken.length === 0 || c.score_type === 'pattern';
+      if (taken.length > 0 && !(c.several_horses ?? ridesSeveralHorses(c))) return false;
+      if (c.horse_limit == null || !c.horse_scope) return true;
+      const shown = horsesByScope.get(c.horse_scope) ?? new Set<string>();
+      return shown.has(activeHorseId) || shown.size < c.horse_limit;
     });
-  }, [openClasses, horseIdsByClass, activeHorseId]);
+  }, [openClasses, horseIdsByClass, horsesByScope, activeHorseId]);
 
   // Classes dropped from the list because this exhibitor is done with them.
   // Worth saying out loud: somebody looking for a class they entered an hour
@@ -419,8 +441,8 @@ export default function AddClassEntry({
                   const on = ticked.includes(c.id);
                   const price = priceLabel(c);
                   // The only classes left that the exhibitor is already in are
-                  // pattern classes on another horse. Say so, or the row reads
-                  // as the filter having missed one.
+                  // individually worked classes on another horse. Say so, or
+                  // the row reads as the filter having missed one.
                   const ridingAlready = (horseIdsByClass.get(c.id) ?? []).length > 0;
                   const division = on ? aphaDivisionOf(c) : '';
                   const meta = [

@@ -96,6 +96,7 @@ from exhibitor_merge import (
     records_with_email,
     unanswered,
 )
+from horse_rider_rules import show_rules
 from rules.apha import division_for_class
 from teams import is_team_class, team_out, teammates_of
 from stabling import (
@@ -437,6 +438,7 @@ async def get_desk(
     )
 
     show_type_code = show.show_type.code if show.show_type else None
+    horse_rules = show_rules(show)
     return {
         "show_id": show.id,
         "show_name": show.name,
@@ -485,6 +487,10 @@ async def get_desk(
                 ),
                 "entry_count": entry_count_by_class.get(cls.id, 0),
                 "team_size": cls.team_size if is_team_class(cls) else None,
+                # The show lets a horse into this class more than once
+                # (migration 213), so the picker keeps offering a horse that is
+                # already in it -- to another rider.
+                "horse_more_than_once": horse_rules.horse_more_than_once and cls.horse_more_than_once,
             }
             for cls in classes
         ],

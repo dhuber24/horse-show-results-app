@@ -67,7 +67,7 @@ export default function EarlierFees({
         <Heading
           title="Club sanction fees"
           href={`/admin/shows/${showId}/setup/sanctioning`}
-          linkLabel="Edit in Step 5: Sanctioning"
+          linkLabel="Edit in Sanctioning"
         />
         {clubs.length === 0 ? (
           <p className="text-sm" style={{ color: COLORS.muted }}>
@@ -103,7 +103,7 @@ export default function EarlierFees({
         <Heading
           title="Futurity pricing"
           href={`/admin/shows/${showId}/futurities`}
-          linkLabel="Edit in Step 6: Futurities & Side Pots"
+          linkLabel="Edit in Futurities & Side Pots"
         />
         {futurities.length === 0 ? (
           <p className="text-sm" style={{ color: COLORS.muted }}>

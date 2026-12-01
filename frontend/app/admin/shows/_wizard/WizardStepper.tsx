@@ -10,6 +10,7 @@ export type WizardStepKey =
   | 'lodging'
   | 'fees'
   | 'classes'
+  | 'horses'
   | 'sanctioning'
   | 'futurities'
   | 'judgecards'

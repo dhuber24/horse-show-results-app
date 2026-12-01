@@ -25,6 +25,8 @@ from models import (
     ShowEntry,
 )
 from horse_eligibility import effective_relationship
+from horse_rider_rules import EntryRules, discipline_names, rides_several_horses
+from horse_rider_rules import refusal as horse_rider_refusal
 from registration_profile import ShowExhibitorView, load_copy, relationship_for
 from futurity_enrollment import release_scratched_enrollments
 from side_pot_membership import (
@@ -232,9 +234,11 @@ async def create_entry(
     # class registration — which has always gone through the rules engine — was
     # validated against an empty APHA rule set.
 
-    # Pattern classes (showmanship/horsemanship/trail) can have the same
-    # exhibitor entered on multiple horses; rail classes cannot.
-    if class_.score_type != "pattern":
+    # An individually worked class -- a pattern or timed class -- can have the
+    # same exhibitor entered on several horses; a rail class cannot. See
+    # `horse_rider_rules`.
+    discipline_name = (await discipline_names(db, [class_.discipline_id])).get(class_.discipline_id)
+    if not rides_several_horses(class_, discipline_name):
         existing_exhibitor_entry = await db.execute(
             select(Entry.id).where(
                 Entry.class_id == class_id,
@@ -243,6 +247,26 @@ async def create_entry(
         )
         if existing_exhibitor_entry.scalar_one_or_none():
             raise HTTPException(409, "This exhibitor is already entered in this class.")
+
+    # The show's own Horses & Riders rules (migration 210): horses per rider
+    # and riders per horse. They refuse -- but this is the office, which may
+    # make an exception to its own rule: the refusal says whether it may, and
+    # the desk sends `override_horse_rules` to enter anyway.
+    horse_rules = await EntryRules.load(db, show, [class_])
+    breaches = horse_rules.check(
+        horse_rules.new_entry(
+            class_id,
+            body.exhibitor_id,
+            body.horse_id,
+            rider_name=exhibitor.full_name or "",
+            horse_name=horse.name or "",
+        ),
+        you=False,
+    )
+    if body.override_horse_rules:
+        breaches = [b for b in breaches if not b.overridable]
+    if breaches:
+        raise horse_rider_refusal(class_id, breaches, desk=True)
 
     # The same rule for a rail team class (migration 192): every team is in the
     # ring at once, so somebody already seated on another team cannot enter one.
@@ -288,6 +312,7 @@ async def create_entry(
 
     payload = body.model_dump()
     payload.pop("side_pot_ids", None)
+    payload.pop("override_horse_rules", None)
     attestation_kinds = payload.pop("attestations", [])
     # Which APHA division this class is run for, filled in when the caller did
     # not say. Neither entry form asks any more -- the class answers it, since
@@ -315,6 +340,9 @@ async def create_entry(
             await relationship_for(show_id, body.exhibitor_id, body.horse_id, db),
         )
     entry = Entry(class_id=class_id, **payload)
+    # A class the show lets a horse into more than once (migration 213): the
+    # entry carries that answer, which keeps it out of `entries_class_horse_uniq`.
+    entry.horse_more_than_once = horse_rules.allows_horse_again(class_id)
     entry.class_ = class_
     entry.horse = horse
     entry.exhibitor = exhibitor
@@ -342,6 +370,8 @@ async def create_entry(
     except IntegrityError as exc:
         await db.rollback()
         msg = str(exc.orig) if exc.orig is not None else ""
+        if "entries_class_horse_rider_uniq" in msg:
+            raise HTTPException(409, "This exhibitor already shows this horse in this class.")
         if "entries_class_horse_uniq" in msg:
             raise HTTPException(409, "This horse is already entered in this class.")
         raise HTTPException(409, "Entry conflicts with an existing entry in this class.")

@@ -142,6 +142,9 @@ export interface DeskClass {
   entry_count: number;
   /** Ridden by a team of this many riders (migration 192); null for one. */
   team_size?: number | null;
+  /** The show lets a horse into this class more than once, under different
+   *  riders (migration 213). */
+  horse_more_than_once?: boolean;
 }
 
 export interface DeskSidePot {

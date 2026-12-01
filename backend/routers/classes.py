@@ -32,6 +32,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from rules.apha import zone_individual_work_note
 from rules.disciplines import classify_class_name, entered_by_qualification, team_size as team_size_for_name
 from class_numbers import class_label, hash_label, next_number, number_in_order
+from division_names import division_key, division_label
 from card_types import (
     CARD_TYPES,
     SCORE_TYPE_FOR,
@@ -136,7 +137,12 @@ async def _create_classes_auto_routed(
     disc_rows = await db.execute(select(Discipline).where(Discipline.show_id == show_id))
     discipline_by_name: dict[str, Discipline] = {d.name: d for d in disc_rows.scalars().all()}
     div_rows = await db.execute(select(Division).where(Division.show_id == show_id))
-    division_by_name: dict[str, Division] = {d.name: d for d in div_rows.scalars().all()}
+    # Keyed on `division_key`, so a bill that prints "Jr." on one page and "Jr"
+    # on the next files both under one division -- whichever spelling the show
+    # already has, or the first one read.
+    division_by_name: dict[str, Division] = {}
+    for d in div_rows.scalars().all():
+        division_by_name.setdefault(division_key(d.name), d)
 
     async def get_or_make_discipline(name: str, score_type: str) -> Discipline:
         existing = discipline_by_name.get(name)
@@ -149,13 +155,13 @@ async def _create_classes_auto_routed(
         return d
 
     async def get_or_make_division(name: str) -> Division:
-        existing = division_by_name.get(name)
+        existing = division_by_name.get(division_key(name))
         if existing is not None:
             return existing
         d = Division(show_id=show_id, name=name, sort_order=9000)
         db.add(d)
         await db.flush()
-        division_by_name[name] = d
+        division_by_name[division_key(name)] = d
         return d
 
     membership_seen: set[tuple[UUID, UUID]] = set()
@@ -387,8 +393,8 @@ async def _show_sanctioning_or_404(
     if row is None:
         raise HTTPException(
             404,
-            "This show does not carry that sanctioning. Enrol the club in setup "
-            "Step 5 first.",
+            "This show does not carry that sanctioning. Enrol the club on the "
+            "Sanctioning setup step first.",
         )
     return row
 
@@ -554,6 +560,8 @@ async def list_classes(show_id: UUID, db: AsyncSession = Depends(get_db)):
             Ring.sort_order.label("ring_sort_order"),
             Discipline.name.label("discipline_name"),
             Division.name.label("division_name"),
+            Division.age_min.label("division_age_min"),
+            Division.age_max.label("division_age_max"),
             # The pattern this class runs, if the office has put one on file
             # (migration 146). Names only -- joining the pattern's row would
             # otherwise be the one place its bytes rode along on a class read.
@@ -582,6 +590,12 @@ async def list_classes(show_id: UUID, db: AsyncSession = Depends(get_db)):
             "ring_sort_order": ring_sort_order,
             "discipline_name": discipline_name,
             "division_name": division_name,
+            # The division with its riders' ages (migration 212), for anywhere
+            # the division is printed on its own -- the show bill's class rows,
+            # the schedule. `division_name` stays the name, for matching.
+            "division_label": (
+                division_label(division_name, division_age_min, division_age_max) if division_name else None
+            ),
             # The association's class-procedure note for this show's zone, where it
             # has one — APHA Zones 12-14 work equitation and horsemanship
             # individually from the gate with no rail work. Computed here rather
@@ -618,6 +632,8 @@ async def list_classes(show_id: UUID, db: AsyncSession = Depends(get_db)):
             ring_sort_order,
             discipline_name,
             division_name,
+            division_age_min,
+            division_age_max,
             pattern_id,
             pattern_name,
             sheet_card_type,

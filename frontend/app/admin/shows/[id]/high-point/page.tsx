@@ -36,7 +36,7 @@ export default async function ShowHighPointPage({ params }: { params: Promise<{ 
     fetchAssociations(headers ?? undefined).catch(() => [] as AssociationOption[]),
     fetchHighPointClasses(id, headers),
   ]);
-  const leaders = (board?.divisions ?? []).map((d) => ({ division: d.name, top: d.standings[0] }));
+  const leaders = (board?.divisions ?? []).map((d) => ({ division: d.label ?? d.name, top: d.standings[0] }));
 
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">

@@ -1529,7 +1529,7 @@ export default function ExhibitorPanel({
         )}
         {/* A health row that is listed but not outlined needs saying so, or it
             reads as a sign-off the desk has forgotten. This show takes the
-            uploaded document as sufficient (setup Step 9); staff may still
+            uploaded document as sufficient (the Paperwork setup step); staff may still
             record a paper they are handed, and that clears the flag. */}
         {!desk.requires_physical_document_check && (
           <p className="text-xs mb-2" style={{ color: COLORS.muted }}>

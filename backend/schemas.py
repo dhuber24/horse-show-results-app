@@ -9,6 +9,7 @@ from uuid import UUID
 # one bit first. `competition_cards` imports only from `rules`, which imports
 # nothing from here, so there is no cycle.
 from competition_cards import MAX_CARD_YEAR, MIN_CARD_YEAR
+from division_names import division_label
 
 
 # ── Show Types ─────────────────────────────────────────────────────────────────
@@ -340,6 +341,11 @@ class ShowOut(BaseModel):
     # Migration 209. Serialized in `_serialize` too -- see `showbill_source`.
     stall_inspection_required: bool = False
     stall_inspection_fee_cents: Optional[int] = None
+    # Migration 210: the show's Horses & Riders answers -- horses per rider
+    # and riders per horse -- None until it answers. Written by the Horses &
+    # Riders step (`PUT /shows/{id}/horse-rider-rules`), the only writer.
+    # Serialized in `_serialize` too.
+    horse_rider_rules: Optional[dict] = None
     # Migration 181. Serialized in `_serialize` too -- see `showbill_source`.
     stalls_open_date: Optional[date] = None
     stalls_open_time: Optional[time] = None
@@ -725,12 +731,26 @@ class DisciplineBulkCreate(BaseModel):
 # A Division is an age/skill bracket within a Discipline (e.g. "10 & Under",
 # "Walk-Trot", "Amateur"). Formerly Section before migration 074.
 
-class DivisionCreate(BaseModel):
+class _DivisionAges(BaseModel):
+    # The riders' ages a division is for, in years (migration 212). None on a
+    # side is no bound there.
+    age_min: Optional[int] = Field(default=None, ge=1, le=120)
+    age_max: Optional[int] = Field(default=None, ge=1, le=120)
+
+    @model_validator(mode="after")
+    def _ages_in_order(self):
+        if self.age_min is not None and self.age_max is not None and self.age_min > self.age_max:
+            raise ValueError("The youngest age is older than the oldest.")
+        return self
+
+
+class DivisionCreate(_DivisionAges):
     name: str = Field(min_length=1, max_length=100)
     sort_order: Optional[int] = None
     discipline_ids: list[UUID] = Field(default_factory=list)
 
-class DivisionUpdate(BaseModel):
+class DivisionUpdate(_DivisionAges):
+    # `age_min` / `age_max` sent as null clear that side; left out, they stay.
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     sort_order: Optional[int] = None
     discipline_ids: Optional[list[UUID]] = None
@@ -742,6 +762,10 @@ class DivisionOut(BaseModel):
     sort_order: Optional[int] = None
     class_count: Optional[int] = None
     discipline_ids: list[UUID] = Field(default_factory=list)
+    age_min: Optional[int] = None
+    age_max: Optional[int] = None
+    # The name with its ages, for a division shown on its own: "Jr. (11-13)".
+    label: Optional[str] = None
 
     @model_validator(mode='before')
     @classmethod
@@ -756,6 +780,9 @@ class DivisionOut(BaseModel):
             'sort_order': v.sort_order,
             'class_count': getattr(v, 'class_count', None),
             'discipline_ids': [d.id for d in (disciplines or [])],
+            'age_min': getattr(v, 'age_min', None),
+            'age_max': getattr(v, 'age_max', None),
+            'label': division_label(v.name, getattr(v, 'age_min', None), getattr(v, 'age_max', None)),
         }
 
     class Config:
@@ -1799,6 +1826,10 @@ class ShowBillImportStallPeriod(BaseModel):
         return self
 
 
+class ShowBillImportDivision(_DivisionAges):
+    name: str = Field(min_length=1, max_length=100)
+
+
 class ShowBillImportApply(BaseModel):
     """The show a read becomes, as `showbill_draft.draft_from_read` builds it.
 
@@ -1813,6 +1844,9 @@ class ShowBillImportApply(BaseModel):
     fees: list[ShowBillImportFee] = Field(default_factory=list, max_length=100)
     futurities: list[ShowBillImportFuturity] = Field(default_factory=list, max_length=10)
     side_pots: list[ShowBillImportSidePot] = Field(default_factory=list, max_length=30)
+    # The riders' ages the bill states for its divisions (migration 212),
+    # matched to the divisions the classes make by `division_key`.
+    divisions: list["ShowBillImportDivision"] = Field(default_factory=list, max_length=200)
     attach_showbill: bool = True
     # The windows the bill sells stalls for, with their prices, on the Lodging step.
     stall_periods: list[ShowBillImportStallPeriod] = Field(default_factory=list, max_length=10)
@@ -3304,6 +3338,12 @@ class EntryCreate(BaseModel):
     # membership hangs off `show_entries`, one buy-in however many of the pot's
     # classes are entered.
     side_pot_ids: list[UUID] = Field(default_factory=list)
+    # Enter the horse even though it takes the exhibitor past the show's own
+    # ceiling on horses in an individually worked class (migration 210): the
+    # office making an exception to its own rule, after the refusal said it
+    # could (`overridable`). Only this desk endpoint reads it; an exhibitor
+    # entering online is never offered it.
+    override_horse_rules: bool = False
 
 class EntryUpdate(BaseModel):
     back_number: Optional[int] = None
@@ -5811,6 +5851,9 @@ class ShowDeskClassOut(BaseModel):
     entry_count: int = 0
     # Ridden by a team of this many riders (migration 192); None for one rider.
     team_size: Optional[int] = None
+    # A horse may be shown more than once here, by different riders (migration
+    # 213): the show's box is on and this class is ticked.
+    horse_more_than_once: bool = False
 
 
 class ShowDeskSidePotOut(BaseModel):

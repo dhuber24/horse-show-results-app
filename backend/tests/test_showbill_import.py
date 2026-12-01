@@ -906,3 +906,39 @@ def test_each_electrical_option_a_bill_prices_is_a_camping_option():
         "camping_late_friday_monday_electrical",
         "4h_carryover",
     ]
+
+
+def test_division_ages_are_read_and_cleaned():
+    """Migration 212: the riders' ages a bill states for its divisions. 0 is
+    "no bound on that side"; a division with neither, or backwards, or twice
+    in two spellings, is not kept."""
+    fields = normalize_showbill(
+        raw_read(
+            divisions=[
+                {"name": "PW", "age_min": 0, "age_max": 10},
+                {"name": "Jr.", "age_min": 11, "age_max": 13},
+                {"name": "Jr", "age_min": 11, "age_max": 13},
+                {"name": "Sr++", "age_min": 50, "age_max": 0},
+                {"name": "Open", "age_min": 0, "age_max": 0},
+                {"name": "Int.", "age_min": 17, "age_max": 14},
+                {"name": "", "age_min": 5, "age_max": 9},
+            ]
+        )
+    )
+    assert fields["divisions"] == [
+        {"name": "PW", "age_min": None, "age_max": 10},
+        {"name": "Jr.", "age_min": 11, "age_max": 13},
+        {"name": "Sr++", "age_min": 50, "age_max": None},
+    ]
+    assert normalize_showbill(raw_read())["divisions"] == []
+
+
+def test_division_ages_ride_the_apply_payload():
+    from schemas import ShowBillImportDivision
+
+    assert "divisions" in ShowBillImportApply.model_fields
+    jr = ShowBillImportDivision.model_validate({"name": "Jr.", "age_min": 11, "age_max": 13})
+    pw = ShowBillImportDivision.model_validate({"name": "PW", "age_max": 10})
+    assert [(d.name, d.age_min, d.age_max) for d in (jr, pw)] == [("Jr.", 11, 13), ("PW", None, 10)]
+    with pytest.raises(ValidationError):
+        ShowBillImportDivision.model_validate({"name": "Int.", "age_min": 17, "age_max": 14})

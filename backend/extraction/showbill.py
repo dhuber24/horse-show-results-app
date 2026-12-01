@@ -49,6 +49,7 @@ from .common import (
     extraction_available,
     supports_extraction,
 )
+from division_names import division_key
 
 logger = logging.getLogger(__name__)
 
@@ -432,6 +433,27 @@ _FUTURITY = _object(
     }
 )
 
+# A division's riders' ages (migration 212), as the bill states them -- in a
+# legend ("PW 10 & under, Jr 11-13") or in the division itself. Plain integers,
+# 0 for "no bound on that side": a nullable pair would add two union-typed
+# properties to the class pass.
+_DIVISION = _object(
+    {
+        "name": {
+            "type": "string",
+            "description": "The division exactly as you wrote it in the classes' `bracket`.",
+        },
+        "age_min": {
+            "type": "integer",
+            "description": "The youngest rider's age in whole years. 0 when the bill sets no lower age ('10 & under').",
+        },
+        "age_max": {
+            "type": "integer",
+            "description": "The oldest rider's age in whole years. 0 when the bill sets no upper age ('50 & over').",
+        },
+    }
+)
+
 _SIDE_POT = _object(
     {
         "name": {"type": "string", "description": "The side pot or jackpot's name as printed."},
@@ -535,6 +557,11 @@ CLASSES_SCHEMA: dict[str, Any] = _object(
             "items": _SIDE_POT,
             "description": "Every side pot or jackpot exhibitors pay into on top of class entries. Empty if none.",
         },
+        "divisions": {
+            "type": "array",
+            "items": _DIVISION,
+            "description": "Every rider division the bill states the riders' ages for, once each. Empty if it states none.",
+        },
     }
 )
 
@@ -586,6 +613,13 @@ heading such as HALTER or SHOWMANSHIP and the class line itself only says \
 Amateur, Novice Amateur, Youth 18 & Under, Amateur Walk-Trot ...) or, for halter \
 and some performance classes, the horse's age or level (Yearling, Two Year Old, \
 Green Horse). Use the bill's own words.
+- `divisions`: where the bill states the riders' ages for a division -- in a \
+legend ("PW 10 & under, Jr 11-13, Int 14-17") or in the division itself \
+("Youth 13 & Under") -- list that division once with its ages. `name` exactly \
+as you wrote it in `bracket`; `age_min` and `age_max` in whole years, 0 where \
+the bill sets no lower or no upper age. Riders' ages only: never a horse's age \
+(Yearling, 2 Yr Old), a pony's height, or a level. Leave out a division whose \
+ages the bill does not state rather than guess them.
 - `date`: bills usually group classes under a day heading. Use the show's dates \
 to fill in a year the heading leaves out.
 - Grand & Reserve / Grand Champion classes are ones horses are called back into \
@@ -1034,12 +1068,30 @@ def normalize_showbill(raw: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
+    # The riders' ages per division (migration 212). 0 is "no bound" on the
+    # wire; a division with neither, or with them backwards, is left out.
+    divisions = []
+    seen_divisions: set[str] = set()
+    for d in raw.get("divisions") or []:
+        name = _clean_str(d.get("name"))
+        age_min = _clean_count(d.get("age_min"), 121)
+        age_max = _clean_count(d.get("age_max"), 121)
+        if not name or (age_min is None and age_max is None):
+            continue
+        if age_min is not None and age_max is not None and age_min > age_max:
+            continue
+        if division_key(name) in seen_divisions:
+            continue
+        seen_divisions.add(division_key(name))
+        divisions.append({"name": name, "age_min": age_min, "age_max": age_max})
+
     return {
         "show": show,
         "judges": judges,
         "clubs": clubs,
         "class_rates": rates,
         "classes": classes,
+        "divisions": divisions,
         "stall_periods": _clean_stall_periods(raw.get("stall_periods")),
         "fees": fees,
         "futurities": futurities,
@@ -1244,6 +1296,7 @@ async def extract_showbill(
         "classes": classes.get("classes") or [],
         "futurities": classes.get("futurities") or [],
         "side_pots": classes.get("side_pots") or [],
+        "divisions": classes.get("divisions") or [],
     }
     return ExtractionResult(status=STATUS_SUCCEEDED, fields=normalize_showbill(raw), **usage.as_fields())
 

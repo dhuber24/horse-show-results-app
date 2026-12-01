@@ -111,6 +111,8 @@ interface ClassItem {
   ring_name?: string | null;
   discipline_name?: string | null;
   division_name?: string | null;
+  /** The division with its riders' ages, "Jr. (11-13)" (migration 212). */
+  division_label?: string | null;
   results_published_at: string | null;
   entry_count?: number;
   /** Whether its placings earn high-point points (migration 167). The split
@@ -408,7 +410,9 @@ function ClassHeader({ block, split = false }: { block: Block; split?: boolean }
       ? `Judges ${part.from}–${part.to} of ${part.of}`
       : `Judge ${part.from} of ${part.of}`
     : null;
-  const context = [cls.ring_name, cls.division_name, cls.discipline_name, turn].filter(Boolean).join(' · ');
+  const context = [cls.ring_name, cls.division_label ?? cls.division_name, cls.discipline_name, turn]
+    .filter(Boolean)
+    .join(' · ');
   const placed = block.cards.some((card) => card.rows.length > 0);
 
   // The split board heads its two halves alike — "Class Results" across from
@@ -740,7 +744,11 @@ function buildSplitTurns(blocks: Block[], panes: DivisionPane[], teamPane: Divis
     const counts = block.cls.high_point_eligible !== false;
     const team = (block.cls.team_size ?? 0) >= 2;
     const key = !counts ? NOT_COUNTED : team ? TEAM_GROUP : divisionKey(block.cls.division_name);
-    const name = !counts ? null : team ? 'Team High Point' : block.cls.division_name?.trim() || null;
+    const name = !counts
+      ? null
+      : team
+        ? 'Team High Point'
+        : (block.cls.division_label ?? block.cls.division_name)?.trim() || null;
     const group = byKey.get(key) ?? add({ key, name, pane: null, blocks: [] });
     group.blocks.push(block);
   }

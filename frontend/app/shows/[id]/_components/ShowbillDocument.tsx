@@ -36,6 +36,9 @@ export type ShowbillClassRow = {
   class_date: string;
   discipline_name: string | null;
   division_name: string | null;
+  /** The division with its riders' ages, "Jr. (11-13)" (migration 212) —
+   *  what the row prints. Optional for a caller building rows by hand. */
+  division_label?: string | null;
   ring_name: string | null;
   entry_fee_cents: number;
   /** Free to enter (migration 166) — printed as "Free", where a blank price
@@ -537,10 +540,10 @@ export default function ShowbillDocument({
                           {/* The discipline is the heading above when the day
                               runs more than one, so printing it again on every
                               row would be the same word twice. */}
-                          {[runs ? null : cls.discipline_name, cls.division_name, cls.ring_name]
+                          {[runs ? null : cls.discipline_name, cls.division_label ?? cls.division_name, cls.ring_name]
                             .filter(Boolean).length > 0 && (
                             <div className="text-xs" style={{ color: 'var(--muted)' }}>
-                              {[runs ? null : cls.discipline_name, cls.division_name, cls.ring_name]
+                              {[runs ? null : cls.discipline_name, cls.division_label ?? cls.division_name, cls.ring_name]
                                 .filter(Boolean)
                                 .join(' · ')}
                             </div>

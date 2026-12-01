@@ -313,6 +313,16 @@ class Show(Base):
     fees = relationship("ShowFee", back_populates="show", cascade="all, delete", order_by="ShowFee.sort_order")
     judges = relationship("ShowJudge", back_populates="show", cascade="all, delete", order_by="ShowJudge.sort_order")
     sanctioning = relationship("ShowSanctioning", back_populates="show", cascade="all, delete", lazy="selectin")
+    # The show's Horses & Riders rules and their numbers (migration 210).
+    # `lazy="selectin"` because both entry doors and the public show payload
+    # read them: they are rules exhibitors are held to. The database cascades
+    # the delete.
+    horse_rider_rules = relationship(
+        "HorseRiderRules", lazy="selectin", uselist=False, cascade="all, delete-orphan", passive_deletes=True
+    )
+    horse_rider_limits = relationship(
+        "HorseRiderLimit", lazy="selectin", cascade="all, delete-orphan", passive_deletes=True
+    )
     waivers = relationship(
         "ShowWaiver", back_populates="show", cascade="all, delete", order_by="ShowWaiver.sort_order"
     )
@@ -648,8 +658,20 @@ class Division(Base):
     show_id = Column(UUID(as_uuid=True), ForeignKey("shows.id", ondelete="CASCADE"), nullable=False)
     name = Column(Text, nullable=False)
     sort_order = Column(Integer, nullable=True)
+    # The riders' ages this division is for, in years (migration 212): NULL
+    # for no bound on that side, both NULL for none stated. Printed beside the
+    # name where a division is shown on its own -- `division_names.division_label`.
+    age_min = Column(SmallInteger, nullable=True)
+    age_max = Column(SmallInteger, nullable=True)
 
-    __table_args__ = (UniqueConstraint("show_id", "name", name="uq_divisions_show_name"),)
+    __table_args__ = (
+        UniqueConstraint("show_id", "name", name="uq_divisions_show_name"),
+        CheckConstraint("age_min IS NULL OR age_min BETWEEN 1 AND 120", name="ck_divisions_age_min"),
+        CheckConstraint("age_max IS NULL OR age_max BETWEEN 1 AND 120", name="ck_divisions_age_max"),
+        CheckConstraint(
+            "age_min IS NULL OR age_max IS NULL OR age_min <= age_max", name="ck_divisions_age_order"
+        ),
+    )
 
     show = relationship("Show", back_populates="divisions")
     classes = relationship("Class", back_populates="division")
@@ -658,6 +680,87 @@ class Division(Base):
         secondary=discipline_divisions,
         back_populates="divisions",
         order_by="Discipline.sort_order",
+    )
+
+
+class HorseRiderRules(Base):
+    """A show's Horses & Riders answers (migration 210): how it limits horses
+    per rider and riders per horse -- no rule, or a number by division, by
+    event (discipline), or by both. The numbers are `HorseRiderLimit` rows;
+    `horse_rider_rules.py` says what each answer allows. No row: not answered,
+    which is no rules."""
+
+    __tablename__ = "horse_rider_rules"
+
+    show_id = Column(UUID(as_uuid=True), ForeignKey("shows.id", ondelete="CASCADE"), primary_key=True)
+    horses_per_rider = Column(Text, nullable=False, server_default="none")
+    riders_per_horse = Column(Text, nullable=False, server_default="none")
+    # Under each answer, one number for every division or event (`_count`,
+    # NULL no limit) or a different one for each (`_each`, the
+    # `HorseRiderLimit` rows) (migration 214). One number is kept on the rule so
+    # a division the Class Builder adds later is under it too.
+    horses_per_rider_each = Column(Boolean, nullable=False, server_default="false")
+    horses_per_rider_count = Column(SmallInteger, nullable=True)
+    riders_per_horse_each = Column(Boolean, nullable=False, server_default="false")
+    riders_per_horse_count = Column(SmallInteger, nullable=True)
+    # The show allows a horse more than once in the classes it has ticked
+    # (`Class.horse_more_than_once`) -- a fun class two riders share a horse in
+    # (migration 213). The ticks are kept while this is off.
+    horse_more_than_once = Column(Boolean, nullable=False, server_default="false")
+    updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        CheckConstraint(
+            "horses_per_rider IN ('none', 'division', 'discipline', 'division_discipline')",
+            name="ck_horse_rider_rules_horses_per_rider",
+        ),
+        CheckConstraint(
+            "riders_per_horse IN ('none', 'division', 'discipline', 'division_discipline')",
+            name="ck_horse_rider_rules_riders_per_horse",
+        ),
+        CheckConstraint(
+            "horses_per_rider_count IS NULL OR horses_per_rider_count BETWEEN 1 AND 99",
+            name="ck_horse_rider_rules_horses_per_rider_count",
+        ),
+        CheckConstraint(
+            "riders_per_horse_count IS NULL OR riders_per_horse_count BETWEEN 1 AND 99",
+            name="ck_horse_rider_rules_riders_per_horse_count",
+        ),
+    )
+
+
+class HorseRiderLimit(Base):
+    """One number in a show's Horses & Riders rules (migration 210): the most
+    horses per rider, or riders per horse, in one division, one discipline, or
+    one discipline within a division. Kept whichever way the show answers, so
+    switching back brings it back; read only for the answer that matches its
+    shape."""
+
+    __tablename__ = "horse_rider_limits"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    show_id = Column(UUID(as_uuid=True), ForeignKey("shows.id", ondelete="CASCADE"), nullable=False)
+    rule = Column(Text, nullable=False)
+    division_id = Column(UUID(as_uuid=True), ForeignKey("divisions.id", ondelete="CASCADE"), nullable=True)
+    discipline_id = Column(UUID(as_uuid=True), ForeignKey("disciplines.id", ondelete="CASCADE"), nullable=True)
+    max_count = Column(SmallInteger, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "rule IN ('horses_per_rider', 'riders_per_horse')", name="ck_horse_rider_limits_rule"
+        ),
+        CheckConstraint("max_count BETWEEN 1 AND 99", name="ck_horse_rider_limits_max_count"),
+        CheckConstraint(
+            "division_id IS NOT NULL OR discipline_id IS NOT NULL", name="ck_horse_rider_limits_scope"
+        ),
+        Index(
+            "uq_horse_rider_limits",
+            "show_id",
+            "rule",
+            text("COALESCE(division_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            text("COALESCE(discipline_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            unique=True,
+        ),
     )
 
 
@@ -794,6 +897,10 @@ class Class(Base):
     # True for every class unless the office leaves it out; `high_point.load_cards`
     # reads it, so the show's leaderboard and every circuit agree.
     high_point_eligible = Column(Boolean, nullable=False, server_default="true")
+    # Ticked on the Horses & Riders step (migration 213): a horse may be shown
+    # more than once here, by different riders, while the show's own box
+    # (`HorseRiderRules.horse_more_than_once`) is on. See `horse_rider_rules.py`.
+    horse_more_than_once = Column(Boolean, nullable=False, server_default="false")
     # Ridden by a team of this many riders (migration 192): Tandem Bareback 2,
     # 4-In-A-Line 4. NULL is an ordinary class. Seeded from the class name by
     # `rules.disciplines.team_size` when the class is created and the office's
@@ -1927,15 +2034,31 @@ class Entry(Base):
     # does not list it, and it does not count toward class size. Never true
     # together with `gate_checked_in`; see `backend/gate_rules.py`.
     gate_no_show = Column(Boolean, nullable=False, server_default="false")
+    # Entered while its class allowed a horse more than once (migration 213),
+    # which keeps it outside `entries_class_horse_uniq`: a unique index cannot
+    # read the class, so the entry carries the class's answer. Set by both entry
+    # doors from `EntryRules.allows_horse_again`.
+    horse_more_than_once = Column(Boolean, nullable=False, server_default="false")
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     __table_args__ = (
         # Exhibitor-per-class is enforced in application code (entries router
         # + show registration router) because pattern classes allow multiples.
+        # A horse once per class, except an entry made where the class allowed
+        # it more than once (migration 213)...
         Index(
             "entries_class_horse_uniq",
             "class_id",
             "horse_id",
+            unique=True,
+            postgresql_where=text("horse_id IS NOT NULL AND NOT horse_more_than_once"),
+        ),
+        # ...and one rider on one horse once per class, everywhere.
+        Index(
+            "entries_class_horse_rider_uniq",
+            "class_id",
+            "horse_id",
+            "exhibitor_id",
             unique=True,
             postgresql_where=text("horse_id IS NOT NULL"),
         ),

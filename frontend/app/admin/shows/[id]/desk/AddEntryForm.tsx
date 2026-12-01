@@ -21,6 +21,7 @@ import {
 import type { Desk, DeskClass, DeskExhibitor, DeskFuturity, DeskSidePot, ProfileHorse } from './types';
 import { warningLines, type SavedEntry } from '@/lib/association-warnings';
 import { formatMoney } from '@/lib/financials';
+import { horseRiderRefusal, ridesSeveralHorses } from '@/lib/horse-rider-rules';
 import {
   ATTESTATION_REQUIRED_DIVISIONS,
   NOVICE_ELIGIBILITY_STATEMENT,
@@ -123,6 +124,12 @@ export default function AddEntryForm({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  // The entry the show's own ceiling on horses refused (migration 210), which
+  // the office may enter anyway. Kept with who and which horse it was for, so
+  // the offer goes as soon as the form is pointed at anybody else.
+  const [overridable, setOverridable] = useState<{ classId: string; exhibitorId: string; horseId: string } | null>(
+    null,
+  );
   // Futurities the desk chose not to enroll the horse in, and the category
   // picked for each one it will.
   const [enrollOff, setEnrollOff] = useState<string[]>([]);
@@ -173,33 +180,39 @@ export default function AddEntryForm({
   // ── The pinned class: who may still go in it ──────────────────────────────
 
   // Who and what is already in the pinned class — a horse can only be in a
-  // class once (`entries_class_horse_uniq`), and only pattern classes let one
-  // exhibitor ride several. Filtering here is the friendly half of rules the
-  // backend enforces anyway.
+  // class once (`entries_class_horse_uniq`), unless the show lets a horse into
+  // this one more than once (migration 213), and only an individually worked
+  // class (pattern or timed) lets one exhibitor ride several. Filtering here is
+  // the friendly half of rules the backend enforces anyway.
   const takenInClass = useMemo(() => {
     const exhibitors = new Set<string>();
     const horseIds = new Set<string>();
-    if (!cls) return { exhibitors, horseIds };
+    /** The horses the picked exhibitor already shows in it. */
+    const ownHorseIds = new Set<string>();
+    if (!cls) return { exhibitors, horseIds, ownHorseIds };
     for (const p of desk.exhibitors) {
       for (const entry of p.entries) {
         if (entry.class_id !== cls.id) continue;
         exhibitors.add(p.exhibitor_id);
-        if (entry.horse_id) horseIds.add(entry.horse_id);
+        if (!entry.horse_id) continue;
+        horseIds.add(entry.horse_id);
+        if (p.exhibitor_id === exhibitorId) ownHorseIds.add(entry.horse_id);
       }
     }
-    return { exhibitors, horseIds };
-  }, [desk.exhibitors, cls]);
+    return { exhibitors, horseIds, ownHorseIds };
+  }, [desk.exhibitors, cls, exhibitorId]);
 
   const selectableExhibitors = useMemo(() => {
     if (exhibitor) return [];
-    const allowRepeat = cls?.score_type === 'pattern';
+    const allowRepeat = cls ? ridesSeveralHorses(cls) : false;
     return desk.exhibitors.filter((e) => allowRepeat || !takenInClass.exhibitors.has(e.exhibitor_id));
   }, [exhibitor, desk.exhibitors, cls, takenInClass]);
 
-  const selectableHorses = useMemo(
-    () => (cls ? horses.filter((h) => !takenInClass.horseIds.has(h.id)) : horses),
-    [cls, horses, takenInClass],
-  );
+  const selectableHorses = useMemo(() => {
+    if (!cls) return horses;
+    const taken = cls.horse_more_than_once ? takenInClass.ownHorseIds : takenInClass.horseIds;
+    return horses.filter((h) => !taken.has(h.id));
+  }, [cls, horses, takenInClass]);
 
   // Both pickers are found by name or back number. An exhibitor is also found
   // by their horses' names, which are listed under the name so two people of
@@ -236,23 +249,32 @@ export default function AddEntryForm({
   // ── The pinned exhibitor: what this horse may still enter ─────────────────
 
   // Every class this horse is in, whoever is riding it: one horse cannot run
-  // the same class twice.
+  // the same class twice — unless the show lets it into that class more than
+  // once (migration 213), and then not under this rider twice.
   const horseClassIds = useMemo(() => {
     const ids = new Set<string>();
     if (!horseId) return ids;
-    for (const p of desk.exhibitors) for (const e of p.entries) if (e.horse_id === horseId) ids.add(e.class_id);
+    const again = new Set(desk.classes.filter((c) => c.horse_more_than_once).map((c) => c.id));
+    for (const p of desk.exhibitors) {
+      for (const e of p.entries) {
+        if (e.horse_id !== horseId) continue;
+        if (again.has(e.class_id) && p.exhibitor_id !== exhibitorId) continue;
+        ids.add(e.class_id);
+      }
+    }
     return ids;
-  }, [desk.exhibitors, horseId]);
+  }, [desk.exhibitors, desk.classes, horseId, exhibitorId]);
 
   // What is still worth offering. Being entered finishes a class for this
-  // exhibitor — except a pattern class, the one kind they may ride twice on
-  // different horses — and the horse's own entry finishes it outright.
+  // exhibitor — except an individually worked class (pattern or timed), the
+  // kind they may ride again on another horse, up to the show's ceiling — and
+  // the horse's own entry finishes it outright.
   const offeredClasses = useMemo(() => {
     if (cls || !selectedHorse) return [];
     const entries = exhibitor?.entries ?? [];
     return desk.classes.filter((c) => {
       if (c.status === 'CLOSED' || horseClassIds.has(c.id)) return false;
-      return c.score_type === 'pattern' || !entries.some((e) => e.class_id === c.id);
+      return ridesSeveralHorses(c) || !entries.some((e) => e.class_id === c.id);
     });
   }, [cls, selectedHorse, exhibitor, desk.classes, horseClassIds]);
 
@@ -325,7 +347,9 @@ export default function AddEntryForm({
   const needsNoviceDeclaration = targetClasses.some((c) => ATTESTATION_REQUIRED_DIVISIONS.has(divisionOf(c)));
   const missingNoviceDeclaration = needsNoviceDeclaration && !noviceDeclared;
 
-  const submit = async () => {
+  /** `overrideFor` is the class the office chose to enter anyway, past the
+   *  show's own ceiling on horses; every other class is entered as usual. */
+  const submit = async (overrideFor?: string) => {
     if (targetClasses.length === 0 || !exhibitorId || !horseId) {
       setError(cls ? 'Pick an exhibitor and a horse.' : 'Pick a horse and tick at least one class.');
       return;
@@ -334,6 +358,7 @@ export default function AddEntryForm({
     setError(null);
     setNotice(null);
     setWarnings([]);
+    setOverridable(null);
 
     const entered: DeskClass[] = [];
     // What the association rules said about each entry that went in.
@@ -357,6 +382,7 @@ export default function AddEntryForm({
       // owed for a class nobody is in. Joining twice is joining once.
       const pots = potIds.filter((id) => potsForClass(desk, c.id).some((pot) => pot.id === id));
       if (pots.length > 0) body.side_pot_ids = pots;
+      if (overrideFor === c.id) body.override_horse_rules = true;
 
       try {
         const res = await fetch('/api/entries', {
@@ -366,7 +392,13 @@ export default function AddEntryForm({
         });
         if (!res.ok) {
           const payload = await res.json().catch(() => ({}));
-          refusal = { cls: c, message: backendMessage(payload?.detail ?? payload?.error, 'Could not add that entry.') };
+          const detail = payload?.detail ?? payload?.error;
+          refusal = { cls: c, message: backendMessage(detail, 'Could not add that entry.') };
+          // The show's own rule, not a fact: the office may make an exception,
+          // so the refusal comes back as a choice.
+          if (horseRiderRefusal(detail)?.overridable) {
+            setOverridable({ classId: c.id, exhibitorId, horseId });
+          }
           break;
         }
         entered.push(c);
@@ -674,6 +706,26 @@ export default function AddEntryForm({
       })}
 
       {error && <p className="text-sm text-red-600">{error}</p>}
+      {error &&
+        overridable &&
+        overridable.exhibitorId === exhibitorId &&
+        overridable.horseId === horseId &&
+        targetClasses.some((c) => c.id === overridable.classId) && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void submit(overridable.classId)}
+              disabled={saving}
+              className="px-3 py-1.5 rounded border text-sm font-medium disabled:opacity-50"
+              style={{ borderColor: COLORS.border, color: COLORS.text }}
+            >
+              Enter anyway
+            </button>
+            <span className="text-xs" style={{ color: COLORS.muted }}>
+              An exception to this show&rsquo;s own horse and rider rules, made by the office.
+            </span>
+          </div>
+        )}
       {notice && !error && (
         <p className="text-sm" role="status" style={{ color: 'var(--success-strong)' }}>
           {notice}
@@ -699,7 +751,7 @@ export default function AddEntryForm({
       {(cls || selectedHorse) && (
         <button
           type="button"
-          onClick={submit}
+          onClick={() => void submit()}
           disabled={Boolean(blocked) || saving}
           title={saving ? 'Adding, please wait…' : blocked ?? undefined}
           className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50"

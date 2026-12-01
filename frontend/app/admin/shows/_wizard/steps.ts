@@ -1,4 +1,5 @@
 import type { StepDef, WizardStepKey } from './WizardStepper';
+import type { HorseRiderSummary } from '@/lib/horse-rider-rules';
 
 /**
  * What the office can say does not apply to this show (migration 154) — one key
@@ -60,6 +61,10 @@ export type WizardStepsInput = {
    *  show, so it is a step in the wizard rather than an errand you are expected
    *  to remember from the dashboard. */
   classCount: number;
+  /** The show's Horses & Riders answers (`horse_rider_rules` on the show
+   *  payload, migration 210): null until the show saves them. Optional so a
+   *  screen with no show yet (`/admin/shows/new`) need not pass it. */
+  horseRiderRules?: HorseRiderSummary | null;
   /** Futurity programmes on this show. Optional — most shows run none — but it
    *  is a step rather than a dashboard errand because a futurity is set up
    *  *while* the show is, and because the alternative was a single "futurity
@@ -110,6 +115,7 @@ export function buildSteps({
   lodgingFeeCount,
   feesCount,
   classCount,
+  horseRiderRules = null,
   futurityCount,
   sidePotCount,
   scoredClassCount,
@@ -150,6 +156,16 @@ export function buildSteps({
       label: 'Class Builder',
       href: `/admin/shows/${showId}/classes`,
       done: classCount > 0,
+    },
+    // Straight after the schedule, because its rules are about the classes on
+    // it: which are worked one horse at a time, which are rail classes, and the
+    // divisions and events they run in: horses per rider and riders per horse
+    // (migration 210). No skip: every show has an answer, and "no rules" is one.
+    {
+      key: 'horses',
+      label: 'Horses & Riders',
+      href: `/admin/shows/${showId}/setup/horses-riders`,
+      done: horseRiderRules != null,
     },
     // After the schedule exists, not before it. Club sanctioning is three
     // questions — which clubs, what each charges (an amount and a unit, since

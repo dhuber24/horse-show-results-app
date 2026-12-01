@@ -63,6 +63,8 @@ class Draft:
     side_pots: list[dict[str, Any]]
     # The stall periods the bill sells stalls for, with their prices.
     stall_periods: list[dict[str, Any]] = dc_field(default_factory=list)
+    # The riders' ages the bill states for its divisions (migration 212).
+    divisions: list[dict[str, Any]] = dc_field(default_factory=list)
 
     def payload(self, *, attach_showbill: bool, public_notes: Optional[str], office_notes: Optional[str]) -> dict:
         return {
@@ -76,6 +78,7 @@ class Draft:
             "side_pots": self.side_pots,
             "attach_showbill": attach_showbill,
             "stall_periods": self.stall_periods,
+            "divisions": self.divisions,
         }
 
 
@@ -526,6 +529,11 @@ def draft_from_read(
         futurities=futurities_payload,
         side_pots=side_pots_payload,
         stall_periods=stall_periods,
+        divisions=[
+            {"name": d["name"], "age_min": d.get("age_min"), "age_max": d.get("age_max")}
+            for d in extracted.get("divisions") or []
+            if d.get("name")
+        ],
     )
 
 

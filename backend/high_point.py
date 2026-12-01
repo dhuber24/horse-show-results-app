@@ -61,6 +61,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Class, Discipline, Division, Entry, Exhibitor, Horse, Result, Show, ShowJudge
+from division_names import division_label
 from placings import is_placed
 from teams import TEAM_SIZE_MIN, load_teammates
 
@@ -231,6 +232,9 @@ class Card:
     # Whether this team class's show also counts it toward the division
     # standings (`shows.team_points_in_divisions`, migration 208).
     team_in_divisions: bool = False
+    # The division with its riders' ages, for the standings' heading
+    # (migration 212). Empty where the caller built the card without one.
+    division_label: str = ""
 
 
 @dataclass
@@ -288,7 +292,12 @@ def tally(cards: Iterable[Card], chart: Chart) -> list[dict]:
     def add(card: Card, earned: Decimal, rider_id, rider_name, horse_id, horse_name) -> None:
         division = divisions.setdefault(
             _division_key(card.division_name),
-            {"name": card.division_name, "sort": card.division_sort, "pairs": {}},
+            {
+                "name": card.division_name,
+                "label": card.division_label or card.division_name,
+                "sort": card.division_sort,
+                "pairs": {},
+            },
         )
         division["sort"] = min(division["sort"], card.division_sort)
         pair = division["pairs"].setdefault(
@@ -320,7 +329,12 @@ def tally(cards: Iterable[Card], chart: Chart) -> list[dict]:
         add(card, earned, rider_id, rider_name, horse_id, horse_name)
 
     return [
-        {"name": division["name"], "standings": _ranked(division["pairs"].values())}
+        {
+            "name": division["name"],
+            # With the riders' ages, for the heading (migration 212).
+            "label": division["label"],
+            "standings": _ranked(division["pairs"].values()),
+        }
         for division in sorted(divisions.values(), key=lambda d: (d["sort"], d["name"].lower()))
     ]
 
@@ -436,6 +450,8 @@ async def load_cards(db: AsyncSession, show_ids: list[UUID]) -> tuple[list[Card]
             Entry.id,
             Class.team_size,
             Show.team_points_in_divisions,
+            Division.age_min,
+            Division.age_max,
         )
         .join(Show, Show.id == Class.show_id)
         .join(Result, Result.class_id == Class.id)
@@ -471,11 +487,12 @@ async def load_cards(db: AsyncSession, show_ids: list[UUID]) -> tuple[list[Card]
             entry_id=entry_id,
             teammate_horses=tuple((t.horse_id, t.horse_name) for t in teams.get(entry_id, [])),
             team_in_divisions=bool(team_in_divisions),
+            division_label=division_label(division_name, age_min, age_max),
         )
         for (
             show_id, class_id, division_name, division_sort, exhibitor_id,
             exhibitor_name, horse_id, horse_name, place, outcome, judge_id,
-            entry_id, team_size, team_in_divisions,
+            entry_id, team_size, team_in_divisions, age_min, age_max,
         ) in rows
     ]
     return cards, len(sizes)
@@ -534,6 +551,8 @@ async def load_class_summaries(
             Discipline.name,
             size.label("size"),
             Class.team_size,
+            Division.age_min,
+            Division.age_max,
         )
         .outerjoin(Division, Division.id == Class.division_id)
         .outerjoin(Discipline, Discipline.id == Class.discipline_id)
@@ -569,6 +588,7 @@ async def load_class_summaries(
     for (
         class_id, class_number, class_name, class_date, status,
         published_at, eligible, division_name, discipline_name, class_size, team_size,
+        age_min, age_max,
     ) in rows.all():
         cards = max(panel, filed.get(class_id, 0), 1)
         row = {
@@ -577,6 +597,7 @@ async def load_class_summaries(
             "class_name": class_name,
             "class_date": class_date,
             "division_name": division_name,
+            "division_label": division_label(division_name, age_min, age_max) if division_name else None,
             # The office picks classes to count by division, discipline or both.
             "discipline_name": discipline_name,
             "posted": published_at is not None and status != "DRAFT",

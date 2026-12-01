@@ -8,6 +8,7 @@ from database import get_db
 from models import Division, Show, Class, Discipline, discipline_divisions
 from schemas import DivisionCreate, DivisionUpdate, DivisionOut, DivisionBulkCreate
 from routers.shows import _assert_show_access
+from division_names import division_key, division_label
 
 router = APIRouter(prefix="/shows/{show_id}/divisions", tags=["Divisions"])
 
@@ -44,6 +45,9 @@ async def _serialize(division: Division, class_count: int, db: AsyncSession) -> 
         sort_order=division.sort_order,
         class_count=class_count,
         discipline_ids=[row[0] for row in disc_res.all()],
+        age_min=division.age_min,
+        age_max=division.age_max,
+        label=division_label(division.name, division.age_min, division.age_max),
     )
 
 
@@ -125,7 +129,9 @@ async def create_division(
     await _get_show_or_404(show_id, db)
     await _validate_discipline_ids(show_id, body.discipline_ids, db)
     sort_order = body.sort_order if body.sort_order is not None else await _next_sort_order(show_id, db)
-    division = Division(show_id=show_id, name=body.name, sort_order=sort_order)
+    division = Division(
+        show_id=show_id, name=body.name, sort_order=sort_order, age_min=body.age_min, age_max=body.age_max
+    )
     db.add(division)
     await db.flush()
     await _set_memberships(division.id, body.discipline_ids, db)
@@ -147,14 +153,15 @@ async def bulk_create_divisions(
     await _get_show_or_404(show_id, db)
     await _validate_discipline_ids(show_id, body.discipline_ids, db)
     existing_res = await db.execute(select(Division.name).where(Division.show_id == show_id))
-    existing = {row[0] for row in existing_res.all()}
+    # "Jr." and "Jr" are one division (see `division_key`).
+    existing = {division_key(row[0]) for row in existing_res.all()}
     sort_order = await _next_sort_order(show_id, db)
     created: list[Division] = []
     for raw in body.names:
         name = raw.strip()
-        if not name or name in existing:
+        if not name or division_key(name) in existing:
             continue
-        existing.add(name)
+        existing.add(division_key(name))
         division = Division(show_id=show_id, name=name, sort_order=sort_order)
         sort_order += 10
         db.add(division)
@@ -188,6 +195,14 @@ async def update_division(
         division.name = body.name
     if body.sort_order is not None:
         division.sort_order = body.sort_order
+    # The riders' ages (migration 212): a side sent as null is cleared, a side
+    # left out stays -- and the pair must still run youngest to oldest.
+    sent = body.model_fields_set
+    age_min = body.age_min if "age_min" in sent else division.age_min
+    age_max = body.age_max if "age_max" in sent else division.age_max
+    if age_min is not None and age_max is not None and age_min > age_max:
+        raise HTTPException(422, "The youngest age is older than the oldest.")
+    division.age_min, division.age_max = age_min, age_max
     if body.discipline_ids is not None:
         await _validate_discipline_ids(show_id, body.discipline_ids, db)
         # Removing a discipline a class still depends on would violate the
