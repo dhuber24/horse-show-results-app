@@ -142,9 +142,8 @@ class ShowCreate(BaseModel):
     # APHA zone 1-14 (migration 119). Not derived from the venue: a guessed
     # zone is wrong at exactly the shows that sit near a border.
     apha_zone: Optional[int] = Field(default=None, ge=1, le=14)
-    # Which kind of show, and whether a clinic runs alongside it (migration 124).
+    # Which kind of show (migration 124).
     show_category_id: Optional[UUID] = None
-    offers_clinic: bool = False
     aqha_show_number: Optional[str] = Field(default=None, max_length=50)
     # The company that runs it, when Step 1 asked: somebody who could run it
     # under more than one (`show_companies.show_setup_companies`). Left out,
@@ -185,7 +184,6 @@ class ShowUpdate(BaseModel):
     # zone is wrong at exactly the shows that sit near a border.
     apha_zone: Optional[int] = Field(default=None, ge=1, le=14)
     show_category_id: Optional[UUID] = None
-    offers_clinic: Optional[bool] = None
     aqha_show_number: Optional[str] = Field(default=None, max_length=50)
     shavings_ban_outside: Optional[bool] = None
     # Every horse entered needs its own stall (migration 194). Flagged, never
@@ -330,7 +328,6 @@ class ShowOut(BaseModel):
     apha_zone: Optional[int] = None
     show_category_id: Optional[UUID] = None
     show_category: Optional[ShowCategoryOut] = None
-    offers_clinic: bool = False
     aqha_show_number: Optional[str] = None
     # Migration 191: the class numbers are the bill's, kept as printed. Serialized
     # in `_serialize` too -- see `showbill_source`.
@@ -4615,10 +4612,6 @@ class APHAShowMinimumsOut(BaseModel):
     # matched and therefore how much of the count rests on the classifier.
     performance_confirmed: int = 0
     performance_upper_bound: int
-    # Set when SC-105.C.3 lifts the requirement -- a two-judge show offered with a
-    # clinic. `applies` is already False; this says which rule did it, because
-    # "not required" and "under three judges" are different answers.
-    exempt_reason: Optional[str] = None
 
 
 class APHAResultsWindowOut(BaseModel):
@@ -4649,7 +4642,8 @@ class APHAValidationOut(AssociationValidationOut):
     results_requirements: list[str] = []
     minimums: Optional[APHAShowMinimumsOut] = None
     # SC-100 / SC-105 requirements for the chosen category that the app cannot
-    # check -- regional club sponsorship, per-year caps, clinician approval.
+    # check -- regional club sponsorship, per-year caps, clinician approval, the
+    # clinic exemption.
     # Text rather than findings: a finding nobody can clear is one they scroll past.
     category_requirements: list[str] = []
 

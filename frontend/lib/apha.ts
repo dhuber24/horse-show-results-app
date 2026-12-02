@@ -163,10 +163,6 @@ export type AphaShowMinimums = {
   open_halter_unclassified: string[];
   performance_confirmed: number;
   performance_upper_bound: number;
-  /** Set when SC-105.C.3 lifts the requirement — a two-judge show offered with a
-   *  clinic. `applies` is already false; this says which rule did it, because
-   *  "not required" and "under three judges" are different answers. */
-  exempt_reason: string | null;
 };
 
 /**

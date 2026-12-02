@@ -460,7 +460,6 @@ def show_minimums(show, classes):
     four under the broadest possible reading is short under every reading.
     """
     judges = list(getattr(show, "judges", None) or [])
-    exemption = sc095_clinic_exemption(show)
     junior, senior, unclassified = [], [], []
     performance = 0
     confirmed = 0
@@ -485,8 +484,7 @@ def show_minimums(show, classes):
 
     return {
         "judge_count": len(judges),
-        "applies": len(judges) >= SHOW_MINIMUM_JUDGE_PANEL and exemption is None,
-        "exempt_reason": exemption,
+        "applies": len(judges) >= SHOW_MINIMUM_JUDGE_PANEL,
         "required_performance": MINIMUM_PERFORMANCE_CONTESTS,
         "open_junior_halter": junior,
         "open_senior_halter": senior,
@@ -505,8 +503,6 @@ def show_minimums(show, classes):
 # category the show chose — so that nobody meets a requirement for the first time
 # in a rejection letter.
 
-SC095_CLINIC_EXEMPT_CATEGORY = "two_judge"
-
 CATEGORY_UNCHECKED_REQUIREMENTS = {
     "single_judge": [
         "A clinic may run alongside the show with the official judge as "
@@ -520,6 +516,9 @@ CATEGORY_UNCHECKED_REQUIREMENTS = {
         "A clinician serving alongside the show must be approved by APHA, and the "
         "show may not be held in conjunction with an approved Paint-O-Rama "
         "(SC-105.C.2).",
+        "A two-judge show offered with a clinic is not required to offer the "
+        "SC-095 minimum classes, pending APHA approval (SC-105.C.3). The app does "
+        "not record clinics, so any minimum-class warnings still show.",
     ],
     "paint_o_rama": [
         "Must be sponsored and operated by an official APHA Regional Club "
@@ -558,27 +557,6 @@ def _show_days(show):
     if start is None or end is None:
         return None
     return (end - start).days + 1
-
-
-def sc095_clinic_exemption(show):
-    """SC-105.C.3 — a two-judge show offered with a clinic is not required to
-    offer SC-095's minimum classes, pending APHA approval.
-
-    This can genuinely fire, even though SC-095 only bites at three or more
-    judges, because SC-105.C.1 limits a two-judge show to two judges **in the
-    arena at any given time** rather than two judges on the show. A show rotating
-    three judges through a two-judge arena is categorised `two_judge` and counts
-    three here.
-    """
-    category = getattr(show, "show_category", None)
-    if getattr(category, "code", None) != SC095_CLINIC_EXEMPT_CATEGORY:
-        return None
-    if not getattr(show, "offers_clinic", False):
-        return None
-    return (
-        "A two-judge show offered with a clinic is not required to offer the "
-        "SC-095 minimum classes, pending APHA approval (SC-105.C.3)."
-    )
 
 
 def category_requirements(show):

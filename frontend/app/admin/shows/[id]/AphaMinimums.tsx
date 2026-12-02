@@ -42,17 +42,6 @@ function Found({ names, emptyIsBad }: { names: string[]; emptyIsBad: boolean }) 
 }
 
 export default function AphaMinimums({ minimums }: { minimums: AphaShowMinimums }) {
-  if (minimums.exempt_reason) {
-    // Said separately from the judge count on purpose: "not required" and "under
-    // three judges" are different answers, and only one of them changes if the
-    // show adds a judge.
-    return (
-      <p className="text-xs" style={{ color: COLORS.muted }}>
-        {minimums.exempt_reason}
-      </p>
-    );
-  }
-
   if (!minimums.applies) {
     return (
       <p className="text-xs" style={{ color: COLORS.muted }}>

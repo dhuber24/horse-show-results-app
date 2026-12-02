@@ -35,7 +35,6 @@ interface Show {
   apha_show_number: string | null;
   apha_zone: number | null;
   show_category_id: string | null;
-  offers_clinic: boolean;
   aqha_show_number: string | null;
   /** Migration 184. For exhibitors: the show page and the show bill. */
   public_notes?: string | null;
@@ -109,7 +108,6 @@ export default function EditShowForm({
     apha_show_number: show.apha_show_number ?? '',
     apha_zone: show.apha_zone === null || show.apha_zone === undefined ? '' : String(show.apha_zone),
     show_category_id: show.show_category_id ?? '',
-    offers_clinic: show.offers_clinic ?? false,
     aqha_show_number: show.aqha_show_number ?? '',
     public_notes: show.public_notes ?? '',
     office_notes: officeNotes ?? '',
@@ -184,7 +182,6 @@ export default function EditShowForm({
         apha_show_number: form.apha_show_number || null,
         apha_zone: form.apha_zone ? Number(form.apha_zone) : null,
         show_category_id: form.show_category_id || null,
-        offers_clinic: form.offers_clinic,
         aqha_show_number: form.aqha_show_number || null,
         public_notes: form.public_notes.trim() || null,
         ...(officeNotesLoaded ? { office_notes: form.office_notes.trim() || null } : {}),
@@ -347,18 +344,6 @@ export default function EditShowForm({
             )}
           </label>
         )}
-
-        <label className="flex items-start gap-2">
-          <input
-            type="checkbox"
-            checked={form.offers_clinic}
-            onChange={(e) => setForm((prev) => ({ ...prev, offers_clinic: e.target.checked }))}
-            className="mt-1"
-          />
-          <span className="text-sm" style={{ color: COLORS.text }}>
-            A clinic runs alongside this show
-          </span>
-        </label>
 
         {selectedShowType?.code === 'APHA' && (
           <label className="block">

@@ -42,11 +42,10 @@ def make_show(**overrides) -> SimpleNamespace:
         # APHA zone 1-14 (migration 119). None is the ordinary case — most
         # shows are not APHA and none of them state a zone by default.
         apha_zone=None,
-        # What kind of APHA show, and whether a clinic runs alongside it
-        # (migration 124). None is every show that has not said — which is the
-        # case SC-100 and SC-105 have nothing to check against.
+        # What kind of APHA show (migration 124). None is every show that has
+        # not said — which is the case SC-100 and SC-105 have nothing to check
+        # against.
         show_category=None,
-        offers_clinic=False,
         # Health paperwork policy (migration 097)
         requires_coggins=True,
         requires_health_certificate=False,

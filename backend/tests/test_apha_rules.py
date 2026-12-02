@@ -834,30 +834,15 @@ def test_a_two_day_zone_show_clears_the_length_rule():
     assert "APHA_CATEGORY_TOO_SHORT" not in _codes(_schedule_issues(show))
 
 
-def test_a_two_judge_show_with_a_clinic_is_exempt_from_the_sc095_minimums():
-    """SC-105.C.3. It can genuinely fire despite SC-095 only biting at three or
-    more judges, because a two-judge show is limited to two **in the arena** — a
-    show rotating three judges is categorised two_judge and counts three."""
-    show = _categorised(TWO_JUDGE, 3, offers_clinic=True)
-    minimums = show_minimums(show, [])
-    assert minimums["applies"] is False
-    assert "SC-105.C.3" in minimums["exempt_reason"]
-    assert [c for c in _codes(_schedule_issues(show, [])) if c.startswith("APHA_MINIMUM")] == []
-
-
-def test_the_same_show_without_the_clinic_is_not_exempt():
-    show = _categorised(TWO_JUDGE, 3, offers_clinic=False)
-    minimums = show_minimums(show, [])
-    assert minimums["applies"] is True
-    assert minimums["exempt_reason"] is None
-    assert "APHA_MINIMUM_HALTER_MISSING" in _codes(_schedule_issues(show, []))
-
-
-def test_the_clinic_exemption_belongs_to_two_judge_shows_only():
-    """A Paint-O-Rama offering a clinic is still held to SC-095. SC-105.C.3 sits
-    under Two-Judge Shows and names no other category."""
-    show = _categorised(PAINT_O_RAMA, 3, offers_clinic=True)
+def test_a_two_judge_show_is_still_held_to_sc095_and_told_about_the_clinic_exemption():
+    """SC-105.C.3 lifts the SC-095 minimums for a two-judge show offered with a
+    clinic. The app does not record clinics, so a two-judge show rotating three
+    judges is held to SC-095 like any other, and the exemption rides on the
+    panel as text for the office to apply themselves."""
+    show = _categorised(TWO_JUDGE, 3)
     assert show_minimums(show, [])["applies"] is True
+    assert "APHA_MINIMUM_HALTER_MISSING" in _codes(_schedule_issues(show, []))
+    assert any("SC-105.C.3" in note for note in category_requirements(show))
 
 
 def test_the_unverifiable_requirements_are_text_against_the_category():

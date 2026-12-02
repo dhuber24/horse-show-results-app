@@ -524,21 +524,23 @@ Migration 124 also puts `min_judges` at 2 for the Zone Show, on the basis of
 SC-105.A defining multiple-judge shows as "two-judge shows, Paint-O-Ramas or Zone
 Shows" — one judge is not multiple. SC-105.E.2 itself states only a maximum.
 
-### The clinic, and what it lifts
+### The clinic is the office's to track
 
-`shows.offers_clinic` exists because it changes a check. SC-105.C.3 exempts a
-two-judge show offered with a clinic from the SC-095 minimum class requirements,
-pending APHA approval, so `show_minimums()` returns `applies: false` with an
-`exempt_reason` naming the rule — reported separately from the judge count,
-because "not required" and "under three judges" are different answers and only
-one of them changes when the show adds a judge.
+The app does not record whether a clinic runs alongside a show. SC-105.C.3
+exempts a two-judge show offered with a clinic from the SC-095 minimum class
+requirements, pending APHA approval, and that is the only check a clinic could
+change — and only for a `two_judge` show rotating three or more judges, since
+SC-095 does not apply below three. A checkbox that switched it (migration 124,
+`shows.offers_clinic`) was removed on 2026-12-02: it showed on every show and did
+nothing outside that one case. The column is no longer mapped and is left for a
+contract release to drop.
 
-It can genuinely fire despite SC-095 only biting at three or more judges, and the
-reason is the concurrency reading above: a `two_judge` show may legitimately have
-three judges assigned. Everything else the rules say about clinics — that the
-clinician must be APHA-approved, and that the show may not run in conjunction
-with an approved Paint-O-Rama (SC-100.A.1, SC-105.C.2) — is not checkable and
-rides on the panel as text.
+So a two-judge show is held to SC-095 like any other, every minimum-class
+finding is a warning, and the exemption rides on the panel as text under **Not
+checked here** for the office to apply themselves — beside the other clinic rules
+the app cannot check: that the clinician must be APHA-approved, and that the show
+may not run in conjunction with an approved Paint-O-Rama (SC-100.A.1,
+SC-105.C.2).
 
 ### What SC-100 and SC-105 are not modeled for
 

@@ -163,7 +163,7 @@ def _serialize(show: Show) -> dict:
         # the next save. The migration-097 note below warned about this exact
         # shape; the zone arrived in migration 119, after it.
         "apha_zone": show.apha_zone,
-        # Which kind of show, and whether a clinic runs alongside (migration 124).
+        # Which kind of show (migration 124).
         # `Show.show_category` is lazy="selectin" so this costs one extra SELECT
         # for the whole list rather than one per show.
         "show_category_id": show.show_category_id,
@@ -184,7 +184,6 @@ def _serialize(show: Show) -> dict:
             }
             if show.show_category else None
         ),
-        "offers_clinic": show.offers_clinic,
         "aqha_show_number": show.aqha_show_number,
         "shavings_ban_outside": show.shavings_ban_outside,
         # Every horse entered needs its own stall (migration 194).

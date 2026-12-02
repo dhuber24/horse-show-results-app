@@ -524,7 +524,7 @@ finding.
   is: eight lines about filing would otherwise sit on the dashboard for eleven
   months, teaching people to skip the panel. The panel states that the app cannot
   see a postmark, so the dates are a calendar rather than an accusation.
-* The show's **category** and whether a clinic runs alongside it, then any
+* The show's **category**, then any
   SC-100/SC-105 conditions the app cannot check, under a **Not checked here**
   heading. Text rather than findings, because an item nobody can ever clear
   would train the office to scroll past the list that matters.

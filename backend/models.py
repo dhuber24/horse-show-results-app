@@ -185,10 +185,10 @@ class Show(Base):
     # NULL means the show has not said, which is how every show predating the
     # migration reads -- and which APHA's application asks for.
     show_category_id = Column(UUID(as_uuid=True), ForeignKey("show_categories.id"), nullable=True)
-    # A clinic run alongside the show. One boolean because it changes a check:
-    # SC-105.C.3 exempts a two-judge show offered with a clinic from the SC-095
-    # minimum class requirements.
-    offers_clinic = Column(Boolean, nullable=False, server_default="false")
+    # `offers_clinic` (migration 124) is no longer mapped: whether a clinic runs
+    # alongside the show is the office's to track, and the SC-105.C.3 exemption
+    # it switched is text on the readiness panel. Left for a contract release
+    # to drop.
     status = Column(Text, nullable=False, default="DRAFT")
     apha_show_number = Column(Text, nullable=True)
     # APHA zone 1-14 (migration 119). NULL means not stated. Zones 12, 13 and 14

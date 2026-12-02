@@ -412,7 +412,6 @@ export default async function AdminShowPage({ params }: { params: Promise<{ id: 
             {show.show_category
               ? `${show.show_category.name} (${show.show_category.rule_reference ?? 'SC-105'})`
               : 'Kind of show not stated'}
-            {show.offers_clinic ? ' · clinic alongside' : ''}
           </p>
 
           {aphaValidation?.minimums && <AphaMinimums minimums={aphaValidation.minimums} />}
