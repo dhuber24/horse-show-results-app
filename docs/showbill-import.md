@@ -480,7 +480,9 @@ schedule with it, day for day.
   `class_numbers_as_printed`: each class keeps the bill's number, blank where
   the bill printed none — a Grand & Reserve class, a "Ship Challenge" — and
   nothing renumbers the show afterwards. A bill that numbers nothing is numbered
-  down the running order instead, as a show built by hand is. See
+  down the running order instead, as a show built by hand is. Either way it is
+  only where the show starts: the office can switch on the Class Builder's
+  *Class numbers* choice. See
   `backend/class_numbers.py` and [design/show-setup.md](design/show-setup.md).
 - A class code is kept only at a breed show. An Open show has no catalogue to
   hold one against.

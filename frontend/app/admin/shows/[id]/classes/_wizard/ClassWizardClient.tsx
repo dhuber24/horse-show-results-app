@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   DragDropContext,
   Droppable,
@@ -211,9 +211,11 @@ export default function ClassWizardClient({
   initialClasses: ClassItem[];
   standardDisciplines: StandardItem[];
   standardDivisions: StandardItem[];
-  /** The class numbers are the show bill's, kept as printed (migration 191):
-   *  a move leaves them alone and each one can be typed over. Otherwise they
-   *  run 1..N down the schedule, skipping the classes entered by qualifying. */
+  /** The office assigns the class numbers by hand — a show read off its bill
+   *  starts this way, with the bill's numbers (migration 191): a move leaves
+   *  them alone and each one can be typed over. Otherwise they are
+   *  system-generated, 1..N down the schedule, skipping the classes entered by
+   *  qualifying. Only where the page starts: the Class Builder switches it. */
   numbersAsPrinted?: boolean;
   /** The show's rings, in order. Set up on Basics; picked per class here. */
   rings?: RingItem[];
@@ -224,6 +226,9 @@ export default function ClassWizardClient({
   const [disciplines, setDisciplines] = useState<DisciplineItem[]>(initialDisciplines);
   const [divisions, setDivisions] = useState<DivisionItem[]>(initialDivisions);
   const [classes, setClasses] = useState<ClassItem[]>(initialClasses);
+  // Held here, not read off the props, because the Class numbers choice
+  // switches it.
+  const [manualNumbers, setManualNumbers] = useState(numbersAsPrinted);
 
   return (
     <div className="space-y-4">
@@ -252,7 +257,8 @@ export default function ClassWizardClient({
         onDisciplinesChanged={setDisciplines}
         onDivisionsChanged={setDivisions}
         onClassesChanged={setClasses}
-        numbersAsPrinted={numbersAsPrinted}
+        numbersAsPrinted={manualNumbers}
+        onNumberingChanged={setManualNumbers}
         rings={rings}
       />
     </div>
@@ -284,6 +290,45 @@ function scheduleOrder(rows: ClassItem[]): ClassItem[] {
     (a, b) =>
       a.class_date.localeCompare(b.class_date) || (a.sort_order ?? 0) - (b.sort_order ?? 0),
   );
+}
+
+/** The two ways the office numbers a show's classes, as the Class Builder
+ *  offers them. `manual` is `class_numbers_as_printed` (`backend/class_numbers.py`). */
+const NUMBERING_CHOICES = [
+  {
+    manual: false,
+    title: 'System-generated class numbers',
+    description:
+      'GaitDesk will automatically number your classes sequentially as you create them or reorder them. Grand/Reserve classes will never receive a number',
+  },
+  {
+    manual: true,
+    title: 'Assign class numbers manually',
+    description: 'You choose class numbers and enter them accordingly, or leave some/all blank',
+  },
+] as const;
+
+/** A class number as two are compared, as `number_key` in
+ *  `backend/class_numbers.py` compares them: "5n" is "5N", " 39" is "39". */
+function numberKey(number: string | null | undefined): string {
+  return (number ?? '').trim().toLowerCase();
+}
+
+/** The numbers system-generated numbering gives a schedule already in running
+ *  order: 1..N, none for a class entered by qualifying (`number_in_order`). */
+function runningOrderNumbers(ordered: ClassItem[]): string[] {
+  let n = 0;
+  return ordered.map((c) => (c.entered_by_qualification ? '' : String(++n)));
+}
+
+/** Why a typed number was refused — the server's words (`taken_message`),
+ *  naming the day because a show runs one class name on several. */
+function takenMessage(number: string, holder: ClassItem): string {
+  const day = new Date(`${holder.class_date}T00:00:00`).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+  return `#${number.trim()} is already ${holder.class_name} (${day}). Pick another number, or leave it blank.`;
 }
 
 /**
@@ -371,6 +416,7 @@ function ClassBuilder({
   onDivisionsChanged,
   onClassesChanged,
   numbersAsPrinted,
+  onNumberingChanged,
   rings,
 }: {
   showId: string;
@@ -387,7 +433,10 @@ function ClassBuilder({
   onDisciplinesChanged: (rows: DisciplineItem[]) => void;
   onDivisionsChanged: (rows: DivisionItem[]) => void;
   onClassesChanged: (rows: ClassItem[]) => void;
+  /** True when the office assigns the numbers by hand; see `NUMBERING_CHOICES`. */
   numbersAsPrinted: boolean;
+  /** The Class numbers choice was saved. */
+  onNumberingChanged: (manual: boolean) => void;
   rings: RingItem[];
 }) {
   const onChanged = onClassesChanged;
@@ -411,6 +460,11 @@ function ClassBuilder({
   // the set survives filtering and reordering.
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmBulk, setConfirmBulk] = useState(false);
+  // The ring the selected classes are about to move to, while the move asks
+  // first — the same inline question the bulk delete asks.
+  const [confirmRing, setConfirmRing] = useState<string | null>(null);
+  // The same for the bulk Riders change; `size` null is one rider.
+  const [confirmRiders, setConfirmRiders] = useState<{ size: number | null } | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
   // The class the by-name form just added, and the sentence saying where it
   // landed. The form closes on a save, so the confirmation has to be out here.
@@ -420,6 +474,14 @@ function ClassBuilder({
   // `classes` yet — drives the in-flight "…" marker on the grid.
   const [queuedKeys, setQueuedKeys] = useState<Set<string>>(new Set());
   const [savingOrder, setSavingOrder] = useState(false);
+  // The Class numbers choice: asking before a switch to system-generated
+  // numbers renumbers the show, and a switch in flight.
+  const numberingName = useId();
+  const [confirmNumbering, setConfirmNumbering] = useState(false);
+  const [numberingBusy, setNumberingBusy] = useState(false);
+  // A typed number that was refused, shown on that class's own row: the
+  // banner at the top of the page is a screen away from a row halfway down.
+  const [numberError, setNumberError] = useState<{ id: string; message: string } | null>(null);
   // The stranded class whose move is in flight, if any. Per row like the
   // Must-qualify saves below, so moving one of six does not freeze the rest.
   const [movingClassId, setMovingClassId] = useState<string | null>(null);
@@ -698,10 +760,35 @@ function ClassBuilder({
     return Array.from(byDate.entries()).sort(([a], [b]) => a.localeCompare(b));
   }, [classes]);
 
+  // How many classes would get a new number if the show switched to
+  // system-generated numbers — what that switch asks about first.
+  const renumberCount = useMemo(() => {
+    if (!numbersAsPrinted) return 0;
+    const ordered = scheduleOrder(classes);
+    const numbers = runningOrderNumbers(ordered);
+    return ordered.filter((c, i) => c.class_number !== numbers[i]).length;
+  }, [classes, numbersAsPrinted]);
+
+  // Numbers more than one class has, as the first of them spells it. None can
+  // be typed in now, but a bill can print one twice, and a show could take
+  // one before the check existed — so they are pointed out, never refused.
+  const sharedNumbers = useMemo(() => {
+    if (!numbersAsPrinted) return new Map<string, string>();
+    const count = new Map<string, number>();
+    const spelled = new Map<string, string>();
+    for (const c of scheduleOrder(classes)) {
+      const key = numberKey(c.class_number);
+      if (!key) continue;
+      count.set(key, (count.get(key) ?? 0) + 1);
+      if (!spelled.has(key)) spelled.set(key, c.class_number.trim());
+    }
+    return new Map([...spelled].filter(([key]) => (count.get(key) ?? 0) > 1));
+  }, [classes, numbersAsPrinted]);
+
   const filtering = query.trim().length > 0;
   // Matched on name, class number, day and ring together, so "halter", "42",
   // "06-14" and "covered" all find something without a field picker in front
-  // of the box — and "covered" then "Tick all shown" picks a ring's classes.
+  // of the box — and "covered" then "Select all" picks a ring's classes.
   const visibleByDate = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return classesByDate;
@@ -729,6 +816,7 @@ function ClassBuilder({
   );
   const allVisibleSelected =
     selectableVisible.length > 0 && selectableVisible.every((c) => selected.has(c.id));
+  const someVisibleSelected = selectableVisible.some((c) => selected.has(c.id));
 
   // Drop any tick whose class has gone — deleted here, or by somebody else
   // since this page loaded. A stale id would be sent to the bulk delete and
@@ -753,6 +841,8 @@ function ClassBuilder({
 
   function toggleSelected(id: string) {
     setConfirmBulk(false);
+    setConfirmRing(null);
+    setConfirmRiders(null);
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -936,15 +1026,11 @@ function ClassBuilder({
   async function saveOrder(ordered: ClassItem[]) {
     // Optimistically renumber to match the new global position so the list
     // doesn't flash stale numbers while the save is in flight.
-    let n = 0;
+    const numbers = runningOrderNumbers(ordered);
     const renumbered = ordered.map((c, i) => ({
       ...c,
       sort_order: i + 1,
-      class_number: numbersAsPrinted
-        ? c.class_number
-        : c.entered_by_qualification
-          ? ''
-          : String(++n),
+      class_number: numbersAsPrinted ? c.class_number : numbers[i],
     }));
     onChanged(renumbered);
 
@@ -1141,8 +1227,9 @@ function ClassBuilder({
     }
   }
 
-  /** Every ticked class into one ring, in one request. The ticks stay, so the
-   *  same set can go somewhere else or be deleted next. */
+  /** Every ticked class into one ring, in one request. A move that lands
+   *  clears the ticks, as the bulk delete does, so the next bulk change starts
+   *  from nothing; a refused one keeps them, so pressing again is the retry. */
   async function moveSelectedToRing(ringId: string) {
     const ids = Array.from(selected);
     if (ids.length === 0 || !ringId) return;
@@ -1162,10 +1249,46 @@ function ClassBuilder({
       }
       const moved = new Set(ids);
       onChanged(classes.map((c) => (moved.has(c.id) ? { ...c, ring_id: ringId } : c)));
+      setSelected(new Set());
     } catch {
       setError('Could not move the selected classes.');
     } finally {
       setBulkBusy(false);
+      setConfirmRing(null);
+      setConfirmRiders(null);
+    }
+  }
+
+  /** Every ticked class to one number of riders, in one request — all or
+   *  nothing, so a class with a team named larger than that refuses the lot.
+   *  Clears the ticks when it lands and keeps them when refused, like the
+   *  ring move. */
+  async function setSelectedTeamSize(size: number | null) {
+    const ids = Array.from(selected);
+    if (ids.length === 0) return;
+    const failed = 'Could not change the riders on the selected classes.';
+    setError(null);
+    setAdded(null);
+    setBulkBusy(true);
+    try {
+      const res = await fetch(`/api/shows/${showId}/classes/team-size`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ class_ids: ids, team_size: size }),
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => null);
+        setError(errorMessage(j, failed));
+        return;
+      }
+      const changed = new Set(ids);
+      onChanged(classes.map((c) => (changed.has(c.id) ? { ...c, team_size: size } : c)));
+      setSelected(new Set());
+    } catch {
+      setError(failed);
+    } finally {
+      setBulkBusy(false);
+      setConfirmRiders(null);
     }
   }
 
@@ -1239,13 +1362,32 @@ function ClassBuilder({
     }
   }
 
-  /** Types over a bill number — only on a show numbered as its bill printed
-   *  it, where nothing renumbers. Blank is allowed: no number. */
-  async function setClassNumber(cls: ClassItem, typed: string) {
+  /** Types over a class number — only where the office assigns them by hand,
+   *  where nothing renumbers. Blank is allowed: no number. A number another
+   *  class has is refused here, before anything is sent, and again by the
+   *  server; false tells the box to go back to the saved number. */
+  function setClassNumber(cls: ClassItem, typed: string): boolean {
     const next = typed.trim();
-    if (next === cls.class_number) return;
+    if (next === cls.class_number) {
+      setNumberError((e) => (e?.id === cls.id ? null : e));
+      return true;
+    }
+    const holder = next
+      ? classes.find((c) => c.id !== cls.id && numberKey(c.class_number) === numberKey(next))
+      : undefined;
+    if (holder) {
+      setNumberError({ id: cls.id, message: takenMessage(next, holder) });
+      return false;
+    }
     setError(null);
+    setNumberError(null);
     onChanged(classes.map((c) => (c.id === cls.id ? { ...c, class_number: next } : c)));
+    void saveClassNumber(cls, next);
+    return true;
+  }
+
+  async function saveClassNumber(cls: ClassItem, next: string) {
+    const failed = `Could not change the number of "${cls.class_name}".`;
     try {
       const res = await fetch(`/api/shows/${showId}/classes/${cls.id}`, {
         method: 'PATCH',
@@ -1254,12 +1396,51 @@ function ClassBuilder({
       });
       if (!res.ok) {
         const j = await res.json().catch(() => null);
-        setError(errorMessage(j, `Could not change the number of "${cls.class_name}".`));
+        // Taken since this page loaded: said on the row, like the check above.
+        if (res.status === 409) setNumberError({ id: cls.id, message: errorMessage(j, failed) });
+        else setError(errorMessage(j, failed));
         await refreshClasses();
       }
     } catch {
-      setError(`Could not change the number of "${cls.class_name}".`);
+      setError(failed);
       await refreshClasses();
+    }
+  }
+
+  /** Saves the Class numbers choice. Switching to system-generated numbers
+   *  renumbers the whole show and the typed numbers are gone, so where any
+   *  number would change it asks first (`confirmed`). */
+  async function chooseNumbering(manual: boolean, confirmed = false) {
+    if (manual === numbersAsPrinted) {
+      setConfirmNumbering(false);
+      return;
+    }
+    if (!manual && renumberCount > 0 && !confirmed) {
+      setConfirmNumbering(true);
+      return;
+    }
+    const failed = 'Could not change how the classes are numbered.';
+    setError(null);
+    setNumberingBusy(true);
+    try {
+      const res = await fetch(`/api/shows/${showId}/classes/numbering`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ class_numbers_as_printed: manual }),
+      });
+      if (!res.ok && res.status !== 204) {
+        const j = await res.json().catch(() => null);
+        setError(errorMessage(j, failed));
+        return;
+      }
+      setConfirmNumbering(false);
+      setNumberError(null);
+      onNumberingChanged(manual);
+      if (!manual) await refreshClasses();
+    } catch {
+      setError(failed);
+    } finally {
+      setNumberingBusy(false);
     }
   }
 
@@ -1310,6 +1491,8 @@ function ClassBuilder({
       }
       setSelected(new Set());
       setConfirmBulk(false);
+      setConfirmRing(null);
+      setConfirmRiders(null);
       await refreshClasses();
     } catch {
       setError('Failed to delete the selected classes.');
@@ -1785,6 +1968,96 @@ function ClassBuilder({
         </div>
       )}
 
+      {/* ── Class numbers ─────────────────────────────────────────────────
+          The office's choice for this show (`backend/class_numbers.py`). A
+          show read off its bill starts on numbers assigned by hand, any other
+          on system-generated ones. Above the class list, not inside it: it is
+          a choice to make before the first class as much as after the last.
+          Switching to system-generated renumbers the whole show, so where any
+          number would change it asks first, inline, the way the console's
+          other destructive controls do. */}
+      <fieldset
+        className="max-w-3xl rounded border px-3 pb-3 pt-1"
+        style={{ borderColor: COLORS.border }}
+      >
+        <legend className="text-sm font-medium px-1" style={{ color: COLORS.text }}>
+          Class numbers
+        </legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {NUMBERING_CHOICES.map((choice) => {
+            const checked = choice.manual === numbersAsPrinted;
+            return (
+              <label
+                key={choice.title}
+                className="flex items-start gap-2 rounded border px-3 py-2 text-sm cursor-pointer"
+                style={{
+                  borderColor: checked ? 'var(--accent)' : COLORS.border,
+                  backgroundColor: checked ? 'var(--accent-bg)' : 'var(--surface)',
+                }}
+              >
+                <input
+                  type="radio"
+                  name={numberingName}
+                  checked={checked}
+                  disabled={numberingBusy}
+                  onChange={() => void chooseNumbering(choice.manual)}
+                  className="mt-1 shrink-0"
+                />
+                <span>
+                  <span className="block font-medium" style={{ color: COLORS.text }}>
+                    {choice.title}
+                  </span>
+                  <span className="block text-xs mt-0.5" style={{ color: COLORS.muted }}>
+                    {choice.description}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+
+        {confirmNumbering && (
+          <div
+            className="mt-2 rounded border px-3 py-2 flex items-center gap-3 flex-wrap text-sm"
+            style={{ borderColor: 'var(--warning-border)', backgroundColor: COLORS.highlight }}
+            role="group"
+            aria-label="Confirm switching to system-generated class numbers"
+          >
+            <span className="text-xs" style={{ color: COLORS.warn }}>
+              Switch to system-generated numbers? {renumberCount} class
+              {renumberCount === 1 ? '' : 'es'} will get a new number, and the numbers
+              entered by hand are replaced.
+            </span>
+            <button
+              type="button"
+              onClick={() => void chooseNumbering(false, true)}
+              disabled={numberingBusy}
+              className="text-xs rounded px-3 py-1.5 disabled:opacity-50"
+              style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
+            >
+              {numberingBusy ? 'Renumbering…' : `Yes, renumber ${renumberCount}`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmNumbering(false)}
+              disabled={numberingBusy}
+              className="text-xs hover:underline disabled:opacity-50"
+              style={{ color: COLORS.muted }}
+            >
+              Cancel
+            </button>
+          </div>
+        )}
+
+        {sharedNumbers.size > 0 && (
+          <p className="text-xs mt-2" role="status" style={{ color: 'var(--error-strong)' }}>
+            More than one class has{' '}
+            {[...sharedNumbers.values()].map((n) => `#${n}`).join(', ')}. Give each class its
+            own number, or leave the others blank.
+          </p>
+        )}
+      </fieldset>
+
       {/* ── The schedule so far ───────────────────────────────────────────
           Below the grid and folded by default: a built-out show runs to
           hundreds of classes, and the grid is what the secretary is working
@@ -1823,138 +2096,7 @@ function ClassBuilder({
 
           {listOpen && (
             <>
-              {/* ── Find and sweep ─────────────────────────────────────────
-                  A built show runs to hundreds of classes, so the one being
-                  removed is found by typing its name rather than by scrolling
-                  a day at a time — and removing twenty of them is one press
-                  rather than twenty. */}
-              <div className="mt-3 flex items-center gap-2 flex-wrap">
-                <input
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search classes by name, number or day…"
-                  aria-label="Search classes"
-                  className="text-sm border rounded px-2 py-1.5 flex-1"
-                  style={{
-                    borderColor: COLORS.border,
-                    backgroundColor: 'var(--surface)',
-                    color: COLORS.text,
-                    minWidth: '14rem',
-                  }}
-                />
-                <span className="text-xs" style={{ color: COLORS.muted }}>
-                  {filtering
-                    ? `${visibleClasses.length} of ${classes.length}`
-                    : `${classes.length} class${classes.length === 1 ? '' : 'es'}`}
-                </span>
-                {selectableVisible.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setConfirmBulk(false);
-                      setSelected((prev) => {
-                        const next = new Set(prev);
-                        if (allVisibleSelected) {
-                          for (const c of selectableVisible) next.delete(c.id);
-                        } else {
-                          for (const c of selectableVisible) next.add(c.id);
-                        }
-                        return next;
-                      });
-                    }}
-                    className="text-xs rounded px-2 py-1.5 border"
-                    style={{ borderColor: COLORS.border, color: COLORS.text, backgroundColor: 'var(--surface)' }}
-                  >
-                    {allVisibleSelected
-                      ? `Untick ${selectableVisible.length}`
-                      : `Tick ${filtering ? `all ${selectableVisible.length} shown` : `all ${selectableVisible.length}`}`}
-                  </button>
-                )}
-              </div>
-
-              {selected.size > 0 && (
-                <div
-                  className="mt-2 rounded border px-3 py-2 flex items-center gap-3 flex-wrap text-sm"
-                  style={{ borderColor: 'var(--warning-border)', backgroundColor: COLORS.highlight, color: COLORS.text }}
-                >
-                  <span>
-                    <strong>{selected.size}</strong> selected
-                    {filtering && selected.size !== visibleClasses.length && (
-                      <span className="text-xs" style={{ color: COLORS.muted }}>
-                        {' '}— including classes the search is hiding
-                      </span>
-                    )}
-                  </span>
-                  {/* Inline confirmation, the way every other destructive
-                      control in the admin console asks. */}
-                  {confirmBulk ? (
-                    <>
-                      <span className="text-xs" style={{ color: COLORS.warn }}>
-                        Delete {selected.size} class{selected.size === 1 ? '' : 'es'}? This cannot be undone.
-                      </span>
-                      <button
-                        type="button"
-                        onClick={deleteSelected}
-                        disabled={bulkBusy}
-                        className="text-xs rounded px-3 py-1.5 disabled:opacity-50"
-                        style={{ backgroundColor: 'var(--error-strong)', color: 'var(--surface)' }}
-                      >
-                        {bulkBusy ? 'Deleting…' : `Yes, delete ${selected.size}`}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmBulk(false)}
-                        disabled={bulkBusy}
-                        className="text-xs hover:underline disabled:opacity-50"
-                        style={{ color: COLORS.muted }}
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  ) : (
-                    <>
-                      {manyRings && (
-                        <label className="flex items-center gap-1.5 text-xs">
-                          Move to ring
-                          <select
-                            value=""
-                            disabled={bulkBusy}
-                            onChange={(e) => void moveSelectedToRing(e.target.value)}
-                            aria-label={`Move the ${selected.size} selected class${selected.size === 1 ? '' : 'es'} to a ring`}
-                            className="rounded border px-1 py-1 text-xs disabled:opacity-50"
-                            style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg, color: COLORS.text }}
-                          >
-                            <option value="">{bulkBusy ? 'Moving…' : 'Pick a ring…'}</option>
-                            {rings.map((r) => (
-                              <option key={r.id} value={r.id}>
-                                {r.name}
-                              </option>
-                            ))}
-                          </select>
-                        </label>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setConfirmBulk(true)}
-                        className="text-xs rounded px-3 py-1.5 border"
-                        style={{ borderColor: 'var(--error-strong)', color: 'var(--error-strong)', backgroundColor: 'var(--surface)' }}
-                      >
-                        Delete selected
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setSelected(new Set())}
-                        className="text-xs hover:underline"
-                        style={{ color: COLORS.muted }}
-                      >
-                        Clear selection
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-
+              {/* What the controls on each row are for, read before the rows. */}
               <p className="text-xs mt-3" style={{ color: COLORS.muted }}>
                 Select <strong>Must qualify</strong> for classes that exhibitors must
                 qualify for; i.e. Grand &amp; Reserve classes.
@@ -1980,13 +2122,244 @@ function ClassBuilder({
                     to run classes in more than one.
                   </>
                 )}
+                {/* Only where the numbers are typed: there a drag leaves them
+                    alone, which is what surprised the office. */}
+                {numbersAsPrinted && (
+                  <>
+                    <br />
+                    Dragging a class changes its place in the running order, not its number.
+                  </>
+                )}
               </p>
+
+              {/* ── Find and sweep ─────────────────────────────────────────
+                  A built show runs to hundreds of classes, so the one being
+                  removed is found by typing its name rather than by scrolling
+                  a day at a time — and removing twenty of them is one press
+                  rather than twenty. */}
+              <div className="mt-3 flex items-center gap-2 flex-wrap">
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search classes by name, number or day…"
+                  aria-label="Search classes"
+                  className="text-sm border rounded px-2 py-1.5 flex-1"
+                  style={{
+                    borderColor: COLORS.border,
+                    backgroundColor: 'var(--surface)',
+                    color: COLORS.text,
+                    minWidth: '14rem',
+                  }}
+                />
+                <span className="text-xs" style={{ color: COLORS.muted }}>
+                  {filtering
+                    ? `${visibleClasses.length} of ${classes.length}`
+                    : `${classes.length} class${classes.length === 1 ? '' : 'es'}`}
+                </span>
+              </div>
+
+              {selected.size > 0 && (
+                <div
+                  className="mt-2 rounded border px-3 py-2 flex items-center gap-3 flex-wrap text-sm"
+                  style={{ borderColor: 'var(--warning-border)', backgroundColor: COLORS.highlight, color: COLORS.text }}
+                >
+                  <span>
+                    <strong>{selected.size}</strong> selected
+                    {filtering && selected.size !== visibleClasses.length && (
+                      <span className="text-xs" style={{ color: COLORS.muted }}>
+                        {' '}— including classes the search is hiding
+                      </span>
+                    )}
+                  </span>
+                  {/* Inline confirmation, the way every other destructive
+                      control in the admin console asks — for the delete, and
+                      for a ring move, which reroutes every selected class on
+                      the gate board at once. */}
+                  {confirmBulk ? (
+                    <>
+                      <span className="text-xs" style={{ color: COLORS.warn }}>
+                        Delete {selected.size} class{selected.size === 1 ? '' : 'es'}? This cannot be undone.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={deleteSelected}
+                        disabled={bulkBusy}
+                        className="text-xs rounded px-3 py-1.5 disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--error-strong)', color: 'var(--surface)' }}
+                      >
+                        {bulkBusy ? 'Deleting…' : `Yes, delete ${selected.size}`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmBulk(false)}
+                        disabled={bulkBusy}
+                        className="text-xs hover:underline disabled:opacity-50"
+                        style={{ color: COLORS.muted }}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : confirmRing ? (
+                    <>
+                      <span className="text-xs" style={{ color: COLORS.warn }}>
+                        Are you sure you want to move the {selected.size} selected class
+                        {selected.size === 1 ? '' : 'es'} to {ringName.get(confirmRing) ?? 'that ring'}?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void moveSelectedToRing(confirmRing)}
+                        disabled={bulkBusy}
+                        className="text-xs rounded px-3 py-1.5 disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
+                      >
+                        {bulkBusy ? 'Moving…' : `Yes, move ${selected.size}`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRing(null)}
+                        disabled={bulkBusy}
+                        className="text-xs hover:underline disabled:opacity-50"
+                        style={{ color: COLORS.muted }}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : confirmRiders ? (
+                    <>
+                      <span className="text-xs" style={{ color: COLORS.warn }}>
+                        Are you sure you want to set Riders to{' '}
+                        {confirmRiders.size ? teamSizeLabel(confirmRiders.size) : '1'} on the{' '}
+                        {selected.size} selected class{selected.size === 1 ? '' : 'es'}?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void setSelectedTeamSize(confirmRiders.size)}
+                        disabled={bulkBusy}
+                        className="text-xs rounded px-3 py-1.5 disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
+                      >
+                        {bulkBusy ? 'Changing…' : `Yes, change ${selected.size}`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRiders(null)}
+                        disabled={bulkBusy}
+                        className="text-xs hover:underline disabled:opacity-50"
+                        style={{ color: COLORS.muted }}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {manyRings && (
+                        <label className="flex items-center gap-1.5 text-xs">
+                          Move to ring
+                          <select
+                            value=""
+                            disabled={bulkBusy}
+                            onChange={(e) => {
+                              setConfirmRiders(null);
+                              setConfirmRing(e.target.value || null);
+                            }}
+                            aria-label={`Move the ${selected.size} selected class${selected.size === 1 ? '' : 'es'} to a ring`}
+                            className="rounded border px-1 py-1 text-xs disabled:opacity-50"
+                            style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg, color: COLORS.text }}
+                          >
+                            <option value="">{bulkBusy ? 'Moving…' : 'Pick a ring…'}</option>
+                            {rings.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.name}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
+                      <label className="flex items-center gap-1.5 text-xs">
+                        Riders
+                        <select
+                          value=""
+                          disabled={bulkBusy}
+                          onChange={(e) => {
+                            if (!e.target.value) return;
+                            setConfirmRing(null);
+                            setConfirmRiders({ size: e.target.value === '1' ? null : Number(e.target.value) });
+                          }}
+                          aria-label={`Set the riders on the ${selected.size} selected class${selected.size === 1 ? '' : 'es'}`}
+                          className="rounded border px-1 py-1 text-xs disabled:opacity-50"
+                          style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg, color: COLORS.text }}
+                        >
+                          <option value="">{bulkBusy ? 'Changing…' : 'Pick…'}</option>
+                          <option value="1">1</option>
+                          {TEAM_SIZE_CHOICES.map((size) => (
+                            <option key={size} value={size}>
+                              {teamSizeLabel(size)}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setConfirmRing(null);
+                          setConfirmRiders(null);
+                          setConfirmBulk(true);
+                        }}
+                        className="text-xs rounded px-3 py-1.5 border"
+                        style={{ borderColor: 'var(--error-strong)', color: 'var(--error-strong)', backgroundColor: 'var(--surface)' }}
+                      >
+                        Delete selected
+                      </button>
+                      {/* No Clear selection: unticking Select all above the
+                          rows clears them. */}
+                    </>
+                  )}
+                </div>
+              )}
 
               {filtering && (
                 <p className="text-xs mt-2" style={{ color: COLORS.muted }}>
                   Showing matches only — clear the search to drag classes into a
                   new running order.
                 </p>
+              )}
+
+              {visibleClasses.length > 0 && selectableVisible.length > 0 && (
+                // Directly above the first row's box, in the same column (the
+                // rows' px-1), so it reads as the head of their boxes: ticked
+                // when every class shown is, half ticked when some are. Above
+                // the first day's heading rather than under it, so it is not
+                // taken for that day's alone. Under a search it selects the
+                // classes shown, not the ones the search is hiding.
+                <label
+                  className="mt-3 px-1 flex items-center gap-2 text-xs font-medium cursor-pointer w-fit"
+                  style={{ color: COLORS.text }}
+                  title={filtering ? `Selects the ${selectableVisible.length} classes the search shows` : undefined}
+                >
+                  <input
+                    type="checkbox"
+                    checked={allVisibleSelected}
+                    ref={(el) => {
+                      if (el) el.indeterminate = someVisibleSelected && !allVisibleSelected;
+                    }}
+                    onChange={() => {
+                      setConfirmBulk(false);
+                      setConfirmRing(null);
+                      setConfirmRiders(null);
+                      setSelected((prev) => {
+                        const next = new Set(prev);
+                        if (allVisibleSelected) {
+                          for (const c of selectableVisible) next.delete(c.id);
+                        } else {
+                          for (const c of selectableVisible) next.add(c.id);
+                        }
+                        return next;
+                      });
+                    }}
+                  />
+                  Select all
+                </label>
               )}
 
               {visibleClasses.length === 0 ? (
@@ -2020,6 +2393,8 @@ function ClassBuilder({
                             onSetRing={(ringId) => setRing(c, ringId)}
                             numbersAsPrinted={numbersAsPrinted}
                             onSetNumber={(typed) => setClassNumber(c, typed)}
+                            numberShared={sharedNumbers.has(numberKey(c.class_number))}
+                            numberError={numberError?.id === c.id ? numberError.message : null}
                             onDelete={() => removeClass(c.id)}
                             deleteDisabled={busy}
                             highlighted={added?.id === c.id}
@@ -2073,6 +2448,8 @@ function ClassBuilder({
                                       onSetRing={(ringId) => setRing(c, ringId)}
                                       numbersAsPrinted={numbersAsPrinted}
                                       onSetNumber={(typed) => setClassNumber(c, typed)}
+                                      numberShared={sharedNumbers.has(numberKey(c.class_number))}
+                                      numberError={numberError?.id === c.id ? numberError.message : null}
                                       onDelete={() => removeClass(c.id)}
                                       deleteDisabled={busy}
                                       highlighted={added?.id === c.id}
@@ -2170,14 +2547,14 @@ function AxisRemove({
  */
 /** The sizes the Riders picker offers, plus a stored one outside the usual
  *  list so a class set to 7 elsewhere still reads 7 here. */
-/** "Main Arena 12, Covered Arena 8": how a day's classes split across the
+/** "Main Arena: 12, Covered Arena: 8": how a day's classes split across the
  *  show's rings, in ring order, leaving out a ring with none that day. */
 function ringSplit(dayClasses: ClassItem[], rings: RingItem[]): string {
   const counts = new Map<string, number>();
   for (const c of dayClasses) if (c.ring_id) counts.set(c.ring_id, (counts.get(c.ring_id) ?? 0) + 1);
   return rings
     .filter((r) => counts.has(r.id))
-    .map((r) => `${r.name} ${counts.get(r.id)}`)
+    .map((r) => `${r.name}: ${counts.get(r.id)}`)
     .join(', ');
 }
 
@@ -2200,6 +2577,8 @@ function ClassRow({
   onSetRing,
   numbersAsPrinted,
   onSetNumber,
+  numberShared,
+  numberError,
   onDelete,
   deleteDisabled,
   highlighted,
@@ -2217,9 +2596,15 @@ function ClassRow({
   rings: RingItem[] | null;
   ringPending: boolean;
   onSetRing: (ringId: string) => void;
-  /** The number is the bill's, so it is a box to type over, not a label. */
+  /** The office assigns the numbers by hand, so it is a box to type over,
+   *  not a label. */
   numbersAsPrinted: boolean;
-  onSetNumber: (typed: string) => void;
+  /** False when the typed number was refused: the box goes back to the saved one. */
+  onSetNumber: (typed: string) => boolean;
+  /** Another class on the show has this number too. */
+  numberShared: boolean;
+  /** Why the number typed last was refused, said under the row. */
+  numberError: string | null;
   onDelete: () => void;
   deleteDisabled: boolean;
   /** Just added by the by-name form — marked so it can be found in a long list. */
@@ -2256,7 +2641,10 @@ function ClassRow({
        * checkbox, Must qualify and Delete read as belonging to the class at
        * the other end of it. Only when nothing else colours the row: an
        * inline background would win over the hover class. */
-      className="flex items-center justify-between gap-2 text-sm border-b py-1 px-1 rounded-sm hover:bg-[var(--bg-subtle)] focus-within:bg-[var(--bg-subtle)]"
+      /* Wraps only for a refused number's message, which takes a line of its
+       * own: the name's side grows from nothing (flex-1), so the name and the
+       * controls never wrap apart. */
+      className="flex flex-wrap items-center justify-between gap-2 text-sm border-b py-1 px-1 rounded-sm hover:bg-[var(--bg-subtle)] focus-within:bg-[var(--bg-subtle)]"
       title={drag ? 'Tap and hold to drag into a new running order' : undefined}
       style={{
         borderColor: COLORS.borderSoft,
@@ -2267,7 +2655,7 @@ function ClassRow({
         ...(drag?.provided.draggableProps.style ?? {}),
       }}
     >
-      <span className="flex items-center gap-2 min-w-0" style={{ color: COLORS.text }}>
+      <span className="flex flex-1 items-center gap-2 min-w-0" style={{ color: COLORS.text }}>
         <input
           type="checkbox"
           checked={selected}
@@ -2295,7 +2683,9 @@ function ClassRow({
             defaultValue={cls.class_number}
             maxLength={20}
             placeholder="—"
-            onBlur={(e) => onSetNumber(e.target.value)}
+            onBlur={(e) => {
+              if (!onSetNumber(e.target.value)) e.target.value = cls.class_number;
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur();
               if (e.key === 'Escape') {
@@ -2304,9 +2694,18 @@ function ClassRow({
               }
             }}
             aria-label={`Class number — ${cls.class_name}`}
-            title="The number the show bill printed. Leave it blank for a class the bill does not number, like a Grand & Reserve class."
+            aria-invalid={numberShared || numberError ? true : undefined}
+            title={
+              numberShared
+                ? `Another class on this show has #${cls.class_number.trim()} too. Give each its own number.`
+                : "This class's number. Leave it blank for a class with none, like a Grand & Reserve class."
+            }
             className="font-mono shrink-0 w-14 border rounded px-1 py-0.5 text-sm"
-            style={{ borderColor: COLORS.border, backgroundColor: 'var(--surface)', color: 'var(--accent)' }}
+            style={{
+              borderColor: numberShared || numberError ? 'var(--error-strong)' : COLORS.border,
+              backgroundColor: 'var(--surface)',
+              color: 'var(--accent)',
+            }}
           />
         ) : cls.class_number ? (
           <span className="font-mono shrink-0" style={{ color: 'var(--accent)' }}>
@@ -2430,6 +2829,11 @@ function ClassRow({
           >
             Delete
           </button>
+        </span>
+      )}
+      {numberError && (
+        <span role="alert" className="basis-full text-xs pl-6" style={{ color: 'var(--error-strong)' }}>
+          {numberError}
         </span>
       )}
     </li>

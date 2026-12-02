@@ -31,7 +31,9 @@ from models import (
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from rules.apha import zone_individual_work_note
 from rules.disciplines import classify_class_name, entered_by_qualification, team_size as team_size_for_name
-from class_numbers import class_label, hash_label, next_number, number_in_order
+from class_numbers import (
+    class_label, hash_label, holder_of, next_number, number_in_order, taken_message,
+)
 from division_names import division_key, division_label
 from card_types import (
     CARD_TYPES,
@@ -41,9 +43,10 @@ from card_types import (
     sheet_fits,
 )
 from schemas import (
-    ClassCreate, ClassUpdate, ClassOut, ClassReorder, ClassBulkDelete, ClassScoringApply,
+    ClassCreate, ClassUpdate, ClassOut, ClassReorder, ClassNumbering, ClassBulkDelete, ClassScoringApply,
     ClassBulkEntryFee,
     ClassBulkRing,
+    ClassBulkTeamSize,
     ClassAssociationCreate, ClassAssociationOut,
     ClassSanctioningReplace, ClassSanctioningOut,
     BulkClassCreate,
@@ -958,10 +961,21 @@ async def update_class(
         if not show.class_numbers_as_printed:
             raise HTTPException(
                 422,
-                "This show's classes are numbered in running order. Drag a class "
-                "to a new place to change its number.",
+                "This show uses system-generated class numbers. Drag a class to a "
+                "new place to change its number, or choose Assign class numbers "
+                "manually on the Class Builder.",
             )
-        update_fields["class_number"] = (update_fields["class_number"] or "").strip()
+        number = (update_fields["class_number"] or "").strip()
+        update_fields["class_number"] = number
+        # No two classes share a number; a blank can repeat (`class_numbers.py`).
+        others = await db.execute(
+            select(Class.class_number, Class.class_name, Class.class_date).where(
+                Class.show_id == show_id, Class.id != class_id
+            )
+        )
+        holder = holder_of(number, others.all())
+        if holder is not None:
+            raise HTTPException(409, taken_message(number, holder))
     _apply_free(class_, update_fields)
     if "team_size" in update_fields:
         await _assert_teams_fit(class_, update_fields["team_size"], db)
@@ -1044,6 +1058,58 @@ async def set_classes_ring(
         cls.ring_id = ring.id
     await db.commit()
     return {"ring_id": str(ring.id), "class_ids": [str(c.id) for c in rows]}
+
+
+@router.post("/team-size", dependencies=[Depends(require_admin_or_show_admin)])
+async def set_classes_team_size(
+    show_id: UUID,
+    body: ClassBulkTeamSize,
+    x_api_key: str = Header(...),
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Ride every ticked class with one number of riders -- the Class
+    Builder's bulk Riders, beside its bulk ring move.
+
+    All or nothing, like the ring move. The rule is `_assert_teams_fit`'s, read
+    for every class in one query rather than one per class: a class with a team
+    already named larger than the new size refuses the lot, naming it, because
+    which teammate comes off is the desk's call.
+    """
+    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
+    ids = list(dict.fromkeys(body.class_ids))
+    rows = (
+        await db.execute(select(Class).where(Class.show_id == show_id, Class.id.in_(ids)))
+    ).scalars().all()
+    if len(rows) != len(ids):
+        raise HTTPException(404, "One or more of those classes are not in this show")
+    seats = (body.team_size - 1) if body.team_size else 0
+    counts = await db.execute(
+        select(Entry.class_id, func.count(EntryTeamMember.id))
+        .join(Entry, Entry.id == EntryTeamMember.entry_id)
+        .where(Entry.class_id.in_(ids))
+        .group_by(EntryTeamMember.entry_id, Entry.class_id)
+    )
+    too_large = {class_id for class_id, count in counts.all() if count > seats}
+    if too_large:
+        named = [c for c in rows if c.id in too_large]
+        first = class_label(named[0])
+        more = f" and {len(named) - 1} more" if len(named) > 1 else ""
+        raise HTTPException(
+            409,
+            {
+                "code": "TEAMS_TOO_LARGE",
+                "message": (
+                    f"{first}{more} already have teams named with more riders than that. "
+                    "Take riders off those teams at the desk first."
+                ),
+            },
+        )
+    for cls in rows:
+        cls.team_size = body.team_size
+    await db.commit()
+    return {"team_size": body.team_size, "class_ids": [str(c.id) for c in rows]}
 
 
 @router.post("/entry-fee", dependencies=[Depends(require_admin_or_show_admin)])
@@ -1328,6 +1394,33 @@ async def reorder_classes(
     )
     await db.commit()
 
+
+
+@router.put(
+    "/numbering",
+    status_code=204,
+    dependencies=[Depends(require_admin_or_show_admin)],
+)
+async def set_class_numbering(
+    show_id: UUID,
+    body: ClassNumbering,
+    x_api_key: str = Header(...),
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """The office's choice on the Class Builder: numbers typed by hand
+    (`class_numbers_as_printed`) or system-generated, 1..N down the running
+    order. Choosing system-generated renumbers the whole show in the same
+    commit -- every typed number, "5N" included, is replaced. Choosing typed
+    numbers changes none: the numbers the show has are where typing starts."""
+    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
+    show = await _get_show_or_404(show_id, db)
+    show.class_numbers_as_printed = body.class_numbers_as_printed
+    if show.class_numbers_as_printed:
+        await db.commit()
+    else:
+        await _renumber_classes(show_id, db)  # commits the flag with the numbers
 
 # ── Class Associations (per-association class codes for dual-sanction shows) ──
 

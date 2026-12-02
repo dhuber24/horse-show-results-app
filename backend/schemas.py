@@ -979,6 +979,11 @@ class ClassPatternStatus(BaseModel):
 class ClassReorder(BaseModel):
     class_ids: list[UUID]
 
+class ClassNumbering(BaseModel):
+    """How the office numbers a show's classes: typed by hand (true) or
+    system-generated down the running order (false). See `class_numbers.py`."""
+    class_numbers_as_printed: bool
+
 class ClassBulkDelete(BaseModel):
     """Classes to take off the schedule in one go.
 
@@ -996,6 +1001,15 @@ class ClassBulkRing(BaseModel):
 
     class_ids: list[UUID] = Field(min_length=1, max_length=1000)
     ring_id: UUID
+
+
+class ClassBulkTeamSize(BaseModel):
+    """Classes to ride with one number of riders (migration 192), set in one go
+    from the Class Builder's ticked list. Null is one rider, as on a class.
+    Capped like `ClassBulkDelete`."""
+
+    class_ids: list[UUID] = Field(min_length=1, max_length=1000)
+    team_size: Optional[int] = Field(default=None, ge=2, le=12)
 
 
 class ClassBulkEntryFee(BaseModel):

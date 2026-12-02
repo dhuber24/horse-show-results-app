@@ -8,12 +8,17 @@ Pinned here (see `class_numbers.py`):
 * **A show read off its bill** keeps every number as printed through a move,
   and a class added later takes the next whole number after the highest.
 * **A class with no number** is named without a stray "#" or "Class ()".
+* **No two classes share a typed number** -- "5n" is "5N" -- but any number of
+  classes can be blank, and the refusal names the class that has it and its day.
 * **The import draft carries the printed number**, blank where the bill printed
   none.
 """
+from datetime import date
 from types import SimpleNamespace
 
-from class_numbers import class_label, hash_label, next_number, number_in_order
+from class_numbers import (
+    class_label, hash_label, holder_of, next_number, number_in_order, taken_message,
+)
 from tests.test_showbill_draft import build, payload
 from tests.test_showbill_import import a_class, raw_read
 
@@ -46,6 +51,28 @@ def test_numbers_as_printed_survive_a_move():
 def test_a_class_added_to_a_printed_show_takes_the_next_whole_number():
     assert next_number(["1", "5N", "112N", "", "A", "2-3"]) == "113"
     assert next_number([]) == "1"
+
+
+def test_a_typed_number_another_class_has_is_found_whatever_its_case():
+    show = [cls("Trail", "5N"), cls("Halter", "39")]
+    assert holder_of("5n", show).class_name == "Trail"
+    assert holder_of(" 39 ", show).class_name == "Halter"
+    assert holder_of("40", show) is None
+
+
+def test_a_blank_number_is_never_taken():
+    show = [cls("Grand & Reserve Mares"), cls("Grand & Reserve Geldings")]
+    assert holder_of("", show) is None
+    assert holder_of("   ", show) is None
+
+
+def test_the_refusal_names_the_class_and_its_day():
+    snaffle = SimpleNamespace(
+        class_name="2 & 3 Yr. Old Snaffle Bit", class_number="39", class_date=date(2026, 12, 18)
+    )
+    assert taken_message(" 39", snaffle) == (
+        "#39 is already 2 & 3 Yr. Old Snaffle Bit (Dec 18). Pick another number, or leave it blank."
+    )
 
 
 def test_a_class_with_no_number_is_named_without_one():
