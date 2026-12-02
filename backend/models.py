@@ -148,8 +148,8 @@ class Venue(Base):
     shows = relationship("Show", back_populates="venue_rel")
     # `venue_admins` (migration 003) is no longer mapped: a list of secretaries
     # per venue that nothing ever read. A secretary works a show through
-    # `show_secretaries` or the show's company (`show_access.py`). The table is
-    # dropped in a later release, once no running build maps it.
+    # `show_secretaries` or the show's company (`show_access.py`). Migration 215
+    # drops the table.
 
 
 class Show(Base):
@@ -185,10 +185,9 @@ class Show(Base):
     # NULL means the show has not said, which is how every show predating the
     # migration reads -- and which APHA's application asks for.
     show_category_id = Column(UUID(as_uuid=True), ForeignKey("show_categories.id"), nullable=True)
-    # `offers_clinic` (migration 124) is no longer mapped: whether a clinic runs
-    # alongside the show is the office's to track, and the SC-105.C.3 exemption
-    # it switched is text on the readiness panel. Left for a contract release
-    # to drop.
+    # `offers_clinic` (migration 124) is gone: whether a clinic runs alongside
+    # the show is the office's to track, and the SC-105.C.3 exemption it switched
+    # is text on the readiness panel. Migration 215 drops the column.
     status = Column(Text, nullable=False, default="DRAFT")
     apha_show_number = Column(Text, nullable=True)
     # APHA zone 1-14 (migration 119). NULL means not stated. Zones 12, 13 and 14
@@ -1675,8 +1674,8 @@ class ShowBillImportDocument(Base):
 # `show_bill_checks` (migration 187) is no longer mapped: a show set up from its
 # show bill no longer waits on an Accept for each doubt about the read, which is
 # written into its office notes instead (`showbill_draft.py`). Migration 189
-# copied every unaccepted check into its show's office notes; the table is
-# dropped in a later release, once no running build maps it.
+# copied every unaccepted check into its show's office notes; migration 215
+# drops the table.
 
 
 class ShowCompany(Base):

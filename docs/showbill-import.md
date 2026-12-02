@@ -544,7 +544,7 @@ deleted with its import.
 
 `show_bill_checks` (migration 187) is no longer mapped. Migration 189 copied
 every check nobody accepted onto the end of its show's office notes, under
-*Left to check from the show bill:*; the table is dropped in a later release.
+*Left to check from the show bill:*; migration 215 drops the table.
 
 No relationships on the import model, deliberately: `file_data` is a multi-megabyte
 BYTEA and the confirm page polls this row every four seconds, so readers

@@ -532,8 +532,7 @@ requirements, pending APHA approval, and that is the only check a clinic could
 change — and only for a `two_judge` show rotating three or more judges, since
 SC-095 does not apply below three. A checkbox that switched it (migration 124,
 `shows.offers_clinic`) was removed on 2026-12-02: it showed on every show and did
-nothing outside that one case. The column is no longer mapped and is left for a
-contract release to drop.
+nothing outside that one case, and migration 215 drops the column.
 
 So a two-judge show is held to SC-095 like any other, every minimum-class
 finding is a warning, and the exemption rides on the panel as text under **Not

@@ -97,15 +97,14 @@ WHERE EXISTS (SELECT 1 FROM information_schema.columns
               WHERE table_name = 'shows' AND column_name = 'entry_deadline')
 ON CONFLICT DO NOTHING;
 
--- 124: the show_categories table, plus both columns it hangs off shows
+-- 124: the show_categories table and shows.show_category_id. Its other column,
+-- shows.offers_clinic, is not evidence any more: migration 215 drops it.
 INSERT INTO _migrations (name)
 SELECT '124_show_categories.sql'
 WHERE EXISTS (SELECT 1 FROM information_schema.tables
               WHERE table_name = 'show_categories')
   AND EXISTS (SELECT 1 FROM information_schema.columns
               WHERE table_name = 'shows' AND column_name = 'show_category_id')
-  AND EXISTS (SELECT 1 FROM information_schema.columns
-              WHERE table_name = 'shows' AND column_name = 'offers_clinic')
 ON CONFLICT DO NOTHING;
 
 -- 125: adds per_judge_per_entry to the show_fees.unit CHECK list. No column to
