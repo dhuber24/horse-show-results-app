@@ -80,7 +80,6 @@ from models import (
     Show,
     ShowAccountAdjustment,
     ShowEntry,
-    ShowFee,
     SidePot,
     User,
 )
@@ -99,14 +98,8 @@ from exhibitor_merge import (
 from horse_rider_rules import show_rules
 from rules.apha import division_for_class
 from teams import is_team_class, team_out, teammates_of
-from stabling import (
-    STALL_UNIT,
-    booked_by_exhibitor,
-    horse_days_by_exhibitor,
-    load_stall_periods,
-    stall_checks,
-)
-from stall_groups import groups_by_exhibitor, labelled, pool_for
+from stabling import stall_checks_for_roster
+from stall_groups import desk_groups, groups_on
 from club_points import club_names, declared_clubs, held_clubs, load_settings, seat_clubs_for, settings_out
 from schemas import (
     ExhibitorMergeCandidate,
@@ -319,38 +312,14 @@ async def get_desk(
             "derived": bool(declared and declared.derived),
         }
 
-    # Stall checks (migration 194): everybody's at once, from three queries for
-    # the show rather than three per exhibitor. Only for somebody on the roster
-    # -- a cancelled registration has no stalls to cover anything.
-    stall_fees = list(
-        (
-            await db.execute(
-                select(ShowFee).where(ShowFee.show_id == show_id, ShowFee.unit == STALL_UNIT)
-            )
-        ).scalars().all()
-    )
-    stall_periods = await load_stall_periods(db, show_id) if stall_fees else []
-    stall_booked = await booked_by_exhibitor(db, show_id) if stall_fees else {}
-    stall_horse_days = await horse_days_by_exhibitor(db, show_id) if stall_fees else {}
-    # A stalling group is one booking for these checks (migration 216): each
-    # member sees the group's, naming it.
-    stall_groups = await groups_by_exhibitor(db, show) if stall_fees else {}
-
-    def stall_checks_for(exhibitor_id, account) -> list[dict]:
-        if not stall_fees or not account["signed_up"] or account["cancelled_at"]:
-            return []
-        group = stall_groups.get(exhibitor_id)
-        booked, horse_days = pool_for(group, exhibitor_id, stall_booked, stall_horse_days)
-        return labelled(
-            stall_checks(
-                show=show,
-                fees=stall_fees,
-                periods=stall_periods,
-                booked=booked,
-                horse_days=horse_days,
-            ),
-            group,
-        )
+    # Stall checks (migration 194): everybody's at once, from a few queries for
+    # the show rather than a few per exhibitor; a stalling group's pooled and
+    # naming it (migration 216). Only for somebody on the roster -- a cancelled
+    # registration has no stalls to cover anything.
+    on_roster = [
+        a["exhibitor_id"] for a in financials["accounts"] if a["signed_up"] and not a["cancelled_at"]
+    ]
+    checks_by_exhibitor = await stall_checks_for_roster(db, show, on_roster)
 
     exhibitors_out = []
     for account in financials["accounts"]:
@@ -382,7 +351,7 @@ async def get_desk(
             "stall_request": account["stall_request"],
             "arrival_date": account["arrival_date"],
             "departure_date": account["departure_date"],
-            "stall_checks": stall_checks_for(exhibitor_id, account),
+            "stall_checks": checks_by_exhibitor.get(exhibitor_id, []),
             "entries": entries_by_exhibitor.get(exhibitor_id, []),
             "team_rides": team_rides_by_exhibitor.get(exhibitor_id, []),
             "clubs": clubs_for(exhibitor_id),
@@ -467,6 +436,11 @@ async def get_desk(
         # charges for it (migration 209).
         "stall_inspection_required": bool(show.stall_inspection_required),
         "stall_inspection_fee_cents": show.stall_inspection_fee_cents,
+        # Stalling groups (migration 216): whether the show offers them, and
+        # every group with its members in stall order, for the panel's group
+        # section. The office changes them at any time (`desk_stall_groups.py`).
+        "stall_groups_enabled": groups_on(show),
+        "stall_groups": await desk_groups(db, show),
         # Quoted from the checklist for the same reason — the day it judged
         # every health row against. The inspection form needs it to tell staff
         # that the date they are typing stops before the show does.

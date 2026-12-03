@@ -498,3 +498,36 @@ async def stall_checks_for_exhibitor(
         ),
         group,
     )
+
+
+async def stall_checks_for_roster(
+    db: AsyncSession, show, exhibitor_ids: Iterable[UUID]
+) -> dict[UUID, list[dict]]:
+    """Every listed exhibitor's checks at once -- each group's pooled
+    (`stall_groups.pool_for`) and naming it -- from a handful of queries for the
+    show rather than a handful per exhibitor. The desk and the Financials
+    stalling report read this, so the two cannot disagree. Empty where the show
+    sells no stall."""
+    from models import ShowFee
+    from stall_groups import groups_by_exhibitor, labelled, pool_for
+
+    fees = (
+        await db.execute(
+            select(ShowFee).where(ShowFee.show_id == show.id, ShowFee.unit == STALL_UNIT)
+        )
+    ).scalars().all()
+    if not fees:
+        return {}
+    periods = await load_stall_periods(db, show.id)
+    booked = await booked_by_exhibitor(db, show.id)
+    horse_days = await horse_days_by_exhibitor(db, show.id)
+    groups = await groups_by_exhibitor(db, show)
+    out: dict[UUID, list[dict]] = {}
+    for exhibitor_id in exhibitor_ids:
+        group = groups.get(exhibitor_id)
+        pooled, days = pool_for(group, exhibitor_id, booked, horse_days)
+        out[exhibitor_id] = labelled(
+            stall_checks(show=show, fees=fees, periods=periods, booked=pooled, horse_days=days),
+            group,
+        )
+    return out

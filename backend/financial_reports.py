@@ -7,7 +7,8 @@ That is the whole point of the registry, since which reports a show office
 actually wants is not something anyone knows up front.
 
 Every report is built from the payload `routers/show_financials.py` has already
-assembled, and none of them query. Two consequences worth keeping: a report can
+assembled, and none of them query. A report that needs more than the accounts
+says so (`needs`), and the route assembles that part too -- only for it. Two consequences worth keeping: a report can
 never disagree with the overview it was opened from, and the money in it came
 from `billing.build_bill` like everything else.
 
@@ -495,6 +496,162 @@ def _side_pot_money(fin: dict) -> dict:
     }
 
 
+def _plural(n: int, word: str, many: Optional[str] = None) -> str:
+    return f"{n} {word if n == 1 else (many or word + 's')}"
+
+
+def _listed(items: list[str]) -> str:
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _stall_check_text(check: dict) -> str:
+    """A stall check as the office reads it -- the desk's sentences
+    (`lib/stall-periods.ts`, `they`), the group's count where it is one. A
+    report row says which group, so the sentence does not."""
+    grouped = bool(check.get("group"))
+    where = f" in the {check['period']} period" if check.get("period") else ""
+    if check["code"] == "HORSE_STALLS_SHORT":
+        days = _listed([f"{d:%a} {d:%b} {d.day}" for d in check["dates"]])
+        shows = "show" if len(check["horses"]) > 1 else "shows"
+        if check["stalls"] == 0:
+            on = "with none of the group's horse stalls" if grouped else "with no horse stall"
+        else:
+            on = f"on {check['stalls']} of the group's horse stalls" if grouped else f"on {_plural(check['stalls'], 'horse stall')}"
+        return f"{_listed(check['horses'])} {shows} {days} {on}."
+    if check["code"] == "PASS_WITHOUT_STALL":
+        if check.get("one_per_exhibitor") or check["stalls"] == 0:
+            return f"{check['label']}: booked with no stall{where}."
+        return f"{check['label']}: {_plural(check['passes'], 'pass', 'passes')} for {_plural(check['stalls'], 'stall')}{where}."
+    need = check["tack_stalls"] * check["horses_per_tack_stall"]
+    return (
+        f"{check['label']}: {_plural(check['tack_stalls'], 'tack stall')} on "
+        f"{_plural(check['horse_stalls'], 'horse stall')}{where}; needs {need}."
+    )
+
+
+STALL_KIND_WORD = {"box": "box", "tie": "tie", "tack": "tack"}
+
+
+def _stalls_text(lines: list[dict]) -> str:
+    """"Full show: 2 box, 1 tack · Games: 1 box" -- by period, in the show's
+    order; a line that is not a box, tie or tack stall by its own label."""
+    by_period: dict[str, list[str]] = {}
+    for line in lines:
+        what = STALL_KIND_WORD.get(line["kind"] or "")
+        piece = f"{line['quantity']} {what}" if what else f"{line['quantity']} × {line['label']}"
+        by_period.setdefault(line["period"] or "Whole show", []).append(piece)
+    return " · ".join(f"{period}: {', '.join(pieces)}" for period, pieces in by_period.items())
+
+
+def _stall_requests_and_groups(fin: dict) -> dict:
+    """WSCA's group stalling form, filled in from the bookings: who stalls with
+    whom, in the order they want their stalls, what each holds and asked for."""
+    data = fin["stalling"]
+    accounts = {a["exhibitor_id"]: a for a in fin["accounts"]}
+    stalls, horses, checks, clubs = data["stalls"], data["horses"], data["checks"], data["clubs"]
+
+    def at_show(account) -> bool:
+        # Signed up or added at the desk, and not cancelled (`teams.at_show`):
+        # a walk-up whose stall the office booked is on the chart too.
+        return bool(account and account["show_entry_id"] and not account["cancelled_at"])
+
+    def row(exhibitor_id, name: str, *, group=None, place=None, leader=False, flags=None) -> dict:
+        account = accounts.get(exhibitor_id)
+        signed_up = at_show(account)
+        lines = stalls.get(exhibitor_id, [])
+        out = {
+            "group": group["name"] if group else "",
+            "order": place or "",
+            "back_number": _numbers_cell(account) if account else "—",
+            "exhibitor": f"{name} (leader)" if leader else name,
+            "pays": ("Leader pays" if group["pays"] == "leader" else "Each pays") if group else "",
+            "horses": ", ".join(horses.get(exhibitor_id, [])),
+            "stalls": _stalls_text(lines) if lines else ("—" if signed_up else "Not signed up"),
+            "request": (account or {}).get("stall_request") or "",
+            "arrival": (account or {}).get("arrival_date") or "",
+            "departure": (account or {}).get("departure_date") or "",
+            "flags": " ".join(_stall_check_text(c) for c in (flags or [])),
+        }
+        if clubs is not None:
+            out["club"] = ", ".join(clubs.get(exhibitor_id, []))
+        return out
+
+    rows = []
+    grouped = set()
+    notes = []
+    for group in data["groups"]:
+        members = group["members"]
+        # A group's checks are the same for every member: said once, on its
+        # first row, rather than down the whole group.
+        group_flags = next((checks[m["exhibitor_id"]] for m in members if checks.get(m["exhibitor_id"])), [])
+        for place, member in enumerate(members, start=1):
+            grouped.add(member["exhibitor_id"])
+            rows.append(
+                row(
+                    member["exhibitor_id"],
+                    member["name"],
+                    group=group,
+                    place=place,
+                    leader=member["is_leader"],
+                    flags=group_flags if place == 1 else None,
+                )
+            )
+        if group["notes"]:
+            notes.append(f"{group['name']}, for the stalling coordinator: {group['notes']}")
+    for account in _sorted_by_back_number(fin["accounts"]):
+        exhibitor_id = account["exhibitor_id"]
+        if exhibitor_id in grouped or not at_show(account):
+            continue
+        if not stalls.get(exhibitor_id) and not account.get("stall_request"):
+            continue
+        rows.append(row(exhibitor_id, _account_label(account), flags=checks.get(exhibitor_id)))
+
+    columns = [
+        _col("group", "Group"),
+        _col("order", "Order", right=True),
+        _col("back_number", "Back #", right=True),
+        _col("exhibitor", "Exhibitor"),
+        _col("pays", "Who pays"),
+        _col("horses", "Horses entered"),
+        _col("stalls", "Stalls on their bill"),
+    ]
+    if clubs is not None:
+        columns.append(_col("club", "Saddle club"))
+    columns += [
+        _col("request", "Stabling request"),
+        _col("arrival", "Arriving"),
+        _col("departure", "Leaving"),
+        _col("flags", "Stall checks"),
+    ]
+    if not data["groups_on"]:
+        columns = [c for c in columns if c["key"] not in ("group", "order", "pays")]
+    groups = len(data["groups"])
+    lead = (
+        [
+            "Grouped exhibitors come first, by group, in the order the group wants its "
+            "stalls; then everybody else with a stall or a stabling request, by back number. "
+            "A group's stall checks count its members together and are given once, on its "
+            "first row. Each stall is on the bill of the exhibitor whose row it is on."
+        ]
+        if data["groups_on"]
+        else [
+            "This show does not take stalling groups. Everybody with a stall or a "
+            "stabling request is listed, by back number."
+        ]
+    )
+    return {
+        "columns": columns,
+        "rows": rows,
+        "totals": {
+            "group": f"{groups} group(s)" if data["groups_on"] else "",
+            "exhibitor": f"{len(rows)} exhibitor(s)",
+        },
+        "notes": lead + notes if rows else ["Nobody has booked a stall or asked for one yet."],
+    }
+
+
 # ── Registry ───────────────────────────────────────────────────────────────────
 
 _REPORTS: dict[str, dict] = {
@@ -532,6 +689,13 @@ _REPORTS: dict[str, dict] = {
         "title": "Office, Horse & Judge Charges",
         "description": "The charges the show applies to everyone who entered, and what each has billed.",
         "build": _charges_applied,
+    },
+    "stall-requests-and-groups": {
+        "title": "Stall Requests & Groups",
+        "description": "Who stalls with whom, in stall order, with each exhibitor's stalls, horses and stabling request — the group stalling form, from the bookings.",
+        "build": _stall_requests_and_groups,
+        # Reads more than the accounts: `routers/show_financials._load_stalling`.
+        "needs": "stalling",
     },
     "side-pot-money": {
         "title": "Side Pot Money",

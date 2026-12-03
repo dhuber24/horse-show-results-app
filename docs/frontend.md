@@ -399,6 +399,7 @@ first installs v3, whose activate drops v2's cache).
 | `/api/shows/[showId]/payments/[paymentId]` | Remove a payment recorded in error (`DELETE`) |
 | `/api/shows/[showId]/register/signup` | Show sign-up read (`GET`) and save (`PUT`) |
 | `/api/shows/[showId]/register/stall-group` | The caller's stalling group (`GET`), start one (`POST`), the leader's edits (`PATCH`), break it up (`DELETE`); under it `invites` (`POST`), `invites/[inviteId]` (`DELETE`), `members/[exhibitorId]` (`DELETE`), `leader` and `order` (`PUT`). All `relayToBackend` |
+| `/api/shows/[showId]/desk/stall-groups` | The desk's stalling-group changes (migration 216): start one (`POST`); under it `[groupId]` (`PATCH`, `DELETE`), `[groupId]/members/[exhibitorId]` (`PUT`, `DELETE`), `[groupId]/leader` and `[groupId]/order` (`PUT`). All `relayToBackend`, each answering 204 for the desk to reload |
 | `/api/stall-group-invites/[token]/accept` | Accept a stalling-group invite (`POST`, `{ move }`) — the join page's one call |
 | `/api/shows/[showId]/contact` | Send a message to the show (`POST`, no session) |
 | `/api/shows/[showId]/contact/messages` | Staff inbox list |

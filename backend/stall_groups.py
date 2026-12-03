@@ -49,7 +49,7 @@ from datetime import date
 from typing import Iterable, Mapping, Optional
 from uuid import UUID
 
-from sqlalchemy import and_, delete, select
+from sqlalchemy import and_, delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 EACH = "each"
@@ -267,17 +267,20 @@ def invite_email(*, show_name: str, group_name: str, inviter: str, pays: str, ur
     return subject, body
 
 
+def stall_order(member) -> tuple:
+    """A member's place in the group's stall order: the order the leader set,
+    then who joined first."""
+    joined = getattr(member, "joined_at", None)
+    return (
+        getattr(member, "sort_order", 0) or 0,
+        joined is None,
+        joined.timestamp() if joined is not None else 0.0,
+    )
+
+
 def next_leader(members: Iterable) -> Optional[object]:
     """Who leads a group whose leader has gone: the first in stall order."""
-    def order(member):
-        joined = getattr(member, "joined_at", None)
-        return (
-            getattr(member, "sort_order", 0) or 0,
-            joined is None,
-            joined.timestamp() if joined is not None else 0.0,
-        )
-
-    ordered = sorted(members, key=order)
+    ordered = sorted(members, key=stall_order)
     return ordered[0] if ordered else None
 
 
@@ -431,3 +434,79 @@ async def leave_show(db: AsyncSession, show_id: UUID, exhibitor_id: UUID) -> Non
         await db.delete(row)
     await db.flush()
     await tidy_groups(db, group_ids)
+
+
+async def desk_groups(db: AsyncSession, show) -> list[dict]:
+    """Every group at the show as the desk lists it: members in stall order,
+    each said to be at the show or not, and how many invites are unanswered.
+
+    Not `GroupView`: the desk names every member, including somebody who has
+    accepted an invite but not signed up and so is on no roster row it holds.
+    Empty while the show does not offer groups.
+    """
+    from models import Exhibitor, ShowEntry, ShowStallGroup, ShowStallGroupInvite, ShowStallGroupMember
+
+    if not groups_on(show):
+        return []
+    groups = (
+        await db.execute(
+            select(ShowStallGroup).where(ShowStallGroup.show_id == show.id).order_by(ShowStallGroup.name)
+        )
+    ).scalars().all()
+    if not groups:
+        return []
+    members = (
+        await db.execute(
+            select(ShowStallGroupMember, Exhibitor.full_name)
+            .join(Exhibitor, Exhibitor.id == ShowStallGroupMember.exhibitor_id)
+            .where(ShowStallGroupMember.show_id == show.id)
+        )
+    ).all()
+    at_show = set(
+        (
+            await db.execute(
+                select(ShowEntry.exhibitor_id).where(
+                    ShowEntry.show_id == show.id, ShowEntry.cancelled_at.is_(None)
+                )
+            )
+        ).scalars().all()
+    )
+    open_invites = dict(
+        (
+            await db.execute(
+                select(ShowStallGroupInvite.group_id, func.count())
+                .join(ShowStallGroup, ShowStallGroup.id == ShowStallGroupInvite.group_id)
+                .where(
+                    ShowStallGroup.show_id == show.id,
+                    ShowStallGroupInvite.accepted_at.is_(None),
+                    ShowStallGroupInvite.revoked_at.is_(None),
+                )
+                .group_by(ShowStallGroupInvite.group_id)
+            )
+        ).all()
+    )
+    by_group: dict[UUID, list] = {}
+    for member, name in members:
+        by_group.setdefault(member.group_id, []).append((member, name))
+    out = []
+    for group in groups:
+        rows = sorted(by_group.get(group.id, []), key=lambda row: stall_order(row[0]))
+        out.append(
+            {
+                "id": group.id,
+                "name": group.name,
+                "notes": group.notes,
+                "pays": group.pays,
+                "members": [
+                    {
+                        "exhibitor_id": member.exhibitor_id,
+                        "name": name,
+                        "is_leader": member.is_leader,
+                        "at_show": member.exhibitor_id in at_show,
+                    }
+                    for member, name in rows
+                ],
+                "open_invites": open_invites.get(group.id, 0),
+            }
+        )
+    return out

@@ -6082,6 +6082,28 @@ class ShowDeskFuturityOut(BaseModel):
     entry_deadline: Optional[date] = None
 
 
+class ShowDeskStallGroupMemberOut(BaseModel):
+    exhibitor_id: UUID
+    name: str
+    is_leader: bool = False
+    # Signed up or added at the desk, and not cancelled: only then do their
+    # stalls and horses count toward the group's. An invite accepted before
+    # signing up is not.
+    at_show: bool = False
+
+
+class ShowDeskStallGroupOut(BaseModel):
+    """A stalling group as the desk lists it (migration 216)."""
+
+    id: UUID
+    name: str
+    notes: Optional[str] = None
+    pays: Literal["each", "leader"] = "each"
+    # In stall order: the order the group would like its stalls assigned.
+    members: list[ShowDeskStallGroupMemberOut] = Field(default_factory=list)
+    open_invites: int = 0
+
+
 class ShowDeskOut(BaseModel):
     show_id: UUID
     show_name: str
@@ -6107,6 +6129,9 @@ class ShowDeskOut(BaseModel):
     # charges for it -- None is no fee (migration 209).
     stall_inspection_required: bool = False
     stall_inspection_fee_cents: Optional[int] = None
+    # Stalling groups (migration 216): offered at this show, and every group.
+    stall_groups_enabled: bool = False
+    stall_groups: list[ShowDeskStallGroupOut] = Field(default_factory=list)
     # The day health paperwork has to still be good for — the show's last day,
     # since the horse is on the grounds all week. Sent so the inspection form
     # can say "that date does not cover this show" *before* saving a date the

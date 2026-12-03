@@ -7,6 +7,7 @@ import BookingsSection from './BookingsSection';
 import CheckoutSection from './CheckoutSection';
 import CheckRow, { type VerificationKind } from './CheckRow';
 import ContactForm, { type ContactValues } from './ContactForm';
+import DeskStallGroup from './DeskStallGroup';
 import DocumentViewer from './DocumentViewer';
 import { UnenrolledFuturityRow, WithdrawFuturityButton } from './FuturityEnrollment';
 import HealthCheckRow from './HealthCheckRow';
@@ -999,6 +1000,8 @@ export default function ExhibitorPanel({
             )}
           </div>
         )}
+
+        <DeskStallGroup showId={showId} desk={desk} exhibitor={exhibitor} busy={busy} run={run} />
 
         {/* Their stalls against the horses they show (migration 194). A flag
             for the office, never a refusal: the stall may well be on a

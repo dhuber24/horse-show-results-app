@@ -324,6 +324,10 @@ export interface Desk {
    *  charges for it — null for no fee (migration 209). */
   stall_inspection_required?: boolean;
   stall_inspection_fee_cents?: number | null;
+  /** The show takes stalling groups, and every group at it (migration 216).
+   *  Optional for a payload from before them. */
+  stall_groups_enabled?: boolean;
+  stall_groups?: DeskStallGroup[];
   classes: DeskClass[];
   side_pots: DeskSidePot[];
   futurities: DeskFuturity[];
@@ -553,6 +557,28 @@ export interface ProfileHorse {
   id: string;
   name: string;
   barn_name?: string | null;
+}
+
+/** A member of a stalling group, in the group's stall order. */
+export interface DeskStallGroupMember {
+  exhibitor_id: string;
+  name: string;
+  is_leader: boolean;
+  /** Signed up or added at the desk, and not cancelled. Somebody who accepted
+   *  an invite before signing up is in the group but on no roster row yet. */
+  at_show: boolean;
+}
+
+/** A stalling group at the show (migration 216): exhibitors whose stalls the
+ *  checks count together. The office changes any of it at any time. */
+export interface DeskStallGroup {
+  id: string;
+  name: string;
+  notes: string | null;
+  pays: 'each' | 'leader';
+  members: DeskStallGroupMember[];
+  /** Invites the leader sent that nobody has answered yet. */
+  open_invites: number;
 }
 
 export const COLORS = {

@@ -48,13 +48,21 @@ from sqlalchemy.orm import selectinload
 import side_pot_membership
 from backnumbers import back_numbers_for_show
 from billing import build_account, reservable_fees, side_pot_money, summarize_accounts
-from stabling import load_stall_periods, pass_refusal
-from stall_groups import group_for, group_mates_booking, pooled_booking
+from club_points import club_names, declared_clubs, load_settings
+from stabling import (
+    STALL_UNIT,
+    horse_days_by_exhibitor,
+    load_stall_periods,
+    pass_refusal,
+    stall_checks_for_roster,
+    stall_kind_of,
+)
+from stall_groups import desk_groups, group_for, group_mates_booking, groups_on, pooled_booking
 from cancellations import is_on_roster
 from database import get_db
 from dependencies import require_admin_or_show_admin, safe_uuid
 from show_companies import FINANCIAL_REPORTS, require_show_feature
-from financial_reports import build_report, list_reports
+from financial_reports import build_report, get_report_spec, list_reports
 from models import (
     Class,
     Entry,
@@ -697,6 +705,62 @@ async def delete_adjustment(
 _PRO_REPORTS = [Depends(require_show_feature(FINANCIAL_REPORTS))]
 
 
+async def _load_stalling(show_id: UUID, accounts: list[dict], db: AsyncSession) -> dict:
+    """What the Stall Requests & Groups report reads besides the accounts:
+    the show's stalling groups in stall order (migration 216), every stall line
+    each exhibitor holds, the horses they entered, their stall checks (a
+    group's pooled, as the desk shows them) and the saddle clubs they ride for
+    where the show keeps club points (migration 193)."""
+    show = await _get_show_or_404(show_id, db)
+    periods = {p.id: p.name for p in await load_stall_periods(db, show_id)}
+    rows = (
+        await db.execute(
+            select(ShowEntry.exhibitor_id, ShowEntryReservation.quantity, ShowFee)
+            .join(ShowEntry, ShowEntryReservation.show_entry_id == ShowEntry.id)
+            .join(ShowFee, ShowFee.id == ShowEntryReservation.show_fee_id)
+            .where(
+                ShowEntry.show_id == show_id,
+                ShowEntry.cancelled_at.is_(None),
+                ShowEntryReservation.quantity > 0,
+                ShowFee.unit == STALL_UNIT,
+            )
+            .order_by(ShowFee.sort_order, ShowFee.label)
+        )
+    ).all()
+    stalls: dict[UUID, list[dict]] = {}
+    for exhibitor_id, quantity, fee in rows:
+        stalls.setdefault(exhibitor_id, []).append(
+            {
+                "period": periods.get(fee.stall_period_id),
+                "kind": stall_kind_of(fee),
+                "label": fee.label,
+                "quantity": quantity,
+            }
+        )
+    horses = {
+        exhibitor_id: sorted(name for name, _days in by_horse.values())
+        for exhibitor_id, by_horse in (await horse_days_by_exhibitor(db, show_id)).items()
+    }
+    on_roster = [a["exhibitor_id"] for a in accounts if a["signed_up"] and not a["cancelled_at"]]
+    # None where the show keeps no club points: the report leaves the column off.
+    clubs = None
+    if await load_settings(db, show_id) is not None:
+        declared = await declared_clubs(db, show_id)
+        names = await club_names(db, [cid for d in declared.values() for cid in d.clubs])
+        clubs = {
+            exhibitor_id: [names[cid] for cid in d.clubs if cid in names]
+            for exhibitor_id, d in declared.items()
+        }
+    return {
+        "groups_on": groups_on(show),
+        "groups": await desk_groups(db, show),
+        "stalls": stalls,
+        "horses": horses,
+        "checks": await stall_checks_for_roster(db, show, on_roster),
+        "clubs": clubs,
+    }
+
+
 @router.get("/financials/reports", response_model=list[ReportDefinitionOut], dependencies=_PRO_REPORTS)
 async def list_financial_reports(
     show_id: UUID,
@@ -725,6 +789,12 @@ async def get_financial_report(
     can never quote a different number than the screen it was opened from."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     financials = await _load_financials(show_id, db)
+    spec = get_report_spec(slug)
+    # The stalling report reads more than money: who stalls with whom, what
+    # each booked, their horses and clubs. Assembled here like the rest, and
+    # only for that report, so the overview does not pay for it.
+    if spec is not None and spec.get("needs") == "stalling":
+        financials["stalling"] = await _load_stalling(show_id, financials["accounts"], db)
 
     report = build_report(slug, financials)
     if report is None:
