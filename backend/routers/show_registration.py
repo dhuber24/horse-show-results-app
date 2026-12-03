@@ -2086,8 +2086,8 @@ async def preview_registration(
                 # the show's ceiling on horses (migration 210).
                 "status": e.status,
                 # Why the exhibitor can no longer scratch this entry themselves
-                # -- the class is finished, or the horse has a result -- or
-                # null. The same rule `DELETE /entries/{id}` refuses on.
+                # -- the class has started or finished, or the horse has a
+                # result -- or null. The same rule `DELETE /entries/{id}` refuses on.
                 "scratch_locked": (
                     (scratch_refusal(e.class_, e.id in with_results) or {}).get("message")
                     if e.class_ is not None
@@ -2531,9 +2531,10 @@ async def withdraw_entry(
     """Exhibitor-self scratch of a single entry.
 
     Allowed while the show is PUBLISHED or ACTIVE and the calling user owns the
-    entry's exhibitor profile. Refused once the class is finished or the entry
-    has a result recorded -- from then on only the show office takes somebody
-    out of a class, through the desk (`self_entry.scratch_refusal`).
+    entry's exhibitor profile. Refused once the class has started at the gate,
+    is finished or posted, or the entry has a result recorded -- from then on
+    only the show office takes somebody out of a class, through the desk
+    (`self_entry.scratch_refusal`).
     """
     if not INTERNAL_API_KEY or x_api_key != INTERNAL_API_KEY:
         raise HTTPException(401, "Unauthorized")

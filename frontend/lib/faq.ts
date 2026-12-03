@@ -278,7 +278,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'add-drop-classes',
         q: 'Can I add or scratch classes after I sign up?',
         a: [
-          'Yes — choose Add/Drop Classes on the show\'s page. Once the show is running you can usually still enter a class until it starts, and scratch from one until it finishes.',
+          'Yes — choose Add/Drop Classes on the show\'s page. Once the show is running you can usually still enter or scratch a class until it starts. After that, and once its results are posted, only the show office can change it.',
           'Some shows stop class changes when the show starts, and some have the show office make every class entry and scratch. There, ask the show office.',
         ],
       },

@@ -189,7 +189,7 @@ export function buildShowHub(showId: string, show: HubShow, viewer: HubViewer): 
             href: `/shows/${showId}/register/classes`,
             icon: '📝',
             title: 'Add/Drop Classes',
-            description: 'Enter a class that hasn’t started, or scratch from one that hasn’t finished.',
+            description: 'Enter or scratch a class that hasn’t started.',
           },
     );
   }

@@ -325,7 +325,7 @@ export default function ClassEntryScreen({
             ? !classEntryOpen
               ? 'The show is under way, and the show office makes every class change now. Ask at the office to enter or scratch a class.'
               : signedUp
-                ? 'The show is under way. You can enter a class that hasn’t started and scratch from one that hasn’t finished. Once a class is finished, only the show office can take you out of it.'
+                ? 'The show is under way. You can enter or scratch a class until it starts. Once a class has started, only the show office can change it.'
                 : 'The show is under way and online sign-up has closed.'
             : signedUp
               ? `Pick a class and a horse — each entry saves as you add it. ${classEntryText(classEntryCloses, classEntryClosesOn)} Fees shown here are what the office will collect at the show.`

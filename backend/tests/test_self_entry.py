@@ -113,10 +113,12 @@ def test_a_class_not_yet_started_can_be_scratched(gate):
     assert scratch_refusal(make_class(gate_status=gate), has_result=False) is None
 
 
-def test_a_class_under_way_can_still_be_scratched_before_the_horse_has_a_result():
-    """A horse that has not gone yet can still be pulled; only a finished class
-    is the office's alone."""
-    assert scratch_refusal(make_class(gate_status="in_progress"), has_result=False) is None
+def test_a_class_under_way_cannot_be_scratched_from_a_phone():
+    """Scratching closes at Start, the same moment entering does: from then on
+    a horse comes out of the class through the office."""
+    refusal = scratch_refusal(make_class(gate_status="in_progress"), has_result=False)
+    assert refusal["code"] == "CLASS_UNDER_WAY"
+    assert "show office" in refusal["message"]
 
 
 def test_a_finished_class_is_the_show_offices_to_scratch():
@@ -126,9 +128,11 @@ def test_a_finished_class_is_the_show_offices_to_scratch():
         assert "show office" in refusal["message"]
 
 
-def test_a_horse_with_a_result_cannot_be_scratched_before_the_class_is_marked_finished():
-    """Deleting the entry would take its placing with it."""
-    refusal = scratch_refusal(make_class(gate_status="in_progress"), has_result=True)
+@pytest.mark.parametrize("gate", ["pending", "ready"])
+def test_a_horse_with_a_result_cannot_be_scratched_even_where_start_was_skipped(gate):
+    """Deleting the entry would take its placing with it, so a score typed in
+    at a show that never pressed Start still locks that horse's entry."""
+    refusal = scratch_refusal(make_class(gate_status=gate), has_result=True)
     assert refusal["code"] == "RESULT_RECORDED"
 
 

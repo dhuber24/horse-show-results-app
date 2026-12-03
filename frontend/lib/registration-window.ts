@@ -30,8 +30,9 @@ export const SELF_ENTRY_OPTIONS: { value: SelfEntryCloses; label: string; hint: 
     value: 'class_start',
     label: 'Until each class starts',
     hint:
-      'Exhibitors keep adding and dropping classes from their phone while the show runs. ' +
-      'A horse can still be scratched from a class under way until it has gone.',
+      'Exhibitors keep adding and dropping classes from their phone while the show runs, ' +
+      'until the class is started at the in-gate. After that, and once its scores are ' +
+      'published, only the show office can change the class.',
   },
   {
     value: 'office_only',

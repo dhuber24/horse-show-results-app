@@ -9,20 +9,21 @@ stay open while the show is under way wherever the show office says they may
 (below), and this module is what keeps them from reaching into classes the ring
 has already dealt with.
 
-**A class is completed once the gate has finished it or its results are
-posted.** Either is enough: a gate steward marks a class done as the last horse
-leaves the arena, and a show that does not run the gate screen still posts its
-results. After that, the exhibitor cannot scratch from it -- a scratch then is
-not a change of plan but a change to a class that has been judged, and only the
-show office may make one (the desk's delete takes any entry, as it always has).
-An entry that already has a placing or a score on a judge's card is refused on
-the same grounds even before the class is marked finished: that horse has shown.
+**Entering and scratching both close when the class starts** -- when the
+scorekeeper or gate steward presses Start on it at the in-gate. From then on the
+horses are in the ring or going in order, so a late entry or a scratch is
+sorted out at the gate and made by the office (the desk's delete takes any
+entry, as it always has). Start is the only thing that marks a class started: a
+show that never presses it leaves its classes open to exhibitors while they are
+in the ring, and making sure it is used is the show's to do.
 
-**Entering closes earlier than scratching.** A class under way cannot be entered
-from a phone -- the horses are in the ring or going in order -- so the gate is
-where a late entry to it is sorted out, and the office enters it if the judge
-will take it. Scratching from a class under way stays open until it is finished,
-because a horse that has not gone yet can still be pulled.
+**Posted results lock a class whatever the gate says.** A class is completed
+once the gate has finished it or its results are posted, and either one closes
+it to exhibitors for good -- a change then is not a change of plan but a change
+to a class that has been judged, and only the show office may make one. An
+entry that already has a placing or a score on a judge's card cannot be
+scratched by the exhibitor either, even at a show that skipped Start: deleting
+the entry would delete the score with it.
 
 **Two of the cut-offs are the show office's to answer, for every show**
 (migration 159), on setup Step 1 and before the show can be published:
@@ -255,13 +256,25 @@ def entry_refusal(cls) -> Optional[dict]:
 
 
 def scratch_refusal(cls, has_result: bool) -> Optional[dict]:
-    """Why an exhibitor may not scratch themselves from this class, or None."""
+    """Why an exhibitor may not scratch themselves from this class, or None.
+
+    Closed from Start on, like entering, and for good once it is finished or
+    posted.
+    """
     if class_completed(cls):
         return {
             "code": "CLASS_COMPLETED",
             "message": (
                 f"{_label(cls)} is finished, so only the show office can take "
                 "you out of it now."
+            ),
+        }
+    if class_under_way(cls):
+        return {
+            "code": "CLASS_UNDER_WAY",
+            "message": (
+                f"{_label(cls)} has started, so only the show office can take "
+                "you out of it now. Ask at the in-gate or the show office."
             ),
         }
     if has_result:
