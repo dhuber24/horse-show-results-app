@@ -49,6 +49,7 @@ import side_pot_membership
 from backnumbers import back_numbers_for_show
 from billing import build_account, reservable_fees, side_pot_money, summarize_accounts
 from stabling import load_stall_periods, pass_refusal
+from stall_groups import group_for, group_mates_booking, pooled_booking
 from cancellations import is_on_roster
 from database import get_db
 from dependencies import require_admin_or_show_admin, safe_uuid
@@ -572,7 +573,7 @@ async def set_account_reservations(
     stall. Anything a booking cannot say is an adjustment.
     """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    await _get_show_or_404(show_id, db)
+    show = await _get_show_or_404(show_id, db)
     fees = (await db.execute(select(ShowFee).where(ShowFee.show_id == show_id))).scalars().all()
     fees_by_id = {fee.id: fee for fee in reservable_fees(fees)}
     wanted: dict[UUID, int] = {}
@@ -587,10 +588,16 @@ async def set_account_reservations(
 
     show_entry = await _account_row(show_id, exhibitor_id, db)
     existing = {row.show_fee_id: row for row in (show_entry.reservations or [])}
+    # Counted against their stalling group's booking (migration 216), like the
+    # exhibitor's own sign-up: the stall a pass moves in may be a group-mate's.
+    # A leader-pays group's rule is for its members, never for the office.
+    others = await group_mates_booking(
+        db, show_id, await group_for(db, show, exhibitor_id), exhibitor_id
+    )
     refusal = pass_refusal(
         fees_by_id.values(),
-        wanted,
-        {fee_id: row.quantity for fee_id, row in existing.items()},
+        pooled_booking([others, wanted]),
+        pooled_booking([others, {fee_id: row.quantity for fee_id, row in existing.items()}]),
         {period.id: period for period in await load_stall_periods(db, show_id)},
     )
     if refusal is not None:

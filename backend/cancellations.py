@@ -30,6 +30,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 from sqlalchemy import func, select
+from stall_groups import leave_show
 
 
 #: The show statuses in which an exhibitor cancels their own registration:
@@ -347,5 +348,9 @@ async def remove_registration(show_entry, show_id, db):
     Refused on a placing or a settled pot for the same reason a cancellation is.
     """
     await _drop_bookings(show_entry, show_id, db, removing=True)
+    # Out of their stalling group too (migration 216): a membership is kept
+    # through a cancellation, which can be undone, but not past a removal. A
+    # group that loses its leader is led by the next member.
+    await leave_show(db, show_id, show_entry.exhibitor_id)
     await db.delete(show_entry)
     await db.commit()

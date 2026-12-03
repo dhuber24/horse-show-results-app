@@ -106,6 +106,7 @@ from stabling import (
     load_stall_periods,
     stall_checks,
 )
+from stall_groups import groups_by_exhibitor, labelled, pool_for
 from club_points import club_names, declared_clubs, held_clubs, load_settings, seat_clubs_for, settings_out
 from schemas import (
     ExhibitorMergeCandidate,
@@ -331,16 +332,24 @@ async def get_desk(
     stall_periods = await load_stall_periods(db, show_id) if stall_fees else []
     stall_booked = await booked_by_exhibitor(db, show_id) if stall_fees else {}
     stall_horse_days = await horse_days_by_exhibitor(db, show_id) if stall_fees else {}
+    # A stalling group is one booking for these checks (migration 216): each
+    # member sees the group's, naming it.
+    stall_groups = await groups_by_exhibitor(db, show) if stall_fees else {}
 
     def stall_checks_for(exhibitor_id, account) -> list[dict]:
         if not stall_fees or not account["signed_up"] or account["cancelled_at"]:
             return []
-        return stall_checks(
-            show=show,
-            fees=stall_fees,
-            periods=stall_periods,
-            booked=stall_booked.get(exhibitor_id, {}),
-            horse_days=stall_horse_days.get(exhibitor_id, {}),
+        group = stall_groups.get(exhibitor_id)
+        booked, horse_days = pool_for(group, exhibitor_id, stall_booked, stall_horse_days)
+        return labelled(
+            stall_checks(
+                show=show,
+                fees=stall_fees,
+                periods=stall_periods,
+                booked=booked,
+                horse_days=horse_days,
+            ),
+            group,
         )
 
     exhibitors_out = []

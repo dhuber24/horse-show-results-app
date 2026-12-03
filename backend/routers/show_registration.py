@@ -98,6 +98,7 @@ from registration_profile import (
 )
 from reservations import minimum_shortfall
 from stabling import load_stall_periods, pass_refusal, stall_checks_for_exhibitor, stall_kind_of
+from stall_groups import group_for, group_mates_booking, leader_pays_refusal, pooled_booking
 from show_associations import show_associations
 from billing import (
     breed_judge_count,
@@ -853,11 +854,23 @@ async def save_signup(
     #
     # Only passes this save *adds*: a booking already holding one can still be
     # saved for its other lines. The desk's bookings refuse the same way.
+    #
+    # In a stalling group (migration 216) the stall may be a group-mate's, so
+    # the group's booking is what is counted. And a member of a group whose
+    # leader pays for everybody's stalls may not add one of their own -- the
+    # double payment the leader's choice is there to prevent
+    # (`stall_groups.leader_pays_refusal`).
     show_entry = await _load_show_entry(show_id, exhibitor.id, db)
+    saved = {r.show_fee_id: r.quantity for r in (show_entry.reservations if show_entry else [])}
+    group = await group_for(db, show, exhibitor.id)
+    refusal = leader_pays_refusal(group, exhibitor.id, fees_by_id.values(), requested, saved)
+    if refusal is not None:
+        raise HTTPException(422, refusal)
+    others = await group_mates_booking(db, show_id, group, exhibitor.id)
     refusal = pass_refusal(
         fees_by_id.values(),
-        requested,
-        {r.show_fee_id: r.quantity for r in (show_entry.reservations if show_entry else [])},
+        pooled_booking([others, requested]),
+        pooled_booking([others, saved]),
         {period.id: period for period in await load_stall_periods(db, show_id)},
     )
     if refusal is not None:

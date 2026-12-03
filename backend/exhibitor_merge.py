@@ -60,12 +60,15 @@ from models import (
     ShowPayment,
     ShowRegistrationDraft,
     ShowRegistrationProfile,
+    ShowStallGroupInvite,
+    ShowStallGroupMember,
     ShowVerification,
     ShowWaiverSignature,
     SidePotEntry,
     SidePotPayout,
     User,
 )
+from stall_groups import tidy_groups
 
 # Profile columns an office record may hold and an account record may not, or
 # the other way about. A merge fills the survivor's blanks and never overwrites
@@ -777,6 +780,53 @@ async def _fold_team_seats(db: AsyncSession, keep_id: UUID, remove_id: UUID) -> 
     return dropped
 
 
+async def _fold_stall_groups(db: AsyncSession, keep_id: UUID, remove_id: UUID) -> int:
+    """Move the removed record's stalling-group places onto the survivor
+    (migration 216). One group per exhibitor per show, so where the survivor is
+    in a group at that show already, theirs stands and the other place goes --
+    and where the two were in the same group and the record going led it, the
+    survivor leads it now. A group left without a leader is led by its next
+    member (`stall_groups.tidy_groups`). Returns how many places went."""
+    incoming = (
+        await db.execute(
+            select(ShowStallGroupMember).where(ShowStallGroupMember.exhibitor_id == remove_id)
+        )
+    ).scalars().all()
+    if not incoming:
+        return 0
+    held = {
+        row.show_id: row
+        for row in (
+            await db.execute(
+                select(ShowStallGroupMember).where(ShowStallGroupMember.exhibitor_id == keep_id)
+            )
+        ).scalars().all()
+    }
+    dropped = 0
+    touched: set[UUID] = set()
+    for row in incoming:
+        mine = held.get(row.show_id)
+        if mine is None:
+            row.exhibitor_id = keep_id
+            continue
+        if mine.group_id == row.group_id and row.is_leader:
+            row.is_leader = False
+            await db.flush()
+            mine.is_leader = True
+        touched.add(row.group_id)
+        await db.delete(row)
+        dropped += 1
+    await db.execute(
+        update(ShowStallGroupInvite)
+        .where(ShowStallGroupInvite.accepted_exhibitor_id == remove_id)
+        .values(accepted_exhibitor_id=keep_id)
+        .execution_options(synchronize_session=False)
+    )
+    await db.flush()
+    await tidy_groups(db, touched)
+    return dropped
+
+
 def _futurity_entry_model():
     # Imported lazily: `models` imports cleanly either way, but keeping the
     # futurity tables out of this module's import list makes the dependency
@@ -877,6 +927,7 @@ async def merge_exhibitors(
     duplicates = 0
     duplicates += await _fold_pair_numbers(db, keep.id, remove.id)
     duplicates += await _fold_team_seats(db, keep.id, remove.id)
+    duplicates += await _fold_stall_groups(db, keep.id, remove.id)
     duplicates += await _move_unique_children(db, ExhibitorHorse, ("horse_id",), keep.id, remove.id)
     # A membership both records hold for one association: the kept one stands,
     # unless it is blank where the other is not, or the office picked the other
@@ -1066,5 +1117,14 @@ async def remove_exhibitor(exhibitor: Exhibitor, db: AsyncSession) -> None:
         .values(created_by_exhibitor_id=None)
         .execution_options(synchronize_session=False)
     )
+    # Their stalling-group places go with the record (the foreign key
+    # cascades); a group they led is led by its next member (migration 216).
+    groups = (
+        await db.execute(
+            select(ShowStallGroupMember.group_id).where(ShowStallGroupMember.exhibitor_id == exhibitor.id)
+        )
+    ).scalars().all()
+    await db.execute(delete(ShowStallGroupMember).where(ShowStallGroupMember.exhibitor_id == exhibitor.id))
     await db.delete(exhibitor)
     await db.flush()
+    await tidy_groups(db, groups)

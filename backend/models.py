@@ -224,6 +224,12 @@ class Show(Base):
     # the Lodging step and printed above the stall periods, each of which keeps
     # its own `move_in_notes`. Line breaks kept; blank is NULL.
     stalling_notes = Column(Text, nullable=True)
+    # Stalling groups (migration 216): the office offers them, and the last day
+    # exhibitors may change one (inclusive; NULL is until the show starts).
+    # Turned off, groups are kept and ignored -- the stall checks go back to
+    # one exhibitor at a time. See `stall_groups.py`.
+    stall_groups_enabled = Column(Boolean, nullable=False, server_default="false")
+    stall_groups_close_on = Column(Date, nullable=True)
     # Whether team-class placings also count toward the division (individual)
     # high point, each rider with the horse they rode (migration 208). Off, a
     # team class earns Team High Point only. Read by `high_point.load_cards`.
@@ -2701,6 +2707,148 @@ class ShowStallPeriod(Base):
             "char_length(btrim(name)) BETWEEN 1 AND 60", name="ck_show_stall_periods_name"
         ),
     )
+
+
+class ShowStallGroup(Base):
+    """Exhibitors who stall together (migration 216): a barn, a saddle club,
+    friends sharing a tack stall.
+
+    The stall checks count a group as one booking (`stall_groups.py`), so the
+    tack stall one member books is met by the horse stalls the others book, and
+    a member whose stall the leader pays for is not told they have none. How
+    it pays is the leader's choice: `each` member books their own stalls, so
+    every bill itemizes its own; or the `leader` books everybody's and members
+    are refused booking their own (`stall_groups.leader_pays_refusal`).
+    """
+    __tablename__ = "show_stall_groups"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    show_id = Column(UUID(as_uuid=True), ForeignKey("shows.id", ondelete="CASCADE"), nullable=False)
+    name = Column(Text, nullable=False)
+    # For the stalling coordinator: barn preference, who goes beside whom.
+    notes = Column(Text, nullable=True)
+    pays = Column(Text, nullable=False, server_default="each")
+    created_by_user_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+    updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        CheckConstraint("char_length(btrim(name)) BETWEEN 1 AND 80", name="ck_show_stall_groups_name"),
+        CheckConstraint("pays IN ('each', 'leader')", name="ck_show_stall_groups_pays"),
+        # What the members' composite foreign key points at.
+        UniqueConstraint("id", "show_id", name="uq_show_stall_groups_id_show"),
+        Index("uq_show_stall_groups_name", "show_id", text("lower(btrim(name))"), unique=True),
+    )
+
+    members = relationship(
+        "ShowStallGroupMember",
+        back_populates="group",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="[ShowStallGroupMember.sort_order, ShowStallGroupMember.joined_at]",
+    )
+    invites = relationship(
+        "ShowStallGroupInvite",
+        back_populates="group",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="ShowStallGroupInvite.created_at",
+    )
+
+
+class ShowStallGroupMember(Base):
+    """Somebody in a stalling group (migration 216): one group per exhibitor
+    per show, one leader per group, in the order the group wants its stalls.
+
+    Keyed on the exhibitor and the show rather than the registration, so an
+    invite can be accepted before its exhibitor signs up for the show. Only a
+    member at the show (`teams.at_show`) counts toward the group's stalls.
+    """
+    __tablename__ = "show_stall_group_members"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    group_id = Column(UUID(as_uuid=True), nullable=False)
+    show_id = Column(UUID(as_uuid=True), nullable=False)
+    exhibitor_id = Column(
+        UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="CASCADE"), nullable=False
+    )
+    is_leader = Column(Boolean, nullable=False, server_default="false")
+    sort_order = Column(Integer, nullable=False, server_default="0")
+    joined_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+    added_by_user_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["group_id", "show_id"],
+            ["show_stall_groups.id", "show_stall_groups.show_id"],
+            ondelete="CASCADE",
+            name="fk_show_stall_group_members_group",
+        ),
+        UniqueConstraint("show_id", "exhibitor_id", name="uq_show_stall_group_members_exhibitor"),
+        Index(
+            "uq_show_stall_group_members_leader",
+            "group_id",
+            unique=True,
+            postgresql_where=text("is_leader"),
+        ),
+        Index("ix_show_stall_group_members_group", "group_id"),
+    )
+
+    group = relationship("ShowStallGroup", back_populates="members")
+    exhibitor = relationship("Exhibitor")
+
+
+class ShowStallGroupInvite(Base):
+    """An email invite into a stalling group (migration 216).
+
+    Sent to an address, GaitDesk account or not: the link carries a token, and
+    accepting it -- after signing up, for somebody new -- makes the membership.
+    Only the token's SHA-256 is kept. One open invite per address per group;
+    inviting again resends it. It stops working once accepted, revoked, or the
+    group can no longer be changed (`stall_groups.invite_refusal`).
+    """
+    __tablename__ = "show_stall_group_invites"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    group_id = Column(
+        UUID(as_uuid=True), ForeignKey("show_stall_groups.id", ondelete="CASCADE"), nullable=False
+    )
+    email = Column(Text, nullable=False)
+    token_hash = Column(Text, nullable=False)
+    invited_by_user_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # Kept beside the id, as on a payment, so the invite still says who sent it
+    # after that account is gone.
+    invited_by_name = Column(Text, nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+    sent_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    accepted_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    accepted_exhibitor_id = Column(
+        UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="SET NULL"), nullable=True
+    )
+    revoked_at = Column(TIMESTAMP(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint(
+            "email = lower(btrim(email)) AND position('@' in email) > 1",
+            name="ck_show_stall_group_invites_email",
+        ),
+        Index("uq_show_stall_group_invites_token", "token_hash", unique=True),
+        Index(
+            "uq_show_stall_group_invites_open",
+            "group_id",
+            "email",
+            unique=True,
+            postgresql_where=text("accepted_at IS NULL AND revoked_at IS NULL"),
+        ),
+    )
+
+    group = relationship("ShowStallGroup", back_populates="invites")
 
 
 class ShowFeeClass(Base):

@@ -1366,6 +1366,9 @@ class StallCheckOut(BaseModel):
     # PASS_WITHOUT_STALL: the passes booked, and whether one covers them all.
     passes: Optional[int] = None
     one_per_exhibitor: Optional[bool] = None
+    # The stalling group whose stalls and horses were counted (migration 216),
+    # or None where they are one exhibitor's.
+    group: Optional[str] = None
 
 
 # ── Show Judges ────────────────────────────────────────────────────────────────

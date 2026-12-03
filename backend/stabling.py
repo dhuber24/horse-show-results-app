@@ -21,6 +21,11 @@ answer to a shortfall is often that somebody else is paying -- a parent, a
 trainer, a group leader -- which only the office can see. So `stall_checks`
 reports, and the sign-up form, the class page and the desk show the report.
 
+**A stalling group is one booking here** (migration 216, `stall_groups.py`):
+the loaders hand `stall_checks` the group's pooled stalls and horses, so a
+tack stall one member books is met by the horse stalls the others book.
+`stall_checks` itself never knows there is a group.
+
 One exception, at the show office's request: no booking may *add* an Early
 Move-In Pass without the stall it moves in early (`pass_refusal`) -- the
 exhibitor's sign-up and the desk's bookings alike.
@@ -378,14 +383,19 @@ async def load_stall_periods(db: AsyncSession, show_id: UUID) -> list:
 
 
 async def horse_days_by_exhibitor(
-    db: AsyncSession, show_id: UUID, exhibitor_id: Optional[UUID] = None
+    db: AsyncSession,
+    show_id: UUID,
+    exhibitor_id: Optional[UUID] = None,
+    *,
+    exhibitor_ids: Optional[Iterable[UUID]] = None,
 ) -> dict[UUID, dict[UUID, tuple[str, set[date]]]]:
     """For each exhibitor, each horse they show and the days it has a class.
 
     A horse is the exhibitor's to stall when they entered it, or when they ride
     it on somebody else's team (`entry_team_members.horse_id`, migration 192).
     A teammate riding the team's own horse brings no horse. A withdrawn entry
-    shows nothing. One exhibitor, or everybody at the show for the desk.
+    shows nothing. One exhibitor, a stalling group's (`exhibitor_ids`), or
+    everybody at the show for the desk.
     """
     from models import Class, Entry, EntryTeamMember, Horse
 
@@ -412,6 +422,10 @@ async def horse_days_by_exhibitor(
     if exhibitor_id is not None:
         entered = entered.where(Entry.exhibitor_id == exhibitor_id)
         ridden = ridden.where(EntryTeamMember.exhibitor_id == exhibitor_id)
+    if exhibitor_ids is not None:
+        ids = list(exhibitor_ids)
+        entered = entered.where(Entry.exhibitor_id.in_(ids))
+        ridden = ridden.where(EntryTeamMember.exhibitor_id.in_(ids))
     for query in (entered, ridden):
         for exhibitor, horse_id, name, day in (await db.execute(query)).all():
             add(exhibitor, horse_id, name, day)
@@ -419,9 +433,14 @@ async def horse_days_by_exhibitor(
 
 
 async def booked_by_exhibitor(
-    db: AsyncSession, show_id: UUID, exhibitor_id: Optional[UUID] = None
+    db: AsyncSession,
+    show_id: UUID,
+    exhibitor_id: Optional[UUID] = None,
+    *,
+    exhibitor_ids: Optional[Iterable[UUID]] = None,
 ) -> dict[UUID, dict[UUID, int]]:
-    """For each exhibitor, how many of each fee line they hold."""
+    """For each exhibitor, how many of each fee line they hold: one, a stalling
+    group's (`exhibitor_ids`), or everybody at the show."""
     from models import ShowEntry, ShowEntryReservation
 
     query = (
@@ -431,6 +450,8 @@ async def booked_by_exhibitor(
     )
     if exhibitor_id is not None:
         query = query.where(ShowEntry.exhibitor_id == exhibitor_id)
+    if exhibitor_ids is not None:
+        query = query.where(ShowEntry.exhibitor_id.in_(list(exhibitor_ids)))
     out: dict[UUID, dict[UUID, int]] = {}
     for exhibitor, fee_id, quantity in (await db.execute(query)).all():
         out.setdefault(exhibitor, {})[fee_id] = quantity
@@ -444,9 +465,12 @@ async def stall_checks_for_exhibitor(
     *,
     booked: Optional[Mapping[UUID, int]] = None,
 ) -> list[dict]:
-    """One exhibitor's checks. `booked` replaces what they hold, for the
-    sign-up form asking about a booking it has not saved yet."""
+    """One exhibitor's checks -- their stalling group's, where they are in one
+    (migration 216, `stall_groups.pool_for`), each check then naming the group.
+    `booked` replaces what they hold, for the sign-up form asking about a
+    booking it has not saved yet."""
     from models import ShowFee
+    from stall_groups import group_for, labelled, pool_for
 
     fees = (
         await db.execute(
@@ -455,13 +479,22 @@ async def stall_checks_for_exhibitor(
     ).scalars().all()
     if not fees:
         return []
-    if booked is None:
-        booked = (await booked_by_exhibitor(db, show.id, exhibitor_id)).get(exhibitor_id, {})
-    horse_days = (await horse_days_by_exhibitor(db, show.id, exhibitor_id)).get(exhibitor_id, {})
-    return stall_checks(
-        show=show,
-        fees=fees,
-        periods=await load_stall_periods(db, show.id),
-        booked=booked,
-        horse_days=horse_days,
+    group = await group_for(db, show, exhibitor_id)
+    ids = {exhibitor_id, *(group.at_show_ids if group else ())}
+    pooled_booked, horse_days = pool_for(
+        group,
+        exhibitor_id,
+        await booked_by_exhibitor(db, show.id, exhibitor_ids=ids),
+        await horse_days_by_exhibitor(db, show.id, exhibitor_ids=ids),
+        own=booked,
+    )
+    return labelled(
+        stall_checks(
+            show=show,
+            fees=fees,
+            periods=await load_stall_periods(db, show.id),
+            booked=pooled_booked,
+            horse_days=horse_days,
+        ),
+        group,
     )
