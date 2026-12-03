@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete, insert
+from sqlalchemy.orm import selectinload
 from uuid import UUID
 from typing import Optional
 
@@ -8,7 +9,9 @@ from database import get_db
 from models import Division, Show, Class, Discipline, discipline_divisions
 from schemas import DivisionCreate, DivisionUpdate, DivisionOut, DivisionBulkCreate
 from routers.shows import _assert_show_access
+from routers.classes import _renumber_classes
 from division_names import division_key, division_label
+from grid_names import axis_delete_blocker, rename_grid_classes
 
 router = APIRouter(prefix="/shows/{show_id}/divisions", tags=["Divisions"])
 
@@ -111,6 +114,12 @@ async def list_divisions(
             sort_order=d.sort_order,
             class_count=counts.get(d.id, 0),
             discipline_ids=by_division.get(d.id, []),
+            # The riders' ages (migration 212). Left out, they read back as
+            # None, so a list that fed a form showed every age blank after a
+            # save -- and posting that form back would have cleared them.
+            age_min=d.age_min,
+            age_max=d.age_max,
+            label=division_label(d.name, d.age_min, d.age_max),
         )
         for d in divs
     ]
@@ -191,8 +200,19 @@ async def update_division(
     division = await db.get(Division, division_id)
     if not division or division.show_id != show_id:
         raise HTTPException(404, "Division not found")
-    if body.name is not None:
-        division.name = body.name
+    if body.name is not None and body.name.strip() != division.name:
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(422, "A division needs a name.")
+        # One division per spelling, as the bulk create keeps it: "Jr" is "Jr.".
+        others = await db.execute(
+            select(Division.name).where(Division.show_id == show_id, Division.id != division_id)
+        )
+        held = next((n for (n,) in others.all() if division_key(n) == division_key(name)), None)
+        if held is not None:
+            raise HTTPException(409, f"“{held}” is already on this show.")
+        await rename_grid_classes(db, show_id, old_name=division.name, new_name=name, division_id=division_id)
+        division.name = name
     if body.sort_order is not None:
         division.sort_order = body.sort_order
     # The riders' ages (migration 212): a side sent as null is cleared, a side
@@ -235,17 +255,35 @@ async def delete_division(
     x_api_key: str = Header(...),
     x_user_id: str = Header(...),
     x_user_role: str = Header(...),
+    with_classes: bool = Query(False),
     db: AsyncSession = Depends(get_db),
 ):
+    """Remove a division. One with classes is refused unless `with_classes`
+    asks for them to go too, and even then not if anybody has entered one: see
+    `grid_names.py`."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     division = await db.get(Division, division_id)
     if not division or division.show_id != show_id:
         raise HTTPException(404, "Division not found")
-    in_use = await db.execute(
-        select(func.count()).select_from(Class).where(Class.division_id == division_id)
+    result = await db.execute(
+        select(Class)
+        .options(selectinload(Class.entries), selectinload(Class.results))
+        .where(Class.division_id == division_id)
     )
-    if in_use.scalar_one() > 0:
+    classes = list(result.scalars().all())
+    if classes and not with_classes:
         raise HTTPException(409, "Division is assigned to one or more classes — reassign or remove those classes first.")
+    # Deleting classes takes what deleting one class takes (`delete_class`).
+    if classes and x_user_role not in ("ADMIN", "SHOW_SECRETARY", "SHOW_MANAGER"):
+        raise HTTPException(403, "Admin or Show Secretary access required")
+    refusal = axis_delete_blocker("division", division.name, classes)
+    if refusal:
+        raise HTTPException(409, refusal)
+    for cls in classes:
+        await db.delete(cls)
+    await db.flush()
     # Cascade clears discipline_divisions rows via ON DELETE CASCADE on the FK.
     await db.delete(division)
     await db.commit()
+    if classes:
+        await _renumber_classes(show_id, db)

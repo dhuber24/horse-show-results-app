@@ -6,6 +6,7 @@ import { registrationAnswered } from '@/lib/registration-window';
 import { EARLY_MOVE_IN_CODES } from '@/lib/stalls-open';
 import { isPermit } from '@/lib/permits';
 import { isCampingOption } from '@/lib/camping';
+import { chosenAxisRows } from '@/lib/class-order';
 import type { SkipKey, WizardStepsInput } from '../../../_wizard/steps';
 
 /** The rows the Lodging step manages, found by `code` — also what that step
@@ -64,14 +65,27 @@ async function getJson<T>(url: string, fallback: T): Promise<T> {
 }
 
 /**
- * Ten reads, so memoised for the request: a setup step's page and the desktop
+ * Twelve reads, so memoised for the request: a setup step's page and the desktop
  * sidebar beside it (`@sidebar/`) both need these counts, render in the same
- * request, and would otherwise make all ten twice.
+ * request, and would otherwise make all twelve twice.
  */
 export const fetchStepCounts = cache(async function fetchStepCounts(
   showId: string,
 ): Promise<WizardStepsInput> {
-  const [show, judges, sanctioning, fees, classes, futurities, showbill, sidePots, skips, highPoint] = await Promise.all([
+  const [
+    show,
+    judges,
+    sanctioning,
+    fees,
+    classes,
+    futurities,
+    showbill,
+    sidePots,
+    skips,
+    highPoint,
+    divisions,
+    disciplines,
+  ] = await Promise.all([
     fetchShow(showId),
     getJson<{ id: string }[]>(`${API_URL}/shows/${showId}/judges/`, []),
     getJson<{ association_id: string }[]>(
@@ -89,6 +103,8 @@ export const fetchStepCounts = cache(async function fetchStepCounts(
     // skips, which only means nothing is folded away -- never a lost step.
     getJson<{ steps: SkipKey[] }>(`${API_URL}/shows/${showId}/setup-skips`, { steps: [] }),
     getJson<{ point_system: unknown | null }>(`${API_URL}/shows/${showId}/high-point`, { point_system: null }),
+    getJson<{ name: string }[]>(`${API_URL}/shows/${showId}/divisions/`, []),
+    getJson<{ name: string }[]>(`${API_URL}/shows/${showId}/disciplines/`, []),
   ]);
 
   const lodgingFeeCount = fees.filter(isLodgingStepFee).length;
@@ -113,6 +129,8 @@ export const fetchStepCounts = cache(async function fetchStepCounts(
     sanctioningCount: sanctioning.length,
     lodgingFeeCount,
     feesCount: feesDone ? 1 : 0,
+    divisionCount: chosenAxisRows(divisions).length,
+    eventCount: chosenAxisRows(disciplines).length,
     classCount: classes.length,
     // Answered once the show saves its Horses & Riders rules (migration 210);
     // "no rules" counts.

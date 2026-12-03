@@ -4,7 +4,7 @@ import { describe, expect, it } from '@jest/globals';
 import { activeNavHref } from './active-nav';
 
 const base = '/admin/shows/abc';
-const hrefs = [`${base}/setup`, `${base}/classes`, `${base}/classes/judging`, `${base}/desk`, `${base}/fees`];
+const hrefs = [`${base}/setup`, `${base}/classes`, `${base}/classes/judging`, `${base}/desk`, `${base}/financials`];
 
 describe('activeNavHref', () => {
   it('matches the page itself', () => {
@@ -21,7 +21,7 @@ describe('activeNavHref', () => {
   });
 
   it('matches whole segments only', () => {
-    expect(activeNavHref(`${base}/feesreport`, hrefs)).toBeNull();
+    expect(activeNavHref(`${base}/financialsreport`, hrefs)).toBeNull();
   });
 
   it('ignores a trailing slash', () => {

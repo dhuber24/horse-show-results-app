@@ -31,3 +31,14 @@ export function divisionLabel(
   if (ages.every((n) => stated.has(n))) return name;
   return `${name} (${text})`;
 }
+
+/**
+ * When two division names are one division: periods, case and runs of spaces
+ * folded away, so "Jr." and "Jr" match. Mirrors `division_key` in
+ * `backend/division_names.py`, which `POST /shows/{id}/divisions/bulk` dedupes
+ * on — a screen offering names to add uses it so it never offers one the
+ * endpoint would quietly skip.
+ */
+export function divisionKey(name: string): string {
+  return name.replace(/\./g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+}

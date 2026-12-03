@@ -259,7 +259,8 @@ export default function JudgesEditor({
       )}
 
       {judges.length > 0 && (
-        <ul className="space-y-1 mb-4">
+        // `data-rows`: lit under the pointer on the desktop layout (`globals.css`).
+        <ul data-rows className="space-y-1 mb-4">
           {judges.map((judge) => (
             <li key={judge.id} className="border-b py-2" style={{ borderColor: COLORS.borderSoft }}>
               <div className="flex items-start justify-between gap-4">

@@ -140,9 +140,17 @@ function stepHint(key: WizardStepKey, counts: WizardStepsInput): string {
       return counts.feesCount > 0
         ? 'Class fees configured — the office fee, assessments, an all-day pass.'
         : 'An office fee, an association assessment, an all-day pass, a jackpot line.';
+    case 'divisions': {
+      const { divisionCount: d, eventCount: e } = counts;
+      if (d === 0 && e === 0) return 'Choose the divisions and events this show runs.';
+      const parts = `${d} division${d === 1 ? '' : 's'} and ${e} event${e === 1 ? '' : 's'}`;
+      return d === 0 || e === 0
+        ? `${parts} — the Class Builder needs at least one of each.`
+        : `${parts}.`;
+    }
     case 'classes':
       return counts.classCount === 0
-        ? 'No classes yet — build the schedule from disciplines and divisions.'
+        ? 'No classes yet — build the schedule from your divisions and events.'
         : `${counts.classCount} class${counts.classCount === 1 ? '' : 'es'} on the schedule.`;
     case 'futurities': {
       if (counts.futurityCount === 0 && counts.sidePotCount === 0)

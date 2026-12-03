@@ -462,7 +462,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'show-setup',
         q: 'How do I set up a show?',
         a: [
-          'Create the show and the setup wizard walks you through it, one step at a time: Basics & Staff, Judges, Lodging, Class Builder, Sanctioning, Futurities & Side Pots, Fees, Scoring, Paperwork and Show Bill. A step that doesn\'t apply to your show can be skipped.',
+          'Create the show and the setup wizard walks you through it, one step at a time: Basics & Staff, Judges, Lodging, Divisions & Events, Class Builder, Horses & Riders, Sanctioning, Futurities & Side Pots, Fees, Scoring, Paperwork and Show Bill. Choose the divisions and events your show runs before the Class Builder — its grid is made of them. A step that doesn\'t apply to your show can be skipped.',
         ],
       },
       {

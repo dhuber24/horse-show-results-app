@@ -1,0 +1,983 @@
+'use client';
+
+import { useRef, useState, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
+import { useRegisterStepAutosave } from '../_lib/StepAutosave';
+import { errorMessage } from '@/lib/api-error';
+import { UNASSIGNED_LABEL, chosenAxisRows } from '@/lib/class-order';
+import { divisionKey, divisionLabel } from '@/lib/division-label';
+
+/**
+ * The divisions and events this show runs (setup step, 2026-12-02).
+ *
+ * Two lists, each built the same way: open its *Add* panel at the top and
+ * click a name on the show type's standard list, or type one of the show's
+ * own. Both are the show's own rows — `divisions` and `disciplines` ("events"
+ * on screen) — and the Class Builder's grid draws exactly these, an event per
+ * column and a division per row.
+ *
+ * **The Add panel folds away** once a list has rows, so a show that is set up
+ * reads as its two lists rather than as two catalogues. It starts open on a
+ * list that is still empty. Its chips are headed "Select from popular
+ * Divisions used at other shows" (or Events) — the user's wording; it named
+ * the association's list until then. **Each whole section folds too**, down to
+ * its heading and count.
+ *
+ * **A name saves on the click**, the same as a square of the Class Builder's
+ * grid: there is nothing to fill in about a name, so a Save button would only
+ * be a second press. Clicks are queued and sent one request at a time, each
+ * carrying every name queued so far, so a run of quick clicks cannot race the
+ * endpoint's duplicate check and leaving the step waits for the queue.
+ *
+ * **Every row can be renamed and removed.** A rename carries to the classes
+ * the grid named after the old name ("Halter Open"); a class named by hand
+ * keeps its own. Removing a row nothing uses is one click. Removing one with
+ * classes asks first and takes those classes with it — unless anybody has
+ * entered one, which the endpoint refuses by name (`grid_names.py`).
+ *
+ * **Division ages** (migration 212) are typed beside each division and saved
+ * together — the one thing on the step that is typed rather than clicked — by
+ * *Save ages* or on the way out of the step.
+ */
+
+export type DivisionRow = {
+  id: string;
+  name: string;
+  class_count?: number | null;
+  age_min?: number | null;
+  age_max?: number | null;
+};
+
+export type EventRow = {
+  id: string;
+  name: string;
+  class_count?: number | null;
+};
+
+type Row = DivisionRow | EventRow;
+type Axis = 'division' | 'event';
+type Ages = { min: string; max: string };
+type Renaming = { axis: Axis; id: string; draft: string };
+
+const COPY: Record<
+  Axis,
+  {
+    title: string;
+    singular: string;
+    plural: string;
+    path: string;
+    blurb: string;
+    placeholder: string;
+    /** Above the standard-list chips. */
+    libraryHeading: string;
+    /** In place of the chips once the show has every name on the list. */
+    libraryDone: string;
+  }
+> = {
+  division: {
+    title: 'Divisions',
+    singular: 'division',
+    plural: 'divisions',
+    path: 'divisions',
+    blurb:
+      'Who a class is for — Open, Amateur, Youth 14-18, Walk-Trot, Lead Line. Each is a row of the Class Builder’s grid.',
+    placeholder: 'e.g. Jr. 13 & Under',
+    // The user's wording (2026-12-02), in place of "From the APHA list": the
+    // association's name meant nothing to an office choosing its divisions.
+    libraryHeading: 'Select from popular Divisions used at other shows',
+    libraryDone: 'Every popular division is already on this show.',
+  },
+  event: {
+    title: 'Events',
+    singular: 'event',
+    plural: 'events',
+    path: 'disciplines',
+    blurb:
+      'What is shown — Halter, Showmanship, Western Pleasure, Trail, Barrel Racing. Each is a column of the Class Builder’s grid.',
+    placeholder: 'e.g. Keyhole Race',
+    libraryHeading: 'Select from popular Events used at other shows',
+    libraryDone: 'Every popular event is already on this show.',
+  },
+};
+
+const COLORS = {
+  text: 'var(--foreground)',
+  muted: 'var(--muted)',
+  border: 'var(--border)',
+  soft: 'var(--bg-subtle)',
+  bg: 'var(--surface)',
+  accent: 'var(--accent)',
+} as const;
+
+/** How a name is matched against the show's rows — what each bulk endpoint
+ *  dedupes on, or stricter: "Jr." is "Jr" (`division_key`), and an event is
+ *  matched on case and surrounding space, as the Class Builder always has. */
+function keyFor(axis: Axis, name: string): string {
+  return axis === 'division' ? divisionKey(name) : name.trim().toLowerCase();
+}
+
+/** A name as typed, tidied: trimmed, inner runs of space made one. */
+const tidy = (name: string) => name.trim().replace(/\s+/g, ' ');
+
+/** Why a name cannot be one of the show's rows, or null. `except` is the row
+ *  being renamed, which may keep or respell its own name. */
+function nameProblem(axis: Axis, name: string, rows: Row[], except?: string): string | null {
+  if (!name) return `A ${COPY[axis].singular} needs a name.`;
+  const key = keyFor(axis, name);
+  const held = rows.find((r) => r.id !== except && keyFor(axis, r.name) === key);
+  if (held) return `“${held.name}” is already on this show.`;
+  if (key === keyFor(axis, UNASSIGNED_LABEL)) {
+    return `“${UNASSIGNED_LABEL}” is kept for classes a show bill gave no ${COPY[axis].singular} — pick another name.`;
+  }
+  return null;
+}
+
+const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+
+const asText = (n: number | null | undefined) => (n == null ? '' : String(n));
+
+const agesOf = (rows: DivisionRow[]): Record<string, Ages> =>
+  Object.fromEntries(rows.map((d) => [d.id, { min: asText(d.age_min), max: asText(d.age_max) }]));
+
+/** An age as typed: null for blank, NaN for something that is not 1-120. */
+function age(value: string): number | null {
+  if (value.trim() === '') return null;
+  const n = Number(value.trim());
+  return Number.isInteger(n) && n >= 1 && n <= 120 ? n : Number.NaN;
+}
+
+function agesProblem(name: string, ages: Ages): string | null {
+  const min = age(ages.min);
+  const max = age(ages.max);
+  if (Number.isNaN(min) || Number.isNaN(max)) return `${name}: an age is a whole number from 1 to 120.`;
+  if (min != null && max != null && min > max) return `${name}: the youngest age is older than the oldest.`;
+  return null;
+}
+
+const EMPTY_AGES: Ages = { min: '', max: '' };
+const sameAges = (a: Ages | undefined, b: Ages | undefined) =>
+  (a ?? EMPTY_AGES).min === (b ?? EMPTY_AGES).min && (a ?? EMPTY_AGES).max === (b ?? EMPTY_AGES).max;
+
+const classesText = (n: number) => `${n} class${n === 1 ? '' : 'es'}`;
+
+/**
+ * Names waiting to be created, sent one request at a time.
+ *
+ * Each request takes every name queued so far, since the bulk endpoints take a
+ * list. A click while a request is out joins the queue and the running drain
+ * picks it up; leaving the step waits for the queue to empty (capped, so a
+ * request that never returns cannot trap somebody on the step).
+ */
+function useAddQueue(post: (names: string[]) => Promise<void>) {
+  const queue = useRef<string[]>([]);
+  const running = useRef(false);
+  const postRef = useRef(post);
+  postRef.current = post;
+  const [pending, setPending] = useState<string[]>([]);
+
+  async function drain() {
+    if (running.current) return;
+    running.current = true;
+    try {
+      while (queue.current.length > 0) {
+        const names = queue.current.splice(0);
+        try {
+          await postRef.current(names);
+        } finally {
+          setPending((prev) => prev.filter((n) => !names.includes(n)));
+        }
+      }
+    } finally {
+      running.current = false;
+    }
+  }
+
+  function enqueue(name: string) {
+    queue.current.push(name);
+    setPending((prev) => [...prev, name]);
+    void drain();
+  }
+
+  const busy = () => queue.current.length > 0 || running.current;
+  useRegisterStepAutosave(async () => {
+    const deadline = Date.now() + 15_000;
+    while (busy() && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }, busy);
+
+  return { pending, enqueue };
+}
+
+export default function DivisionsEventsClient({
+  showId,
+  initialDivisions,
+  initialEvents,
+  standardDivisions,
+  standardEvents,
+}: {
+  showId: string;
+  /** The show's own rows, the importer's "Unassigned" placeholder left out. */
+  initialDivisions: DivisionRow[];
+  initialEvents: EventRow[];
+  /** The standard list's names for this show type, alphabetical. */
+  standardDivisions: string[];
+  standardEvents: string[];
+}) {
+  const router = useRouter();
+  const [divisions, setDivisions] = useState<DivisionRow[]>(() => [...initialDivisions].sort(byName));
+  const [events, setEvents] = useState<EventRow[]>(() => [...initialEvents].sort(byName));
+  // Read after an await, where the render's own lists may be a click behind.
+  const divisionsRef = useRef(divisions);
+  divisionsRef.current = divisions;
+  const eventsRef = useRef(events);
+  eventsRef.current = events;
+  const rowsOf = (axis: Axis): Row[] => (axis === 'division' ? divisionsRef.current : eventsRef.current);
+  const [errors, setErrors] = useState<Record<Axis, string | null>>({
+    division: null,
+    event: null,
+  });
+  const [removing, setRemoving] = useState<Set<string>>(new Set());
+  /** A row with classes whose Remove was pressed: it asks before going. */
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [renaming, setRenaming] = useState<Renaming | null>(null);
+  const [savingRename, setSavingRename] = useState(false);
+
+  const [ages, setAges] = useState<Record<string, Ages>>(() => agesOf(initialDivisions));
+  const [savedAges, setSavedAges] = useState<Record<string, Ages>>(() => agesOf(initialDivisions));
+  const [savingAges, setSavingAges] = useState(false);
+  const [agesNotice, setAgesNotice] = useState<string | null>(null);
+
+  const setError = (axis: Axis, message: string | null) => setErrors((prev) => ({ ...prev, [axis]: message }));
+
+  /** The step ticks on "one of each", so the tab bar and the sidebar are
+   *  re-read only when a list goes from empty to not, or back. */
+  function refreshIfCrossed(before: number, after: number) {
+    if ((before === 0) !== (after === 0)) router.refresh();
+  }
+
+  /** Re-reads one list after a change: the ids, names and class counts are
+   *  the server's, and a name another tab added meanwhile turns up too. */
+  async function reload(axis: Axis) {
+    const res = await fetch(`/api/shows/${showId}/${COPY[axis].path}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return;
+    const rows = chosenAxisRows((await res.json()) as Row[]).sort(byName);
+    if (axis === 'division') {
+      const fresh = agesOf(rows as DivisionRow[]);
+      // A division already on screen keeps whatever is typed against it.
+      setAges((prev) => ({ ...fresh, ...prev }));
+      setSavedAges((prev) => ({ ...fresh, ...prev }));
+      refreshIfCrossed(divisionsRef.current.length, rows.length);
+      setDivisions(rows as DivisionRow[]);
+    } else {
+      refreshIfCrossed(eventsRef.current.length, rows.length);
+      setEvents(rows as EventRow[]);
+    }
+  }
+
+  async function post(axis: Axis, names: string[]) {
+    setError(axis, null);
+    // A new division is offered under every event the show has, as the Class
+    // Builder always did; a class's own create registers its pair anyway.
+    const body = axis === 'division' ? { names, discipline_ids: eventsRef.current.map((e) => e.id) } : { names };
+    try {
+      const res = await fetch(`/api/shows/${showId}/${COPY[axis].path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json().catch(() => null);
+      if (!res.ok) {
+        setError(axis, errorMessage(json, `Could not add ${names.join(', ')}.`));
+        return;
+      }
+    } catch {
+      setError(axis, 'Network error — please try again.');
+      return;
+    }
+    await reload(axis);
+  }
+
+  const divisionQueue = useAddQueue((names) => post('division', names));
+  const eventQueue = useAddQueue((names) => post('event', names));
+
+  /** Takes a row off the show. One with classes goes only once confirmed, and
+   *  takes its classes with it. */
+  async function remove(axis: Axis, row: Row) {
+    const withClasses = (row.class_count ?? 0) > 0;
+    setError(axis, null);
+    setConfirming(null);
+    setRemoving((prev) => new Set(prev).add(row.id));
+    try {
+      const query = withClasses ? '?with_classes=true' : '';
+      const res = await fetch(`/api/shows/${showId}/${COPY[axis].path}/${row.id}${query}`, { method: 'DELETE' });
+      if (!res.ok && res.status !== 204) {
+        const json = await res.json().catch(() => null);
+        setError(axis, errorMessage(json, `Could not remove “${row.name}”.`));
+        return;
+      }
+      if (axis === 'division') {
+        refreshIfCrossed(divisionsRef.current.length, divisionsRef.current.length - 1);
+        setDivisions((prev) => prev.filter((d) => d.id !== row.id));
+        const drop = (prev: Record<string, Ages>) => {
+          const next = { ...prev };
+          delete next[row.id];
+          return next;
+        };
+        setAges(drop);
+        setSavedAges(drop);
+      } else {
+        refreshIfCrossed(eventsRef.current.length, eventsRef.current.length - 1);
+        setEvents((prev) => prev.filter((e) => e.id !== row.id));
+      }
+      if (renaming?.id === row.id) setRenaming(null);
+      if (withClasses) {
+        // The classes went too: the other list's counts and the Class
+        // Builder's tick are out of date.
+        await reload(axis === 'division' ? 'event' : 'division');
+        router.refresh();
+      }
+    } catch {
+      setError(axis, 'Network error — please try again.');
+    } finally {
+      setRemoving((prev) => {
+        const next = new Set(prev);
+        next.delete(row.id);
+        return next;
+      });
+    }
+  }
+
+  // ── Renaming ───────────────────────────────────────────────────────────────
+
+  /** Saves the open rename, if its name changed. False when something
+   *  stopped it, with the reason on screen and the box still open. */
+  async function saveRename(): Promise<boolean> {
+    const open = renaming;
+    if (!open) return true;
+    const row = rowsOf(open.axis).find((r) => r.id === open.id);
+    const name = tidy(open.draft);
+    if (!row || name === row.name) {
+      setRenaming(null);
+      return true;
+    }
+    const problem = nameProblem(open.axis, name, rowsOf(open.axis), row.id);
+    if (problem) {
+      setError(open.axis, problem);
+      return false;
+    }
+    setSavingRename(true);
+    setError(open.axis, null);
+    try {
+      const res = await fetch(`/api/shows/${showId}/${COPY[open.axis].path}/${row.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => null);
+        setError(open.axis, errorMessage(json, `Could not rename “${row.name}”.`));
+        return false;
+      }
+    } catch {
+      setError(open.axis, 'Network error — please try again.');
+      return false;
+    } finally {
+      setSavingRename(false);
+    }
+    setRenaming(null);
+    await reload(open.axis);
+    return true;
+  }
+
+  /** Opens a row's name for editing — after saving one already open, so a
+   *  second Rename never drops what was typed in the first. */
+  async function startRename(axis: Axis, row: Row) {
+    if (renaming && !(await saveRename())) return;
+    setConfirming(null);
+    setError(axis, null);
+    setRenaming({ axis, id: row.id, draft: row.name });
+  }
+
+  function cancelRename() {
+    if (renaming) setError(renaming.axis, null);
+    setRenaming(null);
+  }
+
+  const renameDirty = () => {
+    if (!renaming) return false;
+    const row = rowsOf(renaming.axis).find((r) => r.id === renaming.id);
+    return row != null && tidy(renaming.draft) !== row.name;
+  };
+
+  // Leaving the step saves a rename left open; a refusal stays on the step.
+  useRegisterStepAutosave(async () => {
+    if (!renameDirty()) return;
+    if (!(await saveRename())) throw new Error('The new name was not saved.');
+  }, renameDirty);
+
+  // ── Division ages ──────────────────────────────────────────────────────────
+
+  const changedAges = divisions.filter((d) => !sameAges(ages[d.id], savedAges[d.id]));
+
+  function setAge(id: string, patch: Partial<Ages>) {
+    setAges((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] ?? EMPTY_AGES), ...patch },
+    }));
+    setAgesNotice(null);
+    setError('division', null);
+  }
+
+  /** Saves every division whose ages changed. False when something stopped
+   *  it, with the reason on screen. */
+  async function saveAges(): Promise<boolean> {
+    for (const d of changedAges) {
+      const problem = agesProblem(d.name, ages[d.id] ?? EMPTY_AGES);
+      if (problem) {
+        setError('division', problem);
+        return false;
+      }
+    }
+    setSavingAges(true);
+    setError('division', null);
+    const done: Record<string, Ages> = {};
+    let ok = true;
+    try {
+      for (const d of changedAges) {
+        const typed = ages[d.id] ?? EMPTY_AGES;
+        const res = await fetch(`/api/shows/${showId}/divisions/${d.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            age_min: age(typed.min),
+            age_max: age(typed.max),
+          }),
+        });
+        if (!res.ok) {
+          const json = await res.json().catch(() => null);
+          setError('division', errorMessage(json, `Could not save the ages for ${d.name}.`));
+          ok = false;
+          break;
+        }
+        done[d.id] = typed;
+      }
+    } catch {
+      setError('division', 'Network error — please try again.');
+      ok = false;
+    } finally {
+      setSavingAges(false);
+    }
+    const count = Object.keys(done).length;
+    if (count > 0) {
+      setSavedAges((prev) => ({ ...prev, ...done }));
+      setAgesNotice(`Saved the ages for ${count} division${count === 1 ? '' : 's'}.`);
+    }
+    return ok;
+  }
+
+  // Leaving the step saves the ages typed; a refusal stays on the step with
+  // its reason showing. Nothing typed is a no-op, as every step flush must be.
+  useRegisterStepAutosave(
+    async () => {
+      if (changedAges.length === 0) return;
+      if (!(await saveAges())) throw new Error('The division ages were not saved.');
+    },
+    () => changedAges.length > 0,
+  );
+
+  // ── Rows ───────────────────────────────────────────────────────────────────
+
+  /** A row's name: as saved, or the box it is being renamed in. */
+  function nameCell(axis: Axis, row: Row, label?: string) {
+    if (renaming?.id === row.id) {
+      const used = row.class_count ?? 0;
+      return (
+        <form
+          className="flex items-center gap-2 flex-wrap"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void saveRename();
+          }}
+        >
+          <input
+            type="text"
+            value={renaming.draft}
+            maxLength={100}
+            autoFocus
+            onChange={(e) => setRenaming({ ...renaming, draft: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                cancelRename();
+              }
+            }}
+            aria-label={`New name for ${row.name}`}
+            className="w-56 max-w-full border rounded px-2 py-1 text-sm"
+            style={{
+              borderColor: COLORS.border,
+              backgroundColor: COLORS.bg,
+              color: COLORS.text,
+            }}
+          />
+          <button
+            type="submit"
+            disabled={savingRename || !tidy(renaming.draft)}
+            className="text-xs rounded px-2.5 py-1 font-medium disabled:opacity-50"
+            style={{ backgroundColor: COLORS.text, color: COLORS.soft }}
+          >
+            {savingRename ? 'Saving…' : 'Save'}
+          </button>
+          <button
+            type="button"
+            onClick={cancelRename}
+            disabled={savingRename}
+            className="text-xs hover:underline disabled:opacity-50"
+            style={{ color: COLORS.muted }}
+          >
+            Cancel
+          </button>
+          {used > 0 && (
+            <span className="basis-full text-xs" style={{ color: COLORS.muted }}>
+              Its {classesText(used)} named after it in the Class Builder are renamed to match.
+            </span>
+          )}
+        </form>
+      );
+    }
+    const used = row.class_count ?? 0;
+    return (
+      <>
+        <span style={{ color: COLORS.text }}>{row.name}</span>
+        {label && label !== row.name && (
+          <span className="block text-xs" style={{ color: COLORS.muted }}>
+            Shows as {label}
+          </span>
+        )}
+        {used > 0 && (
+          <span className="block text-xs" style={{ color: COLORS.muted }}>
+            In {classesText(used)}
+          </span>
+        )}
+        {confirming === row.id && (
+          <span
+            className="mt-1 flex items-center gap-2 flex-wrap text-xs"
+            role="group"
+            aria-label={`Remove ${row.name}?`}
+          >
+            <span style={{ color: COLORS.text }}>
+              Remove {row.name} and its {classesText(used)}?
+            </span>
+            <button
+              type="button"
+              onClick={() => void remove(axis, row)}
+              className="rounded px-2.5 py-1 font-medium"
+              style={{
+                backgroundColor: 'var(--error)',
+                color: 'var(--surface)',
+              }}
+            >
+              Remove it and its {classesText(used)}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirming(null)}
+              className="hover:underline"
+              style={{ color: COLORS.muted }}
+            >
+              Cancel
+            </button>
+          </span>
+        )}
+      </>
+    );
+  }
+
+  /** Rename and Remove — hidden while the row's own name is being edited. */
+  function actions(axis: Axis, row: Row) {
+    if (renaming?.id === row.id) return null;
+    const busy = removing.has(row.id);
+    return (
+      <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+        <button
+          type="button"
+          onClick={() => void startRename(axis, row)}
+          disabled={busy || savingRename}
+          aria-label={`Rename ${row.name}`}
+          className="text-xs rounded border px-2 py-0.5 disabled:opacity-50"
+          style={{
+            borderColor: COLORS.border,
+            color: COLORS.text,
+            backgroundColor: COLORS.bg,
+          }}
+        >
+          Rename
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setError(axis, null);
+            if ((row.class_count ?? 0) > 0) setConfirming(confirming === row.id ? null : row.id);
+            else void remove(axis, row);
+          }}
+          disabled={busy}
+          aria-label={`Remove ${row.name}`}
+          className="text-xs rounded border px-2 py-0.5 disabled:opacity-50"
+          style={{
+            borderColor: COLORS.border,
+            color: 'var(--error)',
+            backgroundColor: COLORS.bg,
+          }}
+        >
+          {busy ? 'Removing…' : 'Remove'}
+        </button>
+      </span>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <AxisCard
+        axis="division"
+        rows={divisions}
+        library={standardDivisions}
+        pending={divisionQueue.pending}
+        onAdd={divisionQueue.enqueue}
+        error={errors.division}
+        setError={(m) => setError('division', m)}
+      >
+        {divisions.length > 0 && (
+          <>
+            <p className="text-xs" style={{ color: COLORS.muted }}>
+              Leave the rider ages blank if the division&rsquo;s name already shows them, such as &ldquo;Youth
+              14-18&rdquo;, or if it has no age limit, such as Open. Ages typed here print beside the name — &ldquo;Jr.
+              (11-13)&rdquo; — wherever the division shows on its own, and on the show bill.
+            </p>
+            <div className="overflow-x-auto">
+              <table className="text-sm w-full">
+                <thead>
+                  <tr className="text-xs text-left" style={{ color: COLORS.muted }}>
+                    <th className="pr-4 pb-1 font-normal">Division</th>
+                    <th className="pr-2 pb-1 font-normal whitespace-nowrap">Rider Age from:</th>
+                    <th className="pr-4 pb-1 font-normal whitespace-nowrap">Rider Age to:</th>
+                    <th className="pb-1 font-normal">
+                      <span className="sr-only">Rename or remove</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {divisions.map((d) => {
+                    const typed = ages[d.id] ?? EMPTY_AGES;
+                    const min = age(typed.min);
+                    const max = age(typed.max);
+                    const valid =
+                      !Number.isNaN(min) && !Number.isNaN(max) && !(min != null && max != null && min > max);
+                    const label = valid ? divisionLabel(d.name, min, max) : d.name;
+                    return (
+                      <tr key={d.id} className="border-t align-top" style={{ borderColor: COLORS.soft }}>
+                        <td className="pr-4 py-1.5">{nameCell('division', d, label)}</td>
+                        <td className="pr-2 py-1.5">
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            max={120}
+                            value={typed.min}
+                            onChange={(e) => setAge(d.id, { min: e.target.value })}
+                            aria-label={`Rider age from, ${d.name}`}
+                            className="w-16 border rounded px-2 py-1 text-sm"
+                            style={{
+                              borderColor: valid ? COLORS.border : 'var(--error)',
+                            }}
+                          />
+                        </td>
+                        <td className="pr-4 py-1.5">
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            max={120}
+                            value={typed.max}
+                            onChange={(e) => setAge(d.id, { max: e.target.value })}
+                            aria-label={`Rider age to, ${d.name}`}
+                            className="w-16 border rounded px-2 py-1 text-sm"
+                            style={{
+                              borderColor: valid ? COLORS.border : 'var(--error)',
+                            }}
+                          />
+                        </td>
+                        <td className="py-1.5 text-right">{actions('division', d)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            {(changedAges.length > 0 || agesNotice) && (
+              <div className="flex items-center gap-3 flex-wrap">
+                {changedAges.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void saveAges()}
+                    disabled={savingAges}
+                    className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50"
+                    style={{ backgroundColor: COLORS.text, color: COLORS.soft }}
+                  >
+                    {savingAges ? 'Saving…' : 'Save ages'}
+                  </button>
+                )}
+                {agesNotice && changedAges.length === 0 && (
+                  <span className="text-sm" role="status" style={{ color: 'var(--success-strong)' }}>
+                    {agesNotice}
+                  </span>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </AxisCard>
+
+      <AxisCard
+        axis="event"
+        rows={events}
+        library={standardEvents}
+        pending={eventQueue.pending}
+        onAdd={eventQueue.enqueue}
+        error={errors.event}
+        setError={(m) => setError('event', m)}
+      >
+        {events.length > 0 && (
+          // `data-rows`: lit under the pointer on the desktop layout, like the
+          // Divisions table above it (see `globals.css`).
+          <ul data-rows>
+            {events.map((e) => (
+              <li
+                key={e.id}
+                className="flex items-start justify-between gap-3 py-1.5 border-t text-sm"
+                style={{ borderColor: COLORS.soft }}
+              >
+                <div className="min-w-0">{nameCell('event', e)}</div>
+                {actions('event', e)}
+              </li>
+            ))}
+          </ul>
+        )}
+      </AxisCard>
+    </div>
+  );
+}
+
+/**
+ * One list, folding to its heading: a folding panel to add to it at the top — the standard names the
+ * show does not have yet, and a box for a name of its own — then what the
+ * show has.
+ */
+function AxisCard({
+  axis,
+  rows,
+  library,
+  pending,
+  onAdd,
+  error,
+  setError,
+  children,
+}: {
+  axis: Axis;
+  rows: Row[];
+  library: string[];
+  pending: string[];
+  onAdd: (name: string) => void;
+  error: string | null;
+  setError: (message: string | null) => void;
+  children: ReactNode;
+}) {
+  const copy = COPY[axis];
+  const [draft, setDraft] = useState('');
+  // Open on an empty list, where adding is the only thing to do; folded on
+  // one that has rows. After that it stays as it was left.
+  const [open, setOpen] = useState(() => rows.length === 0);
+  // The whole section folds too, down to its heading and count.
+  const [sectionOpen, setSectionOpen] = useState(true);
+  const have = new Set(rows.map((r) => keyFor(axis, r.name)));
+  const queued = new Set(pending.map((n) => keyFor(axis, n)));
+  const offered = library.filter((name) => !have.has(keyFor(axis, name)));
+
+  function addTyped() {
+    const typed = tidy(draft);
+    if (!typed) return;
+    const key = keyFor(axis, typed);
+    const problem = nameProblem(axis, typed, rows);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    if (queued.has(key)) {
+      setDraft('');
+      return;
+    }
+    setError(null);
+    // A name the standard list carries is added in the list's spelling.
+    onAdd(library.find((name) => keyFor(axis, name) === key) ?? typed);
+    setDraft('');
+  }
+
+  const headingId = `${axis}-heading`;
+  const bodyId = `${axis}-section-body`;
+  const panelId = `${axis}-add-panel`;
+  // Shown folded or not: a refusal from leaving the step names a problem in
+  // here, and a folded section must still say so.
+  const errorLine = error && (
+    <p className="text-sm" role="alert" style={{ color: 'var(--error)' }}>
+      {error}
+    </p>
+  );
+  return (
+    <section
+      className="p-4 rounded-lg border space-y-3"
+      style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
+      aria-labelledby={headingId}
+    >
+      <div>
+        <h2 id={headingId} className="text-base font-semibold" style={{ color: COLORS.text }}>
+          <button
+            type="button"
+            onClick={() => setSectionOpen((o) => !o)}
+            aria-expanded={sectionOpen}
+            aria-controls={bodyId}
+            className="w-full flex items-baseline gap-2 text-left"
+          >
+            <span aria-hidden="true" className="inline-block w-3 text-sm">
+              {sectionOpen ? '▾' : '▸'}
+            </span>
+            {copy.title}
+            <span className="text-sm font-normal" style={{ color: COLORS.muted }}>
+              {rows.length} on this show
+            </span>
+          </button>
+        </h2>
+        {sectionOpen && (
+          <p className="text-xs mt-0.5 ml-5" style={{ color: COLORS.muted }}>
+            {copy.blurb}
+          </p>
+        )}
+      </div>
+
+      {!sectionOpen && errorLine}
+      {sectionOpen && (
+        <div id={bodyId} className="space-y-3">
+          <div className="rounded border" style={{ borderColor: COLORS.border, backgroundColor: COLORS.soft }}>
+            <button
+              type="button"
+              onClick={() => setOpen((o) => !o)}
+              aria-expanded={open}
+              aria-controls={panelId}
+              className="w-full flex items-center gap-2 px-3 py-2 text-sm font-medium text-left"
+              style={{ color: COLORS.text }}
+            >
+              <span aria-hidden="true" className="inline-block w-3">
+                {open ? '▾' : '▸'}
+              </span>
+              Add {copy.plural}
+              {!open && pending.length > 0 && (
+                <span className="text-xs font-normal" style={{ color: COLORS.muted }}>
+                  — adding {pending.length}…
+                </span>
+              )}
+            </button>
+            {open && (
+              <div id={panelId} className="px-3 pb-3 space-y-3">
+                {library.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-xs font-medium" style={{ color: COLORS.text }}>
+                      {copy.libraryHeading}
+                    </p>
+                    {offered.length === 0 ? (
+                      <p className="text-xs" style={{ color: COLORS.muted }}>
+                        {copy.libraryDone}
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {offered.map((name) => {
+                          const adding = queued.has(keyFor(axis, name));
+                          return (
+                            <button
+                              key={name}
+                              type="button"
+                              onClick={() => {
+                                setError(null);
+                                onAdd(name);
+                              }}
+                              disabled={adding}
+                              aria-label={`Add ${name}`}
+                              className="text-xs rounded-full border px-2.5 py-1 disabled:opacity-60"
+                              style={{
+                                borderColor: COLORS.border,
+                                backgroundColor: adding ? 'var(--warning-bg)' : COLORS.bg,
+                                color: COLORS.text,
+                              }}
+                            >
+                              {adding ? `Adding ${name}…` : `+ ${name}`}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <form
+                  className="flex items-end gap-2 flex-wrap"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    addTyped();
+                  }}
+                >
+                  <label className="block text-xs" style={{ color: COLORS.text }}>
+                    <span className="font-medium">Add your own {copy.singular}</span>
+                    <input
+                      type="text"
+                      value={draft}
+                      maxLength={100}
+                      onChange={(e) => setDraft(e.target.value)}
+                      placeholder={copy.placeholder}
+                      className="mt-1 block w-64 max-w-full border rounded px-2 py-1.5 text-sm"
+                      style={{
+                        borderColor: COLORS.border,
+                        backgroundColor: COLORS.bg,
+                        color: COLORS.text,
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={!draft.trim()}
+                    className="text-sm rounded px-3 py-1.5 border disabled:opacity-50"
+                    style={{
+                      borderColor: COLORS.border,
+                      color: COLORS.text,
+                      backgroundColor: COLORS.bg,
+                    }}
+                  >
+                    Add
+                  </button>
+                </form>
+              </div>
+            )}
+          </div>
+
+          {errorLine}
+
+          {rows.length === 0 ? (
+            <p className="text-sm" style={{ color: COLORS.muted }}>
+              No {copy.plural} yet — pick the ones this show runs from the list above, or type your own.
+            </p>
+          ) : (
+            children
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

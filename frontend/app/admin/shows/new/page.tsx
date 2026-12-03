@@ -48,6 +48,8 @@ export default async function NewShowPage() {
     sanctioningCount: 0,
     lodgingFeeCount: 0,
     feesCount: 0,
+    divisionCount: 0,
+    eventCount: 0,
     classCount: 0,
     futurityCount: 0,
     sidePotCount: 0,

@@ -39,7 +39,8 @@ export default async function EntryFeesPage({ params }: { params: Promise<{ id: 
           { label: 'Admin', href: '/admin' },
           { label: 'Shows', href: '/admin/shows' },
           { label: show.name, href: `/admin/shows/${id}` },
-          { label: 'Fee Schedule', href: `/admin/shows/${id}/fees` },
+          { label: 'Setup', href: `/admin/shows/${id}/setup` },
+          { label: 'Show Fees', href: `/admin/shows/${id}/setup/fees` },
           { label: 'Entry Fees' },
         ]} />
         <div className="flex items-center gap-2 mt-2">

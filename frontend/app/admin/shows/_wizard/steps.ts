@@ -6,9 +6,9 @@ import type { HorseRiderSummary } from '@/lib/horse-rider-rules';
  * per skippable step, plus the second feature of each step that sets up two:
  * `sidepots` (Futurities & Side Pots) and `highpoint` (Scoring, beside the
  * judge cards). Mirrors `SKIPPABLE_STEPS` in
- * `backend/routers/show_setup.py`, which refuses any other key. Basics, the
- * Class Builder, Paperwork and the Show Bill have none: a show cannot do
- * without them.
+ * `backend/routers/show_setup.py`, which refuses any other key. Basics,
+ * Divisions & Events, the Class Builder, Paperwork and the Show Bill have none:
+ * a show cannot do without them.
  */
 export type SkipKey = WizardStepKey | 'sidepots' | 'highpoint';
 
@@ -57,6 +57,12 @@ export type WizardStepsInput = {
   sanctioningCount: number;
   lodgingFeeCount: number;
   feesCount: number;
+  /** The show's own divisions and events (disciplines), the importer's
+   *  "Unassigned" placeholder left out. The Divisions & Events step ticks once
+   *  there is one of each: the Class Builder's grid is the one crossed with the
+   *  other, and with either list empty it has no squares to click. */
+  divisionCount: number;
+  eventCount: number;
   /** Classes on the schedule. Building them is the biggest job in setting up a
    *  show, so it is a step in the wizard rather than an errand you are expected
    *  to remember from the dashboard. */
@@ -114,6 +120,8 @@ export function buildSteps({
   sanctioningCount,
   lodgingFeeCount,
   feesCount,
+  divisionCount,
+  eventCount,
   classCount,
   horseRiderRules = null,
   futurityCount,
@@ -147,6 +155,19 @@ export function buildSteps({
       label: 'Lodging',
       href: `/admin/shows/${showId}/setup/lodging`,
       done: lodgingFeeCount > 0,
+    },
+    // Straight before the Class Builder, because the builder's grid is these
+    // two lists crossed: each event a column, each division a row. The office
+    // names only what this show runs (2026-12-02, on the user's instruction) —
+    // the grid used to draw the whole of the show type's standard library, and
+    // a show running eight events and six divisions hunted through thirty
+    // columns of somebody else's. No skip: a show with no classes is not a show,
+    // and there are no classes without a division and an event.
+    {
+      key: 'divisions',
+      label: 'Divisions & Events',
+      href: `/admin/shows/${showId}/setup/divisions-events`,
+      done: divisionCount > 0 && eventCount > 0,
     },
     // Classes keep their own URL rather than moving under /setup, the same way
     // Step 1 stays on /edit — the class wizard is deep-linked from the schedule
@@ -276,6 +297,8 @@ export function stepHrefs(showId: string): string[] {
     sanctioningCount: 0,
     lodgingFeeCount: 0,
     feesCount: 0,
+    divisionCount: 0,
+    eventCount: 0,
     classCount: 0,
     futurityCount: 0,
     sidePotCount: 0,

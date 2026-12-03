@@ -558,7 +558,7 @@ export default function SanctioningClient({
               className="underline"
               style={{ color: 'var(--accent)' }}
             >
-              Step 4: Class Builder
+              the Class Builder step
             </Link>{' '}
             and come back — the clubs and their rates above save either way.
           </div>

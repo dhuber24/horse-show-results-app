@@ -8,18 +8,12 @@ import {
   type DraggableProvided,
   type DropResult,
 } from '@hello-pangea/dnd';
-import { useRegisterStepAutosave } from '../../setup/_lib/StepAutosave';
+import { AutosaveNavLink, useRegisterStepAutosave } from '../../setup/_lib/StepAutosave';
 import { errorMessage } from '@/lib/api-error';
 import { hashLabel, hashNumber } from '@/lib/class-number';
 import { TEAM_SIZE_CHOICES, teamSizeLabel } from '@/lib/teams';
-
-export type StandardItem = {
-  id: string;
-  show_type_id?: string | null;
-  name: string;
-  sort_order: number;
-  default_score_type?: string;
-};
+import { UNASSIGNED_LABEL } from '@/lib/class-order';
+import { divisionKey as divisionNameKey } from '@/lib/division-label';
 
 export type DisciplineItem = {
   id: string;
@@ -84,79 +78,58 @@ const COLORS = {
   done: 'var(--success)',
 } as const;
 
-/** Which of the grid's two axes something is about. */
+/** Which of the grid's two axes something is about. A discipline is called an
+ *  event on screen, as on the Divisions & Events step that sets them up. */
 type Axis = 'discipline' | 'division';
 
-/** The by-name form's "add a new one" row in a discipline or division picker.
- *  Never a stored value — see the note where it is handled. */
-const ADD_AXIS_OPTION = '__add__';
-
-/** What each axis is called: the picker's field label, and the word for one. */
-const AXIS_COPY: Record<Axis, { singular: string; noun: string }> = {
-  discipline: { singular: 'Discipline', noun: 'discipline' },
-  division: { singular: 'Division', noun: 'division' },
+/** What each axis is called in the by-name form: its field label, and the
+ *  hint in the box that names a new one (the Divisions & Events step's). */
+const AXIS_COPY: Record<Axis, { singular: string; path: string; placeholder: string }> = {
+  discipline: { singular: 'Event', path: 'disciplines', placeholder: 'e.g. Keyhole Race' },
+  division: { singular: 'Division', path: 'divisions', placeholder: 'e.g. Jr. 13 & Under' },
 };
 
-/** Names are matched on case and surrounding space alone, the same comparison
- *  the bulk create endpoints dedupe on. */
+/** The last option of each of the by-name form's two dropdowns: name a new one. */
+const NEW_AXIS_ROW = '__new__';
+
+/** Names are matched on case and surrounding space alone. */
 function normalizeName(name: string): string {
   return name.trim().toLowerCase();
 }
 
 /**
- * One column or row the picker offers.
- *
- * `id` is the show's own `disciplines` / `divisions` row **when this show has
- * one** — and null for a name that exists only in the standard library. That is
- * the whole of what made the old two-step flow necessary: a library name had to
- * be turned into a show row on a screen of its own before the grid would offer
- * the cell. The picker offers every cell now and the row is created on the click
- * that needs it, so "add the discipline" stops being a thing anybody does.
+ * One column or row the picker offers: one of the show's own events
+ * (`disciplines`) or divisions, as set up on the Divisions & Events step.
  */
 type AxisOption = {
-  /** Normalised name. Stable across a create, which the id is not. */
+  /** Normalised name — what the grid's cells are keyed on. */
   key: string;
   name: string;
-  id: string | null;
-  /** Classes on this show using it — counted from the loaded class list rather
-   *  than read off the axis endpoint's `class_count`. The client holds every
-   *  class for the show, so the count is exact, and it cannot go stale behind a
-   *  class delete that only re-reads the classes. */
-  classCount: number;
-  inLibrary: boolean;
+  id: string;
 };
 
 /**
- * The show's own rows merged with the standard library, alphabetically.
+ * The show's own rows, alphabetically — and only those (2026-12-02).
  *
- * Alphabetical rather than by `sort_order`, because a library name has no
- * position on this show and a grid of thirty columns is read by hunting for a
- * name. Where both carry a name, the show's spelling wins: it is what its
- * existing classes were named from.
+ * The grid used to merge in the show type's whole standard library and create
+ * a row on the click that first needed it, so a show running eight events
+ * picked its classes from thirty columns. The office now names its divisions
+ * and events on the step before this one, and the grid is exactly those.
+ * Alphabetical, because a grid is read by hunting for a name. The importer's
+ * "Unassigned" placeholder is drawn only while a class is filed under it —
+ * counted from the loaded class list rather than the axis endpoint's
+ * `class_count`, which a class delete does not refresh.
  */
-function mergeAxisOptions(
+function axisOptions(
   showRows: { id: string; name: string }[],
-  library: StandardItem[],
   classCountByRowId: Map<string, number>,
 ): AxisOption[] {
   const byKey = new Map<string, AxisOption>();
   for (const row of showRows) {
     const key = normalizeName(row.name);
-    if (!key) continue;
-    byKey.set(key, {
-      key,
-      name: row.name.trim(),
-      id: row.id,
-      classCount: classCountByRowId.get(row.id) ?? 0,
-      inLibrary: false,
-    });
-  }
-  for (const item of library) {
-    const key = normalizeName(item.name);
-    if (!key) continue;
-    const held = byKey.get(key);
-    if (held) byKey.set(key, { ...held, inLibrary: true });
-    else byKey.set(key, { key, name: item.name.trim(), id: null, classCount: 0, inLibrary: true });
+    if (!key || byKey.has(key)) continue;
+    if (row.name.trim() === UNASSIGNED_LABEL && !classCountByRowId.get(row.id)) continue;
+    byKey.set(key, { key, name: row.name.trim(), id: row.id });
   }
   return Array.from(byKey.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -177,19 +150,14 @@ function looksLikeQualifyingClass(name: string): boolean {
 /**
  * The Class Builder: one screen, with the grid on it.
  *
- * It used to be three screens behind a progress bar — pick the disciplines and
- * save, pick the divisions and save, and only then reach the grid that crosses
- * the two. That made somebody learn a sequence in order to answer one question:
- * a discipline is a column of this grid and a division is a row of it, neither
- * is read anywhere else in setup, and a show is not any closer to having a
- * schedule for having named either. So the two pickers are a panel over the
- * grid they draw, opened from the axis they change, and a pick saves on the
- * click the same way a grid cell does.
- *
- * Nothing was dropped in the collapse. The standard libraries, custom names and
- * removal are all still here — a scroll from the grid rather than a step away
- * from it, and with the grid redrawing behind the panel as they are used, which
- * is the one thing the separate steps could never show.
+ * The grid is the show's own events crossed with its own divisions, both set
+ * up on the Divisions & Events step before this one (2026-12-02). Before that
+ * step existed the grid drew the show type's whole standard library and made a
+ * row on the click that first needed it. A show with no events or no divisions
+ * is sent back to that step. The one way to make another here is the foot of
+ * the Add Class form's two dropdowns — "+ New event…", "+ New division…" — for
+ * the one-off a show bill names that the office did not set up; it joins the
+ * grid at once, as a column or a row.
  */
 export default function ClassWizardClient({
   showId,
@@ -198,8 +166,7 @@ export default function ClassWizardClient({
   initialDisciplines,
   initialDivisions,
   initialClasses,
-  standardDisciplines,
-  standardDivisions,
+  divisionsHref,
   numbersAsPrinted = false,
   rings = [],
 }: {
@@ -209,8 +176,9 @@ export default function ClassWizardClient({
   initialDisciplines: DisciplineItem[];
   initialDivisions: DivisionItem[];
   initialClasses: ClassItem[];
-  standardDisciplines: StandardItem[];
-  standardDivisions: StandardItem[];
+  /** The Divisions & Events step, where the grid's columns and rows are set
+   *  up — linked from the grid when it has none to draw. */
+  divisionsHref: string;
   /** The office assigns the class numbers by hand — a show read off its bill
    *  starts this way, with the bill's numbers (migration 191): a move leaves
    *  them alone and each one can be typed over. Otherwise they are
@@ -223,12 +191,21 @@ export default function ClassWizardClient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const [disciplines, setDisciplines] = useState<DisciplineItem[]>(initialDisciplines);
-  const [divisions, setDivisions] = useState<DivisionItem[]>(initialDivisions);
   const [classes, setClasses] = useState<ClassItem[]>(initialClasses);
   // Held here, not read off the props, because the Class numbers choice
   // switches it.
   const [manualNumbers, setManualNumbers] = useState(numbersAsPrinted);
+  // Held here, not read off the props, because the Add Class form can add one.
+  const [disciplines, setDisciplines] = useState<DisciplineItem[]>(initialDisciplines);
+  const [divisions, setDivisions] = useState<DivisionItem[]>(initialDivisions);
+
+  function addAxisRow(axis: Axis, row: DisciplineItem | DivisionItem) {
+    if (axis === 'discipline') {
+      setDisciplines((rows) => (rows.some((r) => r.id === row.id) ? rows : [...rows, row as DisciplineItem]));
+    } else {
+      setDivisions((rows) => (rows.some((r) => r.id === row.id) ? rows : [...rows, row as DivisionItem]));
+    }
+  }
 
   return (
     <div className="space-y-4">
@@ -248,14 +225,12 @@ export default function ClassWizardClient({
         showEndDate={showEndDate}
         disciplines={disciplines}
         divisions={divisions}
+        onAxisRowCreated={addAxisRow}
         classes={classes}
-        standardDisciplines={standardDisciplines}
-        standardDivisions={standardDivisions}
+        divisionsHref={divisionsHref}
         busy={busy}
         setBusy={setBusy}
         setError={setError}
-        onDisciplinesChanged={setDisciplines}
-        onDivisionsChanged={setDivisions}
         onClassesChanged={setClasses}
         numbersAsPrinted={manualNumbers}
         onNumberingChanged={setManualNumbers}
@@ -406,14 +381,12 @@ function ClassBuilder({
   showEndDate,
   disciplines,
   divisions,
+  onAxisRowCreated,
   classes,
-  standardDisciplines,
-  standardDivisions,
+  divisionsHref,
   busy,
   setBusy,
   setError,
-  onDisciplinesChanged,
-  onDivisionsChanged,
   onClassesChanged,
   numbersAsPrinted,
   onNumberingChanged,
@@ -424,14 +397,13 @@ function ClassBuilder({
   showEndDate: string;
   disciplines: DisciplineItem[];
   divisions: DivisionItem[];
+  /** The Add Class form made an event or a division: it joins the grid. */
+  onAxisRowCreated: (axis: Axis, row: DisciplineItem | DivisionItem) => void;
   classes: ClassItem[];
-  standardDisciplines: StandardItem[];
-  standardDivisions: StandardItem[];
+  divisionsHref: string;
   busy: boolean;
   setBusy: (b: boolean) => void;
   setError: (msg: string | null) => void;
-  onDisciplinesChanged: (rows: DisciplineItem[]) => void;
-  onDivisionsChanged: (rows: DivisionItem[]) => void;
   onClassesChanged: (rows: ClassItem[]) => void;
   /** True when the office assigns the numbers by hand; see `NUMBERING_CHOICES`. */
   numbersAsPrinted: boolean;
@@ -709,12 +681,12 @@ function ClassBuilder({
   }, [classes]);
 
   const disciplineOptions = useMemo(
-    () => mergeAxisOptions(disciplines, standardDisciplines, classesPerAxisRow.discipline),
-    [disciplines, standardDisciplines, classesPerAxisRow.discipline],
+    () => axisOptions(disciplines, classesPerAxisRow.discipline),
+    [disciplines, classesPerAxisRow.discipline],
   );
   const divisionOptions = useMemo(
-    () => mergeAxisOptions(divisions, standardDivisions, classesPerAxisRow.division),
-    [divisions, standardDivisions, classesPerAxisRow.division],
+    () => axisOptions(divisions, classesPerAxisRow.division),
+    [divisions, classesPerAxisRow.division],
   );
 
   // A class stores ids; the grid is keyed on names. These two turn one into the
@@ -859,165 +831,6 @@ function ClassBuilder({
     return json;
   }
 
-  /**
-   * Creating the show's own row for a grid axis.
-   *
-   * Posted one name at a time to the bulk endpoint rather than to the single
-   * create: `/disciplines/bulk` is what infers a score type from the name (a
-   * standard row's if it matches one, `_infer_score_type`'s otherwise), and the
-   * single create makes the caller state it. A class inherits its score type
-   * from its discipline, so guessing it here would be guessing how every class
-   * in that column is judged.
-   *
-   * A new division is offered under every discipline the show has. A new
-   * discipline gets no matching backfill and needs none — `POST
-   * /shows/{id}/classes` upserts the `(discipline, division)` membership as it
-   * creates the class, which is what lets the picker offer every cell.
-   *
-   * The id comes out of the create's own response rather than a re-read, so a
-   * sweep that opens six new columns is six calls rather than twelve. A name
-   * the bulk endpoint skipped is one this show already had under a spelling
-   * this caller did not know about, and only that falls back to a re-read.
-   */
-  async function createAxisRow(
-    axis: Axis,
-    name: string,
-    disciplineIds: string[],
-  ): Promise<string | null> {
-    const path = axis === 'discipline' ? 'disciplines' : 'divisions';
-    const body: Record<string, unknown> = { names: [name] };
-    if (axis === 'division') body.discipline_ids = disciplineIds;
-    const wanted = normalizeName(name);
-    try {
-      const res = await fetch(`/api/shows/${showId}/${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(errorMessage(json, `Failed to add “${name}”.`));
-        return null;
-      }
-      const made = (json as { id: string; name: string }[] | null)?.find(
-        (r) => normalizeName(r.name) === wanted,
-      );
-      if (made) return made.id;
-    } catch {
-      setError(`Failed to add “${name}”.`);
-      return null;
-    }
-    const rows = await refreshAxis(axis);
-    return rows?.find((r) => normalizeName(r.name) === wanted)?.id ?? null;
-  }
-
-  /**
-   * The show row id for one axis name, creating it if this show has never used
-   * it.
-   *
-   * `known` is what the caller has already resolved on this run, so six cells
-   * swept in one new column create that column once. `rows` is the caller's own
-   * view of the show — for the drain that is the list from the render the drain
-   * started in, which is complete, because the only thing that adds a
-   * discipline or a division now is this function.
-   */
-  async function axisIdFor(
-    axis: Axis,
-    option: AxisOption,
-    rows: { id: string; name: string }[],
-    known: Map<string, string>,
-    disciplineIds: string[],
-  ): Promise<string | null> {
-    const held = known.get(option.key);
-    if (held) return held;
-    if (option.id) {
-      known.set(option.key, option.id);
-      return option.id;
-    }
-    const existing = rows.find((r) => normalizeName(r.name) === option.key);
-    if (existing) {
-      known.set(option.key, existing.id);
-      return existing.id;
-    }
-    const made = await createAxisRow(axis, option.name, disciplineIds);
-    if (made) known.set(option.key, made);
-    return made;
-  }
-
-  /**
-   * Taking a column or a row off the picker.
-   *
-   * Only offered where it changes what is on screen: a show row with no classes
-   * whose name the standard library does not carry. A library name is a column
-   * whether or not this show has a row for it, so deleting that row would look
-   * like nothing happening — and a row with classes is refused by the endpoint
-   * anyway. That leaves the case this exists for: a name somebody typed
-   * themselves, whose classes have since gone.
-   */
-  async function removeAxisRow(axis: Axis, id: string) {
-    setError(null);
-    setBusy(true);
-    const path = axis === 'discipline' ? 'disciplines' : 'divisions';
-    try {
-      const res = await fetch(`/api/shows/${showId}/${path}/${id}`, { method: 'DELETE' });
-      if (!res.ok && res.status !== 204) {
-        const j = await res.json().catch(() => null);
-        setError(errorMessage(j, `Failed to remove the ${AXIS_COPY[axis].noun}.`));
-      }
-    } catch {
-      setError(`Failed to remove the ${AXIS_COPY[axis].noun}.`);
-    } finally {
-      setBusy(false);
-    }
-    await refreshAxis(axis);
-  }
-
-  /** Re-reads one axis, so the picker gains the column or row a create just
-   *  made. How many classes use it is counted from the class list instead. */
-  async function refreshAxis(
-    axis: Axis,
-  ): Promise<{ id: string; name: string }[] | null> {
-    const path = axis === 'discipline' ? 'disciplines' : 'divisions';
-    const res = await fetch(`/api/shows/${showId}/${path}`, { cache: 'no-store' });
-    if (!res.ok) return null;
-    if (axis === 'discipline') {
-      const rows = (await res.json()) as DisciplineItem[];
-      onDisciplinesChanged(rows);
-      return rows;
-    }
-    const rows = (await res.json()) as DivisionItem[];
-    onDivisionsChanged(rows);
-    return rows;
-  }
-
-  /**
-   * The ids for one (discipline, division) pair, creating either row as needed.
-   *
-   * The by-name form's door onto the same thing the picker's cells do — its
-   * pickers offer the standard library too, so it can be filling in a class
-   * under a discipline this show has never used.
-   */
-  async function resolveAxisPair(
-    discipline: AxisOption,
-    division: AxisOption,
-  ): Promise<{ disciplineId: string; divisionId: string } | null> {
-    const known = { discipline: new Map<string, string>(), division: new Map<string, string>() };
-    const disciplineIds = disciplines.map((d) => d.id);
-    const disciplineId = await axisIdFor('discipline', discipline, disciplines, known.discipline, disciplineIds);
-    if (!disciplineId) return null;
-    const divisionId = await axisIdFor(
-      'division',
-      division,
-      divisions,
-      known.division,
-      Array.from(new Set([...disciplineIds, disciplineId])),
-    );
-    if (!divisionId) return null;
-    if (!discipline.id) await refreshAxis('discipline');
-    if (!division.id) await refreshAxis('division');
-    return { disciplineId, divisionId };
-  }
-
   /** Saves a whole-show running order and renumbers to match. Numbers run
    *  1..N across the whole show, ordered by date then position, so any move
    *  persists the full ordered id list. A class entered by qualifying gets no
@@ -1075,8 +888,7 @@ function ClassBuilder({
     await saveOrder(reordered);
   }
 
-  // Clicking a "+" cell adds that class immediately — no separate confirm step,
-  // and no separate step to put its column or its row on the show first.
+  // Clicking a "+" cell adds that class immediately — no separate confirm step.
   function addCell(discipline: AxisOption, division: AxisOption) {
     const k = cellKey(discipline.key, division.key);
     const dk = `${classDate}::${k}`;
@@ -1098,49 +910,18 @@ function ClassBuilder({
     processingRef.current = true;
     setError(null);
     const processed: string[] = [];
-    // What this drain has resolved or created, so a sweep down a column the
-    // show has never used creates that column once rather than per cell. Seeded
-    // empty and carried across the whole loop; `disciplines` / `divisions` from
-    // this closure are the rest of the answer, and between them they are
-    // complete, because nothing else creates either any more.
-    const known = { discipline: new Map<string, string>(), division: new Map<string, string>() };
-    const madeAxis = { discipline: false, division: false };
     try {
       while (queueRef.current.length > 0) {
         const job = queueRef.current.shift()!;
         const dk = `${job.classDate}::${cellKey(job.discipline.key, job.division.key)}`;
         const className = `${job.discipline.name} ${job.division.name}`;
         try {
-          const disciplineIds = Array.from(
-            new Set([...disciplines.map((d) => d.id), ...known.discipline.values()]),
-          );
-          const disciplineId = await axisIdFor(
-            'discipline',
-            job.discipline,
-            disciplines,
-            known.discipline,
-            disciplineIds,
-          );
-          if (!job.discipline.id && disciplineId) madeAxis.discipline = true;
-          const divisionId = disciplineId
-            ? await axisIdFor(
-                'division',
-                job.division,
-                divisions,
-                known.division,
-                Array.from(new Set([...disciplineIds, disciplineId])),
-              )
-            : null;
-          if (!job.division.id && divisionId) madeAxis.division = true;
-          // `createAxisRow` has already said why on the error banner.
-          if (!disciplineId || !divisionId) continue;
-
           const res = await fetch(`/api/shows/${showId}/classes`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
-              discipline_id: disciplineId,
-              division_id: divisionId,
+              discipline_id: job.discipline.id,
+              division_id: job.division.id,
               class_name: className,
               class_date: job.classDate,
               status: 'OPEN',
@@ -1158,11 +939,6 @@ function ClassBuilder({
       }
     } finally {
       processingRef.current = false;
-      // One re-read of each axis this drain opened, rather than one per column:
-      // the ids came out of the creates themselves, and this is only so the
-      // picker's headers know which rows the show now owns.
-      if (madeAxis.discipline) await refreshAxis('discipline');
-      if (madeAxis.division) await refreshAxis('division');
       await refreshClasses();
       // Drop only the markers this drainer handled. Successful cells are now
       // "taken" via `classes`; failed cells fall back to "+" so they retry.
@@ -1502,8 +1278,8 @@ function ClassBuilder({
   }
 
   const adding = queuedKeys.size > 0;
-  // A show type with no standard library and a show that has never used a
-  // discipline leaves nothing to draw. The by-name form is the way in.
+  // A show with no events or no divisions has no squares, and the by-name form
+  // nothing to file a class under: both are set up on the step before this one.
   const pickerEmpty = disciplineOptions.length === 0 || divisionOptions.length === 0;
 
   /** Opens the by-name form, or closes it if that button already opened it.
@@ -1726,6 +1502,33 @@ function ClassBuilder({
         </li>
       </ul>
 
+      {/* Nothing to build from yet: the grid's columns and rows, and the
+          by-name form's two pickers, are the show's own events and divisions,
+          and only the step before this one makes them. */}
+      {pickerEmpty && (
+        <div
+          className="rounded border px-3 py-3 text-sm space-y-2"
+          style={{ borderColor: 'var(--warning-border)', backgroundColor: COLORS.warnSoft, color: COLORS.warn }}
+          role="status"
+        >
+          <p>
+            {disciplineOptions.length === 0 && divisionOptions.length === 0
+              ? 'This show has no divisions or events yet.'
+              : disciplineOptions.length === 0
+                ? 'This show has no events yet.'
+                : 'This show has no divisions yet.'}{' '}
+            The grid is made of the ones you choose on the Divisions &amp; Events step.
+          </p>
+          <AutosaveNavLink
+            href={divisionsHref}
+            className="text-sm rounded px-3 py-1.5 border"
+            style={{ borderColor: COLORS.warn, backgroundColor: 'var(--surface)', color: COLORS.warn }}
+          >
+            ← Choose divisions &amp; events
+          </AutosaveNavLink>
+        </div>
+      )}
+
       {/* ── What this step can do ─────────────────────────────────────────
           Stacked rather than in a row, in the order somebody reaches for
           them: naming a class is the deliberate one-off, and the picker is
@@ -1740,8 +1543,9 @@ function ClassBuilder({
           type="button"
           onClick={() => toggleNamedForm('blank')}
           aria-expanded={namedClassPreset?.kind === 'blank'}
-          title="Name a class yourself and file it under any discipline and division"
-          className="text-sm rounded px-3 py-1.5 border text-left"
+          disabled={pickerEmpty}
+          title="Name a class yourself and file it under one of your events and divisions"
+          className="text-sm rounded px-3 py-1.5 border text-left disabled:opacity-50"
           style={{
             borderColor: namedClassPreset?.kind === 'blank' ? COLORS.warn : COLORS.border,
             backgroundColor: namedClassPreset?.kind === 'blank' ? COLORS.highlight : 'var(--surface)',
@@ -1754,7 +1558,8 @@ function ClassBuilder({
           type="button"
           onClick={() => toggleNamedForm('grand')}
           aria-expanded={namedClassPreset?.kind === 'grand'}
-          className="text-sm rounded px-3 py-1.5 border text-left"
+          disabled={pickerEmpty}
+          className="text-sm rounded px-3 py-1.5 border text-left disabled:opacity-50"
           style={{
             borderColor: namedClassPreset?.kind === 'grand' ? COLORS.warn : COLORS.border,
             backgroundColor: namedClassPreset?.kind === 'grand' ? COLORS.highlight : 'var(--surface)',
@@ -1768,7 +1573,7 @@ function ClassBuilder({
           type="button"
           onClick={() => setPickerOpen((open) => !open)}
           aria-expanded={pickerOpen}
-          title="The grid of every division crossed with every discipline — click a square to add that class"
+          title="The grid of your divisions crossed with your events — click a square to add that class"
           className="text-sm rounded px-3 py-1.5 border text-left"
           style={{
             borderColor: pickerOpen ? COLORS.warn : COLORS.border,
@@ -1794,9 +1599,9 @@ function ClassBuilder({
           defaultDate={classDate}
           disciplineOptions={disciplineOptions}
           divisionOptions={divisionOptions}
+          onAxisRowCreated={onAxisRowCreated}
           classes={classes}
           setError={setError}
-          resolveAxisPair={resolveAxisPair}
           refreshClasses={refreshClasses}
           saveOrder={saveOrder}
           onClose={() => setNamedClassPreset(null)}
@@ -1844,9 +1649,7 @@ function ClassBuilder({
 
           {pickerEmpty ? (
             <p className="text-sm" style={{ color: COLORS.muted }}>
-              This show type has no standard disciplines or divisions to draw a
-              grid from. Use <em>+ Add Class</em> — its pickers take a name of your
-              own.
+              No grid to draw until the show has at least one division and one event.
             </p>
           ) : (
             <DualScrollBox maxHeight="70vh">
@@ -1861,7 +1664,7 @@ function ClassBuilder({
                       style={{ borderColor: COLORS.border, backgroundColor: COLORS.warnSoft, color: COLORS.text }}
                       scope="col"
                     >
-                      Division ╲ Discipline
+                      Division ╲ Event
                     </th>
                     {disciplineOptions.map((disc) => (
                       <th
@@ -1877,12 +1680,6 @@ function ClassBuilder({
                         scope="col"
                       >
                         {disc.name}
-                        <AxisRemove
-                          axis="discipline"
-                          option={disc}
-                          busy={busy}
-                          onRemove={removeAxisRow}
-                        />
                       </th>
                     ))}
                   </tr>
@@ -1900,12 +1697,6 @@ function ClassBuilder({
                         scope="row"
                       >
                         {div.name}
-                        <AxisRemove
-                          axis="division"
-                          option={div}
-                          busy={busy}
-                          onRemove={removeAxisRow}
-                        />
                       </th>
                       {disciplineOptions.map((disc) => {
                         const k = cellKey(disc.key, div.key);
@@ -2482,59 +2273,6 @@ function ClassBuilder({
   );
 }
 
-/**
- * The picker's options plus the ones typed into the by-name form, alphabetically.
- *
- * Keyed rather than concatenated, because the moment a typed name is saved it
- * becomes a real option too and the form would then be holding both — two
- * `<option>`s under one key, which React reports as duplicate children and
- * which reads on screen as the name listed twice. The saved one wins.
- */
-function withLocalOptions(base: AxisOption[], local: AxisOption[]): AxisOption[] {
-  const byKey = new Map(base.map((o) => [o.key, o]));
-  for (const o of local) if (!byKey.has(o.key)) byKey.set(o.key, o);
-  return Array.from(byKey.values()).sort((a, b) => a.name.localeCompare(b.name));
-}
-
-// ── Taking a column or a row off the picker ────────────────────────────────────
-
-/**
- * The × on a picker heading — and it is there for one case only.
- *
- * A standard-library name is a column whether or not this show has a row for
- * it, so removing that row would change nothing on screen; a row with classes
- * is refused by the endpoint, and its classes are what somebody actually means
- * to delete. What is left is a name somebody typed themselves whose classes
- * have since gone — an extra column nothing else can now clear. Rendering the ×
- * anywhere else would be a control that mostly does nothing.
- */
-function AxisRemove({
-  axis,
-  option,
-  busy,
-  onRemove,
-}: {
-  axis: Axis;
-  option: AxisOption;
-  busy: boolean;
-  onRemove: (axis: Axis, id: string) => Promise<void>;
-}) {
-  if (!option.id || option.inLibrary || option.classCount > 0) return null;
-  return (
-    <button
-      type="button"
-      disabled={busy}
-      onClick={() => void onRemove(axis, option.id!)}
-      aria-label={`Remove ${option.name}`}
-      title={`Remove “${option.name}” — nothing on this show uses it, and it is not a standard ${AXIS_COPY[axis].noun}`}
-      className="ml-1 text-xs leading-none align-middle disabled:opacity-40"
-      style={{ color: COLORS.muted }}
-    >
-      ×
-    </button>
-  );
-}
-
 // ── One row of the class list ──────────────────────────────────────────────────
 
 /**
@@ -2866,9 +2604,9 @@ function AddNamedClass({
   defaultDate,
   disciplineOptions,
   divisionOptions,
+  onAxisRowCreated,
   classes,
   setError,
-  resolveAxisPair,
   refreshClasses,
   saveOrder,
   onClose,
@@ -2878,42 +2616,21 @@ function AddNamedClass({
   showId: string;
   dates: string[];
   defaultDate: string;
-  /** The same alphabetical options the picker draws its columns and rows from —
-   *  this show's own plus the standard library — so a class can be filed under
-   *  a discipline this show has not used yet. */
+  /** The same alphabetical options the picker draws its columns and rows from:
+   *  the show's own events and divisions, set up on the Divisions & Events
+   *  step. A class is filed under one of those or not at all — and the foot of
+   *  each dropdown names a new one, which joins the show and the grid. */
   disciplineOptions: AxisOption[];
   divisionOptions: AxisOption[];
+  onAxisRowCreated: (axis: Axis, row: DisciplineItem | DivisionItem) => void;
   classes: ClassItem[];
   setError: (msg: string | null) => void;
-  /** Turns the picked pair into show row ids, creating either row if this show
-   *  has never used it. */
-  resolveAxisPair: (
-    discipline: AxisOption,
-    division: AxisOption,
-  ) => Promise<{ disciplineId: string; divisionId: string } | null>;
   refreshClasses: () => Promise<ClassItem[] | null>;
   saveOrder: (ordered: ClassItem[]) => Promise<void>;
   onClose: () => void;
   /** The class landed: its id, and where on the schedule it went. */
   onCreated: (classId: string, message: string) => void;
 }) {
-  // Names typed into a picker's "+ Add a new…" box. Held here rather than
-  // written straight to the show: somebody who types a name and then closes the
-  // form should not have left a column behind on the grid. `resolveAxisPair`
-  // creates it on the save that actually needs it.
-  const [localOptions, setLocalOptions] = useState<{ discipline: AxisOption[]; division: AxisOption[] }>({
-    discipline: [],
-    division: [],
-  });
-  const allDisciplines = useMemo(
-    () => withLocalOptions(disciplineOptions, localOptions.discipline),
-    [disciplineOptions, localOptions.discipline],
-  );
-  const allDivisions = useMemo(
-    () => withLocalOptions(divisionOptions, localOptions.division),
-    [divisionOptions, localOptions.division],
-  );
-
   const halter = disciplineOptions.find(
     (d) => /halter/i.test(d.name) && !/performance/i.test(d.name),
   );
@@ -2930,45 +2647,19 @@ function AddNamedClass({
   const [qualifyTouched, setQualifyTouched] = useState(preset === 'grand');
   const [placeAfter, setPlaceAfter] = useState<string>('auto');
   const [saving, setSaving] = useState(false);
-  // Which picker is being added to from inside the form, if either. Picking
-  // "Add a new…" never becomes the select's value — the value stays the last
-  // real option, so the control snaps back to it and the new name is typed in a
-  // box beside it instead. A select left reading "Add a new…" is a form that
-  // looks like it is about to submit something that does not exist.
-  const [addingAxis, setAddingAxis] = useState<Axis | null>(null);
-  const [axisDraft, setAxisDraft] = useState('');
+  // A new event or division being named under its dropdown, which then reads
+  // "+ New …"; null while the dropdown shows one of the show's own.
+  const [drafts, setDrafts] = useState<Record<Axis, string | null>>({ discipline: null, division: null });
+  const [creating, setCreating] = useState<Axis | null>(null);
+  // The line under a dropdown saying what its last "+ New …" did.
+  const [axisNotes, setAxisNotes] = useState<Record<Axis, { text: string; problem: boolean } | null>>({
+    discipline: null,
+    division: null,
+  });
+  const drafting = drafts.discipline !== null || drafts.division !== null;
 
-  // A discipline or division this form has selected can go while it is open —
-  // the × on a picker heading, or another tab. Fall back to the first that is
-  // still there rather than leaving a select showing nothing.
-  useEffect(() => {
-    if (allDisciplines.length > 0 && !allDisciplines.some((d) => d.key === disciplineKey)) {
-      setDisciplineKey(allDisciplines[0].key);
-    }
-  }, [allDisciplines, disciplineKey]);
-  useEffect(() => {
-    if (allDivisions.length > 0 && !allDivisions.some((d) => d.key === divisionKey)) {
-      setDivisionKey(allDivisions[0].key);
-    }
-  }, [allDivisions, divisionKey]);
-
-  function commitAxisDraft() {
-    const name = axisDraft.trim();
-    if (!addingAxis || !name) return;
-    const key = normalizeName(name);
-    const list = addingAxis === 'discipline' ? allDisciplines : allDivisions;
-    if (!list.some((o) => o.key === key)) {
-      const option: AxisOption = { key, name, id: null, classCount: 0, inLibrary: false };
-      setLocalOptions((prev) => ({ ...prev, [addingAxis]: [...prev[addingAxis], option] }));
-    }
-    if (addingAxis === 'discipline') setDisciplineKey(key);
-    else setDivisionKey(key);
-    setAddingAxis(null);
-    setAxisDraft('');
-  }
-
-  const disc = allDisciplines.find((d) => d.key === disciplineKey);
-  const div = allDivisions.find((d) => d.key === divisionKey);
+  const disc = disciplineOptions.find((d) => d.key === disciplineKey);
+  const div = divisionOptions.find((d) => d.key === divisionKey);
   const suggestedName = disc && div
     ? `${preset === 'grand' ? 'Grand & Reserve ' : ''}${disc.name} ${div.name}`
     : '';
@@ -2983,14 +2674,12 @@ function AddNamedClass({
   // last class that day in the same cell, which is where the classes it calls
   // back from run. Otherwise, and when there is no such class, the end of the day.
   const autoAfter = useMemo(() => {
-    // A cell this show has never used has no id to match on, and no classes in
-    // it either, so there is nothing to run after.
-    if (preset !== 'grand' || !disc?.id || !div?.id) return null;
+    if (preset !== 'grand' || !disc || !div) return null;
     const sameCell = dayClasses.filter(
       (c) => c.discipline_id === disc.id && c.division_id === div.id,
     );
     return sameCell.length > 0 ? sameCell[sameCell.length - 1] : null;
-  }, [preset, dayClasses, disc?.id, div?.id]);
+  }, [preset, dayClasses, disc, div]);
   const afterId = placeAfter === 'auto' ? autoAfter?.id ?? 'end' : placeAfter;
 
   /**
@@ -3015,25 +2704,98 @@ function AddNamedClass({
     );
   }, [classes, date, effectiveName]);
 
+  function setAxisNote(axis: Axis, text: string | null, problem = false) {
+    setAxisNotes((prev) => ({ ...prev, [axis]: text === null ? null : { text, problem } }));
+  }
+
+  function setDraft(axis: Axis, draft: string | null) {
+    setDrafts((prev) => ({ ...prev, [axis]: draft }));
+  }
+
+  /**
+   * Adds the name typed under a dropdown to the show's events or divisions and
+   * picks it.
+   *
+   * Through the bulk endpoint, the one the Divisions & Events step uses: it
+   * skips a name the show already has where the single create would make a
+   * second. A name the show has already — matched as that step matches it, "Jr."
+   * as "Jr" and an event on case — is picked rather than sent. A new division is
+   * offered under every event, as that step does.
+   */
+  async function createAxisRow(axis: Axis) {
+    const name = (drafts[axis] ?? '').trim().replace(/\s+/g, ' ');
+    if (!name) return;
+    const keyOf = axis === 'division' ? divisionNameKey : normalizeName;
+    const noun = AXIS_COPY[axis].singular.toLowerCase();
+    const pick = axis === 'discipline' ? setDisciplineKey : setDivisionKey;
+    if (keyOf(name) === keyOf(UNASSIGNED_LABEL)) {
+      setAxisNote(axis, `“${UNASSIGNED_LABEL}” is kept for classes a show bill gave no ${noun} — pick another name.`, true);
+      return;
+    }
+    const held = (axis === 'discipline' ? disciplineOptions : divisionOptions).find(
+      (o) => keyOf(o.name) === keyOf(name),
+    );
+    if (held) {
+      pick(held.key);
+      setDraft(axis, null);
+      setAxisNote(axis, `“${held.name}” is already on this show, so it is picked.`);
+      return;
+    }
+
+    const url = `/api/shows/${showId}/${AXIS_COPY[axis].path}`;
+    setCreating(axis);
+    setAxisNote(axis, null);
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          axis === 'division'
+            ? { names: [name], discipline_ids: disciplineOptions.map((d) => d.id) }
+            : { names: [name] },
+        ),
+      });
+      const made = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(made)) {
+        setAxisNote(axis, errorMessage(made, `Could not add “${name}”.`), true);
+        return;
+      }
+      let row = made[0] as DisciplineItem | DivisionItem | undefined;
+      if (!row) {
+        // Nothing made: another tab added the name in the meantime. Use that one.
+        const listRes = await fetch(url, { cache: 'no-store' });
+        const list = listRes.ok ? await listRes.json().catch(() => null) : null;
+        row = Array.isArray(list)
+          ? (list as (DisciplineItem | DivisionItem)[]).find((r) => keyOf(r.name) === keyOf(name))
+          : undefined;
+        if (!row) {
+          setAxisNote(axis, `Could not add “${name}”.`, true);
+          return;
+        }
+      }
+      onAxisRowCreated(axis, row);
+      pick(normalizeName(row.name));
+      setDraft(axis, null);
+      setAxisNote(axis, `Added “${row.name.trim()}” to this show’s ${noun}s.`);
+    } catch {
+      setAxisNote(axis, 'Network error — please try again.', true);
+    } finally {
+      setCreating(null);
+    }
+  }
+
   async function submit() {
     const className = effectiveName.trim();
-    if (!className || !disc || !div || clash) return;
+    if (!className || !disc || !div || clash || drafting) return;
     setError(null);
     setSaving(true);
     try {
-      // The picked discipline or division may be a standard-library name, or
-      // one typed into this form, that the show has no row for yet. Create them
-      // here rather than when they were picked, so a form somebody closed
-      // leaves nothing behind.
-      const pair = await resolveAxisPair(disc, div);
-      if (!pair) return;
-
       const res = await fetch(`/api/shows/${showId}/classes`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          discipline_id: pair.disciplineId,
-          division_id: pair.divisionId,
+          discipline_id: disc.id,
+          division_id: div.id,
           class_name: className,
           class_date: date,
           status: 'OPEN',
@@ -3081,7 +2843,7 @@ function AddNamedClass({
           <p className="text-xs mt-0.5" style={{ color: COLORS.muted }}>
             {preset === 'grand'
               ? 'The top placings from the classes before it are called back, so entry is by qualifying. Name it the way your show bill does — "Grand & Reserve Amateur Mares".'
-              : 'Enter your own class details. It is filed under the discipline and division you pick.'}
+              : 'Enter your own class details. It is filed under the event and division you pick.'}
           </p>
         </div>
         <button
@@ -3097,72 +2859,91 @@ function AddNamedClass({
       <div className="grid gap-3 sm:grid-cols-3">
         {(['discipline', 'division'] as Axis[]).map((axis) => {
           const copy = AXIS_COPY[axis];
-          // Alphabetical, the same order the picker's columns and rows run in:
-          // these lists carry a show type's whole standard library, and a
-          // thirty-name select is read by hunting for a name.
-          const rows = axis === 'discipline' ? allDisciplines : allDivisions;
+          // Alphabetical, the same order the picker's columns and rows run in.
+          const rows = axis === 'discipline' ? disciplineOptions : divisionOptions;
           const value = axis === 'discipline' ? disciplineKey : divisionKey;
           const set = axis === 'discipline' ? setDisciplineKey : setDivisionKey;
+          const noun = copy.singular.toLowerCase();
+          const draft = drafts[axis];
+          const note = axisNotes[axis];
           return (
-            <label key={axis} className="block text-xs" style={{ color: COLORS.muted }}>
-              {copy.singular}
-              <select
-                value={value}
-                onChange={(e) => {
-                  if (e.target.value === ADD_AXIS_OPTION) {
-                    setAddingAxis(axis);
-                    setAxisDraft('');
-                    return;
-                  }
-                  set(e.target.value);
-                }}
-                className="mt-1 w-full border rounded px-2 py-1.5 text-sm"
-                style={fieldStyle}
-              >
-                {rows.map((d) => (
-                  <option key={d.key} value={d.key}>{d.name}</option>
-                ))}
-                <option value={ADD_AXIS_OPTION}>+ Add a new {copy.noun}…</option>
-              </select>
-              {addingAxis === axis && (
-                <span className="mt-1 flex items-center gap-1.5">
+            <div key={axis}>
+              <label className="block text-xs" style={{ color: COLORS.muted }}>
+                {copy.singular}
+                <select
+                  value={draft !== null ? NEW_AXIS_ROW : value}
+                  disabled={creating === axis}
+                  onChange={(e) => {
+                    setAxisNote(axis, null);
+                    if (e.target.value === NEW_AXIS_ROW) {
+                      setDraft(axis, '');
+                    } else {
+                      setDraft(axis, null);
+                      set(e.target.value);
+                    }
+                  }}
+                  className="mt-1 w-full border rounded px-2 py-1.5 text-sm"
+                  style={fieldStyle}
+                >
+                  {rows.map((d) => (
+                    <option key={d.key} value={d.key}>{d.name}</option>
+                  ))}
+                  <option value={NEW_AXIS_ROW}>+ New {noun}…</option>
+                </select>
+              </label>
+              {draft !== null && (
+                <div className="mt-1.5 flex items-center gap-1.5">
                   <input
                     type="text"
+                    value={draft}
+                    // Opened by picking "+ New …": the next thing is to type.
                     autoFocus
-                    value={axisDraft}
-                    onChange={(e) => setAxisDraft(e.target.value)}
+                    onChange={(e) => setDraft(axis, e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') {
                         e.preventDefault();
-                        commitAxisDraft();
+                        void createAxisRow(axis);
+                      } else if (e.key === 'Escape') {
+                        setDraft(axis, null);
                       }
-                      if (e.key === 'Escape') setAddingAxis(null);
                     }}
-                    placeholder={`New ${copy.noun} name…`}
-                    aria-label={`New ${copy.noun} name`}
-                    className="flex-1 min-w-0 border rounded px-2 py-1.5 text-sm"
+                    disabled={creating === axis}
+                    maxLength={100}
+                    placeholder={copy.placeholder}
+                    aria-label={`New ${noun} name`}
+                    className="min-w-0 flex-1 border rounded px-2 py-1 text-sm"
                     style={fieldStyle}
                   />
                   <button
                     type="button"
-                    onClick={commitAxisDraft}
-                    disabled={!axisDraft.trim()}
-                    className="text-xs rounded px-2 py-1.5 shrink-0 disabled:opacity-50"
+                    onClick={() => void createAxisRow(axis)}
+                    disabled={creating !== null || !draft.trim()}
+                    className="text-xs rounded px-2.5 py-1.5 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
                     style={{ backgroundColor: COLORS.warn, color: 'var(--surface)' }}
                   >
-                    Add
+                    {creating === axis ? 'Adding…' : `Add ${noun}`}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setAddingAxis(null)}
-                    className="text-xs hover:underline shrink-0"
+                    onClick={() => setDraft(axis, null)}
+                    disabled={creating === axis}
+                    className="text-xs hover:underline shrink-0 disabled:opacity-50"
                     style={{ color: COLORS.muted }}
                   >
                     Cancel
                   </button>
-                </span>
+                </div>
               )}
-            </label>
+              {note && (
+                <p
+                  className="text-xs mt-1"
+                  role={note.problem ? 'alert' : 'status'}
+                  style={{ color: note.problem ? 'var(--error-strong)' : COLORS.muted }}
+                >
+                  {note.text}
+                </p>
+              )}
+            </div>
           );
         })}
         <label className="block text-xs" style={{ color: COLORS.muted }}>
@@ -3241,13 +3022,18 @@ function AddNamedClass({
         <button
           type="button"
           onClick={submit}
-          disabled={saving || !effectiveName.trim() || clash !== null}
+          // While a new event or division is being named its dropdown reads
+          // "+ New …" but the form still holds the old pick, so a class added
+          // then would be filed under something nobody can see.
+          disabled={saving || !effectiveName.trim() || clash !== null || drafting}
           title={
-            clash
-              ? `${date} already runs a class called “${clash.class_name}”${clash.class_number ? ` (#${clash.class_number})` : ''}. Change the name or the day.`
-              : !effectiveName.trim()
-                ? 'Give the class a name'
-                : undefined
+            drafting
+              ? `Add or cancel the new ${drafts.discipline !== null ? 'event' : 'division'} first`
+              : clash
+                ? `${date} already runs a class called “${clash.class_name}”${clash.class_number ? ` (#${clash.class_number})` : ''}. Change the name or the day.`
+                : !effectiveName.trim()
+                  ? 'Give the class a name'
+                  : undefined
           }
           className="text-sm rounded px-4 py-2 disabled:opacity-50 disabled:cursor-not-allowed"
           style={{ backgroundColor: COLORS.warn, color: 'var(--surface)' }}

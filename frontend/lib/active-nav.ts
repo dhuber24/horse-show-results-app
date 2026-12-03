@@ -4,8 +4,8 @@
  *
  * Longest, because the menus nest — `/classes` is the Class Builder and
  * `/classes/judging` is the Scoring step, and a page under the second belongs
- * to it, not to both. Whole segments, because `/fees` is not a parent of
- * `/feesreport`. Null when no link is a parent, so a page the menu does not list
+ * to it, not to both. Whole segments, because `/financials` is not a parent of
+ * `/financialsreport`. Null when no link is a parent, so a page the menu does not list
  * highlights nothing rather than whichever entry happened to be shortest.
  */
 export function activeNavHref(pathname: string, hrefs: string[]): string | null {

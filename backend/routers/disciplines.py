@@ -1,12 +1,15 @@
-from fastapi import APIRouter, Depends, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
+from sqlalchemy.orm import selectinload
 from uuid import UUID
 
 from database import get_db
 from models import Discipline, Show, Class, StandardDiscipline
 from schemas import DisciplineCreate, DisciplineUpdate, DisciplineOut, DisciplineBulkCreate
 from routers.shows import _assert_show_access
+from routers.classes import _renumber_classes
+from grid_names import axis_delete_blocker, rename_grid_classes
 
 
 def _infer_score_type(name: str) -> str:
@@ -174,8 +177,19 @@ async def update_discipline(
     discipline = await db.get(Discipline, discipline_id)
     if not discipline or discipline.show_id != show_id:
         raise HTTPException(404, "Discipline not found")
-    if body.name is not None:
-        discipline.name = body.name
+    if body.name is not None and body.name.strip() != discipline.name:
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(422, "An event needs a name.")
+        # Matched on case and surrounding space, as the Class Builder matches.
+        others = await db.execute(
+            select(Discipline.name).where(Discipline.show_id == show_id, Discipline.id != discipline_id)
+        )
+        held = next((n for (n,) in others.all() if n.strip().lower() == name.lower()), None)
+        if held is not None:
+            raise HTTPException(409, f"“{held}” is already on this show.")
+        await rename_grid_classes(db, show_id, old_name=discipline.name, new_name=name, discipline_id=discipline_id)
+        discipline.name = name
     if body.sort_order is not None:
         discipline.sort_order = body.sort_order
     if body.default_score_type is not None:
@@ -192,16 +206,34 @@ async def delete_discipline(
     x_api_key: str = Header(...),
     x_user_id: str = Header(...),
     x_user_role: str = Header(...),
+    with_classes: bool = Query(False),
     db: AsyncSession = Depends(get_db),
 ):
+    """Remove an event. One with classes is refused unless `with_classes` asks
+    for them to go too, and even then not if anybody has entered one: see
+    `grid_names.py`."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     discipline = await db.get(Discipline, discipline_id)
     if not discipline or discipline.show_id != show_id:
         raise HTTPException(404, "Discipline not found")
-    in_use = await db.execute(
-        select(func.count()).select_from(Class).where(Class.discipline_id == discipline_id)
+    result = await db.execute(
+        select(Class)
+        .options(selectinload(Class.entries), selectinload(Class.results))
+        .where(Class.discipline_id == discipline_id)
     )
-    if in_use.scalar_one() > 0:
+    classes = list(result.scalars().all())
+    if classes and not with_classes:
         raise HTTPException(409, "Discipline is assigned to one or more classes — reassign or remove those classes first.")
+    # Deleting classes takes what deleting one class takes (`delete_class`).
+    if classes and x_user_role not in ("ADMIN", "SHOW_SECRETARY", "SHOW_MANAGER"):
+        raise HTTPException(403, "Admin or Show Secretary access required")
+    refusal = axis_delete_blocker("event", discipline.name, classes)
+    if refusal:
+        raise HTTPException(409, refusal)
+    for cls in classes:
+        await db.delete(cls)
+    await db.flush()
     await db.delete(discipline)
     await db.commit()
+    if classes:
+        await _renumber_classes(show_id, db)

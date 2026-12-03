@@ -63,6 +63,10 @@
   --accent-bg: #edf2fc;
   --accent-border: #c6d7f3;
   --accent-foreground: #ffffff;
+  /* The wash on a table row under the pointer (desktop layout only — see the
+     rule below `body`). Translucent so it tints a striped or status-coloured
+     row instead of covering it. */
+  --row-hover: color-mix(in srgb, var(--accent) 6%, transparent);
 
   /* Dark ground */
   --slate: #12141a;
@@ -130,6 +134,37 @@ body {
   background-color: var(--background);
   color: var(--foreground);
   font-family: var(--font-inter), sans-serif;
+}
+
+/* ---------------------------------------------------------------------------
+   Row hover on every grid and line-item list, desktop layout only.
+
+   The row under the pointer takes a faint Ribbon Blue wash so the eye can
+   follow one line across a wide grid. Three shapes of row get it:
+     - a table's body row (`tbody > tr`), painted on its cells;
+     - each child of a `divide-y` list — the app's usual way of drawing a list
+       of line items (staff, fees, invoices, the desk's exhibitors), so a new
+       one gets it without anybody remembering;
+     - each child of a list marked `data-rows`, for the few that rule their
+       lines another way (a border on each row) — the Events list on the
+       Divisions & Events step, the Judges list.
+   `tbody.divide-y` is left to the table rule, or its rows would take the wash
+   twice.
+
+   It is a background-image rather than a background-color: many rows and
+   cells set their own background inline (stripes, status colours, the class
+   wizard's sticky column), an inline colour beats any stylesheet rule, and an
+   image lies on top of whatever colour is there instead of replacing it. A row
+   whose content brings its own hover colour (the desk's exhibitor buttons)
+   keeps it, since the content paints over the row. Body rows only — header and
+   footer rows stay still. `(hover: hover)` keeps a tap on a touchscreen laptop
+   from leaving a row lit; the mobile layout never gets it.
+--------------------------------------------------------------------------- */
+@media (hover: hover) {
+  [data-layout="desktop"] tbody > tr:hover > :is(td, th),
+  [data-layout="desktop"] :is(ul, ol, dl, div):is(.divide-y, [data-rows]) > :hover {
+    background-image: linear-gradient(var(--row-hover), var(--row-hover));
+  }
 }
 
 /* Results board ticker (frontend/app/shows/[id]/board). The strip is

@@ -18,13 +18,15 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  _req: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ showId: string; divisionId: string }> },
 ) {
   const headers = await getAuthHeaders();
   if (!headers) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const { showId, divisionId } = await params;
-  const { json, status } = await safeFetchBackend(`${API_URL}/shows/${showId}/divisions/${divisionId}`, {
+  // `?with_classes=true` takes the row's classes with it (Divisions & Events).
+  const withClasses = request.nextUrl.searchParams.get('with_classes') === 'true' ? '?with_classes=true' : '';
+  const { json, status } = await safeFetchBackend(`${API_URL}/shows/${showId}/divisions/${divisionId}${withClasses}`, {
     method: 'DELETE',
     headers,
   });

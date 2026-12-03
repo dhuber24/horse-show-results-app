@@ -13,6 +13,13 @@
  *  nobody has classified is the tail of a programme, not the middle of one. */
 export const UNASSIGNED_LABEL = 'Unassigned';
 
+/** A show's division or event rows that the office chose, leaving out that
+ *  placeholder — nobody picked it, so it answers nothing on the Divisions &
+ *  Events step and does not count towards its tick. */
+export function chosenAxisRows<T extends { name: string }>(rows: T[]): T[] {
+  return rows.filter((r) => r.name.trim() !== UNASSIGNED_LABEL);
+}
+
 /**
  * Consecutive items sharing a key, in the order they were handed over.
  *

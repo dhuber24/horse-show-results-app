@@ -199,7 +199,7 @@ export default function ClassPrices({
 
       {groups.length === 0 ? (
         <p className="text-sm" style={{ color: COLORS.muted }}>
-          No classes to price yet. Add them in Step 4: Classes.
+          No classes to price yet. Add them in the Class Builder step.
         </p>
       ) : (
         <ul className="divide-y rounded border" style={{ borderColor: COLORS.subtle }}>
