@@ -326,6 +326,16 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         ],
       },
       {
+        id: 'stalling-groups',
+        q: 'Can I stall with friends and share a tack stall?',
+        a: [
+          'Where the show takes stalling groups, yes. In the Stalls section of your sign-up, choose Start a group, give it a name and pick who pays: each member books and pays for their own stalls, or the leader books and pays for everyone\'s. Then invite the others by email, whether or not they have a GaitDesk account. The link in the email adds them to the group; someone new makes an account first.',
+          'The group\'s stalls and horses count together. A tack stall one of you books is covered by the horse stalls the rest of you book in the same stall period.',
+          'Everyone in the group sees who is in it, their horses and their stalls, prices included. When the leader pays, the others can\'t book stalls of their own, and the stalls go on the leader\'s bill. Shavings, camping and permits are still each person\'s own.',
+          'A show can set a last day to change groups. After that, message the show office.',
+        ],
+      },
+      {
         id: 'waivers',
         q: 'Do I sign the entry blank and releases online?',
         a: [
@@ -496,6 +506,15 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Can we enter somebody who doesn\'t have an account?',
         a: [
           'Yes. At the registration desk a walk-up needs only a first and last name. You can take their contact details, add their horses, enter their classes and record their payments without them ever creating an account.',
+        ],
+      },
+      {
+        id: 'stalling-groups-office',
+        q: 'How do stalling groups work for the show office?',
+        a: [
+          'Turn them on in Setup, Lodging, under Stalls & move-in: tick Exhibitors can form stalling groups. You can also set the last day exhibitors can change their groups.',
+          'Each exhibitor\'s group shows at the registration desk, and you can change any group there at any time: add or take out members, change the leader or the stall order, change who pays, or break the group up. Stalls stay on whoever booked them.',
+          'With GaitDesk Pro, the Stall Requests & Groups report under Financials lists each group in stall order, with every member\'s stalls, horses and stabling request.',
         ],
       },
       {
