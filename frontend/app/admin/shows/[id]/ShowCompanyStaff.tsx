@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import FoldingSection from '@/components/FoldingSection';
 import { errorMessage } from '@/lib/api-error';
 import type { StaffMember, StaffRequest } from '@/app/admin/my-company/MyCompanyStaff';
 
@@ -223,6 +224,15 @@ export default function ShowCompanyStaff({
   const waiting = company?.join_requests.filter((r) => r.vouched_by_name) ?? [];
   const otherChoices = staff.choices.filter((c) => c.id !== company?.id);
 
+  // Folded, who runs the show — read from what this screen holds, so it stays
+  // true after a change here.
+  const companyCount = company?.members.length ?? 0;
+  const summary = company
+    ? `Run by ${company.name}, with ${
+        companyCount === 1 ? '1 manager or secretary' : `${companyCount} managers and secretaries`
+      }`
+    : 'No company runs this show yet';
+
   const companyPicker = (onCancel?: () => void) => (
     <div className="flex gap-2 flex-wrap items-center">
       <select
@@ -255,8 +265,10 @@ export default function ShowCompanyStaff({
     </div>
   );
 
+  // No Save button of its own — every change saves as it is made — so the
+  // section starts folded (`FoldingSection`). Unframed: its cards are boxes.
   return (
-    <div className="space-y-4">
+    <FoldingSection title="Show Staff" summary={summary} framed={false}>
       <section className="p-5 rounded-lg border space-y-4" style={card}>
         {company ? (
           <>
@@ -499,7 +511,7 @@ export default function ShowCompanyStaff({
         isAdmin={isAdmin}
         onChanged={reload}
       />
-    </div>
+    </FoldingSection>
   );
 }
 

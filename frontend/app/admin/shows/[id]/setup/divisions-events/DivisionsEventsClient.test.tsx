@@ -61,8 +61,16 @@ const EVENTS: EventRow[] = [
   { id: 'e-trail', name: 'Trail', class_count: 0 },
 ];
 
-function renderStep() {
-  return render(
+type User = ReturnType<typeof userEvent.setup>;
+
+/** Both lists start folded (`FoldingSection`); the tests work in them open. */
+async function openBoth(user: User) {
+  await user.click(screen.getByRole('button', { name: 'Divisions' }));
+  await user.click(screen.getByRole('button', { name: 'Events' }));
+}
+
+async function renderStep(user: User) {
+  render(
     <DivisionsEventsClient
       showId="s1"
       initialDivisions={DIVISIONS}
@@ -71,6 +79,7 @@ function renderStep() {
       standardEvents={['Halter', 'Showmanship', 'Trail', 'Western Pleasure']}
     />,
   );
+  await openBoth(user);
 }
 
 describe('DivisionsEventsClient', () => {
@@ -82,7 +91,7 @@ describe('DivisionsEventsClient', () => {
 
   it('folds the Add panels away on lists that have rows, and opens them on a click', async () => {
     const user = userEvent.setup();
-    renderStep();
+    await renderStep(user);
     const toggle = screen.getByRole('button', { name: /Add divisions/ });
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByRole('button', { name: 'Add Amateur' })).toBeNull();
@@ -96,24 +105,32 @@ describe('DivisionsEventsClient', () => {
     expect(screen.queryByRole('button', { name: 'Add Amateur' })).toBeNull();
   });
 
-  it('folds a whole section down to its heading and count', async () => {
+  it('starts each list folded to its names, and opens it from its title', async () => {
     const user = userEvent.setup();
-    renderStep();
-    const section = screen.getByRole('button', { name: /^Events/ });
+    render(
+      <DivisionsEventsClient
+        showId="s1"
+        initialDivisions={DIVISIONS}
+        initialEvents={EVENTS}
+        standardDivisions={[]}
+        standardEvents={[]}
+      />,
+    );
+    const section = screen.getByRole('button', { name: 'Events' });
+    expect(section.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByText('2 events: Halter, Trail')).toBeTruthy();
+    expect(screen.getByText('2 divisions: Jr. (11-13), Open')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Add events/ })).toBeNull();
+
+    await user.click(section);
     expect(section.getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText('Trail')).toBeTruthy();
-    await user.click(section);
-    expect(section.getAttribute('aria-expanded')).toBe('false');
-    expect(section.textContent).toContain('2 on this show');
-    expect(screen.queryByText('Trail')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Add events/ })).toBeNull();
-    // The divisions are untouched.
-    expect(screen.getByText('Open')).toBeTruthy();
-    await user.click(section);
-    expect(screen.getByText('Trail')).toBeTruthy();
+    // The divisions stay folded.
+    expect(screen.queryByLabelText('Rider age from, Open')).toBeNull();
   });
 
-  it('opens the Add panel on a list that is still empty', () => {
+  it('opens the Add panel on a list that is still empty', async () => {
+    const user = userEvent.setup();
     render(
       <DivisionsEventsClient
         showId="s1"
@@ -123,13 +140,15 @@ describe('DivisionsEventsClient', () => {
         standardEvents={['Halter']}
         />,
     );
+    expect(screen.getByText('No divisions yet')).toBeTruthy();
+    await openBoth(user);
     expect(screen.getByRole('button', { name: /Add divisions/ }).getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByRole('button', { name: /Add events/ }).getAttribute('aria-expanded')).toBe('false');
   });
 
   it('offers only the standard names the show does not have yet', async () => {
     const user = userEvent.setup();
-    renderStep();
+    await renderStep(user);
     await user.click(screen.getByRole('button', { name: /Add divisions/ }));
     await user.click(screen.getByRole('button', { name: /Add events/ }));
     expect(screen.getByRole('button', { name: 'Add Amateur' })).toBeTruthy();
@@ -142,7 +161,7 @@ describe('DivisionsEventsClient', () => {
 
   it('adds a division on the click, under every event the show has', async () => {
     const user = userEvent.setup();
-    renderStep();
+    await renderStep(user);
     await user.click(screen.getByRole('button', { name: /Add divisions/ }));
     await user.click(screen.getByRole('button', { name: 'Add Amateur' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Add Amateur' })).toBeNull());
@@ -156,7 +175,7 @@ describe('DivisionsEventsClient', () => {
 
   it('adds a typed event in the standard spelling, and refuses one already there', async () => {
     const user = userEvent.setup();
-    renderStep();
+    await renderStep(user);
     await user.click(screen.getByRole('button', { name: /Add events/ }));
     const box = screen.getByRole('textbox', { name: /Add your own event/ });
     await user.type(box, 'trail{Enter}');
@@ -175,7 +194,7 @@ describe('DivisionsEventsClient', () => {
 
   it('removes a row nothing uses on the click', async () => {
     const user = userEvent.setup();
-    renderStep();
+    await renderStep(user);
     await user.click(screen.getByRole('button', { name: 'Remove Trail' }));
     await waitFor(() => expect(screen.queryByText('Trail')).toBeNull());
     expect(calls).toEqual([{ method: 'DELETE', url: '/api/shows/s1/disciplines/e-trail', body: null }]);
@@ -183,7 +202,7 @@ describe('DivisionsEventsClient', () => {
 
   it('asks before removing a row with classes, and takes the classes with it', async () => {
     const user = userEvent.setup();
-    renderStep();
+    await renderStep(user);
     expect(screen.getByText('In 2 classes')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Remove Halter' }));
     expect(calls).toHaveLength(0);
@@ -207,7 +226,7 @@ describe('DivisionsEventsClient', () => {
 
   it('renames a row, and refuses a name another row has', async () => {
     const user = userEvent.setup();
-    renderStep();
+    await renderStep(user);
     await user.click(screen.getByRole('button', { name: 'Rename Jr.' }));
     const box = screen.getByRole('textbox', { name: 'New name for Jr.' });
     await user.clear(box);
@@ -229,7 +248,7 @@ describe('DivisionsEventsClient', () => {
 
   it('closes a rename on Escape without saving', async () => {
     const user = userEvent.setup();
-    renderStep();
+    await renderStep(user);
     await user.click(screen.getByRole('button', { name: 'Rename Trail' }));
     await user.type(screen.getByRole('textbox', { name: 'New name for Trail' }), ' Class{Escape}');
     expect(screen.queryByRole('textbox', { name: 'New name for Trail' })).toBeNull();
@@ -239,7 +258,7 @@ describe('DivisionsEventsClient', () => {
 
   it('saves the ages typed, and refuses ones that run backwards', async () => {
     const user = userEvent.setup();
-    renderStep();
+    await renderStep(user);
     expect(screen.getByText('Shows as Jr. (11-13)')).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Rider Age from:' })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Rider Age to:' })).toBeTruthy();
@@ -248,11 +267,14 @@ describe('DivisionsEventsClient', () => {
     await user.click(screen.getByRole('button', { name: 'Save ages' }));
     expect(calls).toHaveLength(0);
     expect(screen.getByRole('alert').textContent).toMatch(/youngest age is older than the oldest/);
+    expect(screen.getByRole('button', { name: 'Divisions' }).getAttribute('aria-expanded')).toBe('true');
 
     await user.clear(screen.getByLabelText('Rider age to, Open'));
     await user.type(screen.getByLabelText('Rider age to, Open'), '18');
     await user.click(screen.getByRole('button', { name: 'Save ages' }));
-    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Saved the ages for 1 division.'));
+    // Saved, the list folds to its line, which shows the new ages.
+    await waitFor(() => expect(screen.getByText('2 divisions: Jr. (11-13), Open (14-18)')).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Divisions' }).getAttribute('aria-expanded')).toBe('false');
     expect(calls).toEqual([
       { method: 'PATCH', url: '/api/shows/s1/divisions/d-open', body: { age_min: 14, age_max: 18 } },
     ]);

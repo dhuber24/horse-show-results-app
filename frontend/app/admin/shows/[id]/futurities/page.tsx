@@ -7,6 +7,8 @@ import { loadFuturities } from './loadFuturity';
 import FuturitiesManager from './FuturitiesManager';
 import { loadPots } from '../side-pots/loadPot';
 import SidePotsManager from '../side-pots/SidePotsManager';
+import FoldingSection from '@/components/FoldingSection';
+import { listSummary } from '@/lib/fold-summary';
 
 /**
  * Setup Step 6: Futurities & Side Pots. A futurity is set up while the show is,
@@ -52,8 +54,6 @@ export default async function FuturitiesPage({
   const stepsInput = { ...counts, futurityCount: futurities.length, sidePotCount: pots.length };
   const stepSkipped = buildSteps(stepsInput).find((s) => s.key === 'futurities')?.skipped ?? false;
 
-  const card = { borderColor: 'var(--border)', backgroundColor: 'var(--surface)' } as const;
-
   return (
     <StepLayout
       showId={id}
@@ -71,40 +71,49 @@ export default async function FuturitiesPage({
           : undefined
       }
     >
+      {/* Each is set up on its own page or form, with no Save button on the
+          step, so both start folded (`FoldingSection`) to their names. */}
       <div className="space-y-6">
-        <section className="border rounded-lg p-4 space-y-4" style={card}>
-          <div className="space-y-2">
-            <h2 className="text-xl font-bold" style={{ color: 'var(--foreground)' }}>Futurities</h2>
-            {futurities.length === 0 && !stepSkipped && (
-              <DeclineFeature
-                showId={id}
-                feature="futurities"
-                declined={featureDeclined(stepsInput, 'futurities')}
-                question="Not running a futurity at this show?"
-                action="No futurity at this show"
-                tile="Futurities"
-              />
-            )}
-          </div>
+        <FoldingSection
+          title="Futurities"
+          summary={listSummary(
+            futurities.map((f) => f.name),
+            'futurity',
+            'futurities',
+          )}
+        >
+          {futurities.length === 0 && !stepSkipped && (
+            <DeclineFeature
+              showId={id}
+              feature="futurities"
+              declined={featureDeclined(stepsInput, 'futurities')}
+              question="Not running a futurity at this show?"
+              action="No futurity at this show"
+              tile="Futurities"
+            />
+          )}
           <FuturitiesManager showId={id} initialFuturities={futurities} classes={classes} />
-        </section>
+        </FoldingSection>
 
-        <section className="border rounded-lg p-4 space-y-4" style={card}>
-          <div className="space-y-2">
-            <h2 className="text-xl font-bold" style={{ color: 'var(--foreground)' }}>Side Pots</h2>
-            {pots.length === 0 && !stepSkipped && (
-              <DeclineFeature
-                showId={id}
-                feature="sidepots"
-                declined={featureDeclined(stepsInput, 'sidepots')}
-                question="Not running a side pot at this show?"
-                action="No side pots at this show"
-                tile="Side Pots"
-              />
-            )}
-          </div>
+        <FoldingSection
+          title="Side Pots"
+          summary={listSummary(
+            pots.map((pot) => pot.name),
+            'side pot',
+          )}
+        >
+          {pots.length === 0 && !stepSkipped && (
+            <DeclineFeature
+              showId={id}
+              feature="sidepots"
+              declined={featureDeclined(stepsInput, 'sidepots')}
+              question="Not running a side pot at this show?"
+              action="No side pots at this show"
+              tile="Side Pots"
+            />
+          )}
           <SidePotsManager showId={id} initialPots={pots} classes={classes} />
-        </section>
+        </FoldingSection>
       </div>
     </StepLayout>
   );

@@ -10,6 +10,7 @@ import HighPointClasses from '../../high-point/HighPointClasses';
 import TeamPointsSetting from '../../high-point/TeamPointsSetting';
 import ShowPointChart, { type AssociationOption } from '../../high-point/ShowPointChart';
 import ClassScoringClient, { type ScoringClass, type SheetOption } from './ClassScoringClient';
+import FoldingSection from '@/components/FoldingSection';
 
 async function fetchJudgingSystems(
   showType: string | null,
@@ -81,7 +82,6 @@ export default async function ScoringStepPage({
 
   const counts = { ...stepsInput, highPointChosen: current != null };
   const stepSkipped = buildSteps(counts).find((s) => s.key === 'judgecards')?.skipped ?? false;
-  const card = { borderColor: 'var(--border)', backgroundColor: 'var(--surface)' } as const;
 
   return (
     <StepLayout
@@ -101,12 +101,21 @@ export default async function ScoringStepPage({
       }
     >
       <div className="space-y-6">
-        <section className="border rounded-lg p-4 space-y-4" style={card}>
+        {/* Its Save button is the chart's own, so the section starts open and
+            the chart folds it once saved (`useFoldSection`). */}
+        <FoldingSection
+          title="High Point"
+          hint="Create your own High Point System, or start with a pre-built template."
+          summary={
+            current == null
+              ? 'No High Point System yet'
+              : pointClasses.length > 0
+                ? `${current.name} · ${pointClasses.filter((c) => c.eligible).length} of ${pointClasses.length} classes count`
+                : current.name
+          }
+          defaultOpen
+        >
           <div className="space-y-2">
-            <h2 className="text-xl font-bold" style={{ color: 'var(--foreground)' }}>High Point</h2>
-            <p className="text-sm" style={{ color: 'var(--muted)' }}>
-              Create your own High Point System, or start with a pre-built template.
-            </p>
             {current == null && !stepSkipped && (
               <DeclineFeature
                 showId={id}
@@ -156,17 +165,9 @@ export default async function ScoringStepPage({
               )}
             </div>
           )}
-        </section>
+        </FoldingSection>
 
-        <section className="border rounded-lg p-4 space-y-4" style={card}>
-          <div className="space-y-1">
-            <h2 className="text-xl font-bold" style={{ color: 'var(--foreground)' }}>Scoring</h2>
-            <p className="text-sm" style={{ color: 'var(--muted)' }}>
-              Choose how you want classes scored.
-            </p>
-          </div>
-          <ClassScoringClient showId={id} classes={classes as ScoringClass[]} sheets={sheets} />
-        </section>
+        <ClassScoringClient showId={id} classes={classes as ScoringClass[]} sheets={sheets} />
       </div>
     </StepLayout>
   );

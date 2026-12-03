@@ -13,6 +13,8 @@ import {
   type PanelJudge,
 } from '@/lib/fee-units';
 import { useRegisterStepAutosave } from '../_lib/StepAutosave';
+import FoldingSection from '@/components/FoldingSection';
+import { listSummary } from '@/lib/fold-summary';
 import { hashNumber } from '@/lib/class-number';
 
 /**
@@ -332,15 +334,28 @@ export default function SanctioningClient({
     }
   }
 
+  // Every card here is saved by *Save sanctioning*, so they start open and
+  // fold once it saves (`FoldingSection`); a save that fails opens them again.
+  // A card is in here once it is folded: `clubs`, or a club's id for its classes.
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const fold = (key: string) => ({
+    open: !folded[key],
+    onToggle: () => setFolded((prev) => ({ ...prev, [key]: !prev[key] })),
+  });
+  const foldAll = (saved: boolean) =>
+    setFolded(saved ? Object.fromEntries(['clubs', ...picked.map((c) => c.id)].map((k) => [k, true])) : {});
+
   useRegisterStepAutosave(
     async () => {
       if (!dirty) return;
       setError(null);
       try {
         await persist();
+        foldAll(true);
         router.refresh();
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Failed to save sanctioning.');
+        foldAll(false);
         throw e;
       }
     },
@@ -354,9 +369,11 @@ export default function SanctioningClient({
     try {
       await persist();
       setSuccessMsg('Sanctioning saved.');
+      foldAll(true);
       router.refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save sanctioning.');
+      foldAll(false);
     } finally {
       setBusy(false);
     }
@@ -410,21 +427,22 @@ export default function SanctioningClient({
         </div>
       )}
 
-      <section
-        className="p-4 rounded-lg border space-y-3"
-        style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
-      >
-        <div>
-          <h2 className="text-base font-semibold" style={{ color: COLORS.text }}>
-            Clubs that sanction this show
-          </h2>
-          <p className="text-xs mt-0.5" style={{ color: COLORS.muted }}>
+      <FoldingSection
+        title="Clubs that sanction this show"
+        hint={
+          <>
             A club&apos;s points apply to the classes it approves, and its fee is
             charged on those classes and nowhere else — per class entered, per
             horse, per exhibitor, or either of those multiplied by the judge
             panel. Tick a club to price it; tick its classes below.
-          </p>
-        </div>
+          </>
+        }
+        summary={listSummary(
+          picked.map((c) => c.name),
+          'club',
+        )}
+        {...fold('clubs')}
+      >
 
         {associations.length === 0 ? (
           <p className="text-sm" style={{ color: COLORS.muted }}>
@@ -537,7 +555,7 @@ export default function SanctioningClient({
             })}
           </ul>
         )}
-      </section>
+      </FoldingSection>
 
       {/* Which classes each club approves. Nothing to show until a club is
           ticked, and nothing to tick until the schedule exists. */}
@@ -575,6 +593,7 @@ export default function SanctioningClient({
               classes={classes}
               selected={classPicksFor(club.id)}
               onChange={(next) => setClassPicksFor(club.id, next)}
+              {...fold(club.id)}
             />
           ))
         ))}
@@ -731,6 +750,8 @@ function ClubClassPicker({
   classes,
   selected,
   onChange,
+  open,
+  onToggle,
 }: {
   code: string;
   name: string;
@@ -741,6 +762,9 @@ function ClubClassPicker({
   classes: SanctionedClass[];
   selected: Set<string>;
   onChange: (next: Set<string>) => void;
+  /** The step folds it (`FoldingSection`) once it saves. */
+  open: boolean;
+  onToggle: () => void;
 }) {
   const [filter, setFilter] = useState('');
   const [view, setView] = useState<'all' | 'selected'>('all');
@@ -801,171 +825,177 @@ function ClubClassPicker({
       ? `the ${filtered.length} class${filtered.length === 1 ? '' : 'es'} ticked for this club`
       : 'every class in the show';
 
-  return (
-    <section
-      className="rounded-lg border"
-      style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
-    >
-      <div className="p-4 space-y-2 border-b" style={{ borderColor: COLORS.borderSoft }}>
-        <div className="flex items-baseline justify-between gap-3 flex-wrap">
-          <h2 className="text-base font-semibold" style={{ color: COLORS.text }}>
-            Classes {name}{' '}
-            <span className="font-mono text-xs" style={{ color: 'var(--accent)' }}>
-              {code}
-            </span>{' '}
-            approves
-          </h2>
-          <span className="text-sm" style={{ color: COLORS.muted }}>
-            {selected.size} of {classes.length} classes
-            {feeCents > 0 &&
-              (unit === 'per_entry' ? (
-                <>
-                  {' '}· {formatMoney(feeCents)} per class ={' '}
-                  <strong style={{ color: COLORS.text }}>
-                    {formatMoney(feeCents * selected.size)}
-                  </strong>{' '}
-                  on an entry in every one
-                </>
-              ) : (
-                /* Nothing to multiply the ticked classes by: these units count
-                   horses or exhibitors across whichever of them somebody
-                   entered, which is not known until they do. */
-                <>
-                  {' '}·{' '}
-                  <strong style={{ color: COLORS.text }}>
-                    {formatMoney(
-                      usesJudgeCount(unit) ? feeCents * judgeCount : feeCents,
-                    )}
-                  </strong>{' '}
-                  {unitLabel(unit)}
-                  {usesJudgeCount(unit) && judgeCount > 0
-                    ? ` (${formatMoney(feeCents)} × ${judgesLabel(judgeCount, judgeCode)})`
-                    : ''}
-                  , to anyone who enters one of them
-                </>
-              ))}
-          </span>
-        </div>
-      </div>
+  // How many classes and what they cost, under the title open or folded.
+  const tally = (
+    <span className="text-sm" style={{ color: COLORS.muted }}>
+      {selected.size} of {classes.length} classes
+      {feeCents > 0 &&
+        (unit === 'per_entry' ? (
+          <>
+            {' '}· {formatMoney(feeCents)} per class ={' '}
+            <strong style={{ color: COLORS.text }}>
+              {formatMoney(feeCents * selected.size)}
+            </strong>{' '}
+            on an entry in every one
+          </>
+        ) : (
+          /* Nothing to multiply the ticked classes by: these units count
+             horses or exhibitors across whichever of them somebody
+             entered, which is not known until they do. */
+          <>
+            {' '}·{' '}
+            <strong style={{ color: COLORS.text }}>
+              {formatMoney(
+                usesJudgeCount(unit) ? feeCents * judgeCount : feeCents,
+              )}
+            </strong>{' '}
+            {unitLabel(unit)}
+            {usesJudgeCount(unit) && judgeCount > 0
+              ? ` (${formatMoney(feeCents)} × ${judgesLabel(judgeCount, judgeCode)})`
+              : ''}
+            , to anyone who enters one of them
+          </>
+        ))}
+    </span>
+  );
 
-      <div
-        className="px-4 py-2 flex items-center gap-2 flex-wrap border-b"
-        style={{ borderColor: COLORS.borderSoft }}
-      >
-        {/* Which classes the list is showing. First in the row because it is
-            the lens everything after it works through — the text filter
-            narrows this view, and the bulk buttons act on what it leaves. */}
-        <div className="flex rounded border overflow-hidden" style={{ borderColor: COLORS.border }}>
-          <ViewButton
-            active={view === 'all'}
-            onClick={() => setView('all')}
-            title="Show every class in the show"
-          >
-            All ({classes.length})
-          </ViewButton>
-          <ViewButton
-            active={view === 'selected'}
-            onClick={() => setView('selected')}
+  return (
+    <FoldingSection
+      title={
+        <>
+          Classes {name}{' '}
+          <span className="font-mono text-xs normal-case" style={{ color: 'var(--accent)' }}>
+            {code}
+          </span>{' '}
+          approves
+        </>
+      }
+      hint={tally}
+      summary={tally}
+      open={open}
+      onToggle={onToggle}
+    >
+      {/* Edge to edge under the title, as the card had it before it folded. */}
+      <div className="-mx-4 -mb-4 border-t" style={{ borderColor: COLORS.borderSoft }}>
+        <div
+          className="px-4 py-2 flex items-center gap-2 flex-wrap border-b"
+          style={{ borderColor: COLORS.borderSoft }}
+        >
+          {/* Which classes the list is showing. First in the row because it is
+              the lens everything after it works through — the text filter
+              narrows this view, and the bulk buttons act on what it leaves. */}
+          <div className="flex rounded border overflow-hidden" style={{ borderColor: COLORS.border }}>
+            <ViewButton
+              active={view === 'all'}
+              onClick={() => setView('all')}
+              title="Show every class in the show"
+            >
+              All ({classes.length})
+            </ViewButton>
+            <ViewButton
+              active={view === 'selected'}
+              onClick={() => setView('selected')}
+              title={
+                selected.size === 0
+                  ? 'Nothing is ticked for this club yet'
+                  : `Show only the ${selected.size} class${
+                      selected.size === 1 ? '' : 'es'
+                    } ticked for this club`
+              }
+            >
+              Ticked ({selected.size})
+            </ViewButton>
+          </div>
+          <input
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            placeholder="Filter by number or name"
+            className="text-sm border rounded px-2 py-1"
+            style={{ borderColor: COLORS.border }}
+          />
+          <button
+            type="button"
+            onClick={() => setAllVisible(true)}
+            /* Every row in the Ticked view is ticked already, so there is
+               nothing for this to do. Disabled with a reason rather than
+               hidden: a control that vanishes reads as a bug in a toolbar
+               somebody was just using. */
+            disabled={view === 'selected'}
+            className="text-xs rounded px-2 py-1 border disabled:opacity-50"
+            style={{ borderColor: COLORS.border, color: COLORS.warn }}
             title={
-              selected.size === 0
-                ? 'Nothing is ticked for this club yet'
-                : `Show only the ${selected.size} class${
-                    selected.size === 1 ? '' : 'es'
-                  } ticked for this club`
+              view === 'selected'
+                ? 'Every class in this view is already ticked — switch to All to add more'
+                : `Tick ${visibleDescription}`
             }
           >
-            Ticked ({selected.size})
-          </ViewButton>
-        </div>
-        <input
-          value={filter}
-          onChange={(e) => setFilter(e.target.value)}
-          placeholder="Filter by number or name"
-          className="text-sm border rounded px-2 py-1"
-          style={{ borderColor: COLORS.border }}
-        />
-        <button
-          type="button"
-          onClick={() => setAllVisible(true)}
-          /* Every row in the Ticked view is ticked already, so there is
-             nothing for this to do. Disabled with a reason rather than
-             hidden: a control that vanishes reads as a bug in a toolbar
-             somebody was just using. */
-          disabled={view === 'selected'}
-          className="text-xs rounded px-2 py-1 border disabled:opacity-50"
-          style={{ borderColor: COLORS.border, color: COLORS.warn }}
-          title={
-            view === 'selected'
-              ? 'Every class in this view is already ticked — switch to All to add more'
-              : `Tick ${visibleDescription}`
-          }
-        >
-          Select {searching ? `matching (${filtered.length})` : 'all'}
-        </button>
-        <button
-          type="button"
-          onClick={() => setAllVisible(false)}
-          className="text-xs rounded px-2 py-1 border"
-          style={{ borderColor: COLORS.border, color: COLORS.warn }}
-          title={`Untick ${visibleDescription}`}
-        >
-          Clear{' '}
-          {searching
-            ? `matching (${visibleSelected})`
-            : view === 'selected'
-              ? `these (${visibleSelected})`
-              : 'all'}
-        </button>
-      </div>
-
-      <div className="overflow-y-auto" style={{ maxHeight: '360px' }}>
-        {byDay.length === 0 ? (
-          <p className="p-3 text-sm" style={{ color: COLORS.muted }}>
-            {/* An empty Ticked view is not a failed search — it is the honest
-                answer to "what has this club got so far?", and saying "no
-                matching classes" over it reads as the filter being broken. */}
-            {view === 'selected' && !searching
-              ? `No classes are ticked for ${code} yet — switch to All and tick the ones it approves.`
+            Select {searching ? `matching (${filtered.length})` : 'all'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setAllVisible(false)}
+            className="text-xs rounded px-2 py-1 border"
+            style={{ borderColor: COLORS.border, color: COLORS.warn }}
+            title={`Untick ${visibleDescription}`}
+          >
+            Clear{' '}
+            {searching
+              ? `matching (${visibleSelected})`
               : view === 'selected'
-                ? 'None of the ticked classes match that filter.'
-                : 'No matching classes.'}
-          </p>
-        ) : (
-          byDay.map(([day, dayClasses]) => (
-            <div key={day}>
-              <div
-                className="px-3 py-1.5 text-xs font-medium sticky top-0"
-                style={{ backgroundColor: 'var(--background)', color: 'var(--text-deep)' }}
-              >
-                {formatDay(day)}
-              </div>
-              {dayClasses.map((c) => (
-                <label
-                  key={c.id}
-                  className="flex items-center gap-2 px-3 py-1.5 text-sm border-t cursor-pointer hover:bg-amber-50"
-                  style={{ borderColor: COLORS.borderSoft }}
+                ? `these (${visibleSelected})`
+                : 'all'}
+          </button>
+        </div>
+
+        <div className="overflow-y-auto" style={{ maxHeight: '360px' }}>
+          {byDay.length === 0 ? (
+            <p className="p-3 text-sm" style={{ color: COLORS.muted }}>
+              {/* An empty Ticked view is not a failed search — it is the honest
+                  answer to "what has this club got so far?", and saying "no
+                  matching classes" over it reads as the filter being broken. */}
+              {view === 'selected' && !searching
+                ? `No classes are ticked for ${code} yet — switch to All and tick the ones it approves.`
+                : view === 'selected'
+                  ? 'None of the ticked classes match that filter.'
+                  : 'No matching classes.'}
+            </p>
+          ) : (
+            byDay.map(([day, dayClasses]) => (
+              <div key={day}>
+                <div
+                  className="px-3 py-1.5 text-xs font-medium sticky top-0"
+                  style={{ backgroundColor: 'var(--background)', color: 'var(--text-deep)' }}
                 >
-                  <input
-                    type="checkbox"
-                    checked={selected.has(c.id)}
-                    onChange={() => toggle(c.id)}
-                  />
-                  <span
-                    className="text-xs font-mono px-1.5 py-0.5 rounded"
-                    style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent)' }}
+                  {formatDay(day)}
+                </div>
+                {dayClasses.map((c) => (
+                  <label
+                    key={c.id}
+                    className="flex items-center gap-2 px-3 py-1.5 text-sm border-t cursor-pointer hover:bg-amber-50"
+                    style={{ borderColor: COLORS.borderSoft }}
                   >
-                    {hashNumber(c.class_number)}
-                  </span>
-                  <span style={{ color: COLORS.text }}>{c.class_name}</span>
-                  <span className="ml-auto text-xs" style={{ color: COLORS.muted }}>
-                    {c.entry_fee_cents > 0 ? formatMoney(c.entry_fee_cents) : '—'}
-                  </span>
-                </label>
-              ))}
-            </div>
-          ))
-        )}
+                    <input
+                      type="checkbox"
+                      checked={selected.has(c.id)}
+                      onChange={() => toggle(c.id)}
+                    />
+                    <span
+                      className="text-xs font-mono px-1.5 py-0.5 rounded"
+                      style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent)' }}
+                    >
+                      {hashNumber(c.class_number)}
+                    </span>
+                    <span style={{ color: COLORS.text }}>{c.class_name}</span>
+                    <span className="ml-auto text-xs" style={{ color: COLORS.muted }}>
+                      {c.entry_fee_cents > 0 ? formatMoney(c.entry_fee_cents) : '—'}
+                    </span>
+                  </label>
+                ))}
+              </div>
+            ))
+          )}
+        </div>
       </div>
-    </section>
+    </FoldingSection>
   );
 }

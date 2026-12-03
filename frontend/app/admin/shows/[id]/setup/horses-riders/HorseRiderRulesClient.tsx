@@ -4,6 +4,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '../_lib/StepAutosave';
 import BackNumberQuestion, { backNumberLabel, type BackNumberPer } from '@/components/BackNumberQuestion';
+import FoldingSection from '@/components/FoldingSection';
 import { errorMessage } from '@/lib/api-error';
 import type { RuleMode, RuleName } from '@/lib/horse-rider-rules';
 
@@ -183,57 +184,6 @@ function requestOf(draft: Draft): { body: Record<string, unknown> } | { problem:
   };
 }
 
-/** One of the step's boxes. Its title folds it; folded, it shows one line
- *  saying what it is set to instead of its hint and controls. */
-function Card({
-  title,
-  hint,
-  summary,
-  open,
-  onToggle,
-  children,
-}: {
-  title: string;
-  hint?: ReactNode;
-  /** The box's answer in one line, shown while it is folded. */
-  summary: string;
-  open: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <section className="rounded-lg border p-4 space-y-3" style={{ borderColor: COLORS.border, backgroundColor: COLORS.surface }}>
-      <div>
-        <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: COLORS.accent }}>
-          <button
-            type="button"
-            aria-expanded={open}
-            onClick={onToggle}
-            className="w-full flex items-center justify-between gap-3 text-left font-bold uppercase tracking-wide"
-          >
-            <span>{title}</span>
-            <span aria-hidden="true" className="text-xs font-normal normal-case tracking-normal shrink-0">
-              {open ? 'click to collapse' : 'click to expand'}
-            </span>
-          </button>
-        </h2>
-        {open
-          ? hint && (
-              <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
-                {hint}
-              </p>
-            )
-          : (
-              <p className="text-sm mt-1" style={{ color: COLORS.text }}>
-                {summary}
-              </p>
-            )}
-      </div>
-      {open && children}
-    </section>
-  );
-}
-
 /** A list a choice opens, folded to a line that says where it stands. */
 function Collapsible({
   summary,
@@ -365,7 +315,7 @@ function OneHorseSection({
   const ticked = new Set(draft.againClassIds);
   const tickedHere = rules.classes.filter((c) => ticked.has(c.id)).length;
   return (
-    <Card
+    <FoldingSection
       title="One Horse per Class Rule"
       hint="The rule of one horse per class is a GaitDesk default. Check the box below to make exceptions."
       summary={
@@ -425,7 +375,7 @@ function OneHorseSection({
           )}
         </div>
       )}
-    </Card>
+    </FoldingSection>
   );
 }
 
@@ -615,7 +565,7 @@ function RuleSection({
   }
 
   return (
-    <Card
+    <FoldingSection
       title={`${noun} Rules`}
       summary={summary}
       open={cardOpen}
@@ -651,7 +601,7 @@ function RuleSection({
           </div>
         ))}
       </fieldset>
-    </Card>
+    </FoldingSection>
   );
 }
 
@@ -740,6 +690,8 @@ export default function HorseRiderRulesClient({
         setDraft(nextDraft);
       }
       setSaved(true);
+      // Saved, every box folds to its one line (`FoldingSection`).
+      setFolded(Object.fromEntries([BACK_CARD, AGAIN_LIST, ...RULES].map((key) => [key, true])));
       router.refresh();
       return true;
     } catch {
@@ -803,7 +755,7 @@ export default function HorseRiderRulesClient({
 
   return (
     <div className="space-y-4">
-      <Card
+      <FoldingSection
         title="Back Numbers"
         hint="Who a back number belongs to at this show: the exhibitor, the horse, or each exhibitor on each horse."
         summary={`${backNumberLabel(backNumber)}${backChanged ? ' (not saved yet)' : ''}`}
@@ -820,7 +772,7 @@ export default function HorseRiderRulesClient({
           showStatus={showStatus}
           savedValue={savedBackNumber}
         />
-      </Card>
+      </FoldingSection>
 
       {!rules.answered && (
         <div

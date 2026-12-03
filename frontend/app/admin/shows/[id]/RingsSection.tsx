@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react';
 
+import FoldingSection from '@/components/FoldingSection';
 import { errorMessage } from '@/lib/api-error';
 import { useRegisterStepAutosave } from './setup/_lib/StepAutosave';
 
@@ -27,7 +28,6 @@ const COLORS = {
   muted: 'var(--muted)',
   border: 'var(--border)',
   subtle: 'var(--border-subtle)',
-  bg: 'var(--surface)',
   accent: 'var(--text-deep)',
 } as const;
 
@@ -63,6 +63,14 @@ export default function RingsSection({
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // No Save button of its own, so it starts folded (`FoldingSection`) — open
+  // when the rings could not be read, and opened by anything that fails, so
+  // the reason is never inside a folded box.
+  const [open, setOpen] = useState(initialRings === null);
+  const fail = (message: string) => {
+    setError(message);
+    setOpen(true);
+  };
   const inputRef = useRef<HTMLInputElement>(null);
 
   const hasVenue = venueName !== null;
@@ -85,13 +93,13 @@ export default function RingsSection({
     try {
       const res = await request();
       if (!res.ok) {
-        setError(errorMessage(await res.json().catch(() => null), fallback));
+        fail(errorMessage(await res.json().catch(() => null), fallback));
         return false;
       }
       await reload();
       return true;
     } catch {
-      setError(fallback);
+      fail(fallback);
       return false;
     } finally {
       setBusy(false);
@@ -102,7 +110,7 @@ export default function RingsSection({
     const name = newName.trim();
     if (!name) return true;
     if (rings?.some((r) => sameName(r.name, name))) {
-      setError(`This show already has a ring called “${name}”.`);
+      fail(`This show already has a ring called “${name}”.`);
       return false;
     }
     // A name the venue already has is that ring, not a second one.
@@ -189,31 +197,35 @@ export default function RingsSection({
 
   const buttonClass = 'text-xs hover:underline disabled:opacity-50 disabled:no-underline';
 
+  // Folded, the rings in one line.
+  const summary =
+    rings === null
+      ? 'The rings could not be loaded.'
+      : rings.length === 0
+        ? 'No rings yet'
+        : `${rings.length} ring${rings.length === 1 ? '' : 's'}: ${rings.map((r) => r.name).join(', ')}`;
+
   return (
-    <section
-      className="p-4 rounded-lg border space-y-3"
-      style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
-      aria-labelledby="rings-heading"
+    <FoldingSection
+      title="Rings & arenas"
+      summary={summary}
+      open={open}
+      onToggle={() => setOpen((prev) => !prev)}
+      hint={
+        hasVenue ? (
+          <>
+            Where this show&apos;s classes run. A ring you add here is kept with{' '}
+            <strong style={{ color: COLORS.text }}>{venueName}</strong>, and the next show there
+            starts with it.
+          </>
+        ) : (
+          <>
+            Where this show&apos;s classes run. Pick the show&apos;s venue above and save, and the
+            rings you add are kept for the next show there.
+          </>
+        )
+      }
     >
-      <div className="space-y-1">
-        <h2 id="rings-heading" className="text-base font-semibold" style={{ color: COLORS.text }}>
-          Rings &amp; arenas
-        </h2>
-        <p className="text-sm" style={{ color: COLORS.muted }}>
-          {hasVenue ? (
-            <>
-              Where this show&apos;s classes run. A ring you add here is kept with{' '}
-              <strong style={{ color: COLORS.text }}>{venueName}</strong>, and the next show there
-              starts with it.
-            </>
-          ) : (
-            <>
-              Where this show&apos;s classes run. Pick the show&apos;s venue above and save, and the
-              rings you add are kept for the next show there.
-            </>
-          )}
-        </p>
-      </div>
 
       {error && (
         <p className="text-sm" role="alert" style={{ color: 'var(--error)' }}>
@@ -264,7 +276,7 @@ export default function RingsSection({
                         {ring.name}
                         {i === 0 && rings.length > 1 && (
                           <span className="ml-2 text-xs font-normal" style={{ color: COLORS.muted }}>
-                            new classes go here
+                            default for newly added classes
                           </span>
                         )}
                       </span>
@@ -408,6 +420,6 @@ export default function RingsSection({
           )}
         </>
       )}
-    </section>
+    </FoldingSection>
   );
 }

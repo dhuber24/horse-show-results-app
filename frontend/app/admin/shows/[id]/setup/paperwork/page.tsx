@@ -54,6 +54,7 @@ export default async function SetupPaperworkPage({
       stepsInput={stepsInput}
     >
       <PaperworkClient
+        folding
         showId={id}
         initialRequirements={{
           requires_coggins: show.requires_coggins ?? true,

@@ -1,7 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import FoldingSection from '@/components/FoldingSection';
 import { errorMessage } from '@/lib/api-error';
+import { listSummary } from '@/lib/fold-summary';
 import { timeForDay } from '@/lib/default-time';
 import { COLORS, NOTES_MAX, centsToDollars, dollarsToCents, earlyFields, oneParagraph } from './fields';
 
@@ -289,24 +291,30 @@ function problemOf(d: OptionDraft, config: OptionListConfig): string | null {
   return null;
 }
 
-export function OptionListCard({ editor }: { editor: OptionListEditor }) {
+/** `open` / `onToggle`: the step folds it (`FoldingSection`) once it saves. */
+export function OptionListCard({
+  editor,
+  open,
+  onToggle,
+}: {
+  editor: OptionListEditor;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const { config, drafts, removed } = editor;
   const removedBooked = removed.filter((d) => d.reservedCount > 0);
   const starter = config.starter && !drafts.some((d) => config.starter!.matches.test(d.label)) ? config.starter : null;
   return (
-    <section
-      className="p-4 rounded-lg border space-y-4"
-      style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
-      aria-labelledby={`${config.id}-heading`}
+    <FoldingSection
+      title={config.heading}
+      hint={config.blurb}
+      summary={listSummary(
+        drafts.map((d) => d.label),
+        config.noun,
+      )}
+      open={open}
+      onToggle={onToggle}
     >
-      <div>
-        <h2 id={`${config.id}-heading`} className="text-base font-semibold" style={{ color: COLORS.text }}>
-          {config.heading}
-        </h2>
-        <p className="text-xs mt-0.5" style={{ color: COLORS.muted }}>
-          {config.blurb}
-        </p>
-      </div>
 
       {drafts.map((d) => {
         const locked = d.reservedCount > 0;
@@ -517,6 +525,6 @@ export function OptionListCard({ editor }: { editor: OptionListEditor }) {
           + Add {drafts.length > 0 ? 'another' : 'a'} {config.noun}
         </button>
       </div>
-    </section>
+    </FoldingSection>
   );
 }

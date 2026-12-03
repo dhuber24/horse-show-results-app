@@ -1,7 +1,9 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import FoldingSection from '@/components/FoldingSection';
 import { errorMessage } from '@/lib/api-error';
+import { listSummary } from '@/lib/fold-summary';
 import { DEFAULT_TIME, timeForDay } from '@/lib/default-time';
 import { unitLabel } from '@/lib/fee-units';
 import {
@@ -1692,7 +1694,16 @@ function StallTypeFields({ editor, line }: { editor: StallsEditor; line: LineDra
   );
 }
 
-export function StallsCard({ editor }: { editor: StallsEditor }) {
+/** `open` / `onToggle`: the step folds it (`FoldingSection`) once it saves. */
+export function StallsCard({
+  editor,
+  open,
+  onToggle,
+}: {
+  editor: StallsEditor;
+  open: boolean;
+  onToggle: () => void;
+}) {
   const { periods, otherLines } = editor;
   const removedBooked = editor.removed.filter((line) => line.reservedCount > 0);
   // A whole-show pass booked before the show had periods keeps what was bought.
@@ -1738,19 +1749,16 @@ export function StallsCard({ editor }: { editor: StallsEditor }) {
   }
 
   return (
-    <section
-      className="p-4 rounded-lg border space-y-5"
-      style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
-      aria-labelledby="stalls-heading"
+    <FoldingSection
+      title="Stalls & move-in"
+      hint="Setup Stall configuration and dates below"
+      summary={listSummary(
+        periods.map((p) => p.name),
+        'stall period',
+      )}
+      open={open}
+      onToggle={onToggle}
     >
-      <div>
-        <h2 id="stalls-heading" className="text-base font-semibold" style={{ color: COLORS.text }}>
-          Stalls &amp; move-in
-        </h2>
-        <p className="text-xs mt-0.5" style={{ color: COLORS.muted }}>
-          Setup Stall configuration and dates below
-        </p>
-      </div>
 
       <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
         <input
@@ -2090,6 +2098,6 @@ export function StallsCard({ editor }: { editor: StallsEditor }) {
 
       </div>
 
-    </section>
+    </FoldingSection>
   );
 }

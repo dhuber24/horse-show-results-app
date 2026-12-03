@@ -2,6 +2,8 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import FoldingSection from '@/components/FoldingSection';
+import { listSummary } from '@/lib/fold-summary';
 import {
   useRegisterStepAutosave,
   useRegisterUnsavedChanges,
@@ -673,13 +675,8 @@ export default function ShowChargesEditor({
 
   const content = (
     <>
-      {(boxed || !showAddForm) && (
+      {!showAddForm && (
         <div className="flex items-baseline justify-between gap-2 flex-wrap">
-          {boxed && (
-            <h2 className="text-base font-semibold" style={{ color: COLORS.text }}>
-              Class Fees
-            </h2>
-          )}
           {!showAddForm && (
             <button
               type="button"
@@ -935,12 +932,27 @@ export default function ShowChargesEditor({
     return <div className="space-y-3">{content}</div>;
   }
 
+  // Boxed, it is a section of the Fees step: each fee saves on its own row,
+  // with no Save button for the section, so it starts folded
+  // (`FoldingSection`) to the fees by name — or to the refusal, which a folded
+  // section must still show (one from leaving the step lands in here).
   return (
-    <section
-      className="p-4 rounded-lg border space-y-3"
-      style={{ borderColor: COLORS.border, backgroundColor: 'var(--surface)' }}
+    <FoldingSection
+      title="Class Fees"
+      summary={
+        error ? (
+          <span className="text-red-600" role="alert">
+            {error}
+          </span>
+        ) : (
+          listSummary(
+            charges.map((c) => c.label),
+            'class fee',
+          )
+        )
+      }
     >
       {content}
-    </section>
+    </FoldingSection>
   );
 }

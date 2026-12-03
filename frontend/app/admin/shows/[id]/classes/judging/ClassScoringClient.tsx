@@ -1,7 +1,8 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
+import FoldingSection from '@/components/FoldingSection';
 import { errorMessage } from '@/lib/api-error';
 import { useRegisterStepAutosave } from '../../setup/_lib/StepAutosave';
 import { CARD_TYPES, sheetFits, takesSheet, type CardType } from '@/lib/card-types';
@@ -218,15 +219,34 @@ export default function ClassScoringClient({
   const allIds = classes.map((c) => c.id);
   const allSelected = allIds.length > 0 && allIds.every((id) => ticked.has(id));
 
+  // Its own section of the step (`FoldingSection`). Each change saves as it is
+  // made, with no Save button, so it starts folded to how many classes each
+  // card places — or to the refusal, which a folded section must still show.
+  const section = (summary: ReactNode, body: ReactNode) => (
+    <FoldingSection title="Scoring" hint="Choose how you want classes scored." summary={summary}>
+      {body}
+    </FoldingSection>
+  );
+
   if (classes.length === 0) {
-    return (
+    return section(
+      'No classes yet',
       <div className="rounded border p-4 text-sm" style={{ borderColor: COLORS.border, color: COLORS.muted }}>
         This show has no classes yet. Build the schedule in the Class Builder, then choose how each is placed.
-      </div>
+      </div>,
     );
   }
 
-  return (
+  return section(
+    error ? (
+      <span role="alert" style={{ color: 'var(--error-strong)' }}>
+        ⚠ {error}
+      </span>
+    ) : (
+      CARD_TYPES.filter((t) => counts[t.key] > 0)
+        .map((t) => `${t.short}: ${counts[t.key]} class${counts[t.key] === 1 ? '' : 'es'}`)
+        .join(' · ')
+    ),
     <div className="space-y-5">
       <div className="space-y-1 text-sm">
         <p className="font-semibold" style={{ color: COLORS.text }}>Options:</p>
@@ -476,6 +496,6 @@ export default function ClassScoringClient({
           ))}
         </section>
       )}
-    </div>
+    </div>,
   );
 }

@@ -55,14 +55,9 @@ export default function RegistrationQuestions({
 
   return (
     <div className="space-y-3">
-      <div className="space-y-0.5">
-        <h3 className="text-sm font-semibold" style={{ color: 'var(--foreground)' }}>
-          Exhibitor registration
-        </h3>
-        <p className="text-xs" style={{ color: 'var(--muted)' }}>
-          What exhibitors can do online, and until when. After that, the show office does it at the desk.
-        </p>
-      </div>
+      <h3 className="text-sm font-semibold" style={{ color: 'var(--foreground)' }}>
+        Exhibitor registration
+      </h3>
 
       <label className="block">
         <span className="block text-sm mb-1" style={{ color: 'var(--foreground)' }}>
@@ -80,7 +75,7 @@ export default function RegistrationQuestions({
         <span className="block text-xs mt-1" style={{ color: afterStart ? 'var(--error)' : 'var(--muted)' }}>
           {afterStart
             ? 'This can be no later than the show’s first day.'
-            : 'Exhibitors can sign up through the end of this day. Anyone later is signed up by the show office.'}
+            : 'Exhibitors can sign up through the end of this day. Anyone later is signed up by the show office. This is the last day you allow exhibitors to go online to say they’re coming. The deadline for how late they can sign themselves up for classes is answered in the next question.'}
         </span>
       </label>
 

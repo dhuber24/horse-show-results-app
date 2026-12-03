@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import FoldingSection from '@/components/FoldingSection';
 import { errorMessage } from '@/lib/api-error';
 import {
   MAP_KINDS,
@@ -42,6 +43,7 @@ export default function ShowMapsCard({
   const [busy, setBusy] = useState<MapKind | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<MapKind | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [open, setOpen] = useState(false);
   const inputs = useRef<Partial<Record<MapKind, HTMLInputElement | null>>>({});
 
   async function upload(kind: MapKind, file: File) {
@@ -85,20 +87,18 @@ export default function ShowMapsCard({
     }
   }
 
+  // Each map uploads as it is picked — no Save button — so the section starts
+  // folded (`FoldingSection`). Its errors come from its own buttons, so it is
+  // open when one shows.
+  const onFile = MAP_KINDS.filter(({ kind }) => maps[kind]).map(({ label }) => label);
   return (
-    <section
-      className="p-4 rounded-lg border space-y-3"
-      style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
-      aria-labelledby="maps-heading"
+    <FoldingSection
+      title="Maps"
+      hint="Attach maps that exhibitors can view or download from GaitDesk."
+      summary={onFile.length > 0 ? onFile.join(', ') : 'No maps yet'}
+      open={open}
+      onToggle={() => setOpen((prev) => !prev)}
     >
-      <div>
-        <h2 id="maps-heading" className="text-base font-semibold" style={{ color: 'var(--foreground)' }}>
-          Maps
-        </h2>
-        <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
-          Attach maps that exhibitors can view or download from GaitDesk.
-        </p>
-      </div>
 
       {error && (
         <div
@@ -204,6 +204,6 @@ export default function ShowMapsCard({
           );
         })}
       </ul>
-    </section>
+    </FoldingSection>
   );
 }

@@ -5,7 +5,9 @@ import { useRouter } from 'next/navigation';
 
 import { errorMessage } from '@/lib/api-error';
 import { useRegisterStepAutosave } from './setup/_lib/StepAutosave';
+import FoldingSection from '@/components/FoldingSection';
 import RegistrationQuestions from '@/components/RegistrationQuestions';
+import { formatDateRange } from '@/lib/my-shows';
 import type { SelfEntryCloses } from '@/lib/registration-window';
 
 interface Venue {
@@ -60,7 +62,6 @@ const COLORS = {
   text: 'var(--foreground)',
   muted: 'var(--muted)',
   border: 'var(--border)',
-  bg: 'var(--surface)',
   warn: 'var(--text-deep)',
   warnSoft: 'var(--warning-bg)',
 } as const;
@@ -115,6 +116,9 @@ export default function EditShowForm({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  // Open until it is saved, then folded to its one line (`FoldingSection`);
+  // a save that fails opens it again, so the box at fault is in view.
+  const [open, setOpen] = useState(true);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
@@ -145,15 +149,18 @@ export default function EditShowForm({
   const handleSave = async (): Promise<boolean> => {
     if (!form.name || !form.start_date || !form.end_date || !form.show_type_id) {
       setError('Name, show type, start date, and end date are required.');
+      setOpen(true);
       return false;
     }
     if (form.self_entry_closes === 'on_date') {
       if (!form.self_entry_closes_on) {
         setError('Choose the last day exhibitors can enter and scratch their own classes online.');
+        setOpen(true);
         return false;
       }
       if (form.self_entry_closes_on > form.end_date) {
         setError('The last day for exhibitors’ own class changes can be no later than the show’s last day.');
+        setOpen(true);
         return false;
       }
     }
@@ -185,6 +192,7 @@ export default function EditShowForm({
     if (res.ok) {
       savedForm.current = form;
       setSuccess('Show details saved.');
+      setOpen(false);
       router.refresh();
       return true;
     }
@@ -193,8 +201,21 @@ export default function EditShowForm({
     // range is a Pydantic 422, whose `detail` is a list of objects, and
     // setting that here threw during render instead of printing the reason.
     setError(errorMessage(data, 'Failed to update show.'));
+    setOpen(true);
     return false;
   };
+
+  // Folded, the show in one line: what the page is about, and enough to see a
+  // wrong date or venue without opening it.
+  const venue = venues.find((v) => v.id === form.venue_id);
+  const summary = [
+    form.name || 'No name yet',
+    selectedShowType?.code,
+    form.start_date && form.end_date ? formatDateRange(form.start_date, form.end_date) : null,
+    venue?.name ?? 'No venue',
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   const handleDelete = async () => {
     setDeleting(true);
@@ -228,13 +249,12 @@ export default function EditShowForm({
         </div>
       )}
 
-      <section
-        className="p-4 rounded-lg border space-y-3"
-        style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
+      <FoldingSection
+        title="Show details"
+        summary={`${summary}${isDirty() ? ' (not saved yet)' : ''}`}
+        open={open}
+        onToggle={() => setOpen((prev) => !prev)}
       >
-        <h2 className="text-base font-semibold" style={{ color: COLORS.text }}>
-          Show details
-        </h2>
         <input
           name="name"
           value={form.name}
@@ -501,7 +521,7 @@ export default function EditShowForm({
             </button>
           )}
         </div>
-      </section>
+      </FoldingSection>
     </div>
   );
 }

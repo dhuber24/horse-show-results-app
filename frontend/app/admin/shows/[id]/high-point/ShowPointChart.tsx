@@ -11,6 +11,7 @@ import {
   type PointSystem,
 } from '@/lib/high-point';
 import { ChartGridEditor, ChartPreview } from '@/components/PointChart';
+import { useFoldSection } from '@/components/FoldingSection';
 import { useRegisterStepAutosave } from '../setup/_lib/StepAutosave';
 
 export type AssociationOption = { id: string; code: string; name: string };
@@ -195,11 +196,16 @@ export default function ShowPointChart({
     }
   };
 
+  // On the Scoring step the chart sits in the High Point section, which folds
+  // once the chart saves (`FoldingSection`); on the High Point page, nothing.
+  const foldSection = useFoldSection();
+
   const save = async () => {
     if (mode.kind !== 'edit') return;
     if (await persist(mode.draft, mode.custom)) {
       setChoice('');
       setMode({ kind: 'view' });
+      foldSection();
       router.refresh();
     }
   };

@@ -1,3 +1,4 @@
+import FoldingSection from '@/components/FoldingSection';
 import { unitLabel } from '@/lib/fee-units';
 import { AutosaveNavLink } from '../_lib/StepAutosave';
 import {
@@ -48,20 +49,20 @@ export default function EarlierFees({
   clubs: ClubFee[];
   futurities: Futurity[];
 }) {
+  // Read-only, with nothing to save, so it starts folded (`FoldingSection`) to
+  // the clubs and futurities it quotes.
+  const quoted = [...clubs.map((c) => c.code), ...futurities.map((f) => f.name)];
   return (
-    <section
-      className="p-4 rounded-lg border space-y-4"
-      style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
-    >
-      <div>
-        <h2 className="text-base font-semibold" style={{ color: COLORS.text }}>
-          Below items were already priced in previous steps.
-        </h2>
-        <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
+    <FoldingSection
+      title="Below items were already priced in previous steps."
+      hint={
+        <>
           The below fees are charged on top of the class fees you created above. To change them,
           navigate to each respective setup step.
-        </p>
-      </div>
+        </>
+      }
+      summary={quoted.length > 0 ? quoted.join(', ') : 'No club sanction or futurity fees'}
+    >
 
       <div className="space-y-2">
         <Heading
@@ -141,7 +142,7 @@ export default function EarlierFees({
           </ul>
         )}
       </div>
-    </section>
+    </FoldingSection>
   );
 }
 

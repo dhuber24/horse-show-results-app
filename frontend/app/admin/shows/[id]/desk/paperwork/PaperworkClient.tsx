@@ -2,6 +2,8 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import FoldingSection from '@/components/FoldingSection';
+import { listSummary } from '@/lib/fold-summary';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '../../setup/_lib/StepAutosave';
 
 /**
@@ -124,7 +126,27 @@ function InspectionOption({
   );
 }
 
-function Card({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+/** On the setup step a card folds (`FoldingSection`); at the desk it does not. */
+type Fold = { open: boolean; onToggle: () => void; summary: string };
+
+function Card({
+  title,
+  hint,
+  fold,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  fold?: Fold;
+  children: React.ReactNode;
+}) {
+  if (fold) {
+    return (
+      <FoldingSection title={title} hint={hint} summary={fold.summary} open={fold.open} onToggle={fold.onToggle}>
+        {children}
+      </FoldingSection>
+    );
+  }
   return (
     <section
       className="rounded-lg border p-4"
@@ -143,10 +165,15 @@ export default function PaperworkClient({
   showId,
   initialRequirements,
   initialWaivers,
+  folding = false,
 }: {
   showId: string;
   initialRequirements: HealthRequirements;
   initialWaivers: Waiver[];
+  /** The setup step's cards fold (`FoldingSection`): the two the Save button
+   *  saves start open and fold once it saves; the releases, added and removed
+   *  one at a time, start folded. The desk's page leaves them open. */
+  folding?: boolean;
 }) {
   const router = useRouter();
   const [req, setReq] = useState(initialRequirements);
@@ -161,6 +188,15 @@ export default function PaperworkClient({
   const [draftTitle, setDraftTitle] = useState('');
   const [draftBody, setDraftBody] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [folded, setFolded] = useState<Record<string, boolean>>({ waivers: true });
+  const foldFor = (key: 'health' | 'desk' | 'waivers', summary: string): Fold | undefined =>
+    folding
+      ? {
+          open: !folded[key],
+          onToggle: () => setFolded((prev) => ({ ...prev, [key]: !prev[key] })),
+          summary,
+        }
+      : undefined;
 
   // Both cards save with their own button, and leaving saves whatever they
   // hold and adds a waiver typed but not added (`StepAutosave`). A waiver with
@@ -213,10 +249,13 @@ export default function PaperworkClient({
       if (!res.ok) {
         const body = await res.json().catch(() => null);
         setError(body?.detail || 'Could not save these requirements.');
+        setFolded((prev) => ({ ...prev, health: false, desk: false }));
         return false;
       }
       savedReq.current = req;
       setSaved(from);
+      // Both cards hold what this saved, so both fold.
+      setFolded((prev) => ({ ...prev, health: true, desk: true }));
       router.refresh();
       return true;
     } finally {
@@ -284,6 +323,25 @@ export default function PaperworkClient({
     }
   };
 
+  // Folded, what each card asks for in one line.
+  const healthSummary =
+    [
+      req.requires_coggins && 'Negative Coggins',
+      req.requires_health_certificate && `Health certificate (${req.health_certificate_valid_days} days)`,
+      req.requires_vaccination && `Vaccinations (${req.vaccination_valid_days} days)`,
+    ]
+      .filter(Boolean)
+      .join(', ') || 'No health documents required';
+  const deskSummary =
+    [
+      req.requires_membership_card_check && 'Membership cards',
+      req.requires_registration_papers_check && 'Registration papers',
+      req.requires_horse_age_check && "Horse's age",
+      anyDocumentRequired && req.requires_physical_document_check && 'Health documents in person',
+    ]
+      .filter(Boolean)
+      .join(', ') || 'Nothing checked at the desk';
+
   const saveRow = (from: 'health' | 'desk') => (
     <div className="flex items-center gap-3 pt-2">
       <button
@@ -310,10 +368,22 @@ export default function PaperworkClient({
           {error}
         </p>
       )}
+      {/* Folded, the cards hide the "Saved." beside their button, so the
+          setup step says it above them. */}
+      {folding && saved && !error && (
+        <p
+          role="status"
+          className="text-sm px-3 py-2 rounded border"
+          style={{ backgroundColor: 'var(--success-bg)', borderColor: 'var(--success-border)', color: 'var(--success-strong)' }}
+        >
+          Paperwork requirements saved.
+        </p>
+      )}
 
       <Card
         title="Health documents"
         hint="Select the health record documents required for this show."
+        fold={foldFor('health', healthSummary)}
       >
         <div className="space-y-3">
           <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
@@ -440,6 +510,7 @@ export default function PaperworkClient({
       <Card
         title="Checked at the registration desk"
         hint="Select the documentation you require your show office to visually inspect prior to allowing an entry to a class"
+        fold={foldFor('desk', deskSummary)}
       >
         <div className="space-y-3">
           <InspectionOption
@@ -486,6 +557,13 @@ export default function PaperworkClient({
       <Card
         title="Entry blank & releases"
         hint="Use this section to help the show staff keep track of signed waivers. Whatever is created here shows up on the exhibitor's registration for show staff to validate that a signed waiver was received."
+        fold={foldFor(
+          'waivers',
+          listSummary(
+            waivers.map((w) => w.title),
+            'waiver',
+          ),
+        )}
       >
         {waivers.length === 0 ? (
           <p className="text-sm mb-3" style={{ color: COLORS.muted }}>

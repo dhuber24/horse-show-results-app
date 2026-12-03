@@ -2,8 +2,10 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import FoldingSection from '@/components/FoldingSection';
 import RegistrationQuestions from '@/components/RegistrationQuestions';
 import { errorMessage } from '@/lib/api-error';
+import { formatDateRange } from '@/lib/my-shows';
 import type { CompanyRef } from '@/lib/show-companies';
 import type { SelfEntryCloses } from '@/lib/registration-window';
 
@@ -63,6 +65,10 @@ export default function Step1Client({
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Both sections are saved by *Create show*, so they start open; either folds
+  // from its title (`FoldingSection`), and a refusal opens the one at fault.
+  const [folded, setFolded] = useState({ details: false, secretary: false });
+  const reopen = (key: 'details' | 'secretary') => setFolded((prev) => ({ ...prev, [key]: false }));
   const asksCompany = companies.length > 1;
   const [companyId, setCompanyId] = useState<string>(
     defaultCompanyId && companies.some((c) => c.id === defaultCompanyId) ? defaultCompanyId : '',
@@ -158,11 +164,13 @@ export default function Step1Client({
     const basicsError = validateBasics();
     if (basicsError) {
       setError(basicsError);
+      reopen('details');
       return;
     }
     const secError = validateSecretary();
     if (secError) {
       setError(secError);
+      reopen('secretary');
       return;
     }
 
@@ -189,6 +197,7 @@ export default function Step1Client({
       if (!createRes.ok) {
         // A Pydantic 422 carries a list, not a string (`lib/api-error.ts`).
         setError(errorMessage(created, 'Failed to create show.'));
+        reopen('details');
         return;
       }
       const showId: string = created.id;
@@ -250,6 +259,25 @@ export default function Step1Client({
     }
   }
 
+  // Folded, each section in one line.
+  const detailsSummary =
+    [
+      form.name.trim() || 'No name yet',
+      showTypes.find((t) => t.id === form.show_type_id)?.code,
+      form.start_date && form.end_date ? formatDateRange(form.start_date, form.end_date) : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  const pickedSecretary = secretaries.find((x) => x.id === secretaryUserId);
+  const secretarySummary =
+    callerIsSecretary && secretaryUserId === 'SELF'
+      ? 'You'
+      : secretaryMode === 'pick'
+        ? pickedSecretary
+          ? pickedSecretary.full_name
+          : 'None yet'
+        : [newSecretary.first_name, newSecretary.last_name].join(' ').trim() || 'A new account, not filled in yet';
+
   return (
     <div className="space-y-6">
       {error && (
@@ -262,13 +290,12 @@ export default function Step1Client({
         </div>
       )}
 
-      <section
-        className="p-4 rounded-lg border space-y-3"
-        style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
+      <FoldingSection
+        title="Show details"
+        summary={detailsSummary}
+        open={!folded.details}
+        onToggle={() => setFolded((prev) => ({ ...prev, details: !prev.details }))}
       >
-        <h2 className="text-base font-semibold" style={{ color: COLORS.text }}>
-          Show details
-        </h2>
 
         {asksCompany && (
           <Field label="Show company *">
@@ -371,20 +398,15 @@ export default function Step1Client({
             unansweredNote={null}
           />
         </div>
-      </section>
+      </FoldingSection>
 
-      <section
-        className="p-4 rounded-lg border space-y-3"
-        style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
+      <FoldingSection
+        title="Show Secretary"
+        hint="Optional now — you can add or change later."
+        summary={secretarySummary}
+        open={!folded.secretary}
+        onToggle={() => setFolded((prev) => ({ ...prev, secretary: !prev.secretary }))}
       >
-        <div className="flex items-baseline justify-between flex-wrap gap-2">
-          <h2 className="text-base font-semibold" style={{ color: COLORS.text }}>
-            Show Secretary
-          </h2>
-          <span className="text-xs" style={{ color: COLORS.muted }}>
-            Optional now — you can add or change later.
-          </span>
-        </div>
 
         {callerIsSecretary && (
           <label className="flex items-center gap-2 text-sm">
@@ -497,7 +519,7 @@ export default function Step1Client({
             </p>
           </div>
         )}
-      </section>
+      </FoldingSection>
 
       <div
         className="p-4 rounded-lg border flex items-center justify-end gap-3 flex-wrap"

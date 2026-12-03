@@ -3,6 +3,7 @@ import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
 import EditShowForm from '../EditShowForm';
 import RingsSection, { type ShowRing, type VenueRing } from '../RingsSection';
 import ShowCompanyStaff, { type PendingInvite, type ShowCompanyStaffPayload } from '../ShowCompanyStaff';
+import FoldingSection from '@/components/FoldingSection';
 import StepLayout from '../setup/_lib/StepLayout';
 import { fetchStepCounts } from '../setup/_lib/fetchStepCounts';
 import { auth } from '@/auth';
@@ -97,37 +98,29 @@ export default async function EditShowDetailsPage({
           initialVenueRings={venueRings}
         />
 
-        <div className="space-y-3">
-          <div className="space-y-1">
-            <h2 className="text-lg font-semibold" style={{ color: 'var(--foreground)' }}>
-              Show Staff
-            </h2>
-            <p className="text-sm" style={{ color: 'var(--muted)' }}>
-              The company that runs this show staffs it: its managers and secretaries run setup and
-              the registration desk. Anybody hired for this show alone (a guest secretary, the
-              scribes who enter placings, the gate stewards who run the in-gate) is listed from
-              outside the company.
-            </p>
-          </div>
-          {companyStaff ? (
-            <ShowCompanyStaff
-              showId={id}
-              initial={companyStaff}
-              availableManagers={availableManagers}
-              availableSecretaries={availableSecretaries}
-              scribes={scribes}
-              gateStewards={gateStewards}
-              pendingInvites={pendingInvites}
-              allUsers={allUsers}
-              companyCrew={companyCrew}
-              isAdmin={isAdmin}
-            />
-          ) : (
+        {/* Its own folding section (`FoldingSection`), with the title and the
+            line it folds to; open when the staff could not be read, so the
+            reason shows. */}
+        {companyStaff ? (
+          <ShowCompanyStaff
+            showId={id}
+            initial={companyStaff}
+            availableManagers={availableManagers}
+            availableSecretaries={availableSecretaries}
+            scribes={scribes}
+            gateStewards={gateStewards}
+            pendingInvites={pendingInvites}
+            allUsers={allUsers}
+            companyCrew={companyCrew}
+            isAdmin={isAdmin}
+          />
+        ) : (
+          <FoldingSection title="Show Staff" framed={false} defaultOpen>
             <p className="text-sm" role="alert" style={{ color: 'var(--error)' }}>
               The show&apos;s staff could not be loaded. Reload the page to try again.
             </p>
-          )}
-        </div>
+          </FoldingSection>
+        )}
       </div>
     </StepLayout>
   );

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import FoldingSection from '@/components/FoldingSection';
 import { errorMessage } from '@/lib/api-error';
 import { hashNumber } from '@/lib/class-number';
 import { AutosaveNavLink, useRegisterUnsavedChanges } from '../_lib/StepAutosave';
@@ -172,30 +173,42 @@ export default function ClassPrices({
     }
   }
 
-  return (
-    <section
-      className="p-4 rounded-lg border space-y-3"
-      style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
+  const errorLine = error && (
+    <p
+      className="rounded border px-3 py-2 text-sm"
+      style={{ borderColor: 'var(--error)', backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}
+      role="alert"
     >
-      <div>
-        <h2 className="text-base font-semibold" style={{ color: COLORS.text }}>
-          Class prices
-        </h2>
-        <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
+      {error}
+    </p>
+  );
+
+  // Each price saves as it is set, with no Save button for the section, so it
+  // starts folded (`FoldingSection`) to the prices and how many classes are at
+  // each — or to the refusal, which a folded section must still show.
+  const summary =
+    errorLine ||
+    (groups.length === 0
+      ? 'No classes to price yet'
+      : groups
+          .map((g) => {
+            const price = g.key === 'free' ? 'Free' : g.key === 'unpriced' ? 'No price yet' : `$${dollars(g.cents ?? 0)}`;
+            return `${price}: ${g.classes.length} class${g.classes.length === 1 ? '' : 'es'}`;
+          })
+          .join(' · '));
+
+  return (
+    <FoldingSection
+      title="Class prices"
+      hint={
+        <>
           What each class costs to enter, grouped by price. Change a price to reprice every class in
           its group, or open the group to move one class to another price.
-        </p>
-      </div>
-
-      {error && (
-        <p
-          className="rounded border px-3 py-2 text-sm"
-          style={{ borderColor: 'var(--error)', backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}
-          role="alert"
-        >
-          {error}
-        </p>
-      )}
+        </>
+      }
+      summary={summary}
+    >
+      {errorLine}
 
       {groups.length === 0 ? (
         <p className="text-sm" style={{ color: COLORS.muted }}>
@@ -316,7 +329,7 @@ export default function ClassPrices({
             `${qualifyingCount} class${qualifyingCount === 1 ? ' is' : 'es are'} reached by qualifying, so nobody enters ${qualifyingCount === 1 ? 'it' : 'them'}.`}
         </p>
       )}
-    </section>
+    </FoldingSection>
   );
 }
 

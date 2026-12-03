@@ -292,6 +292,19 @@ describe('HorseRiderRulesClient', () => {
     expect((screen.getByLabelText('Horses per rider in all divisions') as HTMLInputElement).value).toBe('3');
   });
 
+  it('folds every box to its line once a save succeeds', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="horse" initial={RULES} />);
+    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! and)/));
+    await user.type(screen.getByLabelText('Horses per rider in all divisions'), '3');
+    await user.click(screen.getByRole('button', { name: SAVE }));
+
+    for (const title of ['Back Numbers', 'One Horse per Class Rule', 'Horses per Rider Rules', 'Riders per Horse Rules']) {
+      expect(screen.getByRole('button', { name: title }).getAttribute('aria-expanded')).toBe('false');
+    }
+    expect(screen.getByText('Number of Horses per Rider per Division — 3 for all divisions')).toBeTruthy();
+  });
+
   it('opens a folded box when a save is stopped by a number in it', async () => {
     const user = userEvent.setup();
     render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);

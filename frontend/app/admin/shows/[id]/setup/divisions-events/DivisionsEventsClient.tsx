@@ -3,6 +3,8 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRegisterStepAutosave } from '../_lib/StepAutosave';
+import FoldingSection from '@/components/FoldingSection';
+import { listSummary } from '@/lib/fold-summary';
 import { errorMessage } from '@/lib/api-error';
 import { UNASSIGNED_LABEL, chosenAxisRows } from '@/lib/class-order';
 import { divisionKey, divisionLabel } from '@/lib/division-label';
@@ -245,6 +247,9 @@ export default function DivisionsEventsClient({
 
   const [ages, setAges] = useState<Record<string, Ages>>(() => agesOf(initialDivisions));
   const [savedAges, setSavedAges] = useState<Record<string, Ages>>(() => agesOf(initialDivisions));
+  // Both lists save as each change is made, so they start folded
+  // (`FoldingSection`). Divisions is held here because *Save ages* folds it.
+  const [divisionsOpen, setDivisionsOpen] = useState(false);
   const [savingAges, setSavingAges] = useState(false);
   const [agesNotice, setAgesNotice] = useState<string | null>(null);
 
@@ -438,6 +443,7 @@ export default function DivisionsEventsClient({
       const problem = agesProblem(d.name, ages[d.id] ?? EMPTY_AGES);
       if (problem) {
         setError('division', problem);
+        setDivisionsOpen(true);
         return false;
       }
     }
@@ -475,6 +481,9 @@ export default function DivisionsEventsClient({
       setSavedAges((prev) => ({ ...prev, ...done }));
       setAgesNotice(`Saved the ages for ${count} division${count === 1 ? '' : 's'}.`);
     }
+    // Saved, the section folds to its line, which shows the ages now; refused,
+    // it opens on the reason.
+    setDivisionsOpen(!ok);
     return ok;
   }
 
@@ -642,6 +651,13 @@ export default function DivisionsEventsClient({
       <AxisCard
         axis="division"
         rows={divisions}
+        names={divisions.map((d) => {
+          const saved = savedAges[d.id] ?? EMPTY_AGES;
+          const [min, max] = [age(saved.min), age(saved.max)].map((n) => (Number.isNaN(n) ? null : n));
+          return divisionLabel(d.name, min, max);
+        })}
+        open={divisionsOpen}
+        onToggle={() => setDivisionsOpen((prev) => !prev)}
         library={standardDivisions}
         pending={divisionQueue.pending}
         onAdd={divisionQueue.enqueue}
@@ -742,6 +758,7 @@ export default function DivisionsEventsClient({
       <AxisCard
         axis="event"
         rows={events}
+        names={events.map((e) => e.name)}
         library={standardEvents}
         pending={eventQueue.pending}
         onAdd={eventQueue.enqueue}
@@ -770,13 +787,16 @@ export default function DivisionsEventsClient({
 }
 
 /**
- * One list, folding to its heading: a folding panel to add to it at the top — the standard names the
- * show does not have yet, and a box for a name of its own — then what the
- * show has.
+ * One list, folding to its names (`FoldingSection`): a folding panel to add to
+ * it at the top — the standard names the show does not have yet, and a box for
+ * a name of its own — then what the show has.
  */
 function AxisCard({
   axis,
   rows,
+  names,
+  open: sectionOpen,
+  onToggle,
   library,
   pending,
   onAdd,
@@ -786,6 +806,11 @@ function AxisCard({
 }: {
   axis: Axis;
   rows: Row[];
+  /** The rows as the folded line names them. */
+  names: string[];
+  /** Controlled, for a list a save of its own folds; left out, it starts folded. */
+  open?: boolean;
+  onToggle?: () => void;
   library: string[];
   pending: string[];
   onAdd: (name: string) => void;
@@ -798,8 +823,6 @@ function AxisCard({
   // Open on an empty list, where adding is the only thing to do; folded on
   // one that has rows. After that it stays as it was left.
   const [open, setOpen] = useState(() => rows.length === 0);
-  // The whole section folds too, down to its heading and count.
-  const [sectionOpen, setSectionOpen] = useState(true);
   const have = new Set(rows.map((r) => keyFor(axis, r.name)));
   const queued = new Set(pending.map((n) => keyFor(axis, n)));
   const offered = library.filter((name) => !have.has(keyFor(axis, name)));
@@ -823,8 +846,6 @@ function AxisCard({
     setDraft('');
   }
 
-  const headingId = `${axis}-heading`;
-  const bodyId = `${axis}-section-body`;
   const panelId = `${axis}-add-panel`;
   // Shown folded or not: a refusal from leaving the step names a problem in
   // here, and a folded section must still say so.
@@ -834,39 +855,16 @@ function AxisCard({
     </p>
   );
   return (
-    <section
-      className="p-4 rounded-lg border space-y-3"
-      style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
-      aria-labelledby={headingId}
+    <FoldingSection
+      title={copy.title}
+      hint={copy.blurb}
+      // Folded, the list by name — or the refusal, since one from leaving the
+      // step names a problem in here and a folded section must still say so.
+      summary={errorLine || listSummary(names, copy.singular, copy.plural)}
+      open={sectionOpen}
+      onToggle={onToggle}
     >
-      <div>
-        <h2 id={headingId} className="text-base font-semibold" style={{ color: COLORS.text }}>
-          <button
-            type="button"
-            onClick={() => setSectionOpen((o) => !o)}
-            aria-expanded={sectionOpen}
-            aria-controls={bodyId}
-            className="w-full flex items-baseline gap-2 text-left"
-          >
-            <span aria-hidden="true" className="inline-block w-3 text-sm">
-              {sectionOpen ? '▾' : '▸'}
-            </span>
-            {copy.title}
-            <span className="text-sm font-normal" style={{ color: COLORS.muted }}>
-              {rows.length} on this show
-            </span>
-          </button>
-        </h2>
-        {sectionOpen && (
-          <p className="text-xs mt-0.5 ml-5" style={{ color: COLORS.muted }}>
-            {copy.blurb}
-          </p>
-        )}
-      </div>
-
-      {!sectionOpen && errorLine}
-      {sectionOpen && (
-        <div id={bodyId} className="space-y-3">
+      <div className="space-y-3">
           <div className="rounded border" style={{ borderColor: COLORS.border, backgroundColor: COLORS.soft }}>
             <button
               type="button"
@@ -976,8 +974,7 @@ function AxisCard({
           ) : (
             children
           )}
-        </div>
-      )}
-    </section>
+      </div>
+    </FoldingSection>
   );
 }

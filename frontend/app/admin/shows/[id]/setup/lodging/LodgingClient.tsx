@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRegisterStepAutosave } from '../_lib/StepAutosave';
+import FoldingSection from '@/components/FoldingSection';
+import { noteSummary } from '@/lib/fold-summary';
 import { canHaveEarlyRate } from '@/lib/fee-units';
 import { errorMessage } from '@/lib/api-error';
 import { timeForDay } from '@/lib/default-time';
@@ -249,6 +251,14 @@ export default function LodgingClient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  // Every card here is saved by the one button at the bottom, so they all
+  // start open and fold once it saves (`FoldingSection`); a save that fails
+  // opens them all again. A card is in here once it is folded.
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const fold = (key: string) => ({
+    open: !folded[key],
+    onToggle: () => setFolded((prev) => ({ ...prev, [key]: !prev[key] })),
+  });
 
   /** The row this slot manages: its own code first, then any code an earlier
    *  version wrote for the same line. */
@@ -487,10 +497,21 @@ export default function LodgingClient({
   // is a no-op in the one case that matters, a manager passing through a step
   // they have not touched, because each slot's write is skipped when the
   // amount is unchanged and empty.
+  /** The button's save: every card folds once it saves, and opens if it does not. */
+  async function saveAndFold(): Promise<boolean> {
+    const ok = await save();
+    setFolded(
+      ok
+        ? Object.fromEntries(['notes', 'stalls', ...SLOTS.map((s) => s.code), 'camping', 'permits'].map((k) => [k, true]))
+        : {},
+    );
+    return ok;
+  }
+
   useRegisterStepAutosave(
     async () => {
       if (!dirty) return;
-      if (!(await save())) throw new Error('Lodging & boarding could not be saved.');
+      if (!(await saveAndFold())) throw new Error('Lodging & boarding could not be saved.');
     },
     () => dirty,
   );
@@ -528,21 +549,18 @@ export default function LodgingClient({
           exhibitor who stalls must know, whichever period they book, said once
           above the periods. What only one period's exhibitors need stays in
           that period's move-in notes, inside the Stalls card. */}
-      <section
-        className="p-4 rounded-lg border space-y-3"
-        style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
-        aria-labelledby="stalling-notes-heading"
-      >
-        <div>
-          <h2 id="stalling-notes-heading" className="text-base font-semibold" style={{ color: COLORS.text }}>
-            General stalling notes
-          </h2>
-          <p className="text-xs mt-0.5" style={{ color: COLORS.muted }}>
+      <FoldingSection
+        title="General stalling notes"
+        hint={
+          <>
             For everybody who stalls, whichever stall period they book — unloading, stall assignments,
             barn office hours, bedding, cleaning and checking out. Shown to exhibitors above the stall
-            periods. Instructions for one period only go in that period&apos;s move-in notes below.
-          </p>
-        </div>
+            periods.
+          </>
+        }
+        summary={noteSummary(stallingNotes, 'No general stalling notes')}
+        {...fold('notes')}
+      >
         <label className="flex flex-col">
           <span className="flex justify-between gap-2 text-xs mb-1" style={{ color: COLORS.muted }}>
             <span>Notes for every exhibitor with a stall (optional)</span>
@@ -564,9 +582,9 @@ export default function LodgingClient({
             aria-label="General stalling notes"
           />
         </label>
-      </section>
+      </FoldingSection>
 
-      <StallsCard editor={stalls} />
+      <StallsCard editor={stalls} {...fold('stalls')} />
 
       {maps}
 
@@ -585,23 +603,24 @@ export default function LodgingClient({
             `to change how it's charged.`
           : undefined;
         const notesLeft = NOTES_MAX - slot.notes.length;
+        // Folded, the price and how it is charged.
+        const amount = slot.dollars.trim();
+        const charged = managed ? `per ${chosen.noun}` : slot.unit.replace(/_/g, ' ');
+        const price = amount ? `$${amount} ${charged}` : 'Not offered';
         return (
-          <section
+          <FoldingSection
             key={s.code}
-            className="p-4 rounded-lg border space-y-4"
-            style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
-          >
-            {/* How a one-unit line is charged is a fact, not a choice, so it
-                rides under the heading. It used to fill a column of its own
-                beside the price — a label and three words of text holding a
-                third of the card's width open on a wide screen. */}
-            <div>
-              <h2 className="text-base font-semibold" style={{ color: COLORS.text }}>
-                {s.title}
-              </h2>
-              {/* What was read off the show bill about this line (migration 187). */}
-              {!managed ? (
-                <p className="text-xs mt-0.5" style={{ color: COLORS.muted }}>
+            title={s.title}
+            summary={s.code === 'shavings' && banOutsideShavings ? `${price} · Outside shavings banned` : price}
+            {...fold(s.code)}
+            hint={
+              // How a one-unit line is charged is a fact, not a choice, so it
+              // rides under the heading. It used to fill a column of its own
+              // beside the price — a label and three words of text holding a
+              // third of the card's width open on a wide screen. What was read
+              // off the show bill about this line (migration 187).
+              !managed ? (
+                <>
                   Charged {slot.unit.replace(/_/g, ' ')}{' '}
                   <a
                     href={`/admin/shows/${showId}/fees/boarding`}
@@ -610,13 +629,12 @@ export default function LodgingClient({
                   >
                     (set on the boarding fee schedule)
                   </a>
-                </p>
+                </>
               ) : s.units.length === 1 ? (
-                <p className="text-xs mt-0.5" style={{ color: COLORS.muted }}>
-                  Charged per {chosen.noun}
-                </p>
-              ) : null}
-            </div>
+                <>Charged per {chosen.noun}</>
+              ) : null
+            }
+          >
 
             {managed && s.units.length > 1 && (
               <div>
@@ -837,17 +855,17 @@ export default function LodgingClient({
                 </span>
               </label>
             )}
-          </section>
+          </FoldingSection>
         );
       })}
 
-      <OptionListCard editor={camping} />
-      <OptionListCard editor={permits} />
+      <OptionListCard editor={camping} {...fold('camping')} />
+      <OptionListCard editor={permits} {...fold('permits')} />
 
       <div className="flex justify-end">
         <button
           type="button"
-          onClick={() => void save()}
+          onClick={() => void saveAndFold()}
           disabled={busy}
           className="text-sm rounded px-4 py-2 disabled:opacity-50"
           style={{ backgroundColor: COLORS.warn, color: 'var(--surface)' }}

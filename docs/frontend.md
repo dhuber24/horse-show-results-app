@@ -72,6 +72,28 @@ Public spectator screens skip route handlers entirely: they are server component
 - Spectator-only preferences (starred classes on the schedule) persist in `localStorage`, not the database — these screens are used signed-out. Key them per show (`hsr:fav-classes:{showId}`), read them in an effect after mount so SSR and first client render agree, and guard the write-back so the empty pre-hydration state cannot clobber what is stored.
 - **Schedule filters** (`ScheduleBoard`): **Favorites** is the per-device starred set above and is offered to everyone; **Registered** narrows to the classes the signed-in exhibitor is entered in and is rendered **only for `EXHIBITOR`s** — a spectator has nothing to be registered in, so the control would be permanently dead. The class ids come from the server (`/dashboard/exhibitor/{userId}`, filtered to this show) and passed in as a prop; the fetch degrades to an empty list on any failure because the schedule is a public page that has to keep working for everyone else. The two filters **intersect** rather than replace each other, and either one makes the view span all show days — your classes and the horse you are tracking do not all run on the same day. The summary line and empty state name whichever combination is active. Ahead of the day tabs sits an **All days** pill (multi-day shows only) that lays the whole show out under date headings, the same layout search and the filters use; the day row hides while search or a filter is on, since those already span every day.
 
+### Sections Fold, And A Saved Section Folds Itself
+
+**The GaitDesk standard since 2026-12-03, the user's call: every section of a page folds**, through `components/FoldingSection.tsx`, so a long page is a column of one-line answers opened one at a time.
+
+- **The title folds and unfolds it**, with *click to collapse* / *click to expand* beside it. Folded, it shows one line saying where it stands (`summary`) — the show's name, type, dates and venue; the rings by name; who runs the show — in place of its hint and controls. Write the line from what the screen holds, not from server props the section's own edits leave behind.
+- **A section with its own Save button folds once that save succeeds**, and opens again when one fails, so the reason and the box at fault are in view. It is controlled: `open` starts `true`, the success path sets it `false`. A step-wide Save folds every box it saved (Horses & Riders).
+- **A section with no Save button starts folded** — it saves as each change is made, or it is a list to look through. Uncontrolled, `defaultOpen` false. One whose contents can fail on the way out (the step's autosave) controls its state and opens on the failure, so an error is never inside a folded box; one that could not be read starts open with its alert.
+- `framed={false}` is for a section whose contents are cards of their own (Show Staff): open, its title sits above them without a box around boxes; folded, it is boxed like the rest.
+
+**Where it applies: the show setup steps and the new-show form** (the user's call, 2026-12-03 — not the desk, the gate, scoring or the exhibitor's screens, where starting folded would add a click to every action at a running show).
+
+- Basics & Staff: *Show details* folds on its Save; *Rings & arenas* and *Show Staff* start folded.
+- Lodging, Horses & Riders, Sanctioning: one Save for the step, so every card starts open and all of them fold once it saves (a refusal opens them again). Lodging's *Maps* uploads as it goes and starts folded.
+- Divisions & Events: both lists start folded to their names; *Save ages* folds Divisions.
+- Futurities & Side Pots, Fees (*Class prices*, *Class Fees*, the earlier steps' fees): no section Save, so folded.
+- Scoring: *High Point* starts open and folds when its chart saves (`useFoldSection`, from `ShowPointChart`); the class scoring list saves each change and starts folded.
+- Paperwork: the two requirement cards fold on *Save requirements*; the releases start folded. `PaperworkClient` folds only with `folding`, which the setup page passes — the desk's Paperwork page is the same screen and stays open.
+- New show: both sections are saved by *Create show*, so they start open.
+- **Not folded: a step that is one section** — Judges, the Class Builder, the Show Bill. Folding the only thing on the page saves no room.
+
+A section added to a setup step uses it.
+
 ### A Navigational Tab Bar Is A `<nav>`, Not A `role="tablist"`
 
 The show setup wizard's twelve steps render as tabs (`admin/shows/_wizard/WizardStepper.tsx`), and each one is a **route**. So the markup is a `<nav>` of links with `aria-current="step"` on the active one — never `role="tab"` / `role="tablist"` / `aria-selected`, which promise a screen reader a tab-panel relationship that does not exist when the press navigates away. `scribe/JudgeTabs.tsx` is the other half of the rule and *does* use the tab roles, correctly: it swaps a panel in place without leaving the page. Which set of semantics applies is decided by whether the press is a navigation, not by how the control looks.
