@@ -3,6 +3,8 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '../_lib/StepAutosave';
+import BackNumberQuestion, { backNumberLabel, type BackNumberPer } from '@/components/BackNumberQuestion';
+import { errorMessage } from '@/lib/api-error';
 import type { RuleMode, RuleName } from '@/lib/horse-rider-rules';
 
 /**
@@ -18,6 +20,12 @@ import type { RuleMode, RuleName } from '@/lib/horse-rider-rules';
  * whichever way it is counted. The lists of numbers start folded to a line
  * saying how many are set; a box left blank is no limit there. Until the office
  * saves, the show has no rules, and the banner says so.
+ *
+ * First on the page, who a back number belongs to (`shows.back_number_per`,
+ * migrations 161 and 178) — moved here from Step 1 on 2026-12-02, since it is
+ * the other question about horse and rider pairs. It is a column on the show,
+ * not part of the rules, so it saves through `PATCH /shows/{id}` on its own
+ * and only when it changed: answering it does not answer the rules.
  */
 
 const COLORS = {
@@ -86,8 +94,11 @@ type Draft = {
 
 const RULES: RuleName[] = ['horses_per_rider', 'riders_per_horse'];
 
-/** The `open` key of the one horse per class list. */
+/** The `open` key of the one horse per class list, and the `folded` key of
+ *  its box. The rules' boxes are keyed by their `RuleName`. */
 const AGAIN_LIST = 'horse_more_than_once';
+/** The `folded` key of the back numbers box. */
+const BACK_CARD = 'back_numbers';
 
 const keyOf = (rule: RuleName, divisionId: string | null, disciplineId: string | null) =>
   `${rule}|${divisionId ?? ''}|${disciplineId ?? ''}`;
@@ -172,20 +183,53 @@ function requestOf(draft: Draft): { body: Record<string, unknown> } | { problem:
   };
 }
 
-function Card({ title, hint, children }: { title: string; hint?: ReactNode; children: ReactNode }) {
+/** One of the step's boxes. Its title folds it; folded, it shows one line
+ *  saying what it is set to instead of its hint and controls. */
+function Card({
+  title,
+  hint,
+  summary,
+  open,
+  onToggle,
+  children,
+}: {
+  title: string;
+  hint?: ReactNode;
+  /** The box's answer in one line, shown while it is folded. */
+  summary: string;
+  open: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}) {
   return (
     <section className="rounded-lg border p-4 space-y-3" style={{ borderColor: COLORS.border, backgroundColor: COLORS.surface }}>
       <div>
         <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: COLORS.accent }}>
-          {title}
+          <button
+            type="button"
+            aria-expanded={open}
+            onClick={onToggle}
+            className="w-full flex items-center justify-between gap-3 text-left font-bold uppercase tracking-wide"
+          >
+            <span>{title}</span>
+            <span aria-hidden="true" className="text-xs font-normal normal-case tracking-normal shrink-0">
+              {open ? 'click to collapse' : 'click to expand'}
+            </span>
+          </button>
         </h2>
-        {hint && (
-          <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
-            {hint}
-          </p>
-        )}
+        {open
+          ? hint && (
+              <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
+                {hint}
+              </p>
+            )
+          : (
+              <p className="text-sm mt-1" style={{ color: COLORS.text }}>
+                {summary}
+              </p>
+            )}
       </div>
-      {children}
+      {open && children}
     </section>
   );
 }
@@ -302,6 +346,8 @@ const classes = (n: number) => `${n} class${n === 1 ? '' : 'es'}`;
 function OneHorseSection({
   rules,
   draft,
+  cardOpen,
+  onToggleCard,
   open,
   setOpen,
   setHorseAgain,
@@ -309,6 +355,8 @@ function OneHorseSection({
 }: {
   rules: HorseRiderRules;
   draft: Draft;
+  cardOpen: boolean;
+  onToggleCard: () => void;
   open: boolean;
   setOpen: (value: boolean) => void;
   setHorseAgain: (value: boolean) => void;
@@ -320,6 +368,13 @@ function OneHorseSection({
     <Card
       title="One Horse per Class Rule"
       hint="The rule of one horse per class is a GaitDesk default. Check the box below to make exceptions."
+      summary={
+        draft.horseAgain
+          ? `A horse may go more than once in ${tickedHere} of ${classes(rules.classes.length)}`
+          : 'One horse per class in every class'
+      }
+      open={cardOpen}
+      onToggle={onToggleCard}
     >
       <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
         <input
@@ -379,6 +434,8 @@ function RuleSection({
   rule,
   rules,
   draft,
+  cardOpen,
+  onToggleCard,
   open,
   setOpen,
   setNumber,
@@ -389,6 +446,8 @@ function RuleSection({
   rule: RuleName;
   rules: HorseRiderRules;
   draft: Draft;
+  cardOpen: boolean;
+  onToggleCard: () => void;
   open: Record<string, boolean>;
   setOpen: (key: string, value: boolean) => void;
   setNumber: (key: string, value: string) => void;
@@ -403,13 +462,17 @@ function RuleSection({
   const disciplineName = new Map(rules.disciplines.map((d) => [d.id, d.name]));
   const divisionById = new Map(rules.divisions.map((d) => [d.id, d]));
   const setInList = (keys: string[]) => keys.filter((k) => count(draft.numbers[k]) != null).length;
+  /** The boxes each choice's list for a number each holds. */
+  const listKeys: Record<Exclude<RuleMode, 'none'>, string[]> = {
+    division: rules.divisions.map((d) => keyOf(rule, d.id, null)),
+    discipline: rules.disciplines.map((d) => keyOf(rule, null, d.id)),
+    division_discipline: rules.pairs.map((p) => keyOf(rule, p.division_id, p.discipline_id)),
+  };
   const listKey = (m: RuleMode) => `${rule}:${m}`;
 
   const divisionList = (
     <Collapsible
-      summary={`Numbers for ${rules.divisions.length} division${rules.divisions.length === 1 ? '' : 's'} — ${setInList(
-        rules.divisions.map((d) => keyOf(rule, d.id, null)),
-      )} set`}
+      summary={`Numbers for ${rules.divisions.length} division${rules.divisions.length === 1 ? '' : 's'} — ${setInList(listKeys.division)} set`}
       toggle="divisions"
       open={Boolean(open[listKey('division')])}
       onToggle={() => setOpen(listKey('division'), !open[listKey('division')])}
@@ -430,9 +493,7 @@ function RuleSection({
 
   const disciplineList = (
     <Collapsible
-      summary={`Numbers for ${rules.disciplines.length} discipline${rules.disciplines.length === 1 ? '' : 's'} — ${setInList(
-        rules.disciplines.map((d) => keyOf(rule, null, d.id)),
-      )} set`}
+      summary={`Numbers for ${rules.disciplines.length} discipline${rules.disciplines.length === 1 ? '' : 's'} — ${setInList(listKeys.discipline)} set`}
       toggle="disciplines"
       open={Boolean(open[listKey('discipline')])}
       onToggle={() => setOpen(listKey('discipline'), !open[listKey('discipline')])}
@@ -460,9 +521,7 @@ function RuleSection({
   }
   const pairList = (
     <Collapsible
-      summary={`Numbers for ${rules.pairs.length} division and discipline pair${rules.pairs.length === 1 ? '' : 's'} — ${setInList(
-        rules.pairs.map((p) => keyOf(rule, p.division_id, p.discipline_id)),
-      )} set`}
+      summary={`Numbers for ${rules.pairs.length} division and discipline pair${rules.pairs.length === 1 ? '' : 's'} — ${setInList(listKeys.division_discipline)} set`}
       toggle="divisions and disciplines"
       open={Boolean(open[listKey('division_discipline')])}
       onToggle={() => setOpen(listKey('division_discipline'), !open[listKey('division_discipline')])}
@@ -543,9 +602,24 @@ function RuleSection({
     },
   ];
 
+  // Folded, the choice and its number: "… per Division — 3 for all divisions".
+  const chosen = options.find((o) => o.value === mode) ?? options[0];
+  let summary = chosen.label;
+  if (mode !== 'none') {
+    if (draft.each[rule]) {
+      summary += ` — a different number for ${PLACES[mode].each}, ${setInList(listKeys[mode])} set`;
+    } else {
+      const n = count(draft.counts[rule]);
+      summary += ` — ${n == null ? 'no limit' : Number.isNaN(n) ? 'not a number' : n} for ${PLACES[mode].all}`;
+    }
+  }
+
   return (
     <Card
       title={`${noun} Rules`}
+      summary={summary}
+      open={cardOpen}
+      onToggle={onToggleCard}
       hint={
         horses
           ? 'Choose the rule that governs how many different horses one rider may show. Leave a box blank for no limit.'
@@ -581,11 +655,29 @@ function RuleSection({
   );
 }
 
-export default function HorseRiderRulesClient({ showId, initial }: { showId: string; initial: HorseRiderRules }) {
+export default function HorseRiderRulesClient({
+  showId,
+  initial,
+  backNumberPer,
+  showStatus,
+}: {
+  showId: string;
+  initial: HorseRiderRules;
+  /** What the show has saved for who a back number belongs to. */
+  backNumberPer: BackNumberPer;
+  /** For the question's warning about switching once the show is running. */
+  showStatus?: string;
+}) {
   const router = useRouter();
   const [rules, setRules] = useState(initial);
+  const [backNumber, setBackNumber] = useState(backNumberPer);
+  const [savedBackNumber, setSavedBackNumber] = useState(backNumberPer);
+  const backChanged = backNumber !== savedBackNumber;
   const [draft, setDraft] = useState<Draft>(() => draftOf(initial));
   const [open, setOpenState] = useState<Record<string, boolean>>({});
+  // The boxes start open; a box is in here once its title folds it.
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  const toggleCard = (key: string) => () => setFolded((prev) => ({ ...prev, [key]: !prev[key] }));
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -597,13 +689,17 @@ export default function HorseRiderRulesClient({ showId, initial }: { showId: str
 
   const setOpen = (key: string, value: boolean) => setOpenState((prev) => ({ ...prev, [key]: value }));
 
-  const save = async (): Promise<boolean> => {
+  /** Saves what changed: the back numbers when they did, and the rules when
+   *  `saveRules` — the button always saves an unanswered show's rules, leaving
+   *  saves them only when they changed. */
+  const save = async (saveRules: boolean): Promise<boolean> => {
     const req = requestOf(draft);
-    if (!('body' in req)) {
+    if (saveRules && !('body' in req)) {
       setError(req.problem);
       // Open the list the bad box is in, wherever it was folded. The one
       // number for all is never folded.
       const [rule, divisionId, disciplineId] = req.key.split('|');
+      setFolded((prev) => ({ ...prev, [rule]: false }));
       if (disciplineId !== undefined) setOpen(`${rule}:${shapeOf(divisionId, disciplineId)}`, true);
       return false;
     }
@@ -611,24 +707,38 @@ export default function HorseRiderRulesClient({ showId, initial }: { showId: str
     setError(null);
     setSaved(false);
     try {
-      const res = await fetch(`/api/shows/${showId}/horse-rider-rules`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req.body),
-      });
-      const body = await res.json().catch(() => null);
-      if (!res.ok) {
-        const detail = body?.detail ?? body?.error;
-        setError(
-          typeof detail === 'string' ? detail : (detail?.message as string | undefined) ?? 'Could not save these rules.',
-        );
-        return false;
+      if (backChanged) {
+        const res = await fetch(`/api/shows/${showId}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ back_number_per: backNumber }),
+        });
+        if (!res.ok) {
+          setError(errorMessage(await res.json().catch(() => null), 'Could not save the back numbers.'));
+          return false;
+        }
+        setSavedBackNumber(backNumber);
       }
-      const next = body as HorseRiderRules;
-      setRules(next);
-      const nextDraft = draftOf(next);
-      savedDraft.current = nextDraft;
-      setDraft(nextDraft);
+      if (saveRules && 'body' in req) {
+        const res = await fetch(`/api/shows/${showId}/horse-rider-rules`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(req.body),
+        });
+        const body = await res.json().catch(() => null);
+        if (!res.ok) {
+          const detail = body?.detail ?? body?.error;
+          setError(
+            typeof detail === 'string' ? detail : (detail?.message as string | undefined) ?? 'Could not save these rules.',
+          );
+          return false;
+        }
+        const next = body as HorseRiderRules;
+        setRules(next);
+        const nextDraft = draftOf(next);
+        savedDraft.current = nextDraft;
+        setDraft(nextDraft);
+      }
       setSaved(true);
       router.refresh();
       return true;
@@ -642,12 +752,14 @@ export default function HorseRiderRulesClient({ showId, initial }: { showId: str
 
   // Leaving the step saves a changed answer that is finished; one with a box
   // that is not a number cannot be saved, so leaving asks. Untouched defaults
-  // are not saved for the office: the banner says so.
+  // are not saved for the office: the banner says so. A changed back number
+  // is saved either way.
   useRegisterStepAutosave(
     async () => {
-      if (changed() && canSave && !(await save())) throw new Error('The rules could not be saved.');
+      const rulesDue = changed() && canSave;
+      if ((backChanged || rulesDue) && !(await save(rulesDue))) throw new Error('This step could not be saved.');
     },
-    () => changed() && canSave,
+    () => backChanged || (changed() && canSave),
   );
   useRegisterUnsavedChanges(() => changed() && !canSave);
 
@@ -691,6 +803,25 @@ export default function HorseRiderRulesClient({ showId, initial }: { showId: str
 
   return (
     <div className="space-y-4">
+      <Card
+        title="Back Numbers"
+        hint="Who a back number belongs to at this show: the exhibitor, the horse, or each exhibitor on each horse."
+        summary={`${backNumberLabel(backNumber)}${backChanged ? ' (not saved yet)' : ''}`}
+        open={!folded[BACK_CARD]}
+        onToggle={toggleCard(BACK_CARD)}
+      >
+        <BackNumberQuestion
+          value={backNumber}
+          onChange={(value) => {
+            setBackNumber(value);
+            setSaved(false);
+            setError(null);
+          }}
+          showStatus={showStatus}
+          savedValue={savedBackNumber}
+        />
+      </Card>
+
       {!rules.answered && (
         <div
           className="rounded border p-3 text-sm"
@@ -704,6 +835,8 @@ export default function HorseRiderRulesClient({ showId, initial }: { showId: str
       <OneHorseSection
         rules={rules}
         draft={draft}
+        cardOpen={!folded[AGAIN_LIST]}
+        onToggleCard={toggleCard(AGAIN_LIST)}
         open={Boolean(open[AGAIN_LIST])}
         setOpen={(value) => setOpen(AGAIN_LIST, value)}
         setHorseAgain={setHorseAgain}
@@ -716,6 +849,8 @@ export default function HorseRiderRulesClient({ showId, initial }: { showId: str
           rule={rule}
           rules={rules}
           draft={draft}
+          cardOpen={!folded[rule]}
+          onToggleCard={toggleCard(rule)}
           open={open}
           setOpen={setOpen}
           setNumber={setNumber}
@@ -728,14 +863,14 @@ export default function HorseRiderRulesClient({ showId, initial }: { showId: str
       <div className="flex items-center gap-3">
         <button
           type="button"
-          onClick={() => void save()}
-          disabled={busy || (rules.answered && !changed())}
+          onClick={() => void save(!rules.answered || changed())}
+          disabled={busy || (rules.answered && !changed() && !backChanged)}
           className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50"
           style={{ backgroundColor: COLORS.text, color: COLORS.subtle }}
         >
-          {busy ? 'Saving…' : 'Save rules'}
+          {busy ? 'Saving…' : 'Save'}
         </button>
-        {saved && !changed() && (
+        {saved && !changed() && !backChanged && (
           <span className="text-sm" role="status" style={{ color: 'var(--success-strong)' }}>
             Saved.
           </span>

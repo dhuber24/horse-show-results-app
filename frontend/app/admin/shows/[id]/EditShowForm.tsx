@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 
 import { errorMessage } from '@/lib/api-error';
 import { useRegisterStepAutosave } from './setup/_lib/StepAutosave';
-import BackNumberQuestion, { type BackNumberPer } from '@/components/BackNumberQuestion';
 import RegistrationQuestions from '@/components/RegistrationQuestions';
 import type { SelfEntryCloses } from '@/lib/registration-window';
 
@@ -29,9 +28,6 @@ interface Show {
   self_entry_closes: SelfEntryCloses | null;
   /** Migration 206: the last day of an `on_date` answer. */
   self_entry_closes_on?: string | null;
-  /** Migration 161. Optional for a payload from before it. */
-  back_number_per?: BackNumberPer;
-  status?: string;
   apha_show_number: string | null;
   apha_zone: number | null;
   show_category_id: string | null;
@@ -104,7 +100,6 @@ export default function EditShowForm({
     entry_deadline: show.entry_deadline ?? '',
     self_entry_closes: (show.self_entry_closes ?? '') as SelfEntryCloses | '',
     self_entry_closes_on: show.self_entry_closes_on ?? '',
-    back_number_per: (show.back_number_per ?? 'exhibitor') as BackNumberPer,
     apha_show_number: show.apha_show_number ?? '',
     apha_zone: show.apha_zone === null || show.apha_zone === undefined ? '' : String(show.apha_zone),
     show_category_id: show.show_category_id ?? '',
@@ -178,7 +173,6 @@ export default function EditShowForm({
         entry_deadline: form.entry_deadline || null,
         self_entry_closes: form.self_entry_closes || null,
         self_entry_closes_on: form.self_entry_closes === 'on_date' ? form.self_entry_closes_on : null,
-        back_number_per: form.back_number_per,
         apha_show_number: form.apha_show_number || null,
         apha_zone: form.apha_zone ? Number(form.apha_zone) : null,
         show_category_id: form.show_category_id || null,
@@ -413,15 +407,6 @@ export default function EditShowForm({
             onSelfEntryClosesOn={(value) => setForm((prev) => ({ ...prev, self_entry_closes_on: value }))}
             onEntryDeadline={(value) => setForm((prev) => ({ ...prev, entry_deadline: value }))}
             onSelfEntryCloses={(value) => setForm((prev) => ({ ...prev, self_entry_closes: value }))}
-          />
-        </div>
-
-        <div className="border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
-          <BackNumberQuestion
-            value={form.back_number_per}
-            onChange={(value) => setForm((prev) => ({ ...prev, back_number_per: value }))}
-            showStatus={show.status}
-            savedValue={show.back_number_per ?? 'exhibitor'}
           />
         </div>
 

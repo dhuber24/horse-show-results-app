@@ -71,7 +71,7 @@ function mockFetch(): Put[] {
   return puts;
 }
 
-const SAVE = /save rules/i;
+const SAVE = /^save$/i;
 
 describe('HorseRiderRulesClient', () => {
   let puts: Put[];
@@ -80,7 +80,7 @@ describe('HorseRiderRulesClient', () => {
   });
 
   it('starts with no rules in either section, and says it is not saved', () => {
-    render(<HorseRiderRulesClient showId="s1" initial={RULES} />);
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
     expect(screen.getByRole('status').textContent).toMatch(/Not saved yet/);
     expect(screen.getByRole('heading', { name: 'Horses per Rider Rules' })).toBeTruthy();
     expect(screen.getByRole('heading', { name: 'Riders per Horse Rules' })).toBeTruthy();
@@ -92,7 +92,7 @@ describe('HorseRiderRulesClient', () => {
 
   it('sets one number of horses per rider for all divisions', async () => {
     const user = userEvent.setup();
-    render(<HorseRiderRulesClient showId="s1" initial={RULES} />);
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
     await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! and)/));
     // One number for all is the default; the list for each is not shown.
     expect((screen.getByLabelText('One number for all divisions') as HTMLInputElement).checked).toBe(true);
@@ -104,7 +104,7 @@ describe('HorseRiderRulesClient', () => {
 
   it('refuses one number for all that is not a number', async () => {
     const user = userEvent.setup();
-    render(<HorseRiderRulesClient showId="s1" initial={RULES} />);
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
     await user.click(screen.getByLabelText(/^Number of Riders per Horse per Event Type\/Discipline/));
     await user.type(screen.getByLabelText('Riders per horse in all event types/disciplines'), '100');
     await user.click(screen.getByRole('button', { name: SAVE }));
@@ -114,7 +114,7 @@ describe('HorseRiderRulesClient', () => {
 
   it('sets a different number of horses per rider for each division, from a folded list', async () => {
     const user = userEvent.setup();
-    render(<HorseRiderRulesClient showId="s1" initial={RULES} />);
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
     await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! and)/));
     await user.click(screen.getByLabelText('A different number for each division'));
     expect(screen.queryByLabelText('Horses per rider in all divisions')).toBeNull();
@@ -135,7 +135,7 @@ describe('HorseRiderRulesClient', () => {
 
   it('sets a different number of riders per horse for each event type / discipline', async () => {
     const user = userEvent.setup();
-    render(<HorseRiderRulesClient showId="s1" initial={RULES} />);
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
     await user.click(screen.getByLabelText(/^Number of Riders per Horse per Event Type\/Discipline/));
     await user.click(screen.getByLabelText('A different number for each event type/discipline'));
     await user.click(screen.getByRole('button', { name: /click to expand disciplines/ }));
@@ -151,7 +151,7 @@ describe('HorseRiderRulesClient', () => {
 
   it('lists division and discipline pairs grouped by discipline', async () => {
     const user = userEvent.setup();
-    render(<HorseRiderRulesClient showId="s1" initial={RULES} />);
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
     await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division and Event Type\/Discipline/));
     expect(screen.getByLabelText('One number for all divisions and event types/disciplines')).toBeTruthy();
     await user.click(screen.getByLabelText('A different number for each division and event type/discipline'));
@@ -169,7 +169,7 @@ describe('HorseRiderRulesClient', () => {
     const user = userEvent.setup();
     render(
       <HorseRiderRulesClient
-        showId="s1"
+        showId="s1" backNumberPer="exhibitor"
         initial={{
           ...RULES,
           answered: true,
@@ -194,7 +194,7 @@ describe('HorseRiderRulesClient', () => {
     const user = userEvent.setup();
     render(
       <HorseRiderRulesClient
-        showId="s1"
+        showId="s1" backNumberPer="exhibitor"
         initial={{
           ...RULES,
           answered: true,
@@ -215,7 +215,7 @@ describe('HorseRiderRulesClient', () => {
 
   it('lets a horse into the ticked classes more than once, and marks the ones not in high point', async () => {
     const user = userEvent.setup();
-    render(<HorseRiderRulesClient showId="s1" initial={RULES} />);
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
     expect(screen.getByRole('heading', { name: 'One Horse per Class Rule' })).toBeTruthy();
     const box = screen.getByLabelText(/Allow a horse more than once in some classes/) as HTMLInputElement;
     expect(box.checked).toBe(false);
@@ -234,7 +234,7 @@ describe('HorseRiderRulesClient', () => {
     const user = userEvent.setup();
     render(
       <HorseRiderRulesClient
-        showId="s1"
+        showId="s1" backNumberPer="exhibitor"
         initial={{
           ...RULES,
           answered: true,
@@ -251,8 +251,66 @@ describe('HorseRiderRulesClient', () => {
   });
 
   it('an answered show with nothing changed has nothing to save', () => {
-    render(<HorseRiderRulesClient showId="s1" initial={{ ...RULES, answered: true }} />);
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={{ ...RULES, answered: true }} />);
     expect(screen.queryByText(/Not saved yet/)).toBeNull();
     expect((screen.getByRole('button', { name: SAVE }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('saves a changed back number on the show, and leaves answered rules alone', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={{ ...RULES, answered: true }} />);
+    expect(screen.getByRole('heading', { name: 'Back Numbers' })).toBeTruthy();
+    await user.click(screen.getByLabelText(/One per horse/));
+    expect(screen.getByText(/Saving gives every entered horse a number now/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts).toEqual([{ url: '/api/shows/s1', body: { back_number_per: 'horse' } }]);
+    expect((screen.getByRole('button', { name: SAVE }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('folds each box from its title to a line saying what it is set to', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="horse" initial={RULES} />);
+    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! and)/));
+    await user.type(screen.getByLabelText('Horses per rider in all divisions'), '3');
+
+    const back = screen.getByRole('button', { name: 'Back Numbers' });
+    expect(back.getAttribute('aria-expanded')).toBe('true');
+    await user.click(back);
+    expect(back.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByLabelText(/One per exhibitor and horse/)).toBeNull();
+    expect(screen.getByText('One per horse')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'One Horse per Class Rule' }));
+    expect(screen.getByText('One horse per class in every class')).toBeTruthy();
+
+    await user.click(screen.getByRole('button', { name: 'Horses per Rider Rules' }));
+    expect(screen.queryByLabelText('Horses per rider in all divisions')).toBeNull();
+    expect(screen.getByText('Number of Horses per Rider per Division — 3 for all divisions')).toBeTruthy();
+
+    // Folding keeps what was typed.
+    await user.click(screen.getByRole('button', { name: 'Horses per Rider Rules' }));
+    expect((screen.getByLabelText('Horses per rider in all divisions') as HTMLInputElement).value).toBe('3');
+  });
+
+  it('opens a folded box when a save is stopped by a number in it', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
+    await user.click(screen.getByLabelText(/^Number of Riders per Horse per Event Type\/Discipline/));
+    await user.type(screen.getByLabelText('Riders per horse in all event types/disciplines'), '100');
+    await user.click(screen.getByRole('button', { name: 'Riders per Horse Rules' }));
+    expect(screen.getByText(/not a number for all event types\/disciplines/)).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts).toHaveLength(0);
+    expect(screen.getByLabelText('Riders per horse in all event types/disciplines')).toBeTruthy();
+  });
+
+  it('saves the back number and an unanswered show’s rules in one press', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="horse" initial={RULES} />);
+    await user.click(screen.getByLabelText(/One per exhibitor and horse/));
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts.map((p) => p.url)).toEqual(['/api/shows/s1', '/api/shows/s1/horse-rider-rules']);
+    expect(puts[0].body).toEqual({ back_number_per: 'pair' });
+    expect(puts[1].body).toEqual(BODY);
   });
 });

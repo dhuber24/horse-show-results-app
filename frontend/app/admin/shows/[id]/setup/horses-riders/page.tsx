@@ -20,6 +20,9 @@ async function fetchRules(showId: string): Promise<HorseRiderRules | null> {
  * and the divisions they run in. The first rule is how many horses one
  * exhibitor may show in an individually worked class; the rail classes'
  * rules and Longe Line's come next.
+ *
+ * Above the rules, who a back number belongs to (`shows.back_number_per`),
+ * which was asked on Step 1 until 2026-12-02. It is read off the show.
  */
 export default async function SetupHorsesRidersPage({
   params,
@@ -35,12 +38,17 @@ export default async function SetupHorsesRidersPage({
       showName={show.name}
       current="horses"
       title="Horses & Riders"
-      subtitle="How this show handles registration eligibility. GaitDesk will prevent exhibitors from entering classes they aren't eligible for. If you do NOT want GaitDesk to implement rules and enforcement, skip this section and the Show Office will enforce rules manually."
+      subtitle="Who a back number belongs to, and how this show handles registration eligibility. GaitDesk will prevent exhibitors from entering classes they aren't eligible for. If you do NOT want GaitDesk to implement rules and enforcement, skip this section and the Show Office will enforce rules manually."
       stepsInput={stepsInput}
       width="form"
     >
       {rules ? (
-        <HorseRiderRulesClient showId={id} initial={rules} />
+        <HorseRiderRulesClient
+          showId={id}
+          initial={rules}
+          backNumberPer={show.back_number_per ?? 'exhibitor'}
+          showStatus={show.status}
+        />
       ) : (
         <p className="text-sm" role="alert" style={{ color: 'var(--error)' }}>
           The rules could not be loaded. Refresh the page to try again.

@@ -23,6 +23,11 @@ const OPTIONS: { value: BackNumberPer; label: string; hint: string }[] = [
   },
 ];
 
+/** An answer's name, "One per horse" — for a line that says what is chosen. */
+export function backNumberLabel(value: BackNumberPer): string {
+  return OPTIONS.find((option) => option.value === value)?.label ?? value;
+}
+
 /** What saving a switch hands out, and what it keeps, by kind. */
 const HANDED_OUT: Record<BackNumberPer, string> = {
   exhibitor: 'every exhibitor on the roster a number',
@@ -39,8 +44,10 @@ const KEPT: Record<BackNumberPer, string> = {
  * Who a back number belongs to at this show (`shows.back_number_per`,
  * migrations 161 and 178).
  *
- * Controlled, with no save of its own, like `RegistrationQuestions`: it sits in
- * the new-show form and the Step 1 form and is saved with the rest of the show.
+ * Controlled, with no save of its own: it sits on the Horses & Riders setup
+ * step, under a card titled *Back Numbers* (hence the legend is for screen
+ * readers only), and is saved with that step. It was on Step 1 and the new-show
+ * form until 2026-12-02; a new show starts on `exhibitor`, the column default.
  * Switching an existing show numbers everyone of the new kind straight away
  * and keeps the old numbers, unread, so switching back restores them — which
  * is why the warning below only asks for care once numbers are on backs.
@@ -66,9 +73,7 @@ export default function BackNumberQuestion({
 
   return (
     <fieldset className="space-y-1.5">
-      <legend className="text-sm font-semibold mb-1" style={{ color: 'var(--foreground)' }}>
-        Back numbers
-      </legend>
+      <legend className="sr-only">Back numbers</legend>
       {OPTIONS.map((option) => (
         <label key={option.value} className="flex items-start gap-2">
           <input
