@@ -219,6 +219,8 @@ export default function LodgingClient({
   initialStallPerHorse,
   initialStallInspectionRequired,
   initialStallInspectionFeeCents,
+  initialStallGroupsEnabled = false,
+  initialStallGroupsCloseOn = '',
   allFeeCodes,
 }: {
   showId: string;
@@ -230,6 +232,10 @@ export default function LodgingClient({
   /** A stall inspection before checkout, and its optional fee (migration 209). */
   initialStallInspectionRequired: boolean;
   initialStallInspectionFeeCents: number | null;
+  /** Stalling groups and the last day exhibitors change them, yyyy-mm-dd or
+   *  '' (migration 216). */
+  initialStallGroupsEnabled?: boolean;
+  initialStallGroupsCloseOn?: string;
   /** Every fee code on the show, so a new stall line's code is unique. */
   allFeeCodes: string[];
   initialShavingsBanOutside: boolean;
@@ -306,6 +312,8 @@ export default function LodgingClient({
     stallPerHorse: initialStallPerHorse,
     inspectionRequired: initialStallInspectionRequired,
     inspectionFeeCents: initialStallInspectionFeeCents,
+    groupsEnabled: initialStallGroupsEnabled,
+    groupsCloseOn: initialStallGroupsCloseOn,
     takenCodes: allFeeCodes,
     showStartDate,
     showEndDate,
@@ -359,6 +367,10 @@ export default function LodgingClient({
         setError('Stall inspection fee: enter an amount above $0.00, or leave it blank to charge nothing.');
         return false;
       }
+      if (stalls.groupsCloseInvalid) {
+        setError('Stalling groups: the last day to change them can be no later than the show’s last day.');
+        return false;
+      }
       // 1) Patch the show's own columns: the general stalling notes, the
       //    shavings policy, the stall-per-horse tick and the stall inspection
       //    and its fee (migration 209). Only what changed is
@@ -377,6 +389,7 @@ export default function LodgingClient({
         showPatch.stall_per_horse_required = stalls.perHorse;
       }
       if (stalls.inspectionPatch) Object.assign(showPatch, stalls.inspectionPatch);
+      if (stalls.groupsPatch) Object.assign(showPatch, stalls.groupsPatch);
       if (Object.keys(showPatch).length > 0) {
         const showRes = await fetch(`/api/shows/${showId}`, {
           method: 'PATCH',

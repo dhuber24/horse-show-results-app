@@ -6,12 +6,12 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { safeNextPath } from '@/lib/safe-next';
 
-export default function LoginForm({ next }: { next?: string }) {
+export default function LoginForm({ next, initialEmail = '' }: { next?: string; initialEmail?: string }) {
   const router = useRouter();
   // Sanitized on the server that passed it in; re-checked here so a bad value
   // can only ever mean "go home".
   const destination = safeNextPath(next) ?? '/';
-  const [form, setForm] = useState({ email: '', password: '' });
+  const [form, setForm] = useState({ email: initialEmail, password: '' });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 

@@ -20,6 +20,17 @@ from stabling import (
 from stall_groups import (
     EACH,
     GROUP_LEADER_PAYS,
+    INVITE_ACCEPTED,
+    INVITE_CLOSED,
+    INVITE_OPEN,
+    INVITE_REVOKED,
+    clean_email,
+    clean_name,
+    closes_text,
+    invite_email,
+    invite_state,
+    new_invite_token,
+    token_hash,
     LEADER,
     GroupView,
     build_views,
@@ -261,3 +272,63 @@ def test_a_group_that_loses_its_leader_is_led_by_the_next_in_stall_order():
     back = SimpleNamespace(sort_order=1, joined_at=t)
     assert next_leader([back, first, tied_but_earlier]) is tied_but_earlier
     assert next_leader([]) is None
+
+
+# -- Invites ------------------------------------------------------------------------
+
+
+def test_an_invite_address_is_stored_trimmed_and_lowercased():
+    assert clean_email("  Kim.Ross@Example.COM ") == "kim.ross@example.com"
+    for bad in ("", "kim", "kim@", "@example.com", "kim@example", "kim ross@example.com"):
+        assert clean_email(bad) is None
+
+
+def test_a_group_name_is_tidied_and_held_to_eighty_characters():
+    assert clean_name("  Smith   Barn ") == "Smith Barn"
+    assert clean_name("   ") is None
+    assert clean_name("x" * 81) is None
+
+
+def test_only_the_hash_of_the_link_is_kept_and_each_link_is_new():
+    token, hashed = new_invite_token()
+    assert hashed == token_hash(token) and token not in hashed
+    assert new_invite_token()[0] != token
+
+
+OPEN_SHOW = SimpleNamespace(stall_groups_enabled=True, stall_groups_close_on=date(2026, 8, 31), start_date=WED)
+
+
+def invite(**kw):
+    return SimpleNamespace(accepted_at=None, revoked_at=None, **kw)
+
+
+def test_an_invite_works_until_it_is_used_withdrawn_or_groups_close():
+    on = date(2026, 8, 20)
+    assert invite_state(invite(), OPEN_SHOW, on) == INVITE_OPEN
+    assert invite_state(SimpleNamespace(accepted_at=1, revoked_at=None), OPEN_SHOW, on) == INVITE_ACCEPTED
+    assert invite_state(SimpleNamespace(accepted_at=None, revoked_at=1), OPEN_SHOW, on) == INVITE_REVOKED
+    assert invite_state(invite(), OPEN_SHOW, date(2026, 9, 1)) == INVITE_CLOSED
+    off = SimpleNamespace(stall_groups_enabled=False, stall_groups_close_on=None, start_date=WED)
+    assert invite_state(invite(), off, on) == INVITE_CLOSED
+
+
+def test_the_close_is_said_as_a_day():
+    assert closes_text(OPEN_SHOW) == "through August 31, 2026"
+    assert closes_text(SimpleNamespace(stall_groups_close_on=None, start_date=WED)) == (
+        "until the show starts on September 23"
+    )
+
+
+def test_the_email_says_who_invited_them_to_what_and_who_pays():
+    subject, body = invite_email(
+        show_name="WSCA Champ Show", group_name="Smith Barn", inviter="Jane Smith",
+        pays=LEADER, url="https://gaitdesk.com/shows/x/stall-group/join/t", closes="through August 31, 2026",
+    )
+    assert subject == "Jane Smith invited you to stall with Smith Barn at WSCA Champ Show"
+    assert "Jane Smith is booking and paying for the group's stalls" in body
+    assert "https://gaitdesk.com/shows/x/stall-group/join/t" in body
+    assert "making one first" in body
+    _, each = invite_email(
+        show_name="S", group_name="G", inviter="J", pays=EACH, url="u", closes="c",
+    )
+    assert "books and pays for their own stalls" in each

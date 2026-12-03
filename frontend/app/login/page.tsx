@@ -1,20 +1,28 @@
 import LoginForm from './LoginForm';
 import Image from 'next/image';
 import Link from 'next/link';
-import { safeNextPath } from '@/lib/safe-next';
+import { prefillEmail, safeNextPath } from '@/lib/safe-next';
 
 export default async function LoginPage({
   searchParams,
 }: {
-  searchParams: Promise<{ next?: string }>;
+  searchParams: Promise<{ next?: string; email?: string }>;
 }) {
-  const { next } = await searchParams;
+  const { next, email } = await searchParams;
   // Where the visitor was headed before they hit the sign-in wall — usually a
   // show's sign-up page. Carried onto the register link too, so choosing
   // "create an account" doesn't lose it.
   const nextPath = safeNextPath(next);
-  const withNext = (href: string) =>
-    nextPath ? `${href}?next=${encodeURIComponent(nextPath)}` : href;
+  // An invite link's address rides along too, so "create an account" starts
+  // with it filled in.
+  const startEmail = prefillEmail(email);
+  const withNext = (href: string) => {
+    const query = new URLSearchParams();
+    if (nextPath) query.set('next', nextPath);
+    if (startEmail) query.set('email', startEmail);
+    const text = query.toString();
+    return text ? `${href}?${text}` : href;
+  };
 
   return (
     <main className="min-h-screen flex items-center justify-center p-4"
@@ -34,7 +42,7 @@ export default async function LoginPage({
           <p className="text-sm mt-3" style={{ color: 'var(--muted)' }}>Sign in to your account</p>
         </div>
         <div className="rounded-lg border p-6 shadow-sm" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-          <LoginForm next={nextPath ?? undefined} />
+          <LoginForm next={nextPath ?? undefined} initialEmail={startEmail} />
         </div>
         <div className="text-center text-sm mt-4 space-y-1">
           <p style={{ color: 'var(--muted)' }}>

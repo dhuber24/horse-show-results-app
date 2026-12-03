@@ -193,6 +193,11 @@ class ShowUpdate(BaseModel):
     # 209). Send `stall_inspection_fee_cents: null` to charge nothing.
     stall_inspection_required: Optional[bool] = None
     stall_inspection_fee_cents: Optional[int] = Field(default=None, ge=1, le=10_000_000)
+    # Stalling groups (migration 216): whether the show takes them, and the
+    # last day exhibitors may change one. Send `stall_groups_close_on: null`
+    # for no date (until the show starts).
+    stall_groups_enabled: Optional[bool] = None
+    stall_groups_close_on: Optional[date] = None
     # When exhibitors may move into their stalls (migration 181): the venue's
     # own wall-clock day and hour. A time needs a day; `update_show` checks the
     # pair as it will be stored, since either half may arrive alone.
@@ -338,6 +343,9 @@ class ShowOut(BaseModel):
     # Migration 209. Serialized in `_serialize` too -- see `showbill_source`.
     stall_inspection_required: bool = False
     stall_inspection_fee_cents: Optional[int] = None
+    # Migration 216. Serialized in `_serialize` too.
+    stall_groups_enabled: bool = False
+    stall_groups_close_on: Optional[date] = None
     # Migration 210: the show's Horses & Riders answers -- horses per rider
     # and riders per horse -- None until it answers. Written by the Horses &
     # Riders step (`PUT /shows/{id}/horse-rider-rules`), the only writer.

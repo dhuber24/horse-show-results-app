@@ -24,6 +24,8 @@ import {
   type StallKind,
   type StallPeriod,
 } from '@/lib/stall-periods';
+import { stallsLocked, type StallGroup } from '@/lib/stall-groups';
+import StallGroupBox from './StallGroupBox';
 
 /**
  * Stalls, shavings, camping, arrival dates and a note to the office — the whole
@@ -339,6 +341,7 @@ function EarlyRateNote({ fee, noun }: { fee: FeeOption; noun: string }) {
  */
 export function StallChecksNotice({ checks }: { checks: StallCheck[] }) {
   const onlyPasses = checks.every((check) => check.code === 'PASS_WITHOUT_STALL');
+  const grouped = checks.some((check) => check.group);
   return (
     <div
       className="mt-3 rounded border p-3 text-sm"
@@ -351,9 +354,11 @@ export function StallChecksNotice({ checks }: { checks: StallCheck[] }) {
         ))}
       </ul>
       <p className="text-xs mt-2">
-        {onlyPasses
-          ? 'Book the stall before the early move-in pass — a pass needs a stall of yours to move in.'
-          : 'You can still save. If somebody else is paying for the stall, say whose it is under Stabling requests.'}
+        {grouped
+          ? 'You can still save. These count everyone in your stalling group together — whoever books the group’s stalls can add what is short.'
+          : onlyPasses
+            ? 'Book the stall before the early move-in pass — a pass needs a stall of yours to move in.'
+            : 'You can still save. If somebody else is paying for the stall, say whose it is under Stabling requests.'}
       </p>
     </div>
   );
@@ -537,6 +542,15 @@ export default function ReservationFields({
   // Shown, never enforced — the save goes through either way.
   const hasStallLines = fee_options.some((f) => STALL_UNITS.includes(f.unit));
   const [stallChecks, setStallChecks] = useState<StallCheck[]>(data.stall_checks ?? []);
+  // The exhibitor's stalling group (migration 216), from `StallGroupBox`. A
+  // member whose leader pays books no stall of their own, and the group's
+  // stalls count when a pass is capped. Each change to the group asks for the
+  // stall checks again: they count the group's stalls, not just these.
+  const [stallGroup, setStallGroup] = useState<StallGroup | null>(null);
+  const [groupVersion, setGroupVersion] = useState(0);
+  const checkedGroupVersion = useRef(0);
+  const [groupRefresh, setGroupRefresh] = useState(0);
+  const locked = stallsLocked(stallGroup);
   const stallBooking = JSON.stringify(
     fee_options
       .filter((f) => STALL_UNITS.includes(f.unit) && (quantities[f.id] ?? 0) > 0)
@@ -544,7 +558,12 @@ export default function ReservationFields({
   );
   const bookingOnFile = useRef(stallBooking);
   useEffect(() => {
-    if (!hasStallLines || stallBooking === bookingOnFile.current) return;
+    if (
+      !hasStallLines ||
+      (stallBooking === bookingOnFile.current && groupVersion === checkedGroupVersion.current)
+    ) {
+      return;
+    }
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       try {
@@ -558,6 +577,7 @@ export default function ReservationFields({
         const json = await res.json().catch(() => null);
         if (Array.isArray(json)) {
           bookingOnFile.current = stallBooking;
+          checkedGroupVersion.current = groupVersion;
           setStallChecks(json as StallCheck[]);
         }
       } catch {
@@ -568,7 +588,7 @@ export default function ReservationFields({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [hasStallLines, showId, stallBooking]);
+  }, [hasStallLines, showId, stallBooking, groupVersion]);
 
   // What to say beside the arrival and departure days, from the stalls and
   // passes booked so far (`lib/move-in.ts`): a games-only exhibitor is held to
@@ -608,14 +628,21 @@ export default function ReservationFields({
   };
 
   /** How many of a pass this booking allows (`passAllowance`): one per
-   *  stall of theirs in its period, never below what is on file. */
-  const passAllowanceOf = (fee: FeeOption) =>
-    passAllowance(
-      fee,
-      fee_options,
-      quantities,
-      signup?.reservations?.find((r) => r.show_fee_id === fee.id)?.quantity ?? 0,
-    );
+   *  stall in its period, never below what is on file. In a stalling group
+   *  the group's stalls count, less the passes the others already hold for
+   *  them — the backend's refusal counts the group the same way. */
+  const passAllowanceOf = (fee: FeeOption) => {
+    const saved = signup?.reservations?.find((r) => r.show_fee_id === fee.id)?.quantity ?? 0;
+    const others = stallGroup?.others_booked;
+    if (!others || Object.keys(others).length === 0) {
+      return passAllowance(fee, fee_options, quantities, saved);
+    }
+    const pooled: Record<string, number> = { ...quantities };
+    for (const [id, n] of Object.entries(others)) pooled[id] = (pooled[id] ?? 0) + n;
+    const allowance = passAllowance(fee, fee_options, pooled, saved);
+    if (!allowance || fee.one_per_exhibitor) return allowance;
+    return { ...allowance, cap: Math.max(allowance.cap - (others[fee.id] ?? 0), saved) };
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -679,6 +706,7 @@ export default function ReservationFields({
         return;
       }
       setSaving(false);
+      setGroupRefresh((n) => n + 1);
       onSaved();
     } catch {
       setError('Network error — please try again.');
@@ -690,6 +718,12 @@ export default function ReservationFields({
    *  is what to call it where a heading already says the rest. */
   const renderFee = (fee: FeeOption, name?: string) => {
     const qty = quantities[fee.id] ?? 0;
+    // A member of a group whose leader pays (migration 216): the leader books
+    // their stalls. A stall booked before joining can still come off.
+    const lockedUp = locked && STALL_UNITS.includes(fee.unit);
+    const lockedTitle = lockedUp
+      ? `${stallGroup?.leader?.name ?? 'Your group’s leader'} books the stalls for ${stallGroup?.name}`
+      : undefined;
     const noun = nounOf(fee);
     const floor = floors[fee.id] ?? 0;
     const atFloor = floor > 0 && qty <= floor;
@@ -779,8 +813,8 @@ export default function ReservationFields({
             <input
               type="checkbox"
               checked={qty > 0}
-              disabled={qty === 0 && atCap}
-              title={qty === 0 && atCap ? capTitle : undefined}
+              disabled={qty === 0 && (atCap || lockedUp)}
+              title={qty === 0 && lockedUp ? lockedTitle : qty === 0 && atCap ? capTitle : undefined}
               onChange={(e) => setQuantity(fee.id, e.target.checked ? 1 : 0, floor)}
               aria-label={`Add ${fee.label}`}
             />
@@ -812,6 +846,8 @@ export default function ReservationFields({
             min={0}
             max={999}
             value={qty}
+            readOnly={lockedUp}
+            title={lockedTitle}
             // Snapped back up to the floor on blur rather than
             // as they type: clamping mid-keystroke makes "1" on
             // the way to "12" jump to the minimum and the second
@@ -832,8 +868,8 @@ export default function ReservationFields({
           <button
             type="button"
             onClick={() => setQuantity(fee.id, qty + 1, floor)}
-            disabled={atCap}
-            title={atCap ? capTitle : undefined}
+            disabled={atCap || lockedUp}
+            title={lockedUp ? lockedTitle : atCap ? capTitle : undefined}
             className="w-8 h-8 rounded border text-lg leading-none disabled:opacity-40"
             style={{ borderColor: 'var(--border)', color: 'var(--text-deep)', backgroundColor: 'var(--surface)' }}
             aria-label={`One more ${fee.label}`}
@@ -925,6 +961,18 @@ export default function ReservationFields({
                 >
                   {show.stalling_notes.trim()}
                 </p>
+              )}
+              {/* The exhibitor's stalling group (migration 216), at a show
+                  that takes groups: above the stalls it counts together. */}
+              {group.key === 'stalls' && (
+                <StallGroupBox
+                  showId={showId}
+                  refreshKey={groupRefresh}
+                  onChange={(next) => {
+                    setStallGroup(next);
+                    setGroupVersion((v) => v + 1);
+                  }}
+                />
               )}
               {/* Stall lines under the period each is sold for (migration
                   194), with its move-in and move-out, where the show sells

@@ -60,6 +60,8 @@ export default async function SetupLodgingPage({
         initialStallPerHorse={show.stall_per_horse_required ?? false}
         initialStallInspectionRequired={show.stall_inspection_required ?? false}
         initialStallInspectionFeeCents={show.stall_inspection_fee_cents ?? null}
+        initialStallGroupsEnabled={show.stall_groups_enabled ?? false}
+        initialStallGroupsCloseOn={show.stall_groups_close_on ?? ''}
         allFeeCodes={allFees.map((f) => f.code)}
         initialShavingsBanOutside={show.shavings_ban_outside ?? false}
         initialStallingNotes={show.stalling_notes ?? ''}

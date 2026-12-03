@@ -191,6 +191,9 @@ def _serialize(show: Show) -> dict:
         # A stall inspection before checkout, and its fee (migration 209).
         "stall_inspection_required": show.stall_inspection_required,
         "stall_inspection_fee_cents": show.stall_inspection_fee_cents,
+        # Stalling groups, and the last day exhibitors change them (migration 216).
+        "stall_groups_enabled": bool(show.stall_groups_enabled),
+        "stall_groups_close_on": show.stall_groups_close_on,
         # The show's Horses & Riders answers (migration 210), None until it
         # answers: rules exhibitors are held to, so they are public.
         "horse_rider_rules": rules_summary(show),
@@ -728,6 +731,18 @@ async def update_show(
     # beside it takes null, which is no fee (migration 209).
     if "stall_inspection_required" in updates and updates["stall_inspection_required"] is None:
         del updates["stall_inspection_required"]
+    # Stalling groups (migration 216): the tick is a yes/no like the one above;
+    # the close date takes null (until the show starts), and can be no later
+    # than the show's last day -- after that there is nothing left to change.
+    if "stall_groups_enabled" in updates and updates["stall_groups_enabled"] is None:
+        del updates["stall_groups_enabled"]
+    close_on = updates.get("stall_groups_close_on")
+    last_day = updates.get("end_date") or show.end_date
+    if close_on is not None and last_day is not None and close_on > last_day:
+        raise HTTPException(
+            422,
+            "The last day to change stalling groups can be no later than the show's last day.",
+        )
 
     venue_changed = "venue_id" in updates and updates["venue_id"] != show.venue_id
     for k, v in updates.items():

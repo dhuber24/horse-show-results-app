@@ -106,3 +106,39 @@ describe('a pass without a stall (migration 196)', () => {
     ).toBe('Early Move-In Pass — Pleasure: booked with no stall in the Pleasure period.');
   });
 });
+
+describe('stallCheckText for a stalling group (migration 216)', () => {
+  const tack = {
+    code: 'TACK_STALL_HORSES' as const,
+    show_fee_id: 'f',
+    label: 'Tack stall',
+    period: 'Full show',
+    tack_stalls: 1,
+    horses_per_tack_stall: 3,
+    horse_stalls: 2,
+    group: 'Smith Barn',
+  };
+
+  it('names the group and counts its stalls, to a member and the desk alike', () => {
+    const text =
+      'Smith Barn — Tack stall: each tack stall needs 3 horse stalls in the Full show period. ' +
+      'The group has 2 for 1 tack stall.';
+    expect(stallCheckText(tack, 'you')).toBe(text);
+    expect(stallCheckText(tack, 'they')).toBe(text);
+  });
+
+  it('says whose horse stalls fall short', () => {
+    expect(
+      stallCheckText(
+        { code: 'HORSE_STALLS_SHORT', dates: ['2026-09-26'], horses: ['Dusty', 'Pepper'], stalls: 1, group: 'Smith Barn' },
+        'you',
+      ),
+    ).toBe("Smith Barn — Dusty and Pepper show Sat, Sep 26, and only 1 of the group's horse stalls covers that day.");
+  });
+
+  it('a check with no group reads as it always did', () => {
+    expect(stallCheckText({ ...tack, group: null }, 'they')).toBe(
+      'Tack stall: 1 tack stall on 2 horse stalls in the Full show period; needs 3.',
+    );
+  });
+});

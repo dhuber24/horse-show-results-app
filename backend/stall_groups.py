@@ -41,6 +41,9 @@ group wants its stalls. Members join by accepting an email invite.
 """
 from __future__ import annotations
 
+import hashlib
+import re
+import secrets
 from dataclasses import dataclass
 from datetime import date
 from typing import Iterable, Mapping, Optional
@@ -57,6 +60,19 @@ GROUP_LEADER_PAYS = "GROUP_LEADER_PAYS"
 
 # Mirrors `stabling.STALL_UNIT`, which imports this module.
 _STALL_UNIT = "per_stall"
+
+# The longest name `ck_show_stall_groups_name` takes.
+NAME_MAX = 80
+# Addresses one invite call may send to: a barn's worth, not a mailing list.
+INVITES_PER_CALL = 30
+
+# An invite's state, as the join page reads it.
+INVITE_OPEN = "open"
+INVITE_ACCEPTED = "accepted"
+INVITE_REVOKED = "revoked"
+INVITE_CLOSED = "closed"
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 @dataclass(frozen=True)
@@ -179,6 +195,76 @@ def leader_pays_refusal(
                 "show_fee_id": str(fee.id),
             }
     return None
+
+
+def clean_name(name: Optional[str]) -> Optional[str]:
+    """A group's name as stored: spaces collapsed, or None where nothing is
+    left or it is too long for `ck_show_stall_groups_name`."""
+    cleaned = " ".join((name or "").split())
+    return cleaned if 0 < len(cleaned) <= NAME_MAX else None
+
+
+def clean_email(email: Optional[str]) -> Optional[str]:
+    """An invite's address as stored (`ck_show_stall_group_invites_email`):
+    trimmed and lowercased, or None where it is not an address."""
+    cleaned = (email or "").strip().lower()
+    return cleaned if _EMAIL.match(cleaned) else None
+
+
+def new_invite_token() -> tuple[str, str]:
+    """A fresh invite link token and the hash kept of it. The token goes in
+    the email and nowhere else."""
+    token = secrets.token_urlsafe(32)
+    return token, token_hash(token)
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def invite_state(invite, show, today: date) -> str:
+    """Whether an invite still lets somebody in: taken, withdrawn, or the
+    group can no longer be changed by exhibitors (groups turned off, past the
+    close date, the show started)."""
+    if getattr(invite, "accepted_at", None) is not None:
+        return INVITE_ACCEPTED
+    if getattr(invite, "revoked_at", None) is not None:
+        return INVITE_REVOKED
+    if not groups_on(show) or not groups_open(show, today):
+        return INVITE_CLOSED
+    return INVITE_OPEN
+
+
+def closes_text(show) -> str:
+    """When exhibitors stop changing groups, for an email or a notice."""
+    close_on = getattr(show, "stall_groups_close_on", None)
+    if close_on is not None:
+        return f"through {close_on:%B} {close_on.day}, {close_on.year}"
+    start = getattr(show, "start_date", None)
+    return f"until the show starts on {start:%B} {start.day}" if start else "until the show starts"
+
+
+def invite_email(*, show_name: str, group_name: str, inviter: str, pays: str, url: str, closes: str) -> tuple[str, str]:
+    """The invite's subject and plain-text body."""
+    paying = (
+        f"{inviter} is booking and paying for the group's stalls, so you won't book "
+        "stalls of your own."
+        if pays == LEADER
+        else "Each member of the group books and pays for their own stalls."
+    )
+    subject = f"{inviter} invited you to stall with {group_name} at {show_name}"
+    body = (
+        "Hi,\n\n"
+        f"{inviter} has invited you to join their stalling group, {group_name}, at "
+        f"{show_name}. Horses in a group are stalled together, and the group's "
+        f"stalls count toward its tack stalls.\n\n"
+        f"{paying}\n\n"
+        f"Join the group here:\n{url}\n\n"
+        "If you don't have a GaitDesk account yet, the link takes you through making "
+        "one first. Nothing changes unless you open it.\n\n"
+        f"The link works {closes}.\n"
+    )
+    return subject, body
 
 
 def next_leader(members: Iterable) -> Optional[object]:

@@ -4,8 +4,14 @@ import { useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { safeNextPath } from '@/lib/safe-next';
 
-export default function RegisterForm({ next }: { next?: string }) {
-  const [form, setForm] = useState({ first_name: '', last_name: '', email: '', password: '', confirm_password: '' });
+export default function RegisterForm({ next, initialEmail = '' }: { next?: string; initialEmail?: string }) {
+  const [form, setForm] = useState({
+    first_name: '',
+    last_name: '',
+    email: initialEmail,
+    password: '',
+    confirm_password: '',
+  });
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 

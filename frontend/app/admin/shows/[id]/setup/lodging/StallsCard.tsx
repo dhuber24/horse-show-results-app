@@ -353,6 +353,8 @@ export function useStallsEditor({
   stallPerHorse,
   inspectionRequired,
   inspectionFeeCents,
+  groupsEnabled = false,
+  groupsCloseOn = '',
   takenCodes,
   showStartDate,
   showEndDate,
@@ -369,6 +371,11 @@ export function useStallsEditor({
    *  `LodgingClient`, as the stall-per-horse tick is. */
   inspectionRequired: boolean;
   inspectionFeeCents: number | null;
+  /** Whether exhibitors may form stalling groups, and the last day they may
+   *  change one — yyyy-mm-dd or '' for until the show starts (migration 216).
+   *  Saved on the show by `LodgingClient`, as the inspection is. */
+  groupsEnabled?: boolean;
+  groupsCloseOn?: string;
   /** Every fee code on the show, so a new line's code is unique. */
   takenCodes: string[];
   showStartDate: string;
@@ -458,6 +465,8 @@ export function useStallsEditor({
   const [inspection, setInspection] = useState(inspectionRequired);
   const inspectionFeeOnFile = inspectionFeeCents ? centsToDollars(inspectionFeeCents) : '';
   const [inspectionFee, setInspectionFee] = useState(inspectionFeeOnFile);
+  const [groups, setGroups] = useState(groupsEnabled);
+  const [groupsClose, setGroupsClose] = useState(groupsCloseOn);
 
   // Periods folded down to one line, by key. One saved opens folded; a new one
   // open until the office folds it, and the step's save folds them all
@@ -695,9 +704,21 @@ export function useStallsEditor({
       : null;
   })();
 
+  /** What the show is sent for stalling groups, or null when nothing changed.
+   *  A close date after the show's last day is refused by the backend; it is
+   *  said here first (`groupsCloseInvalid`). */
+  const groupsPatch = (() => {
+    const patch: Record<string, unknown> = {};
+    if (groups !== groupsEnabled) patch.stall_groups_enabled = groups;
+    if (groupsClose !== groupsCloseOn) patch.stall_groups_close_on = groupsClose || null;
+    return Object.keys(patch).length ? patch : null;
+  })();
+  const groupsCloseInvalid = Boolean(groupsClose && showEndDate && groupsClose > showEndDate);
+
   const dirty =
     perHorse !== stallPerHorse ||
     inspectionPatch !== null ||
+    groupsPatch !== null ||
     periodsDirty ||
     removed.length > 0 ||
     removedPasses.length > 0 ||
@@ -1100,6 +1121,14 @@ export function useStallsEditor({
     setInspectionFee,
     inspectionPatch,
     inspectionFeeInvalid: inspectionFeeOf() === undefined,
+    groups,
+    setGroups,
+    groupsClose,
+    setGroupsClose,
+    groupsPatch,
+    groupsCloseInvalid,
+    /** The latest close date the show takes: its last day. */
+    groupsCloseMax: showEndDate,
     collapsed,
     toggle,
     /** Folds every period: the step's save does, once it has written them. */
@@ -1813,6 +1842,51 @@ export function StallsCard({
             <p className="text-xs" style={{ color: COLORS.muted }}>
               This fee will only be charged to the exhibitor at the Show&apos;s discretion, in the
               Exhibitor Registration check-out section
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Migration 216. Off by default; turned off, groups are kept and
+          ignored. The leader of each group picks who pays, not the office. */}
+      <div className="space-y-2">
+        <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
+          <input
+            type="checkbox"
+            checked={editor.groups}
+            onChange={(e) => editor.setGroups(e.target.checked)}
+            className="mt-0.5"
+          />
+          <span>
+            <strong>Exhibitors can form stalling groups.</strong>{' '}
+            <span style={{ color: COLORS.muted }}>
+              A leader starts a group and invites the others by email. The group&apos;s stalls count
+              together toward each tack stall&apos;s horses, and the leader can book and pay for
+              everyone&apos;s stalls.
+            </span>
+          </span>
+        </label>
+        {editor.groups && (
+          <div className="ml-6 space-y-1">
+            <label className="block w-56">
+              <span className={LABEL} style={{ color: COLORS.muted }}>
+                Exhibitors can change groups until
+              </span>
+              <input
+                type="date"
+                value={editor.groupsClose}
+                max={editor.groupsCloseMax || undefined}
+                onChange={(e) => editor.setGroupsClose(e.target.value)}
+                className={INPUT}
+                style={{ borderColor: editor.groupsCloseInvalid ? 'var(--error)' : COLORS.border }}
+                aria-invalid={editor.groupsCloseInvalid}
+                aria-label="Last day exhibitors can change stalling groups"
+              />
+            </label>
+            <p className="text-xs" style={{ color: editor.groupsCloseInvalid ? 'var(--error)' : COLORS.muted }}>
+              {editor.groupsCloseInvalid
+                ? 'This can be no later than the show’s last day.'
+                : 'Optional. Leave it blank to let exhibitors change groups until the show starts. After this day only the show office can change them.'}
             </p>
           </div>
         )}

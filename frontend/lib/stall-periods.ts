@@ -79,7 +79,7 @@ export function periodWindow(period: StallPeriod): string {
   return [moveIn && `In ${moveIn}`, moveOut && `out ${moveOut}`].filter(Boolean).join(' · ');
 }
 
-export type StallCheck =
+export type StallCheck = (
   | {
       code: 'HORSE_STALLS_SHORT';
       /** yyyy-mm-dd, the days these horses show on fewer horse stalls. */
@@ -107,7 +107,12 @@ export type StallCheck =
       passes: number;
       stalls: number;
       one_per_exhibitor: boolean;
-    };
+    }
+) & {
+  /** The stalling group whose stalls and horses were counted together
+   *  (migration 216), or absent where they are one exhibitor's. */
+  group?: string | null;
+};
 
 const SHORT_WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const SHORT_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -134,6 +139,7 @@ function plural(n: number, word: string, many = `${word}s`): string {
  * stalls; `they` is the office reading about somebody's at the desk.
  */
 export function stallCheckText(check: StallCheck, voice: 'you' | 'they'): string {
+  if (check.group) return `${check.group} — ${groupCheckText(check)}`;
   if (check.code === 'HORSE_STALLS_SHORT') {
     const horses = listOf(check.horses);
     const days = listOf(check.dates.map(shortDay));
@@ -171,5 +177,36 @@ export function stallCheckText(check: StallCheck, voice: 'you' | 'they'): string
   return (
     `${check.label}: each tack stall needs ${plural(check.horses_per_tack_stall, 'horse stall')}` +
     `${where}. You have ${check.horse_stalls} for ${plural(check.tack_stalls, 'tack stall')}.`
+  );
+}
+
+/**
+ * A stalling group's check (migration 216): the group's stalls and horses
+ * counted together, so the sentence is about the group's, whoever reads it —
+ * the member on their sign-up form and the office at the desk alike.
+ */
+function groupCheckText(check: StallCheck): string {
+  const where = 'period' in check && check.period ? ` in the ${check.period} period` : '';
+  if (check.code === 'HORSE_STALLS_SHORT') {
+    const many = check.horses.length > 1;
+    const thoseDays = check.dates.length === 1 ? 'that day' : 'those days';
+    const covering =
+      check.stalls === 0
+        ? `none of the group's horse stalls covers ${thoseDays}`
+        : `only ${check.stalls} of the group's horse stalls ${check.stalls === 1 ? 'covers' : 'cover'} ${thoseDays}`;
+    return `${listOf(check.horses)} show${many ? '' : 's'} ${listOf(check.dates.map(shortDay))}, and ${covering}.`;
+  }
+  if (check.code === 'TACK_STALL_HORSES') {
+    return (
+      `${check.label}: each tack stall needs ${plural(check.horses_per_tack_stall, 'horse stall')}${where}. ` +
+      `The group has ${check.horse_stalls} for ${plural(check.tack_stalls, 'tack stall')}.`
+    );
+  }
+  if (check.one_per_exhibitor || check.stalls === 0) {
+    return `${check.label}: the group has no stall${where} for it to move in early.`;
+  }
+  return (
+    `${check.label}: ${plural(check.passes, 'pass', 'passes')} for the group's ` +
+    `${plural(check.stalls, 'stall')}${where} — one pass moves one stall in early.`
   );
 }

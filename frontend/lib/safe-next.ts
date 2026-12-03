@@ -17,3 +17,14 @@ export function safeNextPath(value: string | null | undefined): string | null {
   if (value.startsWith('//') || value.startsWith('/\\')) return null;
   return value;
 }
+
+/**
+ * An `?email=` to start a sign-in or sign-up form with — a stalling-group
+ * invite link sends the invited address along, so the newcomer makes their
+ * account under it. Only ever a starting value the person can change; anything
+ * that is not plainly one address is dropped rather than shown.
+ */
+export function prefillEmail(value: string | null | undefined): string {
+  const email = (value ?? '').trim();
+  return email.length <= 254 && /^[^@\s<>"]+@[^@\s<>"]+\.[^@\s<>"]+$/.test(email) ? email : '';
+}
