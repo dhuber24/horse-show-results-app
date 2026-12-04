@@ -148,31 +148,31 @@ psql_run -v ON_ERROR_STOP=1 -c "
     applied_at TIMESTAMPTZ DEFAULT now()
   );" > /dev/null
 
+# Read the ledger once. This used to ask about each file in its own container
+# and connection -- about a second apiece, so with 200+ migrations a run that
+# had nothing to do took minutes, twice per release (dev, then production).
+# Now only a pending migration starts a container.
+APPLIED="$(psql_run -v ON_ERROR_STOP=1 -tAc "SELECT name FROM _migrations;" | tr -d '\r')"
+
 # Apply each migration in order if not already applied
 for file in "$MIGRATIONS_DIR"/*.sql; do
   name="$(basename "$file")"
-  already_applied="$(psql_run -tAc \
-    "SELECT COUNT(*) FROM _migrations WHERE name = '$name';" | tr -d '[:space:]')"
 
-  if [ "$already_applied" = "1" ]; then
+  if printf '%s\n' "$APPLIED" | grep -Fxq -- "$name"; then
     echo "  skipped: $name (already applied)"
   else
     echo "  applying: $name"
     # ON_ERROR_STOP is what makes the exit status mean anything. Without it psql
     # reports success after a failed statement, and the _migrations row below
-    # would then claim a migration was applied that was not.
-    docker run --rm -v "$MIGRATIONS_DIR:/migrations" postgres:16-alpine \
-      psql "$PSQL_URL" -v ON_ERROR_STOP=1 -f "/migrations/$name"
-
+    # would then claim a migration was applied that was not. It also stops psql
+    # before the -c, so a failed migration is never recorded.
+    #
     # Many migrations record themselves (INSERT INTO _migrations ... ON CONFLICT
     # DO NOTHING) so that hand-applying one in Neon's SQL editor still leaves the
-    # row behind. Re-check rather than insert blindly.
-    recorded="$(psql_run -tAc \
-      "SELECT COUNT(*) FROM _migrations WHERE name = '$name';" | tr -d '[:space:]')"
-    if [ "$recorded" != "1" ]; then
-      psql_run -v ON_ERROR_STOP=1 -c \
-        "INSERT INTO _migrations (name) VALUES ('$name');" > /dev/null
-    fi
+    # row behind. The -c records it only if the file did not.
+    docker run --rm -v "$MIGRATIONS_DIR:/migrations" postgres:16-alpine \
+      psql "$PSQL_URL" -v ON_ERROR_STOP=1 -f "/migrations/$name" \
+      -c "INSERT INTO _migrations (name) SELECT '$name' WHERE NOT EXISTS (SELECT 1 FROM _migrations WHERE name = '$name');"
     echo "  done: $name"
   fi
 done

@@ -134,30 +134,35 @@ if ($isProduction) {
 # Ensure migrations tracking table exists
 docker run --rm postgres:16-alpine psql $psqlUrl -c "CREATE TABLE IF NOT EXISTS _migrations (name TEXT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT now());" | Out-Null
 
+# Read the ledger once. This used to ask about each file in its own container
+# and connection -- about a second apiece, so with 200+ migrations a run that
+# had nothing to do took minutes, twice per release (dev, then production).
+# Now only a pending migration starts a container.
+$ledger = docker run --rm postgres:16-alpine psql $psqlUrl -v ON_ERROR_STOP=1 -tAc "SELECT name FROM _migrations;"
+if ($LASTEXITCODE -ne 0) {
+    throw "Failed to read the _migrations ledger."
+}
+# An empty ledger comes back as $null and a one-row ledger as a bare string.
+$appliedNames = @{}
+foreach ($line in @($ledger)) {
+    if ($null -ne $line -and $line.Trim()) { $appliedNames[$line.Trim()] = $true }
+}
+
 # Apply each migration in order
 Get-ChildItem "$migrationsDir\*.sql" | Sort-Object Name | ForEach-Object {
     $name = $_.Name
-    $applied = docker run --rm postgres:16-alpine psql $psqlUrl -tAc "SELECT COUNT(*) FROM _migrations WHERE name = '$name';"
-    if ($LASTEXITCODE -ne 0 -or $null -eq $applied) {
-        throw "Failed to check migration status for $name."
-    }
-    if ($applied.Trim() -eq "1") {
+    if ($appliedNames.ContainsKey($name)) {
         Write-Host "  skipped: $name (already applied)"
     } else {
         Write-Host "  applying: $name"
-        docker run --rm -v "${migrationsDir}:/migrations" postgres:16-alpine psql $psqlUrl -v ON_ERROR_STOP=1 -f "/migrations/$name"
+        # ON_ERROR_STOP stops psql before the -c, so a failed migration is never
+        # recorded. Many migrations record themselves (so a hand-applied run in
+        # Neon's SQL editor still leaves the row); the -c records it only if the
+        # file did not.
+        docker run --rm -v "${migrationsDir}:/migrations" postgres:16-alpine psql $psqlUrl -v ON_ERROR_STOP=1 -f "/migrations/$name" `
+            -c "INSERT INTO _migrations (name) SELECT '$name' WHERE NOT EXISTS (SELECT 1 FROM _migrations WHERE name = '$name');"
         if ($LASTEXITCODE -ne 0) {
             throw "Failed to apply migration $name."
-        }
-        $recorded = docker run --rm postgres:16-alpine psql $psqlUrl -tAc "SELECT COUNT(*) FROM _migrations WHERE name = '$name';"
-        if ($LASTEXITCODE -ne 0 -or $null -eq $recorded) {
-            throw "Failed to verify migration record for $name."
-        }
-        if ($recorded.Trim() -ne "1") {
-            docker run --rm postgres:16-alpine psql $psqlUrl -c "INSERT INTO _migrations (name) VALUES ('$name');" | Out-Null
-            if ($LASTEXITCODE -ne 0) {
-                throw "Failed to record migration $name."
-            }
         }
         Write-Host "  done: $name"
     }

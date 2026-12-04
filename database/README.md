@@ -45,6 +45,14 @@ Both runners behave identically: they read `DATABASE_URL`, track applied
 migrations in `_migrations`, skip anything already recorded, and stop on the
 first failing statement.
 
+They read the `_migrations` ledger **once** and start a container only for a
+migration that is pending; that container applies the file and records its
+ledger row in the same psql session. They used to check every file in its own
+container and connection — about a second each, so with 200+ migrations a run
+with nothing to do took nearly four minutes, and `release.ps1` runs it twice.
+A run with nothing pending now takes a few seconds whatever the migration
+count, so there is no need to squash old migrations for speed.
+
 **The target is chosen in this order, and printed before anything runs:**
 
 1. `-DatabaseUrl <url>` / `--database-url <url>`
