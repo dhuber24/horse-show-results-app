@@ -10,6 +10,7 @@ import { StepAutosaveProvider } from './admin/shows/[id]/setup/_lib/StepAutosave
 import { auth } from '@/auth';
 import { NO_ADS_COOKIE, gaAdsAllowed, gaMeasurementId, gaRemembersNoAds, gaUserRole } from '@/lib/analytics';
 import { LAYOUT_COOKIE, SIDEBAR_COOKIE, layoutFor } from '@/lib/layout-mode';
+import { LayoutModeProvider } from '@/components/LayoutMode';
 
 const inter = Inter({
   variable: '--font-inter',
@@ -71,7 +72,9 @@ export const viewport: Viewport = {
  *
  * `data-layout` and `data-sidebar` on `<html>` are what the `desktop:` and
  * `collapsed:` variants read (`globals.css`, `lib/layout-mode.ts`). Written here
- * from cookies, so the first paint is already the right layout. The collapse
+ * from cookies, so the first paint is already the right layout. The same layout
+ * goes to `LayoutModeProvider` for copy that changes with it ("tap" on mobile,
+ * "click" on desktop), so that is right on the first paint too. The collapse
  * button sets its attribute in place; the layout toggle reloads, since the
  * sidebar is only built for the desktop layout.
  *
@@ -99,23 +102,25 @@ export default async function RootLayout({
   return (
     <html lang="en" data-layout={layout} data-sidebar={collapsed ? 'collapsed' : undefined}>
       <body className={`${inter.variable} ${robotoMono.variable} antialiased min-h-screen desktop:flex desktop:flex-col`}>
-        <StepAutosaveProvider>
-          {/* Inside the registry, so the layout toggle saves a setup step before
-              it reloads the page. */}
-          <Navbar />
-          {/* On the desktop layout the body is a column and this row takes what
-              the Navbar leaves, so the sidebar runs to the foot of the window on a
-              short page rather than stopping where the page does. */}
-          <div className="desktop:flex desktop:flex-1">
-            {sidebar}
-            {/* The footer sits under the page, beside the sidebar rather than
-                under it, so on the desktop layout it lines up with the page. */}
-            <div className="min-w-0 desktop:flex-1">
-              {children}
-              <SiteFooter />
+        <LayoutModeProvider layout={layout}>
+          <StepAutosaveProvider>
+            {/* Inside the registry, so the layout toggle saves a setup step before
+                it reloads the page. */}
+            <Navbar />
+            {/* On the desktop layout the body is a column and this row takes what
+                the Navbar leaves, so the sidebar runs to the foot of the window on a
+                short page rather than stopping where the page does. */}
+            <div className="desktop:flex desktop:flex-1">
+              {sidebar}
+              {/* The footer sits under the page, beside the sidebar rather than
+                  under it, so on the desktop layout it lines up with the page. */}
+              <div className="min-w-0 desktop:flex-1">
+                {children}
+                <SiteFooter />
+              </div>
             </div>
-          </div>
-        </StepAutosaveProvider>
+          </StepAutosaveProvider>
+        </LayoutModeProvider>
         <ServiceWorkerRegistration />
         {measurementId && (
           <GoogleAnalytics

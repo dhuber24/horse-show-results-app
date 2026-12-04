@@ -7,6 +7,7 @@ import BackNumberQuestion, { backNumberLabel, type BackNumberPer } from '@/compo
 import FoldingSection from '@/components/FoldingSection';
 import { errorMessage } from '@/lib/api-error';
 import type { RuleMode, RuleName } from '@/lib/horse-rider-rules';
+import { useTapOrClick } from '@/components/LayoutMode';
 
 /**
  * The show's Horses & Riders rules (migration 210): two sections, each with
@@ -199,6 +200,7 @@ function Collapsible({
   onToggle: () => void;
   children: ReactNode;
 }) {
+  const tapOrClick = useTapOrClick();
   return (
     <div className="rounded border" style={{ borderColor: COLORS.border }}>
       <button
@@ -210,7 +212,7 @@ function Collapsible({
       >
         <span>{summary}</span>
         <span className="text-xs shrink-0" style={{ color: COLORS.accent }}>
-          {open ? `click to collapse ${toggle}` : `click to expand ${toggle}`}
+          {`${tapOrClick('tap')} to ${open ? 'collapse' : 'expand'} ${toggle}`}
         </span>
       </button>
       {open && <div className="px-3 pb-3 space-y-1">{children}</div>}

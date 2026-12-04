@@ -11,7 +11,14 @@
  * An answer is a list of blocks: a string is a paragraph, an array of strings
  * a bulleted list. `[label](/path)` inside either is a link, and only a
  * same-site path — the test pins that.
+ *
+ * **Pressing something is written `{Tap}`** (`{tap}`, `{tapped}`, `{tapping}`…,
+ * any form `TAP_WORDS` lists), in a question or an answer: the page says tap on
+ * the mobile layout and click on the desktop one (`tapOrClick`), and the test
+ * fails on a bare "tap" or "click".
  */
+
+import { TAP_WORDS, tapOrClick, type LayoutMode, type TapWord } from './layout-mode';
 
 export type FaqBlock = string | string[];
 
@@ -138,7 +145,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'favorites',
         q: 'Can I keep track of just the classes I care about?',
         a: [
-          'Yes. Tap the star beside a class on the schedule, then use ★ Favorites to show only the classes you starred.',
+          'Yes. {Tap} the star beside a class on the schedule, then use ★ Favorites to show only the classes you starred.',
           'Stars are saved on your device, not to an account. They\'ll be there next time on the same phone or browser, but not on a different one.',
         ],
       },
@@ -711,7 +718,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         id: 'gate-undo',
-        q: 'I tapped the wrong thing at the gate. Can I undo it?',
+        q: 'I {tapped} the wrong thing at the gate. Can I undo it?',
         a: [
           'Yes. Check-ins can be cleared, a start undone, and a finished class reopened — as long as a later class in that ring hasn\'t moved on past it.',
         ],
@@ -720,7 +727,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'gate-signal',
         q: 'What if I lose signal at the arena?',
         a: [
-          'A tap that doesn\'t reach GaitDesk says so on screen, so you know to try again. While you\'re connected, the gate screen refreshes itself every 10 seconds.',
+          'A {tap} that doesn\'t reach GaitDesk says so on screen, so you know to try again. While you\'re connected, the gate screen refreshes itself every 10 seconds.',
         ],
       },
       {
@@ -785,6 +792,24 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
     ],
   },
 ];
+
+/** `{Tap}` and its other forms, as written in the FAQ's text. */
+export const FAQ_TAP_WORD = new RegExp(`\\{(${TAP_WORDS.join('|')})\\}`, 'g');
+
+/** The FAQ in the words of one layout: every `{Tap}` in a question or an answer
+ *  becomes "Tap" on the mobile layout and "Click" on the desktop one. Links,
+ *  ids and titles are left as written. */
+export function faqForLayout(categories: FaqCategory[], layout: LayoutMode): FaqCategory[] {
+  const words = (text: string) => text.replace(FAQ_TAP_WORD, (_, word: TapWord) => tapOrClick(layout, word));
+  return categories.map((category) => ({
+    ...category,
+    items: category.items.map((item) => ({
+      ...item,
+      q: words(item.q),
+      a: item.a.map((block) => (Array.isArray(block) ? block.map(words) : words(block))),
+    })),
+  }));
+}
 
 export interface FaqSegment {
   text: string;

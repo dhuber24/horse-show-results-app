@@ -38,6 +38,7 @@ import {
   oneParagraph,
   type EarlyFields,
 } from './fields';
+import { TapOrClick } from '@/components/LayoutMode';
 
 /**
  * The *Stalls & move-in* card on the Lodging step (migrations 194–198): the
@@ -1901,7 +1902,7 @@ export function StallsCard({
           </h3>
           <p className="text-xs mt-0.5" style={{ color: COLORS.muted }}>
             Stall periods allow you to setup different move-in/move-out dates times if your show
-            requires it. To add more than one Stall move-in/move-out configuration, click
+            requires it. To add more than one Stall move-in/move-out configuration, <TapOrClick word="tap" />{' '}
             &quot;+Add a stall period&quot; and give each Stall period a name, date, time, and Early
             paid move-in (optional)
           </p>

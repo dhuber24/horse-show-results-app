@@ -23,6 +23,7 @@ import {
   REG_CHIP_STYLES,
   SearchResultList,
 } from './horse-shared';
+import { TapOrClick } from '@/components/LayoutMode';
 
 /**
  * 'self'  — the exhibitor owns the horse and fills in its details directly.
@@ -1021,7 +1022,7 @@ export default function AddHorseWizard({
                 className="sr-only"
               />
               <span className="text-sm font-medium" style={{ color: 'var(--accent)' }}>
-                {pendingDocs.length > 0 ? 'Click to attach another file' : 'Click to choose a file'}
+                <TapOrClick word="Tap" /> {pendingDocs.length > 0 ? 'to attach another file' : 'to choose a file'}
               </span>
               <span className="text-xs mt-1" style={{ color: 'var(--text-dimmed)' }}>PDF or image - max 10 MB</span>
             </label>

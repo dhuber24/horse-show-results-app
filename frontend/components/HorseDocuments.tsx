@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from 'react';
 import ConfirmDialog from './ConfirmDialog';
+import { TapOrClick } from '@/components/LayoutMode';
 
 export interface HorseDocument {
   id: string;
@@ -394,7 +395,7 @@ export default function HorseDocuments({ horseId, initialDocuments, types, empty
                   <span className="text-sm font-medium text-center" style={{ color: 'var(--foreground)' }}>{file.name}</span>
                 ) : (
                   <>
-                    <span className="text-sm font-medium" style={{ color: 'var(--accent)' }}>Click to choose a file</span>
+                    <span className="text-sm font-medium" style={{ color: 'var(--accent)' }}><TapOrClick word="Tap" /> to choose a file</span>
                     <span className="text-xs mt-1" style={{ color: 'var(--text-dimmed)' }}>PDF or image - max 10 MB</span>
                   </>
                 )}

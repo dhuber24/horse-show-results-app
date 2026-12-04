@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { FAQ_CATEGORIES, faqPlainText } from '@/lib/faq';
+import { FAQ_CATEGORIES, faqForLayout, faqPlainText } from '@/lib/faq';
 import FaqBrowser from './FaqBrowser';
 
 export const metadata: Metadata = {
@@ -15,13 +15,16 @@ export const metadata: Metadata = {
  *
  * The questions also go out as schema.org `FAQPage` data, which is what lets a
  * search engine show an answer under the result — the reason to put the text
- * in the page rather than load it.
+ * in the page rather than load it. That copy is in the mobile layout's words
+ * ("tap"), because a search engine reads the page signed out, and signed out is
+ * the mobile layout; the questions on screen follow the reader's layout
+ * (`FaqBrowser`).
  */
 export default function FaqPage() {
   const structuredData = {
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
-    mainEntity: FAQ_CATEGORIES.flatMap((category) =>
+    mainEntity: faqForLayout(FAQ_CATEGORIES, 'mobile').flatMap((category) =>
       category.items.map((item) => ({
         '@type': 'Question',
         name: item.q,

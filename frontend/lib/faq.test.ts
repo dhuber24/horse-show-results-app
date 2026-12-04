@@ -1,7 +1,7 @@
 // Globals are imported rather than declared ambiently: see api-error.test.ts.
 import { describe, expect, it } from '@jest/globals';
 
-import { FAQ_CATEGORIES, faqPlainText, faqSegments, filterFaqs, type FaqCategory } from './faq';
+import { FAQ_CATEGORIES, FAQ_TAP_WORD, faqForLayout, faqPlainText, faqSegments, filterFaqs, type FaqCategory } from './faq';
 
 const allItems = FAQ_CATEGORIES.flatMap((c) => c.items);
 const allText = allItems.flatMap((i) => i.a.flatMap((b) => (Array.isArray(b) ? b : [b])));
@@ -36,6 +36,43 @@ describe('FAQ content', () => {
       const plain = faqSegments(text).filter((s) => !s.href).map((s) => s.text).join('');
       expect(plain).not.toMatch(/\]\(/);
     }
+  });
+
+  // The page says tap on the mobile layout and click on the desktop one, so a
+  // question or an answer that names either word outright is wrong on one.
+  it('writes pressing as {Tap} markup, never a bare tap or click', () => {
+    for (const text of [...allItems.map((i) => i.q), ...allText]) {
+      expect(text.replace(FAQ_TAP_WORD, '')).not.toMatch(/\b(tap|taps|tapped|tapping|click|clicks|clicked|clicking)\b/i);
+    }
+  });
+
+  it('leaves no unknown {word} markup behind', () => {
+    for (const layout of ['mobile', 'desktop'] as const) {
+      const items = faqForLayout(FAQ_CATEGORIES, layout).flatMap((c) => c.items);
+      for (const item of items) expect(faqPlainText([item.q, ...item.a])).not.toMatch(/[{}]/);
+    }
+  });
+});
+
+describe('faqForLayout', () => {
+  const favorites = (layout: 'mobile' | 'desktop') =>
+    faqForLayout(FAQ_CATEGORIES, layout).flatMap((c) => c.items).find((i) => i.id === 'favorites')!;
+  const gateUndo = (layout: 'mobile' | 'desktop') =>
+    faqForLayout(FAQ_CATEGORIES, layout).flatMap((c) => c.items).find((i) => i.id === 'gate-undo')!;
+
+  it('taps on the mobile layout', () => {
+    expect(favorites('mobile').a[0]).toMatch(/^Yes\. Tap the star/);
+    expect(gateUndo('mobile').q).toBe('I tapped the wrong thing at the gate. Can I undo it?');
+  });
+
+  it('clicks on the desktop layout, in the question as well as the answer', () => {
+    expect(favorites('desktop').a[0]).toMatch(/^Yes\. Click the star/);
+    expect(gateUndo('desktop').q).toBe('I clicked the wrong thing at the gate. Can I undo it?');
+  });
+
+  it('leaves the written FAQ as it was', () => {
+    faqForLayout(FAQ_CATEGORIES, 'desktop');
+    expect(FAQ_CATEGORIES.flatMap((c) => c.items).find((i) => i.id === 'gate-undo')!.q).toMatch(/\{tapped\}/);
   });
 });
 

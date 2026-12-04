@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { classProgress, type ClassProgress } from '@/lib/class-progress';
 import { patternFileHref } from '@/lib/patterns';
+import { useTapOrClick } from '@/components/LayoutMode';
 
 export type ScheduleClass = {
   id: string;
@@ -106,6 +107,7 @@ export default function ScheduleBoard({
   registeredClassIds?: string[];
 }) {
   const router = useRouter();
+  const tapOrClick = useTapOrClick();
   const isLive = showStatus === 'ACTIVE';
 
   const registered = useMemo(() => new Set(registeredClassIds), [registeredClassIds]);
@@ -394,7 +396,7 @@ export default function ScheduleBoard({
             : favoritesOnly && registeredOnly
               ? "None of the classes you're entered in are starred."
               : favoritesOnly
-                ? 'No starred classes yet. Tap the ☆ on a class to track it.'
+                ? `No starred classes yet. ${tapOrClick('Tap')} the ☆ on a class to track it.`
                 : registeredOnly
                   ? "You're not entered in any classes at this show yet."
                   : 'No classes are posted for this day yet.'}

@@ -14,6 +14,7 @@ import { hashLabel, hashNumber } from '@/lib/class-number';
 import { TEAM_SIZE_CHOICES, teamSizeLabel } from '@/lib/teams';
 import { UNASSIGNED_LABEL } from '@/lib/class-order';
 import { divisionKey as divisionNameKey } from '@/lib/division-label';
+import { useLayoutMode, useTapOrClick } from '@/components/LayoutMode';
 
 export type DisciplineItem = {
   id: string;
@@ -411,6 +412,8 @@ function ClassBuilder({
   onNumberingChanged: (manual: boolean) => void;
   rings: RingItem[];
 }) {
+  const layout = useLayoutMode();
+  const tapOrClick = useTapOrClick();
   const onChanged = onClassesChanged;
   const ringName = useMemo(() => new Map(rings.map((r) => [r.id, r.name])), [rings]);
   // One ring is nothing to choose between: the picker shows from the second.
@@ -1497,8 +1500,11 @@ function ClassBuilder({
         </li>
         <li>Make sure to select the correct date when creating/adding classes.</li>
         <li>
-          Once a class is created, it can be reordered by clicking and dragging it
-          to the proper order.
+          {/* A mouse drags at once; a finger has to hold first (the drag
+              library's long press), or the page would scroll instead. */}
+          {layout === 'desktop'
+            ? 'Once a class is created, it can be reordered by clicking and dragging it to the proper order.'
+            : 'Once a class is created, it can be reordered by tapping and holding it, then dragging it to the proper order.'}
         </li>
       </ul>
 
@@ -1573,7 +1579,7 @@ function ClassBuilder({
           type="button"
           onClick={() => setPickerOpen((open) => !open)}
           aria-expanded={pickerOpen}
-          title="The grid of your divisions crossed with your events — click a square to add that class"
+          title={`The grid of your divisions crossed with your events — ${tapOrClick('tap')} a square to add that class`}
           className="text-sm rounded px-3 py-1.5 border text-left"
           style={{
             borderColor: pickerOpen ? COLORS.warn : COLORS.border,
@@ -2349,6 +2355,7 @@ function ClassRow({
   highlighted: boolean;
   drag?: { provided: DraggableProvided; isDragging: boolean };
 }) {
+  const layout = useLayoutMode();
   const entered = cls.entry_count ?? 0;
   // Delete asks first, on the row, naming the class. It used to delete on the
   // press — and with every delete renumbering the show, a press on the
@@ -2383,7 +2390,13 @@ function ClassRow({
        * own: the name's side grows from nothing (flex-1), so the name and the
        * controls never wrap apart. */
       className="flex flex-wrap items-center justify-between gap-2 text-sm border-b py-1 px-1 rounded-sm hover:bg-[var(--bg-subtle)] focus-within:bg-[var(--bg-subtle)]"
-      title={drag ? 'Tap and hold to drag into a new running order' : undefined}
+      title={
+        drag
+          ? layout === 'desktop'
+            ? 'Click and drag into a new running order'
+            : 'Tap and hold to drag into a new running order'
+          : undefined
+      }
       style={{
         borderColor: COLORS.borderSoft,
         backgroundColor: rowBackground,

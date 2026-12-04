@@ -5,6 +5,7 @@ import { DragDropContext, Droppable, Draggable, type DropResult } from '@hello-p
 import { patternFileHref } from '@/lib/patterns';
 import { errorMessage } from '@/lib/api-error';
 import { hashLabel, hashNumber, hashOrName } from '@/lib/class-number';
+import { useTapOrClick } from '@/components/LayoutMode';
 
 type GateClassStatus = 'pending' | 'ready' | 'in_progress' | 'done';
 
@@ -113,6 +114,7 @@ async function readBody(res: Response): Promise<any> {
 }
 
 export default function GatePanel({ showId, classes: initialClasses }: { showId: string; classes: GateClassRow[] }) {
+  const tapOrClick = useTapOrClick();
   const [classes, setClasses] = useState<GateClassRow[]>(initialClasses);
   const [selectedClassId, setSelectedClassId] = useState<string | null>(null);
   const [entries, setEntries] = useState<GateEntry[]>([]);
@@ -911,7 +913,7 @@ export default function GatePanel({ showId, classes: initialClasses }: { showId:
                                   <button
                                     onClick={() => setRider(e.id, 'waiting')}
                                     disabled={saving}
-                                    title="Checked in — tap to undo"
+                                    title={`Checked in — ${tapOrClick('tap')} to undo`}
                                     aria-label="Checked in"
                                     className="text-sm px-3 py-1 rounded-full shrink-0 disabled:opacity-50"
                                     style={{ backgroundColor: 'var(--success-bg)', color: 'var(--success-strong)' }}
@@ -922,7 +924,7 @@ export default function GatePanel({ showId, classes: initialClasses }: { showId:
                                   <button
                                     onClick={() => setRider(e.id, 'waiting')}
                                     disabled={saving}
-                                    title="Marked a no-show — tap to undo"
+                                    title={`Marked a no-show — ${tapOrClick('tap')} to undo`}
                                     className="text-sm px-3 py-1 rounded-full shrink-0 disabled:opacity-50"
                                     style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-deep)' }}
                                   >

@@ -1,7 +1,7 @@
 // Globals are imported rather than declared ambiently: see `safe-next.test.ts`.
 import { describe, expect, it } from '@jest/globals';
 
-import { canUseDesktopLayout, layoutFor } from './layout-mode';
+import { TAP_WORDS, canUseDesktopLayout, layoutFor, tapOrClick } from './layout-mode';
 
 describe('canUseDesktopLayout', () => {
   it('is the three office roles', () => {
@@ -31,5 +31,26 @@ describe('layoutFor', () => {
     expect(layoutFor('EXHIBITOR', 'desktop')).toBe('mobile');
     expect(layoutFor('SCRIBE', undefined)).toBe('mobile');
     expect(layoutFor(undefined, undefined)).toBe('mobile');
+  });
+});
+
+describe('tapOrClick', () => {
+  it('taps on the mobile layout and clicks on the desktop one', () => {
+    expect(tapOrClick('mobile', 'Tap')).toBe('Tap');
+    expect(tapOrClick('desktop', 'Tap')).toBe('Click');
+    expect(tapOrClick('desktop', 'tap')).toBe('click');
+  });
+
+  it('keeps the form it was given, capital and ending', () => {
+    expect(Object.fromEntries(TAP_WORDS.map((word) => [word, tapOrClick('desktop', word)]))).toEqual({
+      tap: 'click',
+      Tap: 'Click',
+      taps: 'clicks',
+      tapped: 'clicked',
+      Tapped: 'Clicked',
+      tapping: 'clicking',
+      Tapping: 'Clicking',
+    });
+    for (const word of TAP_WORDS) expect(tapOrClick('mobile', word)).toBe(word);
   });
 });

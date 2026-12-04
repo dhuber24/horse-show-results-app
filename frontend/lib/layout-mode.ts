@@ -44,3 +44,33 @@ export function layoutFor(role: string | null | undefined, cookie: string | null
   if (!canUseDesktopLayout(role)) return 'mobile';
   return cookie === 'mobile' ? 'mobile' : 'desktop';
 }
+
+/** Each form of "tap" a sentence needs, and the same form of "click". */
+const CLICK_FORM = {
+  tap: 'click',
+  Tap: 'Click',
+  taps: 'clicks',
+  tapped: 'clicked',
+  Tapped: 'Clicked',
+  tapping: 'clicking',
+  Tapping: 'Clicking',
+} as const;
+
+export type TapWord = keyof typeof CLICK_FORM;
+
+export const TAP_WORDS = Object.keys(CLICK_FORM) as TapWord[];
+
+/**
+ * The word for pressing something on screen: **the mobile layout taps and the
+ * desktop layout clicks**, and copy never uses the other word. Like the layout
+ * itself it follows the layout, not the device — an office laptop on Mobile
+ * view says tap, because that view is the one built for touch.
+ *
+ * Written at the call site in its tap form, capital and ending included, so the
+ * sentence reads right in the source; the desktop layout gets the same form of
+ * click. `useTapOrClick()` and `<TapOrClick>` (`components/LayoutMode.tsx`) are
+ * this with the layout already supplied.
+ */
+export function tapOrClick(layout: LayoutMode, word: TapWord): string {
+  return layout === 'desktop' ? CLICK_FORM[word] : word;
+}

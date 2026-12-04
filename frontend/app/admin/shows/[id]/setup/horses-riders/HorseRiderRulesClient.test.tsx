@@ -9,12 +9,19 @@ import {
 import type { ReactElement } from 'react';
 
 import HorseRiderRulesClient, { type HorseRiderRules } from './HorseRiderRulesClient';
+import { LayoutModeProvider } from '@/components/LayoutMode';
 
 // `useRouter` needs an app router mounted. A context with the one call the
 // component makes (`refresh`, after a save) stands in for it.
 const ROUTER = { refresh: () => undefined } as unknown as AppRouterInstance;
+// An office setup step, so drawn as the office sees it: the desktop layout,
+// whose toggles say "click to expand".
 const render = (ui: ReactElement) =>
-  renderDom(<AppRouterContext.Provider value={ROUTER}>{ui}</AppRouterContext.Provider>);
+  renderDom(
+    <LayoutModeProvider layout="desktop">
+      <AppRouterContext.Provider value={ROUTER}>{ui}</AppRouterContext.Provider>
+    </LayoutModeProvider>,
+  );
 
 const RULES: HorseRiderRules = {
   answered: false,

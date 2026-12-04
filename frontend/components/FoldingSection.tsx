@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, type ReactNode } from 'react';
+import { useTapOrClick } from '@/components/LayoutMode';
 
 const COLORS = {
   text: 'var(--foreground)',
@@ -29,7 +30,7 @@ export function useFoldSection(): () => void {
  * one at a time:
  *
  * - **Its title folds and unfolds it**, saying *click to collapse* or *click to
- *   expand*. Folded, it shows one line saying where it stands (`summary`) in
+ *   expand* (*tap*, on the mobile layout — `useTapOrClick`). Folded, it shows one line saying where it stands (`summary`) in
  *   place of its hint and controls.
  * - **A section with its own Save button folds once that save succeeds**, and
  *   stays open when it fails, so the reason is in view. Pass `open` and
@@ -71,6 +72,7 @@ export default function FoldingSection({
   framed?: boolean;
   children: ReactNode;
 }) {
+  const tapOrClick = useTapOrClick();
   const [ownOpen, setOwnOpen] = useState(defaultOpen);
   const isOpen = open ?? ownOpen;
   const toggle = onToggle ?? (() => setOwnOpen((prev) => !prev));
@@ -95,7 +97,7 @@ export default function FoldingSection({
           >
             <span>{title}</span>
             <span aria-hidden="true" className="text-xs font-normal normal-case tracking-normal shrink-0">
-              {isOpen ? 'click to collapse' : 'click to expand'}
+              {`${tapOrClick('tap')} to ${isOpen ? 'collapse' : 'expand'}`}
             </span>
           </button>
         </h2>

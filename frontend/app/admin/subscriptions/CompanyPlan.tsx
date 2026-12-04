@@ -12,6 +12,7 @@ import { liftingUpgrade } from '@/lib/subscriptions';
 import PlanPicker, { usePlanChange } from './PlanPicker';
 import CompanyGrants from './CompanyGrants';
 import ProPlusYears from './ProPlusYears';
+import { TapOrClick } from '@/components/LayoutMode';
 
 function priceText(plan: PlanInfo): string {
   return plan.annual_cents
@@ -120,7 +121,7 @@ export default function CompanyPlan({
             : company.plan === 'free'
               ? 'GaitDesk Free: the company can staff itself but set up no show until it picks Basic or Pro. '
               : `${company.plan_label}, at ${formatRate(company.plan_rate_cents)} per exhibitor registered to each of its shows. `}
-          The company picks Basic or Pro itself on My Company. Click a plan to move it here: the change reaches
+          The company picks Basic or Pro itself on My Company. <TapOrClick word="Tap" /> a plan to move it here: the change reaches
           every account in it and every show it runs straight away, is logged for pricing, and emails its show
           managers. Pro+ opens a form to start a paid year.
         </p>

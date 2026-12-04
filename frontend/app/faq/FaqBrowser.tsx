@@ -1,8 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
-import { faqSegments, filterFaqs, type FaqBlock, type FaqCategory } from '@/lib/faq';
+import { useEffect, useMemo, useState } from 'react';
+import { useLayoutMode } from '@/components/LayoutMode';
+import { faqForLayout, faqSegments, filterFaqs, type FaqBlock, type FaqCategory } from '@/lib/faq';
 
 /**
  * The FAQ's questions: a search box, a row of jump links to each audience,
@@ -13,8 +14,14 @@ import { faqSegments, filterFaqs, type FaqBlock, type FaqCategory } from '@/lib/
  * answer, not the question) and `/faq#{id}` can open the question it names.
  * `onToggle` copies each open/close back, so a press on a summary and the
  * state never disagree.
+ *
+ * The questions come as written, `{Tap}` markup and all, and are put into the
+ * layout's words here, before anything shows or searches them — so a search
+ * for "click" finds the star answer on the desktop layout.
  */
-export default function FaqBrowser({ categories }: { categories: FaqCategory[] }) {
+export default function FaqBrowser({ categories: written }: { categories: FaqCategory[] }) {
+  const layout = useLayoutMode();
+  const categories = useMemo(() => faqForLayout(written, layout), [written, layout]);
   const [query, setQuery] = useState('');
   const [openIds, setOpenIds] = useState<Set<string>>(new Set());
   const [scrollTo, setScrollTo] = useState<string | null>(null);

@@ -17,6 +17,7 @@ import { patternFileHref } from '@/lib/patterns';
 import { cardPhotoHref, photoJudgeName } from '@/lib/card-photos';
 import PlacingsTable, { type CardColumn, type PlacingRow } from './PlacingsTable';
 import { horseLabel, riderLabel } from '@/lib/teams';
+import { TapOrClick } from '@/components/LayoutMode';
 
 const NO_JUDGE = '__none__';
 
@@ -176,7 +177,7 @@ export default async function ClassPage({ params }: { params: Promise<{ id: stri
 
       {enriched.length > 0 && (
         <p className="mt-3 text-xs" style={{ color: 'var(--muted)' }}>
-          Tap a column heading to sort.
+          <TapOrClick word="Tap" /> a column heading to sort.
           {/* Each judge places independently, so the cards can and do disagree.
               The app does not judge and does not combine them into an overall —
               saying so is what stops the first row reading as a winner. */}
@@ -196,7 +197,7 @@ export default async function ClassPage({ params }: { params: Promise<{ id: stri
             {new Set(cardPhotos.map((p) => p.judge_id)).size > 1 ? "The judges' cards" : "The judge's card"}
           </h2>
           <p className="text-xs mt-0.5 mb-3" style={{ color: 'var(--muted)' }}>
-            Photographed by the scribe. Tap a card to open it full size.
+            Photographed by the scribe. <TapOrClick word="Tap" /> a card to open it full size.
           </p>
           <ul className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             {cardPhotos.map((p) => {

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { TapOrClick } from '@/components/LayoutMode';
 
 interface Document {
   id: string;
@@ -381,7 +382,7 @@ export default function ExhibitorDocuments({ exhibitorId, initialDocuments, onDo
                   <span className="text-sm font-medium text-center" style={{ color: 'var(--foreground)' }}>{file.name}</span>
                 ) : (
                   <>
-                    <span className="text-sm font-medium" style={{ color: 'var(--accent)' }}>Click to choose a file</span>
+                    <span className="text-sm font-medium" style={{ color: 'var(--accent)' }}><TapOrClick word="Tap" /> to choose a file</span>
                     <span className="text-xs mt-1" style={{ color: 'var(--text-dimmed)' }}>PDF or image - max 10 MB</span>
                   </>
                 )}

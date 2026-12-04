@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import { TapOrClick } from '@/components/LayoutMode';
 
 interface Association { id: string; code: string; name: string; association_type: 'breed' | 'club' | 'saddle_club'; }
 export interface Registration {
@@ -432,7 +433,7 @@ export default function ExhibitorRegistrations({
                         ) : (
                           <>
                             <span className="text-xl mb-1">📎</span>
-                            <span className="text-sm font-medium" style={{ color: 'var(--accent)' }}>Click to choose a file</span>
+                            <span className="text-sm font-medium" style={{ color: 'var(--accent)' }}><TapOrClick word="Tap" /> to choose a file</span>
                             <span className="text-xs mt-0.5" style={{ color: 'var(--text-dimmed)' }}>PDF or image — max 10 MB</span>
                           </>
                         )}
