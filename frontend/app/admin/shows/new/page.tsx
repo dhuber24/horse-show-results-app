@@ -9,7 +9,25 @@ import ChoosePlanPanel from '@/components/ChoosePlanPanel';
 import { PRO_PLUS, fetchMyFeatures } from '@/lib/show-companies';
 import WizardStepper from '../_wizard/WizardStepper';
 import { buildSteps } from '../_wizard/steps';
+import type { ShowDefaults } from '@/app/admin/my-company/types';
 import Step1Client, { type ExistingSecretary } from './Step1Client';
+
+/** What each company the show could run under starts a new show with
+ *  (migration 217), to prefill Step 1. A company that can't be read just
+ *  prefills nothing. */
+async function fetchShowDefaults(companyIds: string[]): Promise<Record<string, ShowDefaults>> {
+  const headers = await getAuthHeaders();
+  if (!headers || companyIds.length === 0) return {};
+  const pairs = await Promise.all(
+    companyIds.map(async (id) => {
+      const res = await fetch(`${API_URL}/my-company/${id}/show-defaults`, { headers, cache: 'no-store' }).catch(() => null);
+      if (!res?.ok) return null;
+      const body = (await res.json().catch(() => null)) as ShowDefaults | null;
+      return body ? ([id, body] as const) : null;
+    }),
+  );
+  return Object.fromEntries(pairs.filter((p): p is readonly [string, ShowDefaults] => p !== null));
+}
 
 async function fetchSecretaries(): Promise<ExistingSecretary[]> {
   const headers = await getAuthHeaders();
@@ -126,7 +144,7 @@ export default async function NewShowPage() {
           </p>
           <p className="text-sm">{myFeatures.settle_up_message}</p>
           <Link
-            href="/admin/my-company"
+            href="/admin/my-company?tab=subscription"
             className="inline-block text-sm font-medium px-4 py-2 rounded"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
           >
@@ -136,6 +154,16 @@ export default async function NewShowPage() {
       </main>
     );
   }
+
+  // An ADMIN belongs to no company and reads nobody's My Company.
+  const setupCompanyIds = [
+    ...new Set(
+      [...(myFeatures.show_setup_companies ?? []).map((c) => c.id), myFeatures.default_show_company_id].filter(
+        (id): id is string => Boolean(id),
+      ),
+    ),
+  ];
+  const companyDefaults = role === 'ADMIN' ? {} : await fetchShowDefaults(setupCompanyIds);
 
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
@@ -173,6 +201,7 @@ export default async function NewShowPage() {
         secretaries={secretaries}
         companies={myFeatures.show_setup_companies ?? []}
         defaultCompanyId={myFeatures.default_show_company_id ?? null}
+        companyDefaults={companyDefaults}
       />
     </main>
   );

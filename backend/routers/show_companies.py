@@ -75,6 +75,7 @@ from show_companies import (
     PLANS,
     PRO_PLUS,
     REQUESTABLE,
+    company_billing_emails,
     company_manager_emails,
     covering_grant,
     effective_label,
@@ -446,7 +447,7 @@ async def start_pro_plus_year(
                     .execution_options(populate_existing=True)
                 )
             ).scalar_one()
-            recipients = await company_manager_emails(db, company_id)
+            recipients = await company_billing_emails(db, company_id)
             if recipients:
                 subject, mail = invoice_email(
                     invoice,

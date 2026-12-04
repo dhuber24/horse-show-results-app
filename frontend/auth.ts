@@ -3,7 +3,22 @@ import Credentials from 'next-auth/providers/credentials';
 
 const API_URL = process.env.API_URL || 'http://backend:8000';
 
-export const { handlers, signIn, signOut, auth } = NextAuth({
+/** The account's role as the backend has it now. */
+async function currentRole(userId: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${API_URL}/users/me`, {
+      headers: { 'X-API-Key': process.env.INTERNAL_API_KEY || '', 'X-User-Id': userId },
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const me = await res.json();
+    return typeof me?.role === 'string' ? me.role : null;
+  } catch {
+    return null;
+  }
+}
+
+export const { handlers, signIn, signOut, auth, unstable_update } = NextAuth({
   providers: [
     Credentials({
       credentials: {
@@ -46,10 +61,18 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     }),
   ],
   callbacks: {
-    async jwt({ token, user }) {
+    async jwt({ token, user, trigger }) {
       if (user) {
         token.role = (user as any).role;
         token.id = (user as any).id;
+      }
+      // The role is minted into the token at sign-in, so a change to it --
+      // an exhibitor accepting a company's invite to its staff (migration
+      // 218) -- asks for an update, and the role is read again from the
+      // backend. Never from what the update was handed: anybody can call it.
+      if (trigger === 'update' && typeof token.id === 'string') {
+        const role = await currentRole(token.id);
+        if (role) token.role = role;
       }
       return token;
     },

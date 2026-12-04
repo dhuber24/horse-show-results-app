@@ -19,8 +19,10 @@ GaitDesk, and only:
     (`show_financials._load_financials`, built by `billing.build_account`),
     so an exhibitor can never pay a figure the office does not recognise;
   * plus the card processing fee on a credit card, if the company passes it
-    on (`show_companies.pass_card_fees`). A debit card or a bank payment pays
-    the balance alone.
+    on (`show_companies.pass_card_fees`) -- its own percentage plus its own
+    dollar amount, exactly as it set them (`card_fee_percent_bp`,
+    `card_fee_fixed_cents`, migration 219). A debit card or a bank payment
+    pays the balance alone.
 
 The payment lands in `show_payments` like the desk's cash, credited at the
 balance paid, with the fee in `card_fee_cents` beside it.
@@ -39,7 +41,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import stripe_gateway
-from billing import CARD_FEE_CAP_BP, payment_quote
+from billing import company_card_fee_cents, payment_quote
 from database import get_db
 from dependencies import require_api_key, require_authenticated, safe_uuid
 from mailer import public_app_url
@@ -224,15 +226,14 @@ def unavailable_reason(ctx: _Context) -> Optional[str]:
 
 
 def _setup(ctx: _Context) -> PaymentSetupOut:
-    percent_bp, fixed_cents = stripe_gateway.card_rate()
+    # The company's own fee, with no ceiling (`card_fee_cap_bp` left None).
     return PaymentSetupOut(
         publishable_key=stripe_gateway.publishable_key(),
         stripe_account=ctx.company.stripe_account_id,
         amount_cents=ctx.balance_cents,
         pass_card_fees=bool(ctx.company.pass_card_fees),
-        card_percent_bp=percent_bp,
-        card_fixed_cents=fixed_cents,
-        card_fee_cap_bp=CARD_FEE_CAP_BP,
+        card_percent_bp=ctx.company.card_fee_percent_bp,
+        card_fixed_cents=ctx.company.card_fee_fixed_cents,
     )
 
 
@@ -265,14 +266,14 @@ async def _quote(ctx: _Context, token_id: str) -> tuple[dict, dict]:
         )
     except stripe_gateway.PaymentError as exc:
         raise HTTPException(400, exc.message)
-    percent_bp, fixed_cents = stripe_gateway.card_rate()
     quote = payment_quote(
         ctx.balance_cents,
         token["method_type"],
         token["card_funding"],
         bool(ctx.company.pass_card_fees),
-        percent_bp,
-        fixed_cents,
+        ctx.company.card_fee_percent_bp,
+        ctx.company.card_fee_fixed_cents,
+        fee_rule=company_card_fee_cents,
     )
     return token, quote
 

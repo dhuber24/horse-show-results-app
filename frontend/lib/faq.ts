@@ -460,7 +460,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'manager-vs-secretary',
         q: 'What\'s the difference between a show manager and a show secretary?',
         a: [
-          'A show manager creates shows, runs them and assigns their staff. A show secretary runs the office for the shows they work: classes, entries, back numbers, results and the registration desk. Both can manage their company\'s staff list under My Company Staff.',
+          'A show manager creates shows, runs them and assigns their staff. A show secretary runs the office for the shows they work: classes, entries, back numbers, results and the registration desk. Both can manage their company\'s staff list on the Staff tab of My Company.',
         ],
       },
       {
@@ -546,7 +546,38 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Does GaitDesk process payments?',
         a: [
           'GaitDesk builds each exhibitor\'s bill from your fees and records the payments your office collects. Financials shows what has been billed, collected and is still owing, and its reports print or export to CSV.',
-          'With GaitDesk Pro, exhibitors can also pay their balance online, by card or bank, from What I Owe. Choose Connect a Stripe account on My Company. The money goes straight to your company\'s own Stripe account, never through GaitDesk, and Stripe charges you its processing fee. You can pass the credit card fee on to exhibitors where surcharges are allowed. Payments made online show on each exhibitor\'s account alongside the ones you record.',
+          'With GaitDesk Pro, exhibitors can also pay their balance online, by card or bank, from What I Owe. Choose Connect a Stripe account on the Show Settings tab of My Company. The money goes straight to your company\'s own Stripe account, never through GaitDesk, and Stripe charges you its processing fee. You can pass a credit card fee on to exhibitors where surcharges are allowed: you set it there, as a percentage of the balance plus a dollar amount, and exhibitors see it before they pay. Payments made online show on each exhibitor\'s account alongside the ones you record.',
+        ],
+      },
+      {
+        id: 'company-show-settings',
+        q: 'Can every new show start with our usual settings?',
+        a: [
+          'Yes. On the Show Settings tab of My Company, set what each new show starts with: the sign-up deadline and class-change window as days before the show, back numbers, which health papers you require, what the desk checks, your stalling rules and your standing notes for exhibitors. Step 1 of a new show fills these in for you, and you can change any of them for that show.',
+          'They are copied when a show is created, so changing them later does not touch a show you have already set up. A show set up from its show bill keeps what the bill says. Your cancellation cut-off and online payment settings are different: they apply to every show you run, straight away.',
+        ],
+      },
+      {
+        id: 'company-name',
+        q: 'Can we change our company\'s name?',
+        a: [
+          'Yes. On the Details tab of My Company, change the company name and press Save details. Your shows and anybody asking to join your staff see the new name straight away; invoices GaitDesk has already sent keep the old one. It can\'t be a name another club or company on GaitDesk already goes by, because people type it to ask to join.',
+          'If the company is just you, it follows the name on your profile until you rename it here. After that it keeps the name you gave it.',
+        ],
+      },
+      {
+        id: 'company-invite',
+        q: 'How do we add somebody to our staff or crew?',
+        a: [
+          'On the Staff tab of My Company, open Staff and press Invite staff. Type their email address, choose their role — show manager, show secretary, scribe or gate steward — and press Send invite. Not sure which? Press Role helper for what each one does. GaitDesk emails them a link that works for 14 days. If they already have a GaitDesk account under that address, they sign in to accept it; if not, they make one from the link. Nobody joins until they open it, and only the account under that address can accept it. If the email doesn\'t arrive, press Send again.',
+          'Somebody who already enters shows as an exhibitor keeps everything they have: accepting makes their account a show office or crew account, and they still sign up for other shows with their horses and entries as before.',
+        ],
+      },
+      {
+        id: 'company-staff-details',
+        q: 'Where do we keep our staff\'s phone numbers?',
+        a: [
+          'On the Staff tab of My Company, open Staff and press anybody\'s name. Their card shows their email, the phone, address and emergency contact your office keeps for them, your notes, and the shows of yours they have worked, with anything coming up. Your office types these in; GaitDesk never shows you what somebody keeps on their own profile, because a company can add people by email without asking them.',
         ],
       },
       {

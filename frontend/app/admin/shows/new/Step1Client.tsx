@@ -8,6 +8,7 @@ import { errorMessage } from '@/lib/api-error';
 import { formatDateRange } from '@/lib/my-shows';
 import type { CompanyRef } from '@/lib/show-companies';
 import type { SelfEntryCloses } from '@/lib/registration-window';
+import type { ShowDefaults } from '@/app/admin/my-company/types';
 
 type Venue = {
   id: string;
@@ -42,6 +43,49 @@ const COLORS = {
 
 type SecretaryMode = 'pick' | 'create';
 
+/** `YYYY-MM-DD` minus whole days, counted in UTC so no time zone moves it. */
+function daysBefore(day: string, days: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+
+type RegistrationAnswers = {
+  start_date: string;
+  end_date: string;
+  entry_deadline: string;
+  self_entry_closes: SelfEntryCloses | '';
+  self_entry_closes_on: string;
+};
+
+/**
+ * Step 1's sign-up questions as the company's Show Settings answer them
+ * (migration 217), for whatever the office has not answered itself
+ * (`touched`). The sign-up deadline and an `on_date` window are counted back
+ * from the first day, so they wait for it; the window never passes the last.
+ */
+export function prefillRegistration<T extends RegistrationAnswers>(
+  form: T,
+  defaults: Pick<ShowDefaults, 'entry_deadline_days_before' | 'self_entry_closes' | 'self_entry_days_before'> | undefined,
+  touched: { entry_deadline: boolean; self_entry: boolean },
+): T {
+  if (!defaults) return form;
+  const next = { ...form };
+  if (!touched.entry_deadline && defaults.entry_deadline_days_before != null && form.start_date) {
+    next.entry_deadline = daysBefore(form.start_date, defaults.entry_deadline_days_before);
+  }
+  if (!touched.self_entry && defaults.self_entry_closes) {
+    next.self_entry_closes = defaults.self_entry_closes;
+    if (defaults.self_entry_closes === 'on_date' && form.start_date) {
+      const closes = daysBefore(form.start_date, defaults.self_entry_days_before ?? 0);
+      next.self_entry_closes_on = form.end_date && closes > form.end_date ? form.end_date : closes;
+    } else if (defaults.self_entry_closes !== 'on_date') {
+      next.self_entry_closes_on = '';
+    }
+  }
+  return next;
+}
+
 export default function Step1Client({
   callerRole,
   callerUserId,
@@ -50,6 +94,7 @@ export default function Step1Client({
   secretaries,
   companies = [],
   defaultCompanyId = null,
+  companyDefaults = {},
 }: {
   callerRole: string;
   callerUserId: string | null;
@@ -61,6 +106,9 @@ export default function Step1Client({
   companies?: CompanyRef[];
   /** The one it runs under unless the office picks another — preselected. */
   defaultCompanyId?: string | null;
+  /** Each company's Show Settings (migration 217), which prefill the sign-up
+   *  questions until the office answers them itself. */
+  companyDefaults?: Record<string, ShowDefaults>;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -79,16 +127,31 @@ export default function Step1Client({
     [showTypes],
   );
 
-  const [form, setForm] = useState({
-    name: '',
-    show_type_id: openType?.id ?? '',
-    venue_id: '',
-    start_date: '',
-    end_date: '',
-    entry_deadline: '',
-    self_entry_closes: '' as SelfEntryCloses | '',
-    self_entry_closes_on: '',
-  });
+  // The company whose Show Settings prefill the sign-up questions: the one
+  // picked, or the one the show runs under when nobody is asked.
+  const defaultsFor = (id: string) => companyDefaults[id || defaultCompanyId || companies[0]?.id || ''];
+  const [touched, setTouched] = useState({ entry_deadline: false, self_entry: false });
+
+  const [form, setForm] = useState(() =>
+    prefillRegistration(
+      {
+        name: '',
+        show_type_id: openType?.id ?? '',
+        venue_id: '',
+        start_date: '',
+        end_date: '',
+        entry_deadline: '',
+        self_entry_closes: '' as SelfEntryCloses | '',
+        self_entry_closes_on: '',
+      },
+      defaultsFor(companyId),
+      { entry_deadline: false, self_entry: false },
+    ),
+  );
+  const activeDefaults = defaultsFor(companyId);
+  const prefilled =
+    (activeDefaults?.entry_deadline_days_before != null && !touched.entry_deadline && Boolean(form.entry_deadline)) ||
+    (Boolean(activeDefaults?.self_entry_closes) && !touched.self_entry);
 
   const callerIsSecretary = callerRole === 'SHOW_SECRETARY';
 
@@ -106,7 +169,20 @@ export default function Step1Client({
   });
 
   function handleField<K extends keyof typeof form>(key: K, value: string) {
-    setForm((prev) => ({ ...prev, [key]: value }));
+    if (key === 'entry_deadline') setTouched((prev) => ({ ...prev, entry_deadline: true }));
+    if (key === 'self_entry_closes_on') setTouched((prev) => ({ ...prev, self_entry: true }));
+    setForm((prev) => {
+      const next = { ...prev, [key]: value };
+      // New dates move whatever the company's settings filled in.
+      return key === 'start_date' || key === 'end_date'
+        ? prefillRegistration(next, defaultsFor(companyId), touched)
+        : next;
+    });
+  }
+
+  function pickCompany(id: string) {
+    setCompanyId(id);
+    setForm((prev) => prefillRegistration(prev, defaultsFor(id), touched));
   }
 
   function handleNewSecField<K extends keyof typeof newSecretary>(
@@ -301,7 +377,7 @@ export default function Step1Client({
           <Field label="Show company *">
             <select
               value={companyId}
-              onChange={(e) => setCompanyId(e.target.value)}
+              onChange={(e) => pickCompany(e.target.value)}
               className="w-full border rounded px-3 py-2"
               style={{ borderColor: COLORS.border }}
             >
@@ -394,9 +470,17 @@ export default function Step1Client({
             onSelfEntryClosesOn={(value) => handleField('self_entry_closes_on', value)}
             startDate={form.start_date}
             onEntryDeadline={(value) => handleField('entry_deadline', value)}
-            onSelfEntryCloses={(value) => setForm((prev) => ({ ...prev, self_entry_closes: value }))}
+            onSelfEntryCloses={(value) => {
+              setTouched((prev) => ({ ...prev, self_entry: true }));
+              setForm((prev) => ({ ...prev, self_entry_closes: value }));
+            }}
             unansweredNote={null}
           />
+          {prefilled && (
+            <p className="text-xs mt-2" style={{ color: COLORS.muted }}>
+              Filled in from your company&apos;s Show Settings on My Company — change anything for this show.
+            </p>
+          )}
         </div>
       </FoldingSection>
 

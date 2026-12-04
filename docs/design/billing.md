@@ -16,7 +16,7 @@ These are the rules this part of the app keeps and the reasons behind them, move
 
 ## Where money is computed
 
-- **The card processing fee is money math too** (migration 172): `card_fee_cents` (grossed up, capped at 3%), `surcharge_applies` (credit cards only) and `payment_quote` are in `billing.py`, and every payment screen quotes them through the backend. See [payments.md](payments.md).
+- **The card processing fee is money math too** (migration 172): `card_fee_cents` (GaitDesk's own: grossed up, capped at 3%), `company_card_fee_cents` (a show company's own, exactly as it set it, migration 219), `surcharge_applies` (credit cards only) and `payment_quote` are in `billing.py`, and every payment screen quotes them through the backend. See [payments.md](payments.md).
 
 - Money is computed in one place: `build_bill()` / `charge_lines()` / `fee_rate_cents()` in `backend/billing.py`. The class-registration screen, the sign-up screen, the My Shows bill, and the Financials screen all read it. Do not re-derive a total in a router or a component. The show-wide rollup is `build_account()` (one exhibitor: bill + payments + balance) then `summarize_accounts()` over the results — **not** a SQL `SUM` over `entry_fee_cents`, which would be faster and would eventually disagree with the bill the exhibitor reads on My Shows.
 - **`build_bill` reads `show.fees` and `show.judges` off the Show row.** Same as `sanctioning`, and every caller must eager-load both — `show_financials._get_show_or_404`, `show_registration._load_published_show_or_403`, and both queries in `my_shows`. An unloaded relationship is a MissingGreenlet 500, which is loud; defaulting to "this show has no fees" would silently under-bill an entire show, which is not.

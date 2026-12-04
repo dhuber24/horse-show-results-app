@@ -5,9 +5,10 @@ subscription and a show company's GaitDesk invoice on GaitDesk's account, and
 an exhibitor's payment on the show company's own account. These pin the rules
 that decide what anybody is charged, without a database or a Stripe account:
 
-* the card fee is grossed up so the payee nets the amount, capped at the card
-  network's 3% ceiling, and added only to a **credit** card -- never debit,
-  prepaid, unknown, or a bank payment;
+* GaitDesk's card fee is grossed up so it nets the amount, capped at the card
+  network's 3% ceiling; a show company's is the percentage plus the dollar
+  amount it set, exactly (migration 219); either is added only to a
+  **credit** card -- never debit, prepaid, unknown, or a bank payment;
 * an invoice is priced off the usage statement, once per show or Pro+ year,
   and only once a show has finished;
 * paying an invoice marks its Pro+ years paid, and a second report of the
@@ -33,13 +34,16 @@ import stripe_gateway
 from billing import (
     CARD_FEE_CAP_BP,
     card_fee_cents,
+    company_card_fee_cents,
     invoice_due_on,
     invoice_status,
     payment_quote,
     surcharge_applies,
 )
 from gaitdesk_invoices import Invoiced, InvoiceRef, InvoiceRefused, invoice_lines
-from routers.payments import NOT_AT_THIS_SHOW, NOTHING_TO_PAY, _Context, unavailable_reason
+from routers.company_billing import card_fee_refusal
+from routers.payments import NOT_AT_THIS_SHOW, NOTHING_TO_PAY, _Context, _setup, unavailable_reason
+from schemas import OnlinePaymentsSettingsIn
 from show_companies import ONLINE_PAYMENTS
 
 TODAY = date(2026, 10, 17)
@@ -97,6 +101,76 @@ def test_a_company_that_passes_the_fee_on_charges_credit_cards_only():
     assert payment_quote(10_000, "card", "credit", True, *RATE)["total_cents"] == 10_300
     assert payment_quote(10_000, "card", "debit", True, *RATE)["total_cents"] == 10_000
     assert payment_quote(10_000, "us_bank_account", None, True, *RATE)["total_cents"] == 10_000
+
+
+# ── A show company's own card fee (migration 219) ─────────────────────────────
+
+@pytest.mark.parametrize(
+    "amount, percent_bp, fixed_cents, fee",
+    [
+        (10_000, 290, 30, 320),  # $100 at 2.9% + 30c: $3.20, not grossed up
+        (50_000, 300, 100, 1_600),  # $500 at 3% + $1: $16.00
+        (5_000, 300, 100, 250),  # $50 at 3% + $1: $2.50 -- 5%, and no ceiling
+        (1_234, 290, 0, 36),  # $12.34 at 2.9% is 35.8c: to the nearest cent
+        (40_000, 0, 500, 500),  # a dollar amount alone
+        (40_000, 350, 0, 1_400),  # a percentage alone
+    ],
+)
+def test_a_companys_fee_is_exactly_what_it_set(amount, percent_bp, fixed_cents, fee):
+    assert company_card_fee_cents(amount, percent_bp, fixed_cents) == fee
+
+
+def test_nothing_owed_is_no_company_fee():
+    assert company_card_fee_cents(0, 300, 100) == 0
+    assert company_card_fee_cents(-500, 300, 100) == 0
+
+
+def test_a_companys_fee_is_still_added_to_credit_cards_only():
+    rate = (300, 100)
+    quote = payment_quote(10_000, "card", "credit", True, *rate, fee_rule=company_card_fee_cents)
+    assert quote == {"amount_cents": 10_000, "card_fee_cents": 400, "total_cents": 10_400}
+    for method, funding in (("card", "debit"), ("card", "prepaid"), ("card", "unknown"), ("us_bank_account", None)):
+        assert payment_quote(10_000, method, funding, True, *rate, fee_rule=company_card_fee_cents)["card_fee_cents"] == 0
+    assert payment_quote(10_000, "card", "credit", False, *rate, fee_rule=company_card_fee_cents)["card_fee_cents"] == 0
+
+
+def _company(*, passing=False, percent_bp=290, fixed_cents=30):
+    return SimpleNamespace(pass_card_fees=passing, card_fee_percent_bp=percent_bp, card_fee_fixed_cents=fixed_cents)
+
+
+def _settings(**kwargs):
+    return OnlinePaymentsSettingsIn(**kwargs)
+
+
+def test_a_company_passes_its_fee_on_or_changes_it_without_acknowledging_anything():
+    # The Terms make the company responsible for the fee; the app asks nothing.
+    assert card_fee_refusal(_company(), _settings(pass_card_fees=True, card_fee_percent_bp=300, card_fee_fixed_cents=0)) is None
+    assert card_fee_refusal(
+        _company(passing=True), _settings(pass_card_fees=True, card_fee_percent_bp=900, card_fee_fixed_cents=2_500)
+    ) is None
+    # Left out, the rate on file is kept.
+    assert card_fee_refusal(_company(passing=True), _settings(pass_card_fees=True)) is None
+
+
+def test_absorbing_the_fee_is_always_allowed():
+    assert card_fee_refusal(_company(passing=True), _settings(pass_card_fees=False)) is None
+    assert card_fee_refusal(_company(), _settings(pass_card_fees=False, card_fee_percent_bp=400)) is None
+
+
+def test_a_fee_passed_on_must_add_something():
+    refusal = card_fee_refusal(_company(), _settings(pass_card_fees=True, card_fee_percent_bp=0, card_fee_fixed_cents=0))
+    assert refusal and "absorb" in refusal
+
+
+@pytest.mark.parametrize(
+    "percent_bp, fixed_cents",
+    [(-1, 30), (1_001, 30), (290, -1), (290, 5_001)],
+    ids=["negative percent", "past 10%", "negative dollars", "past $50"],
+)
+def test_a_fee_that_cannot_be_meant_is_refused_either_way(percent_bp, fixed_cents):
+    for passing in (True, False):
+        body = _settings(pass_card_fees=passing, card_fee_percent_bp=percent_bp, card_fee_fixed_cents=fixed_cents)
+        assert card_fee_refusal(_company(), body)
 
 
 # ── GaitDesk invoices ─────────────────────────────────────────────────────────
@@ -320,7 +394,7 @@ def stripe_keys(monkeypatch):
 def _ctx(*, connected=True, charges=True, features=(ONLINE_PAYMENTS,), balance=12_500):
     company = SimpleNamespace(
         name="Minnesota Paint Club", stripe_account_id="acct_1" if connected else None,
-        stripe_charges_enabled=charges, pass_card_fees=True,
+        stripe_charges_enabled=charges, pass_card_fees=True, card_fee_percent_bp=350, card_fee_fixed_cents=100,
     )
     account = {"balance_cents": balance} if balance is not None else None
     return _Context(SimpleNamespace(id=uuid4()), SimpleNamespace(), company, account, set(features))
@@ -328,6 +402,11 @@ def _ctx(*, connected=True, charges=True, features=(ONLINE_PAYMENTS,), balance=1
 
 def test_an_exhibitor_pays_online_where_everything_is_in_place(stripe_keys):
     assert unavailable_reason(_ctx()) is None
+
+
+def test_the_payment_form_is_told_the_companys_own_fee_and_no_ceiling(stripe_keys):
+    setup = _setup(_ctx())
+    assert (setup.card_percent_bp, setup.card_fixed_cents, setup.card_fee_cap_bp) == (350, 100, None)
 
 
 def test_nothing_is_offered_without_stripe(monkeypatch):

@@ -67,7 +67,7 @@ export default async function ShowOfficeLayout({
         <p className="text-sm" style={{ color: 'var(--text-deep)' }}>{plan.frozen_message}</p>
         {plan.can_request_upgrade ? (
           <Link
-            href="/admin/my-company"
+            href="/admin/my-company?tab=subscription"
             className="inline-block px-4 py-2 rounded text-sm font-semibold"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
           >

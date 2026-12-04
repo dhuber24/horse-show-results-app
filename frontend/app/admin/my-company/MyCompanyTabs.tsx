@@ -1,0 +1,232 @@
+'use client';
+
+import { useState, type ReactNode } from 'react';
+import type { GaitDeskInvoice, SettleUp } from '@/lib/payments';
+import type { PlanInfo } from '@/lib/show-companies';
+import type { OnlinePayments } from './CompanyBilling';
+import DetailsTab from './DetailsTab';
+import ShowSettingsTab from './ShowSettingsTab';
+import StaffTab from './StaffTab';
+import SubscriptionTab from './SubscriptionTab';
+import type { MyCompany, MyCompanyTab, ShowDefaults } from './types';
+
+/** What the page loaded for one company besides the company itself. A
+ *  failure leaves that piece out rather than taking the page down. */
+export type CompanyExtras = {
+  invoices: GaitDeskInvoice[];
+  online: OnlinePayments | null;
+  settleUp: SettleUp | null;
+  defaults: ShowDefaults | null;
+};
+
+function TabButton({
+  label,
+  active,
+  onClick,
+  badge,
+  alert = false,
+  id,
+  controls,
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  /** Something waiting on this tab: join requests, invoices to pay, or "!"
+   *  for a frozen or held-back company. */
+  badge?: string | null;
+  alert?: boolean;
+  id: string;
+  controls: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="tab"
+      id={id}
+      aria-selected={active}
+      aria-controls={controls}
+      onClick={onClick}
+      className="px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors flex items-center gap-1.5"
+      style={{
+        color: active ? 'var(--foreground)' : 'var(--muted)',
+        borderBottom: active ? '2px solid var(--accent)' : '2px solid transparent',
+      }}
+    >
+      {label}
+      {badge && (
+        <span
+          className="text-xs font-semibold rounded-full px-1.5 min-w-[1.25rem] text-center"
+          style={
+            alert
+              ? { backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }
+              : { backgroundColor: 'var(--accent-bg)', color: 'var(--accent-hover)' }
+          }
+        >
+          {badge}
+        </span>
+      )}
+    </button>
+  );
+}
+
+/**
+ * My Company, in four tabs (migration 217): the company's **details**, its
+ * **staff** and crew, its **show settings** -- what every new show starts with,
+ * and the policies that hold at all of them -- and its **subscription** to
+ * GaitDesk, with the invoices. Somebody in more than one company picks which
+ * one first.
+ *
+ * The tab and company ride in the address (`?tab=&company=`), so a refresh or
+ * a shared link lands on the same screen; the page picks the first tab.
+ */
+export default function MyCompanyTabs({
+  initialCompanies,
+  extras,
+  plans,
+  canBuyOnline,
+  initialTab,
+  initialCompanyId,
+  stripeReturn,
+  stripeCompanyId,
+  openInvoiceId,
+}: {
+  initialCompanies: MyCompany[];
+  extras: Record<string, CompanyExtras>;
+  plans: PlanInfo[];
+  canBuyOnline: boolean;
+  initialTab: MyCompanyTab;
+  initialCompanyId: string | null;
+  stripeReturn: string | null;
+  stripeCompanyId: string | null;
+  openInvoiceId: string | null;
+}) {
+  const [companies, setCompanies] = useState<MyCompany[]>(initialCompanies);
+  const [selectedId, setSelectedId] = useState<string | null>(initialCompanyId ?? initialCompanies[0]?.id ?? null);
+  const [tab, setTab] = useState<MyCompanyTab>(initialTab);
+
+  const company = companies.find((c) => c.id === selectedId) ?? companies[0];
+  if (!company) {
+    return (
+      <p className="text-sm" style={{ color: 'var(--muted)' }}>
+        You are not in a show company yet. Message GaitDesk and they will set one up.
+      </p>
+    );
+  }
+  const extra = extras[company.id] ?? { invoices: [], online: null, settleUp: null, defaults: null };
+
+  const remember = (nextTab: MyCompanyTab, nextCompany: string) => {
+    const params = new URLSearchParams({ tab: nextTab });
+    if (companies.length > 1) params.set('company', nextCompany);
+    window.history.replaceState(null, '', `?${params.toString()}`);
+  };
+  const pickTab = (next: MyCompanyTab) => {
+    setTab(next);
+    remember(next, company.id);
+  };
+  const pickCompany = (id: string) => {
+    setSelectedId(id);
+    remember(tab, id);
+  };
+
+  const onChange = (next: MyCompany) => setCompanies((list) => list.map((c) => (c.id === next.id ? next : c)));
+  const onRemoved = (next: MyCompany[]) => {
+    setCompanies(next);
+    if (!next.some((c) => c.id === selectedId)) setSelectedId(next[0]?.id ?? null);
+  };
+
+  const owed = extra.invoices.filter((i) => i.status === 'open' || i.status === 'overdue');
+  const subscriptionAlert =
+    owed.some((i) => i.status === 'overdue') || Boolean(extra.settleUp?.blocked) || Boolean(company.plan?.pro_plus_ended_on);
+
+  const count = (n: number) => (n > 0 ? String(n) : null);
+  const tabs: { key: MyCompanyTab; label: string; badge?: string | null; alert?: boolean }[] = [
+    { key: 'details', label: `${company.name} Details` },
+    { key: 'staff', label: `${company.name} Staff`, badge: count(company.join_requests.length) },
+    { key: 'settings', label: 'Show Settings' },
+    {
+      key: 'subscription',
+      label: 'Subscription',
+      badge: count(owed.length) ?? (subscriptionAlert ? '!' : null),
+      alert: subscriptionAlert,
+    },
+  ];
+
+  let panel: ReactNode;
+  if (tab === 'details') {
+    panel = <DetailsTab key={company.id} company={company} onChange={onChange} />;
+  } else if (tab === 'staff') {
+    panel = <StaffTab key={company.id} company={company} onChange={onChange} onRemoved={onRemoved} />;
+  } else if (tab === 'settings') {
+    panel = (
+      <ShowSettingsTab
+        key={company.id}
+        company={company}
+        defaults={extra.defaults}
+        online={extra.online}
+        stripeReturn={stripeReturn && (!stripeCompanyId || stripeCompanyId === company.id) ? stripeReturn : null}
+        onChange={onChange}
+      />
+    );
+  } else {
+    panel = (
+      <SubscriptionTab
+        key={company.id}
+        company={company}
+        plans={plans}
+        canBuyOnline={canBuyOnline}
+        invoices={extra.invoices}
+        online={extra.online}
+        settleUp={extra.settleUp}
+        openInvoiceId={openInvoiceId}
+        onChange={onChange}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {companies.length > 1 && (
+        <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Which company">
+          <span className="text-sm" style={{ color: 'var(--muted)' }}>
+            Company:
+          </span>
+          {companies.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => pickCompany(c.id)}
+              aria-pressed={c.id === company.id}
+              className="text-sm px-3 py-1 rounded-full border"
+              style={
+                c.id === company.id
+                  ? { backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)', borderColor: 'var(--accent)' }
+                  : { borderColor: 'var(--border)', color: 'var(--text-deep)', backgroundColor: 'var(--surface)' }
+              }
+            >
+              {c.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="flex border-b overflow-x-auto" role="tablist" aria-label={`${company.name} sections`} style={{ borderColor: 'var(--border)' }}>
+        {tabs.map((t) => (
+          <TabButton
+            key={t.key}
+            id={`my-company-tab-${t.key}`}
+            controls={`my-company-panel-${t.key}`}
+            label={t.label}
+            active={tab === t.key}
+            onClick={() => pickTab(t.key)}
+            badge={t.badge}
+            alert={t.alert}
+          />
+        ))}
+      </div>
+
+      <div role="tabpanel" id={`my-company-panel-${tab}`} aria-labelledby={`my-company-tab-${tab}`}>
+        {panel}
+      </div>
+    </div>
+  );
+}

@@ -10,6 +10,7 @@ from uuid import UUID
 # nothing from here, so there is no cycle.
 from competition_cards import MAX_CARD_YEAR, MIN_CARD_YEAR
 from division_names import division_label
+from terms_acceptance import AcceptsTerms
 
 
 # ── Show Types ─────────────────────────────────────────────────────────────────
@@ -135,8 +136,9 @@ class ShowCreate(BaseModel):
     self_entry_closes_on: Optional[date] = None
     # Who a back number belongs to (migration 161): one per exhibitor, one per
     # horse as APHA SC-160.D requires, or one per exhibitor per horse
-    # (migration 178).
-    back_number_per: Literal["exhibitor", "horse", "pair"] = "exhibitor"
+    # (migration 178). Left out, the show company's default (migration 217),
+    # else one per exhibitor.
+    back_number_per: Optional[Literal["exhibitor", "horse", "pair"]] = None
     status: Literal["DRAFT", "PUBLISHED", "ACTIVE"] = "DRAFT"
     apha_show_number: Optional[str] = Field(default=None, max_length=50)
     # APHA zone 1-14 (migration 119). Not derived from the venue: a guessed
@@ -626,8 +628,10 @@ class UserInviteCreate(BaseModel):
 class UserInviteOut(BaseModel):
     id: UUID
     email: str
-    first_name: str
-    last_name: str
+    # Migration 218: an invite from My Company carries no name until it is
+    # accepted, when it takes the one the account has.
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
     role: str
     show_id: Optional[UUID]
     # Migration 169: an invite from My Company, into the company or its crew.
@@ -648,8 +652,8 @@ class UserInviteCreateResult(UserInviteOut):
     token: str
 
 class UserInviteByTokenOut(BaseModel):
-    first_name: str
-    last_name: str
+    first_name: Optional[str] = None
+    last_name: Optional[str] = None
     email: str
     role: str
     show_id: Optional[UUID]
@@ -657,9 +661,39 @@ class UserInviteByTokenOut(BaseModel):
     company_name: Optional[str] = None
     expires_at: datetime
     status: str
+    # Migration 218: what the page an invite from My Company links to needs to
+    # send the person the right way (`company_invites.py`). `has_account` says
+    # whether the invited address has an account -- to whoever holds the link,
+    # as a stalling-group invite does. The rest is about whoever is signed in,
+    # and only when somebody is.
+    company_id: Optional[UUID] = None
+    kind: Optional[Literal["staff", "crew"]] = None
+    has_account: bool = False
+    signed_in: bool = False
+    email_matches: bool = False
+    already_joined: bool = False
+    account_role: Optional[str] = None
+    becomes: Optional[str] = None
+    refusal: Optional[str] = None
 
-class UserInviteAcceptBody(BaseModel):
+class UserInviteAcceptBody(AcceptsTerms):
+    # Migration 220: the person makes their own account here, so they tick
+    # the Terms box like every sign-up form (`terms_acceptance.py`).
     password: str = Field(min_length=8, max_length=200)
+    # Migration 218: an invite from My Company has no name, so the person
+    # types theirs. A show's invite has the office's and sends none.
+    first_name: Optional[str] = Field(default=None, max_length=100)
+    last_name: Optional[str] = Field(default=None, max_length=100)
+
+class UserInviteJoinOut(BaseModel):
+    """An invite from My Company, accepted by the account it was sent to."""
+    company_id: UUID
+    company_name: str
+    kind: Literal["staff", "crew"]
+    # The account's role now, and whether accepting changed it (an exhibitor
+    # who took a place on the staff or crew, keeping their exhibitor record).
+    role: str
+    role_changed: bool
 
 
 # ── Rings ──────────────────────────────────────────────────────────────────────
@@ -2292,10 +2326,13 @@ class PaymentSetupOut(BaseModel):
     amount_cents: int
     # Whether a credit card payer pays the processing fee on top, and the rate
     # it is worked out from -- so the form can say so before anything is typed.
+    # To a show company, its own rate (migration 219); to GaitDesk, Stripe's.
     pass_card_fees: bool
     card_percent_bp: int
     card_fixed_cents: int
-    card_fee_cap_bp: int
+    # The most the fee may be, as a share of the amount: 3% on GaitDesk's own
+    # payments; None on a show company's, whose fee is exactly what it set.
+    card_fee_cap_bp: Optional[int] = None
 
 
 class PaymentTokenIn(BaseModel):
@@ -2375,16 +2412,24 @@ class OnlinePaymentsOut(BaseModel):
     # what it has -- read from Stripe while the account is not yet enabled.
     details_due: bool = False
     pass_card_fees: bool
+    # Migration 219: the fee the company set for credit card payers -- a
+    # percentage (basis points) plus a dollar amount (cents), added exactly.
+    card_fee_percent_bp: int
+    card_fee_fixed_cents: int
+    # What Stripe charges the company for a card (2.9% + 30c unless GaitDesk's
+    # environment says otherwise), for the words beside the setting.
     card_percent_bp: int
     card_fixed_cents: int
-    card_fee_cap_bp: int
 
 
 class OnlinePaymentsSettingsIn(BaseModel):
     pass_card_fees: bool
-    # Turning the fee on is the company stating it may surcharge where it does
-    # business. Required to switch it on; ignored to switch it off.
-    agree_surcharge_rules: bool = False
+    # Migration 219: the company's fee. Left out, the one on file is kept.
+    # Bounded in `company_billing.card_fee_refusal`, which says what is wrong.
+    # No acknowledgement is asked for: the Terms (section 8) make the company
+    # responsible for the fee it collects (the owner's call, 2026-12-04).
+    card_fee_percent_bp: Optional[int] = None
+    card_fee_fixed_cents: Optional[int] = None
 
 
 class ShowPaymentAvailabilityOut(BaseModel):

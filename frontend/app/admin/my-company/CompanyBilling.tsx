@@ -1,13 +1,16 @@
 'use client';
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import BankVerificationNote from '@/components/payments/BankVerificationNote';
 import StripePaymentForm from '@/components/payments/StripePaymentForm';
 import { errorMessage } from '@/lib/api-error';
 import {
   INVOICE_STATUS_LABEL,
+  cardFeeCapLabel,
   cardRateLabel,
+  exampleCardFeeCents,
   formatCents,
   type GaitDeskInvoice,
   type PaymentSetup,
@@ -24,9 +27,13 @@ export interface OnlinePayments {
   /** Stripe is waiting on the company for more details, not checking them. */
   details_due?: boolean;
   pass_card_fees: boolean;
+  /** Migration 219: the fee the company set for credit card payers -- a
+   *  percentage plus a dollar amount, added exactly, with no ceiling. */
+  card_fee_percent_bp: number;
+  card_fee_fixed_cents: number;
+  /** What Stripe charges the company for a card, for comparison. */
   card_percent_bp: number;
   card_fixed_cents: number;
-  card_fee_cap_bp: number;
 }
 
 const sectionClass = 'border rounded-lg p-4 space-y-4';
@@ -35,6 +42,8 @@ const primaryButton = 'text-sm font-medium px-4 py-2 rounded disabled:opacity-50
 const primaryStyle = { backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' } as const;
 const secondaryButton = 'text-sm font-medium px-3 py-2 rounded border disabled:opacity-50';
 const secondaryStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--surface)', color: 'var(--accent)' } as const;
+const feeInputClass = 'border rounded px-2 py-1 text-sm w-20 text-right';
+const feeInputStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--background)' } as const;
 
 function day(value: string | null): string {
   if (!value) return '';
@@ -179,8 +188,8 @@ function InvoiceRow({
         <div className="rounded border p-3 space-y-2" style={{ borderColor: 'var(--border)' }}>
           <p className="text-xs" style={{ color: 'var(--muted)' }}>
             Pay by bank transfer for {formatCents(invoice.amount_cents)}, or by card. A credit card adds the{' '}
-            {cardRateLabel(setup.card_percent_bp, setup.card_fixed_cents)} processing fee, capped at{' '}
-            {setup.card_fee_cap_bp / 100}%; a debit card adds nothing.
+            {cardRateLabel(setup.card_percent_bp, setup.card_fixed_cents)} processing fee
+            {cardFeeCapLabel(setup.card_fee_cap_bp)}; a debit card adds nothing.
           </p>
           <StripePaymentForm
             setup={{ ...setup, pass_card_fees: false }}
@@ -209,7 +218,7 @@ function InvoiceRow({
   );
 }
 
-function Invoices({
+function InvoiceList({
   companyId,
   invoices,
   canPayOnline,
@@ -220,35 +229,103 @@ function Invoices({
   canPayOnline: boolean;
   openInvoiceId: string | null;
 }) {
-  const owed = invoices.filter((i) => i.status === 'open' || i.status === 'overdue');
   return (
-    <section className={sectionClass} style={sectionStyle}>
-      <div>
-        <h2 className="text-lg font-semibold" style={{ color: 'var(--foreground)' }}>Invoices from GaitDesk</h2>
-        <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-          GaitDesk invoices each show after it runs, and any Pro+ year, net 30. Nothing is ever taken out of your
-          exhibitors&apos; payments.
-          {owed.length > 0 && (
-            <> {owed.length === 1 ? 'One invoice is' : `${owed.length} invoices are`} waiting to be paid.</>
+    <ul className="divide-y" style={{ borderColor: 'var(--border)' }}>
+      {invoices.map((invoice) => (
+        <InvoiceRow
+          key={invoice.id}
+          companyId={companyId}
+          invoice={invoice}
+          canPayOnline={canPayOnline}
+          autoOpen={invoice.id === openInvoiceId}
+        />
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * GaitDesk's invoices to the company, in two lists: what is still to pay
+ * (open, overdue, or a bank payment on its way) and what is paid. A cancelled
+ * invoice is kept out of both, folded under the paid ones.
+ */
+export function Invoices({
+  companyId,
+  invoices,
+  canPayOnline,
+  openInvoiceId,
+}: {
+  companyId: string;
+  invoices: GaitDeskInvoice[];
+  canPayOnline: boolean;
+  openInvoiceId: string | null;
+}) {
+  const outstanding = invoices.filter((i) => i.status === 'open' || i.status === 'overdue' || i.status === 'processing');
+  const paid = invoices.filter((i) => i.status === 'paid');
+  const voided = invoices.filter((i) => i.status === 'void');
+  const owedCents = outstanding
+    .filter((i) => i.status !== 'processing')
+    .reduce((sum, i) => sum + i.amount_cents, 0);
+  const paidCents = paid.reduce((sum, i) => sum + i.amount_cents, 0);
+  const overdue = outstanding.filter((i) => i.status === 'overdue').length;
+  // An emailed link to a paid or cancelled invoice still opens it.
+  const [showVoided, setShowVoided] = useState(() => voided.some((i) => i.id === openInvoiceId));
+
+  return (
+    <>
+      <section className={sectionClass} style={sectionStyle}>
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <div>
+            <h2 className="text-lg font-semibold" style={{ color: 'var(--foreground)' }}>Outstanding invoices</h2>
+            <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
+              GaitDesk invoices each show after it runs, and any Pro+ year, net 30. Nothing is ever taken out of your
+              exhibitors&apos; payments.
+            </p>
+          </div>
+          {owedCents > 0 && (
+            <div className="text-right">
+              <div className="text-lg font-semibold tabular-nums" style={{ color: overdue > 0 ? 'var(--error-strong)' : 'var(--foreground)' }}>
+                {formatCents(owedCents)}
+              </div>
+              <div className="text-xs" style={{ color: 'var(--muted)' }}>
+                {overdue > 0 ? `${overdue} overdue` : 'to pay'}
+              </div>
+            </div>
           )}
-        </p>
-      </div>
-      {invoices.length === 0 ? (
-        <p className="text-sm" style={{ color: 'var(--muted)' }}>No invoices yet.</p>
-      ) : (
-        <ul className="divide-y" style={{ borderColor: 'var(--border)' }}>
-          {invoices.map((invoice) => (
-            <InvoiceRow
-              key={invoice.id}
-              companyId={companyId}
-              invoice={invoice}
-              canPayOnline={canPayOnline}
-              autoOpen={invoice.id === openInvoiceId}
-            />
-          ))}
-        </ul>
-      )}
-    </section>
+        </div>
+        {outstanding.length === 0 ? (
+          <p className="text-sm" style={{ color: 'var(--muted)' }}>Nothing to pay — you&apos;re all settled up.</p>
+        ) : (
+          <InvoiceList companyId={companyId} invoices={outstanding} canPayOnline={canPayOnline} openInvoiceId={openInvoiceId} />
+        )}
+      </section>
+
+      <section className={sectionClass} style={sectionStyle}>
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <h2 className="text-lg font-semibold" style={{ color: 'var(--foreground)' }}>Paid invoices</h2>
+          {paidCents > 0 && (
+            <span className="text-sm" style={{ color: 'var(--muted)' }}>
+              {formatCents(paidCents)} across {paid.length} {paid.length === 1 ? 'invoice' : 'invoices'}
+            </span>
+          )}
+        </div>
+        {paid.length === 0 ? (
+          <p className="text-sm" style={{ color: 'var(--muted)' }}>No paid invoices yet.</p>
+        ) : (
+          <InvoiceList companyId={companyId} invoices={paid} canPayOnline={canPayOnline} openInvoiceId={openInvoiceId} />
+        )}
+        {voided.length > 0 && (
+          <div className="pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+            <button type="button" onClick={() => setShowVoided((v) => !v)} className="text-sm hover:underline" style={{ color: 'var(--muted)' }}>
+              {showVoided ? 'Hide' : 'Show'} {voided.length} cancelled {voided.length === 1 ? 'invoice' : 'invoices'}
+            </button>
+            {showVoided && (
+              <InvoiceList companyId={companyId} invoices={voided} canPayOnline={canPayOnline} openInvoiceId={openInvoiceId} />
+            )}
+          </div>
+        )}
+      </section>
+    </>
   );
 }
 
@@ -260,7 +337,7 @@ function Invoices({
  * it then appears under Invoices to pay by card or bank, which lifts the hold
  * at once — or to pay by check, which GaitDesk marks paid when it arrives.
  */
-function SettleUpPanel({ companyId, settleUp, canPayOnline }: { companyId: string; settleUp: SettleUp; canPayOnline: boolean }) {
+export function SettleUpPanel({ companyId, settleUp, canPayOnline }: { companyId: string; settleUp: SettleUp; canPayOnline: boolean }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -333,7 +410,30 @@ function SettleUpPanel({ companyId, settleUp, canPayOnline }: { companyId: strin
 
 // ── Online payments from exhibitors ──────────────────────────────────────────
 
-function OnlinePaymentsPanel({
+/** "2.9" for 290 basis points; "3" for 300. */
+function percentText(bp: number): string {
+  return String(bp / 100);
+}
+
+/** "0.30" for 30 cents. */
+function dollarsText(cents: number): string {
+  return (cents / 100).toFixed(2);
+}
+
+/** Hundredths of what was typed -- basis points from "2.9", cents from
+ *  "$0.30" -- or null when it isn't a number with at most two decimals.
+ *  Blank is zero: a fee may be a percentage alone or a dollar amount alone. */
+function hundredths(text: string): number | null {
+  const t = text.trim().replace(/^\$/, '').replace(/%$/, '').trim();
+  if (t === '') return 0;
+  if (!/^\d*(\.\d{0,2})?$/.test(t) || t === '.') return null;
+  return Math.round(parseFloat(t) * 100);
+}
+
+/** The balances the settings screen works the fee out on, as examples. */
+const EXAMPLE_BALANCES_CENTS = [10_000, 50_000];
+
+export function OnlinePaymentsPanel({
   companyId,
   initial,
   stripeReturn,
@@ -345,7 +445,8 @@ function OnlinePaymentsPanel({
   const [state, setState] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [passFees, setPassFees] = useState(initial.pass_card_fees);
-  const [agree, setAgree] = useState(false);
+  const [percent, setPercent] = useState(percentText(initial.card_fee_percent_bp));
+  const [dollars, setDollars] = useState(dollarsText(initial.card_fee_fixed_cents));
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const base = `/api/my-company/${companyId}/online-payments`;
 
@@ -376,13 +477,28 @@ function OnlinePaymentsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resume]);
 
+  // Stripe's charge to the company, shown beside the company's own fee for
+  // comparison; the fee exhibitors pay is `feeBp` + `feeCents`.
+  const rate = cardRateLabel(state.card_percent_bp, state.card_fixed_cents);
+  const feeBp = hundredths(percent);
+  const feeCents = hundredths(dollars);
+  const feeValid = feeBp !== null && feeCents !== null;
+  const rateChanged = feeValid && (feeBp !== state.card_fee_percent_bp || feeCents !== state.card_fee_fixed_cents);
+  const changed = passFees !== state.pass_card_fees || (passFees && (rateChanged || !feeValid));
+  const saveBlocked = passFees && !feeValid ? 'Enter the fee as numbers, such as 2.9 and 0.30' : null;
+
   const save = async () => {
     setBusy(true);
     setMessage(null);
     const res = await fetch(`${base}/settings`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pass_card_fees: passFees, agree_surcharge_rules: agree }),
+      // Absorbing the fee keeps the rate on file for next time.
+      body: JSON.stringify(
+        passFees
+          ? { pass_card_fees: true, card_fee_percent_bp: feeBp, card_fee_fixed_cents: feeCents }
+          : { pass_card_fees: false },
+      ),
     }).catch(() => null);
     const json = res ? await res.json().catch(() => null) : null;
     setBusy(false);
@@ -390,15 +506,13 @@ function OnlinePaymentsPanel({
       setMessage({ ok: false, text: errorMessage(json, 'Could not save. Try again.') });
       return;
     }
-    setState(json as OnlinePayments);
-    setAgree(false);
+    const saved = json as OnlinePayments;
+    setState(saved);
+    setPercent(percentText(saved.card_fee_percent_bp));
+    setDollars(dollarsText(saved.card_fee_fixed_cents));
     setMessage({ ok: true, text: 'Saved.' });
   };
 
-  const rate = cardRateLabel(state.card_percent_bp, state.card_fixed_cents);
-  const cap = `${state.card_fee_cap_bp / 100}%`;
-  const changed = passFees !== state.pass_card_fees;
-  const needsAgreement = passFees && !state.pass_card_fees;
 
   let body: ReactNode;
   if (!state.configured) {
@@ -406,7 +520,7 @@ function OnlinePaymentsPanel({
   } else if (!state.plan_allows) {
     body = (
       <p className="text-sm" style={{ color: 'var(--muted)' }}>
-        Taking exhibitors&apos; payments online is part of GaitDesk Pro. Move to Pro under your plan above to set it up.
+        Taking exhibitors&apos; payments online is part of GaitDesk Pro. Move to Pro on the Subscription tab to set it up.
       </p>
     );
   } else if (!state.connected || !state.charges_enabled) {
@@ -447,26 +561,72 @@ function OnlinePaymentsPanel({
           <label className="flex items-start gap-2">
             <input type="radio" name={`fees-${companyId}`} checked={passFees} onChange={() => setPassFees(true)} className="mt-1" />
             <span>
-              Credit card payers pay it — the {rate} fee is added to their total, capped at {cap}. Debit cards and bank
-              transfers are never charged a fee.
+              Credit card payers pay a fee you set, added to their total. Debit cards and bank transfers are never charged
+              a fee.
             </span>
           </label>
+          {passFees && (
+            <div className="ml-6 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={percent}
+                    onChange={(e) => setPercent(e.target.value)}
+                    aria-label="Fee percentage of the balance"
+                    className={feeInputClass}
+                    style={feeInputStyle}
+                  />
+                  <span>%</span>
+                </label>
+                <span>+</span>
+                <label className="flex items-center gap-1">
+                  <span>$</span>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={dollars}
+                    onChange={(e) => setDollars(e.target.value)}
+                    aria-label="Fee dollar amount"
+                    className={feeInputClass}
+                    style={feeInputStyle}
+                  />
+                </label>
+              </div>
+              {feeValid ? (
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                  {EXAMPLE_BALANCES_CENTS.map((balance, i) => (
+                    <span key={balance}>
+                      {i === 0 ? 'A ' : '; '}
+                      {formatCents(balance)} balance paid by credit card comes to{' '}
+                      {formatCents(balance + exampleCardFeeCents(balance, feeBp, feeCents))}
+                    </span>
+                  ))}
+                  . For comparison, Stripe charges your company {rate} a card.
+                </p>
+              ) : (
+                <p className="text-xs" style={{ color: 'var(--error-strong)' }}>
+                  Enter the percentage and the dollar amount as numbers, such as 2.9 and 0.30.
+                </p>
+              )}
+              <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                Your company is responsible for the fee it charges, including any limits set by your state or the card
+                networks (section 8 of the{' '}
+                <Link href="/terms" className="underline">
+                  Terms of Service
+                </Link>
+                ).
+              </p>
+            </div>
+          )}
         </fieldset>
-        {needsAgreement && (
-          <label className="flex items-start gap-2 rounded border p-3" style={{ borderColor: 'var(--warning-border)', backgroundColor: 'var(--warning-bg)' }}>
-            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-1" />
-            <span>
-              Card surcharges are allowed where my company does business. Some states ban or cap them, and your company is
-              the merchant, so check your state&apos;s rules before passing the fee on.
-            </span>
-          </label>
-        )}
         {changed && (
           <button
             type="button"
             onClick={save}
-            disabled={busy || (needsAgreement && !agree)}
-            title={needsAgreement && !agree ? 'Confirm that surcharges are allowed where you do business' : busy ? 'Saving…' : undefined}
+            disabled={busy || saveBlocked !== null}
+            title={saveBlocked ?? (busy ? 'Saving…' : undefined)}
             className={primaryButton}
             style={primaryStyle}
           >
@@ -483,40 +643,5 @@ function OnlinePaymentsPanel({
       {body}
       <Note message={message} />
     </section>
-  );
-}
-
-export default function CompanyBilling({
-  companyId,
-  companyName,
-  showName,
-  invoices,
-  online,
-  settleUp,
-  stripeReturn,
-  openInvoiceId = null,
-}: {
-  companyId: string;
-  companyName: string;
-  /** Name the company in each heading when the caller works for more than one. */
-  showName: boolean;
-  invoices: GaitDeskInvoice[];
-  online: OnlinePayments | null;
-  settleUp: SettleUp | null;
-  stripeReturn: string | null;
-  /** `?invoice=` from an invoice email: that invoice's payment opens on arrival. */
-  openInvoiceId?: string | null;
-}) {
-  return (
-    <div className="space-y-4">
-      {showName && (
-        <h2 className="text-xl font-bold" style={{ color: 'var(--foreground)' }}>
-          {companyName}: billing
-        </h2>
-      )}
-      {settleUp && <SettleUpPanel companyId={companyId} settleUp={settleUp} canPayOnline={!!online?.configured} />}
-      <Invoices companyId={companyId} invoices={invoices} canPayOnline={!!online?.configured} openInvoiceId={openInvoiceId} />
-      {online && <OnlinePaymentsPanel companyId={companyId} initial={online} stripeReturn={stripeReturn} />}
-    </div>
   );
 }

@@ -123,7 +123,7 @@ PATTERN_READING = "pattern_reading"
 FEATURES: dict[str, Feature] = {
     SHOWBILL_IMPORT: Feature(
         key=SHOWBILL_IMPORT,
-        label="Start a show from its show bill",
+        label="AI automated show setup",
         description=(
             "Upload the printed show bill and GaitDesk reads the dates, venue, judges, "
             "clubs, classes and fees into a draft show for the office to check."
@@ -266,7 +266,7 @@ PLANS: dict[str, Plan] = {
         includes=(
             "Everything in GaitDesk Basic",
             "Financial reports",
-            "Start a show from its show bill",
+            "AI automated show setup",
             "Association results export",
             "Data export of every placing and entry, in the columns you pick",
             "Live Boards for exhibitors and spectators (monitors not included)",
@@ -1640,7 +1640,7 @@ def _upgrade_email(company_name: str, grant, follows: str, prices: PriceBook) ->
     if grant.ends_on and follows == BASIC:
         lines += ["", _after_upgrade(company_name, grant, prices)]
     lines += ["", "What it includes:"] + [f"  - {line}" for line in PLANS[grant.plan].includes]
-    lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company"]
+    lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription"]
     return f"{company_name} is upgraded to {label} at no extra charge", "\n".join(lines) + "\n"
 
 
@@ -1660,7 +1660,7 @@ def grant_email(company_name: str, grant: ShowCompanyGrant, follows: str, *, pri
     if grant.ends_on:
         lines += ["", _after_grant(company_name, grant.ends_on, follows, prices)]
     lines += ["", "What it includes:"] + [f"  - {line}" for line in PLANS[grant.plan].includes]
-    lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company"]
+    lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription"]
     return f"{company_name} has {label} as a {what}", "\n".join(lines) + "\n"
 
 
@@ -1678,7 +1678,7 @@ def grant_reminder_email(company_name: str, grant, follows: str, *, prices: Pric
         f"{company_name}'s {what} ends on {_day(grant.ends_on)}.\n\n"
         f"{after}\n\n"
         "Nothing is lost -- your shows, entries and results stay as they are.\n\n"
-        f"Your plan, any time: {public_app_url()}/admin/my-company\n"
+        f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription\n"
     )
     return f"{company_name}'s {what} ends {_day(grant.ends_on)}", body
 
@@ -1763,6 +1763,31 @@ def verification_request_email(
         f"Verify it on Manage Subscriptions: {public_app_url()}/admin/subscriptions?company={company_id}\n"
     )
     return f"{company_name} asks to be verified", body
+
+
+def company_renamed_email(
+    old_name: str,
+    new_name: str,
+    company_id: UUID,
+    renamed_by_name: str,
+    renamed_by_email: str,
+    *,
+    verified: bool,
+) -> tuple[str, str]:
+    """What GaitDesk's admins are sent when a company renames itself on My
+    Company. The name has already changed; this is so somebody can see that a
+    verified company is still the one GaitDesk checked."""
+    check = (
+        "GaitDesk has verified this company, so check the new name still fits who it is.\n\n"
+        if verified
+        else "GaitDesk hasn't verified this company.\n\n"
+    )
+    body = (
+        f"{renamed_by_name} ({renamed_by_email}) renamed {old_name} to {new_name} on My Company.\n\n"
+        + check
+        + f"See it on Manage Subscriptions: {public_app_url()}/admin/subscriptions?company={company_id}\n"
+    )
+    return f"{old_name} is now {new_name}", body
 
 
 def record_pro_plus(
@@ -2015,6 +2040,27 @@ async def company_manager_emails(db: AsyncSession, company_id: UUID) -> list[str
     return unique_addresses(managers or [email for email, _role in rows])
 
 
+def billing_address(billing_email: str | None, contact_email: str | None) -> str | None:
+    """Where a company's bills go beside its show managers: the billing email
+    on its Details tab (migration 217), often a treasurer with no account --
+    or, while that is blank, its main contact's email (the owner's call,
+    2026-12-04)."""
+    return billing_email or contact_email
+
+
+async def company_billing_emails(db: AsyncSession, company_id: UUID) -> list[str]:
+    """Who gets GaitDesk's invoices: the people `company_manager_emails`
+    names, and the company's `billing_address`."""
+    recipients = await company_manager_emails(db, company_id)
+    row = (
+        await db.execute(
+            select(ShowCompany.billing_email, ShowCompany.contact_email).where(ShowCompany.id == company_id)
+        )
+    ).one_or_none()
+    billing = billing_address(*row) if row else None
+    return unique_addresses(recipients + ([billing] if billing else []))
+
+
 def plan_confirmation_email(
     company_name: str,
     plan: str,
@@ -2061,7 +2107,7 @@ def plan_confirmation_email(
     else:
         lines += ["Choose GaitDesk Basic or Pro on My Company when you're ready to set up a show."]
     lines += ["", "What it includes:"] + [f"  - {line}" for line in entry.includes]
-    lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company"]
+    lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription"]
     return f"{company_name} is on {entry.label}", "\n".join(lines) + "\n"
 
 
@@ -2081,7 +2127,7 @@ def price_notice_email(
         f"{_day(effective_on)}.\n\n"
         f"{keeps}\n\n"
         f"{company_name} can change plans on My Company at any time: "
-        f"{public_app_url()}/admin/my-company\n"
+        f"{public_app_url()}/admin/my-company?tab=subscription\n"
     )
     return f"The price of {label} changes on {_day(effective_on)}", body
 
@@ -2121,7 +2167,7 @@ def renewal_reminder_email(
         "reply to this email or contact GaitDesk, and the new year starts the day after this one ends.\n\n"
         f"If it isn't renewed by {ends_on:%B %-d, %Y}: {consequence} Nothing is lost -- your shows, "
         "entries and results stay as they are.\n\n"
-        f"Your plan, any time: {public_app_url()}/admin/my-company\n"
+        f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription\n"
     )
     return f"{company_name}'s {pro_plus.label} year ends {ends_on:%B %-d}", body
 

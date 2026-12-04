@@ -4,24 +4,28 @@ import Breadcrumbs from '@/components/Breadcrumbs';
 import { API_URL, getAuthHeaders, readJsonBody } from '@/lib/backend-fetch';
 import type { GaitDeskInvoice, SettleUp } from '@/lib/payments';
 import { fetchMyFeatures } from '@/lib/show-companies';
-import CompanyBilling, { type OnlinePayments } from './CompanyBilling';
-import MyCompanyStaff, { type MyCompany } from './MyCompanyStaff';
+import type { OnlinePayments } from './CompanyBilling';
+import MyCompanyTabs, { type CompanyExtras } from './MyCompanyTabs';
+import { MY_COMPANY_TABS, type MyCompany, type MyCompanyTab, type ShowDefaults } from './types';
 
 /**
  * My Company — the caller's show company, run by its own managers and
- * secretaries: its plan, staff, crew and invites (migration 169), and its
- * money (migration 172) — the invoices GaitDesk sends it, and its own Stripe
- * account for exhibitors' payments. A GaitDesk admin manages every company,
- * issues invoices and records Pro+ years, from Show Companies.
+ * secretaries, in four tabs (migration 217): its details; its staff, crew and
+ * invites (migration 169), each person opening to the company's card on them;
+ * its show settings — what a new show starts with, the self-cancel cut-off
+ * and its own Stripe account for exhibitors' payments (migration 172); and its
+ * subscription — the plan and GaitDesk's invoices. A GaitDesk admin manages
+ * every company, issues invoices and records Pro+ years, from Show Companies.
  */
 export default async function MyCompanyPage({
   searchParams,
 }: {
-  searchParams: Promise<{ stripe?: string; company?: string; invoice?: string }>;
+  searchParams: Promise<{ stripe?: string; company?: string; invoice?: string; tab?: string; pro_plus?: string }>;
 }) {
   // `?stripe=return|refresh&company=` is Stripe sending a manager back from
-  // setting up that company's account.
-  const { stripe, company: stripeCompany, invoice } = await searchParams;
+  // setting up that company's account; `?invoice=` is an invoice email's link;
+  // `?pro_plus=` is Stripe back from a Pro+ payment.
+  const { stripe, company: companyParam, invoice, tab: tabParam, pro_plus: proPlus } = await searchParams;
   const session = await auth();
   // An invoice email links here (`?invoice=`); signing in brings them back to it.
   if (!session?.user) {
@@ -46,21 +50,54 @@ export default async function MyCompanyPage({
     else loadFailed = true;
   }
 
-  // Each company's invoices and Stripe account. A failure leaves that panel
-  // out rather than taking the staff screen down with it.
-  const billing = await Promise.all(
+  // Each company's invoices, Stripe account, settle-up hold and show
+  // defaults. A failure leaves that panel out rather than taking the page down.
+  const loaded = await Promise.all(
     companies.map(async (company) => {
-      const [invoicesRes, onlineRes, settleRes] = await Promise.all([
-        fetch(`${API_URL}/my-company/${company.id}/invoices`, { headers: headers!, cache: 'no-store' }).catch(() => null),
-        fetch(`${API_URL}/my-company/${company.id}/online-payments`, { headers: headers!, cache: 'no-store' }).catch(() => null),
-        fetch(`${API_URL}/my-company/${company.id}/settle-up`, { headers: headers!, cache: 'no-store' }).catch(() => null),
+      const get = (path: string) =>
+        fetch(`${API_URL}/my-company/${company.id}/${path}`, { headers: headers!, cache: 'no-store' }).catch(() => null);
+      const [invoicesRes, onlineRes, settleRes, defaultsRes] = await Promise.all([
+        get('invoices'),
+        get('online-payments'),
+        get('settle-up'),
+        get('show-defaults'),
       ]);
-      const invoices = (invoicesRes?.ok ? await readJsonBody(invoicesRes) : null) as GaitDeskInvoice[] | null;
-      const online = (onlineRes?.ok ? await readJsonBody(onlineRes) : null) as OnlinePayments | null;
-      const settleUp = (settleRes?.ok ? await readJsonBody(settleRes) : null) as SettleUp | null;
-      return { company, invoices: invoices ?? [], online, settleUp };
+      const read = async <T,>(r: Response | null): Promise<T | null> => (r?.ok ? ((await readJsonBody(r)) as T) : null);
+      const extras: CompanyExtras = {
+        invoices: (await read<GaitDeskInvoice[]>(invoicesRes)) ?? [],
+        online: await read<OnlinePayments>(onlineRes),
+        settleUp: await read<SettleUp>(settleRes),
+        defaults: await read<ShowDefaults>(defaultsRes),
+      };
+      return [company.id, extras] as const;
     }),
   );
+  const extras = Object.fromEntries(loaded);
+
+  // Which company, then which tab. An explicit `?tab=` wins; a link from an
+  // invoice or Pro+ payment opens Subscription, and one back from Stripe's
+  // account setup opens Show Settings, where online payments live. Otherwise
+  // Subscription when the company can't go on without it — on Free, frozen,
+  // or held back by an unpaid show — and Details when all is well.
+  const company =
+    companies.find((c) => c.id === companyParam) ??
+    companies.find((c) => extras[c.id]?.invoices.some((i) => i.id === invoice)) ??
+    companies[0];
+  const extra = company ? extras[company.id] : undefined;
+  const needsSubscription =
+    !!company &&
+    ((company.plan?.plan === 'free' && !company.plan?.pro_plus && !company.plan?.grant_kind) ||
+      Boolean(company.plan?.pro_plus_ended_on) ||
+      Boolean(extra?.settleUp?.blocked));
+  const initialTab: MyCompanyTab = MY_COMPANY_TABS.includes(tabParam as MyCompanyTab)
+    ? (tabParam as MyCompanyTab)
+    : invoice || proPlus
+      ? 'subscription'
+      : stripe
+        ? 'settings'
+        : needsSubscription
+          ? 'subscription'
+          : 'details';
 
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
@@ -68,10 +105,8 @@ export default async function MyCompanyPage({
         <Breadcrumbs crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'My Company' }]} />
         <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>My Company</h1>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-          Your company&apos;s plan, its staff — the show managers and secretaries who work every show it
-          runs — and its crew of scribes and gate stewards, whom you assign show by show. Adding or
-          removing somebody takes effect straight away. Below, choose how late exhibitors can cancel their
-          own registration at your shows, pay GaitDesk&apos;s invoices, and set up online payments from exhibitors.
+          Your company&apos;s details, the people who work your shows, the settings every new show starts with, and
+          your GaitDesk plan and invoices.
         </p>
       </div>
       {loadFailed ? (
@@ -79,22 +114,17 @@ export default async function MyCompanyPage({
           Your company could not be loaded. Refresh in a moment.
         </p>
       ) : (
-        <>
-          <MyCompanyStaff initialCompanies={companies} plans={mine.plans} canBuyOnline={mine.can_pay_online === true} />
-          {billing.map(({ company, invoices, online, settleUp }) => (
-            <CompanyBilling
-              key={company.id}
-              companyId={company.id}
-              companyName={company.name}
-              showName={billing.length > 1}
-              invoices={invoices}
-              online={online}
-              settleUp={settleUp}
-              stripeReturn={stripe && (!stripeCompany || stripeCompany === company.id) ? stripe : null}
-              openInvoiceId={invoice ?? null}
-            />
-          ))}
-        </>
+        <MyCompanyTabs
+          initialCompanies={companies}
+          extras={extras}
+          plans={mine.plans}
+          canBuyOnline={mine.can_pay_online === true}
+          initialTab={initialTab}
+          initialCompanyId={company?.id ?? null}
+          stripeReturn={stripe ?? null}
+          stripeCompanyId={stripe ? companyParam ?? null : null}
+          openInvoiceId={invoice ?? null}
+        />
       )}
     </main>
   );

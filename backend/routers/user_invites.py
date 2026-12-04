@@ -12,6 +12,14 @@ SMTP email delivery is intentionally out of scope for this pass — the
 `accept_url` is returned in the create response so the issuer can paste it
 into their preferred channel (text, DM, etc.). Wiring `aiosmtplib` here
 when SMTP credentials become available is a one-function change.
+
+**Invites from My Company** (migration 169, by email alone since 218) are made
+and emailed in `routers/my_company.py` and accepted here, by the rules in
+`company_invites.py`: the page the link opens reads the invite with whoever is
+signed in (`GET /by-token/{token}`); somebody with no account makes one and is
+in (`POST /by-token/{token}/accept`, typing their name); somebody with one
+signs in and joins (`POST /by-token/{token}/join`) -- only the account under
+the invited address.
 """
 from __future__ import annotations
 
@@ -21,8 +29,10 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import bcrypt
+from typing import Optional
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -40,10 +50,14 @@ from schemas import (
     UserInviteByTokenOut,
     UserInviteCreate,
     UserInviteCreateResult,
+    UserInviteJoinOut,
     UserInviteOut,
 )
+from company_invites import acceptance, is_staff_invite
+from routers.people import _ensure_role_profile
 from routers.show_companies import _load as _load_company
 from show_companies import ALL_FEATURE_ROLES, SHOW_OFFICE_ROLES, add_company_member, place_in_company, show_freeze
+from terms_acceptance import terms_acceptance
 from welcome_email import send_welcome_email
 
 router = APIRouter(prefix="/user-invites", tags=["User Invites"])
@@ -203,11 +217,14 @@ async def cancel_invite(
 )
 async def get_invite_by_token(
     token: str,
+    x_user_id: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
     """Public-ish: requires only the internal API key, not a user session.
     The accept page calls this to render the invitee's details before they
-    set their password."""
+    set their password -- and, for an invite from My Company (migration 218),
+    to send them the right way: to sign in, to make an account, or to join
+    with the account they are signed in to (`X-User-Id`, when they are)."""
     invite_q = await db.execute(
         select(UserInvite)
         .where(UserInvite.token == token)
@@ -219,7 +236,7 @@ async def get_invite_by_token(
     if invite.status == "pending" and invite.expires_at < _now():
         invite.status = "expired"
         await db.commit()
-    return {
+    out = {
         "first_name": invite.first_name,
         "last_name": invite.last_name,
         "email": invite.email,
@@ -230,6 +247,53 @@ async def get_invite_by_token(
         "expires_at": invite.expires_at,
         "status": invite.status,
     }
+    if _from_my_company(invite):
+        out.update(await _company_invite_state(db, invite, safe_uuid(x_user_id) if x_user_id else None))
+    return out
+
+
+def _from_my_company(invite: UserInvite) -> bool:
+    return invite.company_id is not None and invite.show_id is None
+
+
+def _same_address(a: str, b: str) -> bool:
+    return a.strip().lower() == b.strip().lower()
+
+
+async def _account_for(db: AsyncSession, email: str) -> Optional[User]:
+    return (
+        await db.execute(select(User).where(func.lower(func.btrim(User.email)) == email.strip().lower()))
+    ).scalar_one_or_none()
+
+
+async def _company_invite_state(db: AsyncSession, invite: UserInvite, caller: Optional[UUID]) -> dict:
+    """What the invite page needs about an invite from My Company and whoever
+    has opened it."""
+    company = await _load_company(db, invite.company_id)
+    staff = is_staff_invite(invite.role)
+    state = {
+        "company_id": company.id,
+        "kind": "staff" if staff else "crew",
+        "has_account": await _account_for(db, invite.email) is not None,
+    }
+    user = await db.get(User, caller) if caller else None
+    if user is None:
+        return state
+    joined = (
+        any(m.user_id == user.id for m in company.members)
+        if staff
+        else any(c.user_id == user.id for c in company.crew)
+    )
+    verdict = acceptance(invite.role, user.role, company.name)
+    state.update(
+        signed_in=True,
+        email_matches=_same_address(user.email, invite.email),
+        already_joined=joined,
+        account_role=user.role,
+        becomes=verdict.becomes,
+        refusal=verdict.refusal,
+    )
+    return state
 
 
 @router.post(
@@ -247,6 +311,7 @@ async def accept_invite(
     new User row, optionally assigns them to the issuing show, and marks
     the invite accepted. Idempotent on repeat calls — the second call hits
     the status guard and returns 409."""
+    terms = terms_acceptance(body)
     invite_q = await db.execute(
         select(UserInvite)
         .where(UserInvite.token == token)
@@ -263,23 +328,31 @@ async def accept_invite(
         raise HTTPException(410, "Invite has expired")
 
     # If a user with this email exists, block — they already have an account.
-    existing_user_q = await db.execute(
-        select(User).where(User.email == invite.email)
-    )
-    if existing_user_q.scalar_one_or_none():
+    # (One from My Company then joins with it: `POST /by-token/{token}/join`.)
+    if await _account_for(db, invite.email) is not None:
         raise HTTPException(
             409,
             "An account already exists for this email. Log in with your existing password.",
         )
 
+    # An invite from My Company carries no name (migration 218): the person
+    # types their own, which wins over one an older invite carried. One from a
+    # show's staff page has the office's, and its form asks for none.
+    first_name = (body.first_name or "").strip() or invite.first_name
+    last_name = (body.last_name or "").strip() or invite.last_name
+    if not first_name or not last_name:
+        raise HTTPException(422, "Type your first and last name.")
+    invite.first_name, invite.last_name = first_name, last_name
+
     hashed = bcrypt.hashpw(body.password.encode(), bcrypt.gensalt()).decode()
     user = User(
         email=invite.email,
-        first_name=invite.first_name,
-        last_name=invite.last_name,
+        first_name=first_name,
+        last_name=last_name,
         role=invite.role,
         hashed_password=hashed,
         is_approved=True,
+        **terms,
     )
     db.add(user)
     await db.flush()
@@ -338,3 +411,71 @@ async def accept_invite(
         send_welcome_email, user.email, user.first_name, user.role, show_name=show_name, company_name=company_name
     )
     return invite
+
+
+@router.post(
+    "/by-token/{token}/join",
+    response_model=UserInviteJoinOut,
+    dependencies=[Depends(require_api_key)],
+)
+async def join_with_my_account(
+    token: str,
+    x_user_id: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Accept an invite from My Company with the account already signed in
+    (migration 218) -- only the account under the invited address, since staff
+    see every exhibitor's phone and address. A show manager or secretary joins
+    the staff, a scribe or gate steward the crew; an exhibitor takes the role
+    invited and keeps their exhibitor record, so they still enter shows
+    (`company_invites.acceptance`). Opening the link twice joins once."""
+    invite = (
+        await db.execute(
+            select(UserInvite).where(UserInvite.token == token).options(selectinload(UserInvite.company))
+        )
+    ).scalar_one_or_none()
+    if invite is None or not _from_my_company(invite):
+        raise HTTPException(404, "Invite not found")
+    if invite.status != "pending":
+        raise HTTPException(409, f"This invite has already been {invite.status}.")
+    if invite.expires_at < _now():
+        invite.status = "expired"
+        await db.commit()
+        raise HTTPException(410, "This invite has expired. Ask for a new one.")
+    user = await db.get(User, safe_uuid(x_user_id))
+    if user is None:
+        raise HTTPException(401, "Sign in to accept this invite.")
+    if not _same_address(user.email, invite.email):
+        raise HTTPException(403, f"This invite was sent to {invite.email}. Sign in with that account to accept it.")
+
+    company = await _load_company(db, invite.company_id)
+    verdict = acceptance(invite.role, user.role, company.name)
+    if verdict.refusal:
+        raise HTTPException(409, verdict.refusal)
+    if verdict.becomes:
+        # The exhibitor record is the exhibitor permission, not the role
+        # (docs/design/accounts.md): made sure of while the account is still
+        # an exhibitor's, it is what keeps them entering shows afterwards.
+        await _ensure_role_profile(user, db)
+        user.role = verdict.becomes
+    staff = is_staff_invite(invite.role)
+    if staff:
+        if not any(m.user_id == user.id for m in company.members):
+            await add_company_member(company, user, invite.invited_by_user_id, db)
+    elif not any(c.user_id == user.id for c in company.crew):
+        db.add(ShowCompanyCrew(company_id=company.id, user_id=user.id, added_by_user_id=invite.invited_by_user_id))
+
+    invite.status = "accepted"
+    invite.accepted_at = _now()
+    invite.accepted_user_id = user.id
+    invite.first_name = invite.first_name or user.first_name
+    invite.last_name = invite.last_name or user.last_name
+    out = UserInviteJoinOut(
+        company_id=company.id,
+        company_name=company.name,
+        kind="staff" if staff else "crew",
+        role=user.role,
+        role_changed=verdict.becomes is not None,
+    )
+    await db.commit()
+    return out

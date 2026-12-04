@@ -77,6 +77,7 @@ from models import (
 )
 from schemas import DEFAULT_SIDE_POT_PAYOUT_SCHEDULE, ShowBillImportApply, default_d_percents
 from rules.disciplines import DISCIPLINE_KEYWORDS, classify_class_name, entered_by_qualification
+from company_show_defaults import apply_to_new_show, load_defaults
 from show_companies import show_setup_company_for
 from class_numbers import number_in_order
 from stabling import EARLY_MOVE_IN_PREFIX, stalls_open_from
@@ -845,6 +846,10 @@ async def apply_import(
         # order instead, as a show built by hand is.
         class_numbers_as_printed=any((c.class_number or "").strip() for c in body.classes),
     )
+    # Migration 217: the company's defaults fill what a bill never says (its
+    # desk checks, stalling rules, back numbers) and what this one left blank;
+    # what the bill read stands.
+    apply_to_new_show(show, await load_defaults(db, company_id), from_bill=True)
     # The first period's move-in is the show's "stalls open", as
     # `PUT /shows/{id}/stall-periods` keeps it.
     show.stalls_open_date, show.stalls_open_time = stalls_open_from(body.stall_periods)

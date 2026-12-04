@@ -19,8 +19,9 @@ paid, and an invoice for them on request, to pay here or by check.
 
 **The company taking exhibitors' payments** -- `/my-company/{id}/online-
 payments`: connect its own Stripe account (one it owns -- full Stripe Dashboard, signs
-in to and is paid out from), and choose whether credit card payers pay the
-processing fee or the company absorbs it. A GaitDesk Pro feature
+in to and is paid out from), and choose whether credit card payers pay a
+processing fee -- a percentage plus a dollar amount the company sets
+(migration 219) -- or the company absorbs it. A GaitDesk Pro feature
 (`online_payments`). GaitDesk takes nothing from these payments; it invoices
 the company separately, after the show.
 
@@ -33,6 +34,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
+from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
@@ -41,7 +43,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 import stripe_gateway
-from billing import CARD_FEE_CAP_BP, invoice_due_on, payment_quote
+from billing import (
+    CARD_FEE_CAP_BP,
+    COMPANY_CARD_FEE_MAX_BP,
+    COMPANY_CARD_FEE_MAX_FIXED_CENTS,
+    invoice_due_on,
+    payment_quote,
+)
 from database import get_db
 from dependencies import require_admin, require_admin_or_show_admin, safe_uuid
 from gaitdesk_invoices import (
@@ -92,7 +100,7 @@ from show_companies import (
     next_pro_plus_term,
     ONLINE_PAYMENTS,
     company_features,
-    company_manager_emails,
+    company_billing_emails,
     email_admins,
     feature_not_enabled_message,
     utc_today,
@@ -214,7 +222,7 @@ async def issue_invoice(
     invoice = await _invoice(db, company_id, invoice.id)
     logger.info("GaitDesk invoice issued: %s company=%s amount_cents=%d", invoice_label(invoice), company_id, invoice.amount_cents)
 
-    recipients = await company_manager_emails(db, company_id)
+    recipients = await company_billing_emails(db, company_id)
     if recipients:
         subject, mail = invoice_email(invoice, invoice.lines, pay_online=stripe_gateway.configured())
         background.add_task(email_admins, recipients, subject, mail)
@@ -439,10 +447,32 @@ def _online_payments_out(company) -> OnlinePaymentsOut:
         charges_enabled=bool(company.stripe_charges_enabled),
         details_submitted=bool(company.stripe_account_id) and bool(company.stripe_charges_enabled),
         pass_card_fees=bool(company.pass_card_fees),
+        card_fee_percent_bp=company.card_fee_percent_bp,
+        card_fee_fixed_cents=company.card_fee_fixed_cents,
         card_percent_bp=percent_bp,
         card_fixed_cents=fixed_cents,
-        card_fee_cap_bp=CARD_FEE_CAP_BP,
     )
+
+
+def card_fee_refusal(company, body: OnlinePaymentsSettingsIn) -> Optional[str]:
+    """Why the card fee settings cannot be saved, or None when they can.
+
+    The company decides the fee (migration 219) and answers for it under the
+    Terms (section 8), so nothing here judges it against a law or a card
+    network's rule. These refuse only a figure that cannot be meant -- below
+    zero, or past the keyboard-slip guard -- and a fee passed on that adds
+    nothing."""
+    percent_bp = company.card_fee_percent_bp if body.card_fee_percent_bp is None else body.card_fee_percent_bp
+    fixed_cents = company.card_fee_fixed_cents if body.card_fee_fixed_cents is None else body.card_fee_fixed_cents
+    if not 0 <= percent_bp <= COMPANY_CARD_FEE_MAX_BP:
+        return f"The percentage must be between 0% and {COMPANY_CARD_FEE_MAX_BP // 100}%."
+    if not 0 <= fixed_cents <= COMPANY_CARD_FEE_MAX_FIXED_CENTS:
+        return f"The dollar amount must be between $0 and ${COMPANY_CARD_FEE_MAX_FIXED_CENTS // 100}."
+    if not body.pass_card_fees:
+        return None
+    if percent_bp == 0 and fixed_cents == 0:
+        return "Enter a percentage or a dollar amount for the fee, or let your company absorb it."
+    return None
 
 
 @company_router.get("/{company_id}/online-payments", response_model=OnlinePaymentsOut)
@@ -522,23 +552,31 @@ async def online_payment_settings(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """Who pays the card processing fee on an exhibitor's online payment: the
-    credit card payer, on top of their balance, or the company. Debit cards
-    and bank payments are never charged a fee either way.
+    """Who pays the card processing fee on an exhibitor's online payment --
+    the credit card payer, on top of their balance, or the company -- and,
+    when the payer does, what it is: a percentage of the balance plus a
+    dollar amount, as the company sets them (migration 219). Debit cards and
+    bank payments are never charged a fee either way.
 
-    Turning the fee on is the company confirming it may surcharge where it
-    does business -- some states forbid or cap it, and the company is the
-    merchant -- so it must agree to switch it on."""
+    The company is the merchant and is responsible for the fee it collects
+    under the Terms (section 8) -- some states forbid or cap surcharges, and
+    card networks limit them -- so saving asks for no acknowledgement;
+    `card_fee_refusal` turns away only a figure that cannot be meant."""
     caller = _caller(x_user_id, x_user_role)
     company = await _my_company(company_id, caller, db)
-    if body.pass_card_fees and not company.pass_card_fees and not body.agree_surcharge_rules:
-        raise HTTPException(
-            422,
-            "Confirm that card surcharges are allowed where your company does business before passing the fee on.",
-        )
+    refusal = card_fee_refusal(company, body)
+    if refusal:
+        raise HTTPException(422, refusal)
     company.pass_card_fees = body.pass_card_fees
+    if body.card_fee_percent_bp is not None:
+        company.card_fee_percent_bp = body.card_fee_percent_bp
+    if body.card_fee_fixed_cents is not None:
+        company.card_fee_fixed_cents = body.card_fee_fixed_cents
     await db.commit()
-    logger.info("Company %s card fee passed on: %s", company.id, company.pass_card_fees)
+    logger.info(
+        "Company %s card fee passed on: %s at %d bp + %d cents by user=%s",
+        company.id, company.pass_card_fees, company.card_fee_percent_bp, company.card_fee_fixed_cents, caller,
+    )
     return _online_payments_out(company)
 
 

@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { errorMessage } from '@/lib/api-error';
+import TermsAgreement, { TERMS_NOT_ACCEPTED } from '@/components/TermsAgreement';
 
 type FormState = {
   first_name: string;
@@ -81,6 +82,7 @@ export default function TrainerRegisterForm() {
   // private values are what is sent -- so editing the private email after
   // ticking it can't leave a stale copy behind.
   const [sameAsPrivate, setSameAsPrivate] = useState(false);
+  const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -104,6 +106,10 @@ export default function TrainerRegisterForm() {
       setError('Password must be at least 8 characters.');
       return;
     }
+    if (!agreed) {
+      setError(TERMS_NOT_ACCEPTED);
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -119,6 +125,7 @@ export default function TrainerRegisterForm() {
         public_email: publicEmail.trim() || null,
         public_phone: publicPhone.trim() || null,
         password: form.password,
+        accept_terms: agreed,
       }),
     });
 
@@ -193,6 +200,8 @@ export default function TrainerRegisterForm() {
         <TextField name="password" label="Password" type="password" placeholder="Min 8 characters" value={form.password} onChange={handleChange} />
         <TextField name="confirm_password" label="Confirm Password" type="password" placeholder="Re-enter password" value={form.confirm_password} onChange={handleChange} />
       </div>
+
+      <TermsAgreement checked={agreed} onChange={setAgreed} />
 
       {error && (
         <p className="text-sm px-3 py-2 rounded" style={{ backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}>

@@ -21,7 +21,13 @@ async function fetchShowbillReads(headers: Record<string, string>): Promise<Show
   return res.json().catch(() => []);
 }
 
-export default async function AdminShowsPage() {
+export default async function AdminShowsPage({
+  searchParams,
+}: {
+  /** `?joined=` is somebody who has just accepted a company's invite (migration 218). */
+  searchParams: Promise<{ joined?: string }>;
+}) {
+  const { joined } = await searchParams;
   const session = await auth();
   const user = session?.user as any;
   const role = user?.role;
@@ -36,6 +42,8 @@ export default async function AdminShowsPage() {
 
   const [shows, myFeatures] = await Promise.all([fetchShowsForUser(headers), fetchMyFeatures(headers)]);
   const showbillReads = hasFeature(myFeatures, SHOWBILL_IMPORT) ? await fetchShowbillReads(headers) : [];
+  // Named only when they are in it, so the address can't put words on the page.
+  const joinedCompany = joined ? myFeatures.companies.find((c) => c.id === joined) : undefined;
 
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
@@ -75,6 +83,17 @@ export default async function AdminShowsPage() {
           </div>
         </div>
       </div>
+
+      {joinedCompany && (
+        <p
+          role="status"
+          className="text-sm rounded border p-3"
+          style={{ borderColor: 'var(--success-border)', backgroundColor: 'var(--success-bg)', color: 'var(--success-strong)' }}
+        >
+          You&apos;ve joined {joinedCompany.name}. Its shows are listed here with any others you work, and its staff
+          are on My Company.
+        </p>
+      )}
 
       <ShowbillReads initial={showbillReads} />
 

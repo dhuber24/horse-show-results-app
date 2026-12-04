@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { safeNextPath } from '@/lib/safe-next';
+import TermsAgreement, { TERMS_NOT_ACCEPTED } from '@/components/TermsAgreement';
 
 export default function RegisterForm({ next, initialEmail = '' }: { next?: string; initialEmail?: string }) {
   const [form, setForm] = useState({
@@ -12,6 +13,7 @@ export default function RegisterForm({ next, initialEmail = '' }: { next?: strin
     password: '',
     confirm_password: '',
   });
+  const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -32,6 +34,10 @@ export default function RegisterForm({ next, initialEmail = '' }: { next?: strin
       setError('Password must be at least 8 characters.');
       return;
     }
+    if (!agreed) {
+      setError(TERMS_NOT_ACCEPTED);
+      return;
+    }
     setLoading(true);
     setError(null);
     const res = await fetch('/api/auth/register', {
@@ -42,6 +48,7 @@ export default function RegisterForm({ next, initialEmail = '' }: { next?: strin
         last_name: form.last_name.trim(),
         email: form.email,
         password: form.password,
+        accept_terms: agreed,
       }),
     });
     if (!res.ok) {
@@ -77,6 +84,7 @@ export default function RegisterForm({ next, initialEmail = '' }: { next?: strin
             style={{ borderColor: 'var(--border)', backgroundColor: 'var(--background)' }} />
         </div>
       ))}
+      <TermsAgreement checked={agreed} onChange={setAgreed} />
       {error && (
         <p className="text-sm px-3 py-2 rounded" style={{ backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}>
           {error}

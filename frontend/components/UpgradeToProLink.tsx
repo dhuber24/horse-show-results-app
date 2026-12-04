@@ -27,7 +27,7 @@ export default function UpgradeToProLink({
   const plan = planFor(mine, feature);
   return (
     <Link
-      href="/admin/my-company"
+      href="/admin/my-company?tab=subscription"
       title={`Choose ${plan} on My Company — nothing is charged until after the show`}
       className={`inline-flex items-center justify-center gap-2 w-full sm:w-auto rounded-lg text-sm font-semibold ${compact ? 'px-4 py-2' : 'px-5 py-3'}`}
       style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}

@@ -109,7 +109,7 @@ Core files only; each design doc lists the files for its subsystem.
 ## Roles
 
 - `ADMIN`: everything, including every paid feature; the only role that creates show companies, sets any company's plan by hand, and starts a Pro+ year.
-- `SHOW_MANAGER`: creates and runs shows (the creator gets the `show_managers` row; removing the last manager is a 409). With `SHOW_SECRETARY`, runs their company at My Company — its plan, its staff and its crew of scribes and gate stewards, added directly (migration 169) — and its self-cancel cut-off.
+- `SHOW_MANAGER`: creates and runs shows (the creator gets the `show_managers` row; removing the last manager is a 409). With `SHOW_SECRETARY`, runs their company at My Company — its details, its staff and its crew of scribes and gate stewards, added directly (migration 169), its show settings (what every new show starts with, migration 217, and its self-cancel cut-off), and its plan and invoices.
 - `SHOW_SECRETARY`: runs assigned shows — classes, entries, back numbers, results administration — and, with the two roles above, the registration desk at `/admin/shows/[id]/desk`. With `SHOW_MANAGER`, also does a scribe's work at the shows they work: placings, scores, posting, the judge's card and its photo.
 - `SCRIBE`: enters placings and scores for assigned shows; may be on a company's crew, which is a list, not access. Not "Ring Steward" — do not rename it.
 - `GATE_STEWARD`: runs the in-gate at `/gate` — order of go, check-in, and each class's gate status.

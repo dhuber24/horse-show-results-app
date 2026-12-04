@@ -9,14 +9,14 @@
  * material change to Show Companies and Pro Trainers.
  */
 
-export const TERMS_EFFECTIVE = 'October 22, 2026';
+export const TERMS_EFFECTIVE = 'December 4, 2026';
 
 export const TERMS_MARKDOWN = `
 # Part A: Terms of Use (everyone)
 
 ## 1. About these terms
 
-These Terms of Service (the "Terms") are an agreement between you and Daniel J Huber ("GaitDesk", "we", "us"). They govern your use of gaitdesk.com, the GaitDesk web app and related services (together, the "Service"). They take effect on 10/22/2026.
+These Terms of Service (the "Terms") are an agreement between you and Daniel J Huber ("GaitDesk", "we", "us"). They govern your use of gaitdesk.com, the GaitDesk web app and related services (together, the "Service"). They take effect on 12/4/2026.
 
 **Who's who.** In these Terms:
 
@@ -159,13 +159,13 @@ There is no grace period. When the company pays the renewal, the new year is dat
 - refunds, disputes and chargebacks are the Show Company's to handle in its own Stripe account, under its own refund policy, and the show office records any refund in GaitDesk;
 - GaitDesk is not responsible for Stripe's decisions about the account, such as verification, holds or payout timing.
 
-**The credit card fee.** A processing fee may be added to a payment made by credit card. It is never added to a debit or prepaid card, or to a card Stripe cannot identify as credit, and never to a bank transfer. The fee covers the cost of processing and is capped at 3% of the amount paid. The payer sees the amount, the fee and the total before paying, and is charged exactly that total; if the amount owed changes first, the payment is refused rather than charging a different figure. GaitDesk adds this fee when a Show Company pays a GaitDesk invoice or buys Pro+ by credit card.
+**The credit card fee.** A processing fee may be added to a payment made by credit card. It is never added to a debit or prepaid card, or to a card Stripe cannot identify as credit, and never to a bank transfer. The payer sees the amount, the fee and the total before paying, and is charged exactly that total; if the amount owed changes first, the payment is refused rather than charging a different figure. GaitDesk adds this fee when a Show Company pays a GaitDesk invoice or buys Pro+ by credit card; that fee covers the cost of processing and is capped at 3% of the amount paid.
 
-**Passing the fee on to Exhibitors is the Show Company's choice.** It is off unless the Show Company turns it on. By turning it on, the Show Company confirms that surcharging credit cards is allowed where it does business and that it will meet any notice rules that apply. The Show Company, not GaitDesk, is responsible for that choice.
+**A Show Company sets the fee it charges Exhibitors, and is responsible for it.** Passing a credit card fee on to Exhibitors is off unless the Show Company turns it on. The Show Company sets the fee, as a percentage of the amount paid plus a dollar amount, and GaitDesk adds it as set without checking it against any law or card network rule. The Show Company is responsible for every fee it collects, including whether surcharging is allowed where it does business, whether the amount is within the limits set by law and by the card networks, and any notice the law requires. GaitDesk is not liable for any fee a Show Company charges, including a fee higher than the law or the card networks allow.
 
 **Bank payments take a few days.** A bank transfer is "on its way" until it settles, and a bank account entered by hand may first need a small test deposit confirmed. While a bank payment is on its way, the same balance or invoice cannot be paid again. If the payment fails, the balance or invoice is owed again.
 
-**Exhibitors.** When you pay a show online, you authorize the charge to your card or bank account for the total shown. The amount you owe, and any refund, is decided by the Show Company; questions about a show bill go to the show office.
+**Exhibitors.** When you pay a show online, you authorize the charge to your card or bank account for the total shown. The amount you owe, any credit card fee and any refund are decided by the Show Company; questions about a show bill or a fee go to the show office.
 
 ## 9. Trainer Registry
 

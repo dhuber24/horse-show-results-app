@@ -1,8 +1,16 @@
+import type { ReactNode } from 'react';
+import Link from 'next/link';
+import { redirect } from 'next/navigation';
+import { API_URL, getAuthHeaders, readJsonBody } from '@/lib/backend-fetch';
 import AcceptInviteClient from './AcceptInviteClient';
+import JoinCompany from './JoinCompany';
+import SwitchAccount from './SwitchAccount';
+import { INVITE_ROLE_NAMES, joinedLanding, withArticle } from './landing';
 
 type InvitePayload = {
-  first_name: string;
-  last_name: string;
+  /** None on an invite from My Company until it is accepted (migration 218). */
+  first_name: string | null;
+  last_name: string | null;
   email: string;
   role: string;
   show_id: string | null;
@@ -11,6 +19,16 @@ type InvitePayload = {
   company_name?: string | null;
   expires_at: string;
   status: string;
+  // Migration 218: an invite from My Company, and whoever opened it.
+  company_id?: string | null;
+  kind?: 'staff' | 'crew' | null;
+  has_account?: boolean;
+  signed_in?: boolean;
+  email_matches?: boolean;
+  already_joined?: boolean;
+  account_role?: string | null;
+  becomes?: string | null;
+  refusal?: string | null;
 };
 
 /** What the invite asks them to do, by the role it makes them. */
@@ -21,23 +39,21 @@ const INVITE_JOB: Record<string, string> = {
   SHOW_MANAGER: 'be a show manager',
 };
 
+/** The invite, read as whoever is signed in — so an invite from My Company
+ *  can say what accepting it does to their account. */
 async function fetchInvite(token: string): Promise<InvitePayload | { error: string }> {
-  const apiUrl = process.env.API_URL || 'http://backend:8000';
-  const internalApiKey = process.env.INTERNAL_API_KEY || '';
-  const res = await fetch(
-    `${apiUrl}/user-invites/by-token/${encodeURIComponent(token)}`,
-    {
-      headers: {
-        'Content-Type': 'application/json',
-        'X-API-Key': internalApiKey,
-      },
-      cache: 'no-store',
-    },
-  );
-  if (!res.ok) {
-    return { error: res.status === 404 ? 'Invite not found.' : 'Could not load invite.' };
+  const headers = (await getAuthHeaders()) ?? {
+    'Content-Type': 'application/json',
+    'X-API-Key': process.env.INTERNAL_API_KEY || '',
+  };
+  const res = await fetch(`${API_URL}/user-invites/by-token/${encodeURIComponent(token)}`, {
+    headers,
+    cache: 'no-store',
+  }).catch(() => null);
+  if (!res?.ok) {
+    return { error: res?.status === 404 ? 'Invite not found.' : 'Could not load invite.' };
   }
-  return res.json();
+  return ((await readJsonBody(res)) as InvitePayload | null) ?? { error: 'Could not load invite.' };
 }
 
 const COLORS = {
@@ -49,12 +65,45 @@ const COLORS = {
   warnSoft: 'var(--warning-bg)',
 } as const;
 
+function Notice({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <main className="max-w-md mx-auto p-6 mt-12">
+      <div className="rounded-lg border p-5" style={{ borderColor: COLORS.border, backgroundColor: COLORS.warnSoft }}>
+        <h1 className="text-xl font-bold" style={{ color: COLORS.text }}>
+          {title}
+        </h1>
+        <div className="text-sm mt-2 space-y-2" style={{ color: COLORS.text }}>
+          {children}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+/**
+ * Where an invite link lands.
+ *
+ * **An invite from My Company** (migration 218, `company_invites.py`) is an
+ * address and a role, and the link is how it is accepted:
+ *   not signed in, the address has an account → sign in, and back here
+ *   not signed in, it has none                 → make one here, typing a name
+ *   signed in as somebody else                 → sign out and in as the address
+ *   signed in as the address                   → joined on arrival — or, where
+ *                                                accepting changes the account
+ *                                                (an exhibitor joining the
+ *                                                staff), after saying so
+ * and then on to the shows they now work.
+ *
+ * **An invite from a show's staff page** carries the name the office typed,
+ * and asks only for a password.
+ */
 export default async function AcceptInvitePage({
   params,
 }: {
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
+  const here = `/invite/${encodeURIComponent(token)}`;
   const result = await fetchInvite(token);
 
   if ('error' in result) {
@@ -70,12 +119,16 @@ export default async function AcceptInvitePage({
     );
   }
 
+  const company = result.company_id ? result.company_name ?? 'the company' : null;
+
   if (result.status !== 'pending') {
     const label =
       result.status === 'accepted'
-        ? 'This invite has already been accepted. Sign in with the password you set.'
+        ? company
+          ? `This invite has already been accepted. Sign in to work for ${company}.`
+          : 'This invite has already been accepted. Sign in with the password you set.'
         : result.status === 'expired'
-          ? 'This invite has expired. Ask the show secretary to send a new one.'
+          ? `This invite has expired. Ask ${company ?? 'the show secretary'} to send a new one.`
           : result.status === 'cancelled'
             ? 'This invite has been cancelled.'
             : `This invite is ${result.status}.`;
@@ -91,6 +144,96 @@ export default async function AcceptInvitePage({
     );
   }
 
+  if (company && result.company_id) {
+    const job = INVITE_ROLE_NAMES[result.role] ?? 'member of staff';
+    const where = result.kind === 'crew' ? `${company}'s crew` : `${company}'s staff`;
+
+    if (!result.signed_in) {
+      if (result.has_account) {
+        redirect(`/login?${new URLSearchParams({ next: here, email: result.email })}`);
+      }
+      return (
+        <main className="max-w-md mx-auto p-6 mt-12 space-y-4">
+          <h1 className="text-2xl font-bold" style={{ color: COLORS.text }}>
+            Join {company} on GaitDesk
+          </h1>
+          <p className="text-sm" style={{ color: COLORS.muted }}>
+            You&apos;ve been invited to work for {company} as {withArticle(job)}. Make your GaitDesk account to accept —
+            it takes a minute.
+          </p>
+          <p className="text-sm" style={{ color: COLORS.text }}>
+            <span style={{ color: COLORS.muted }}>Email:</span> {result.email}
+          </p>
+          <AcceptInviteClient
+            token={token}
+            email={result.email}
+            askName
+            next={joinedLanding(result.role, result.company_id)}
+          />
+          <p className="text-xs" style={{ color: COLORS.muted }}>
+            Already have an account under a different email? Ask {company} to invite that one instead.
+          </p>
+        </main>
+      );
+    }
+
+    if (!result.email_matches) {
+      return (
+        <Notice title={`This invite is for ${result.email}`}>
+          <p>
+            You&apos;re signed in with a different account. Only the account under {result.email} can join {where}.
+          </p>
+          <p>If that address isn&apos;t yours to sign in with, ask {company} to invite the one you use.</p>
+          <SwitchAccount email={result.email} here={here} />
+        </Notice>
+      );
+    }
+
+    if (result.already_joined) {
+      return (
+        <Notice title={`You're already on ${where}`}>
+          <Link
+            href={joinedLanding(result.account_role, result.company_id)}
+            className="inline-block mt-2 font-medium hover:underline"
+            style={{ color: 'var(--accent)' }}
+          >
+            Go to your shows
+          </Link>
+        </Notice>
+      );
+    }
+
+    if (result.refusal) {
+      return (
+        <Notice title={`You can't join ${where} with this account`}>
+          <p>{result.refusal}</p>
+        </Notice>
+      );
+    }
+
+    const becomes = result.becomes ? INVITE_ROLE_NAMES[result.becomes] ?? result.becomes : null;
+    return (
+      <main className="max-w-md mx-auto p-6 mt-12">
+        <JoinCompany
+          token={token}
+          companyName={company}
+          confirm={
+            becomes
+              ? {
+                  title: `Join ${company} as ${withArticle(becomes)}?`,
+                  lines: [
+                    `Accepting makes your GaitDesk account ${withArticle(becomes)} account, on ${where}.`,
+                    'You keep your exhibitor profile, your horses and your entries, and you still sign up for shows as an exhibitor.',
+                  ],
+                  button: `Accept and join ${company}`,
+                }
+              : undefined
+          }
+        />
+      </main>
+    );
+  }
+
   return (
     <main className="max-w-md mx-auto p-6 mt-12 space-y-4">
       <h1 className="text-2xl font-bold" style={{ color: COLORS.text }}>
@@ -98,8 +241,7 @@ export default async function AcceptInvitePage({
       </h1>
       <p className="text-sm" style={{ color: COLORS.muted }}>
         You&apos;ve been invited to {INVITE_JOB[result.role] ?? 'join GaitDesk'}
-        {result.show_name ? ` for ${result.show_name}` : result.company_name ? ` for ${result.company_name}` : ''}. Set a
-        password to finish creating your account.
+        {result.show_name ? ` for ${result.show_name}` : ''}. Set a password to finish creating your account.
       </p>
       <div
         className="rounded border p-3 text-sm space-y-1"

@@ -23,8 +23,10 @@ key change needs:
   * `STRIPE_CONNECT_WEBHOOK_SECRET` -- the signing secret of the endpoint that
     listens to connected accounts (`/api/stripe/webhook/connect`).
   * `STRIPE_CARD_PERCENT_BP` / `STRIPE_CARD_FIXED_CENTS` -- the card rate the
-    processing fee is worked out from, 290 and 30 (2.9% + 30c, Stripe's US
-    standard rate) unless GaitDesk's account is priced otherwise.
+    processing fee on a payment to GaitDesk is worked out from, 290 and 30
+    (2.9% + 30c, Stripe's US standard rate) unless GaitDesk's account is
+    priced otherwise. A show company sets its own fee for its exhibitors
+    (migration 219); this rate is shown to it only for comparison.
 
 **Three kinds of money, and GaitDesk only ever holds its own.** A trainer's
 Pro subscription and a show company's GaitDesk invoice are charged on

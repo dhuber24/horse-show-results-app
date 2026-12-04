@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { API_URL, safeFetchBackend } from '@/lib/backend-fetch';
+import { withTermsVersion } from '@/lib/legal/acceptance';
 
 const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY || '';
 
@@ -18,7 +19,8 @@ export async function POST(
         'Content-Type': 'application/json',
         'X-API-Key': INTERNAL_API_KEY,
       },
-      body: JSON.stringify(body),
+      // Which Terms were agreed to is stamped here, never taken from the browser.
+    body: JSON.stringify(withTermsVersion(body)),
     },
   );
   return NextResponse.json(json, { status });

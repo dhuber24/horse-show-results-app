@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 import FoldingSection from '@/components/FoldingSection';
 import { errorMessage } from '@/lib/api-error';
-import type { StaffMember, StaffRequest } from '@/app/admin/my-company/MyCompanyStaff';
+import type { StaffMember, StaffRequest } from '@/app/admin/my-company/types';
 
 /** A company the caller may run the show under. */
 export type CompanyChoice = { id: string; name: string; personal: boolean };
@@ -293,7 +293,7 @@ export default function ShowCompanyStaff({
               <p className="text-sm" style={{ color: 'var(--muted)' }}>
                 Everyone at {company.name} works this show, and every other show it runs. Adding or
                 removing someone here changes {company.name}&apos;s own staff, the same list
-                as <Link href="/admin/my-company" className="underline">My Company Staff</Link>.
+                as <Link href="/admin/my-company?tab=staff" className="underline">My Company Staff</Link>.
               </p>
             </div>
 

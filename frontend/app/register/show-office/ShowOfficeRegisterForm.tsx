@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { signIn } from 'next-auth/react';
 import { useRouter } from 'next/navigation';
 import { errorMessage } from '@/lib/api-error';
+import TermsAgreement, { TERMS_NOT_ACCEPTED } from '@/components/TermsAgreement';
 
 export type OfficeRole = 'SHOW_MANAGER' | 'SHOW_SECRETARY';
 
@@ -81,6 +82,7 @@ export default function ShowOfficeRegisterForm({ initialRole }: { initialRole?: 
     password: '',
     confirm_password: '',
   });
+  const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -110,6 +112,10 @@ export default function ShowOfficeRegisterForm({ initialRole }: { initialRole?: 
       setError('Password must be at least 8 characters.');
       return;
     }
+    if (!agreed) {
+      setError(TERMS_NOT_ACCEPTED);
+      return;
+    }
 
     setLoading(true);
     setError(null);
@@ -123,6 +129,7 @@ export default function ShowOfficeRegisterForm({ initialRole }: { initialRole?: 
         email: form.email,
         password: form.password,
         organization_name: form.organization_name.trim() || null,
+        accept_terms: agreed,
       }),
     });
 
@@ -222,6 +229,8 @@ export default function ShowOfficeRegisterForm({ initialRole }: { initialRole?: 
           <li>{chosen ? chosen.nextStep : 'Build your first show, or get assigned to one by its manager.'}</li>
         </ol>
       </div>
+
+      <TermsAgreement checked={agreed} onChange={setAgreed} />
 
       {error && (
         <p className="text-sm px-3 py-2 rounded" style={{ backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}>

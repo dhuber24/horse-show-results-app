@@ -1059,6 +1059,11 @@ class User(Base):
     security_answer_set_at = Column(TIMESTAMP(timezone=True), nullable=True)
     security_answer_failed_attempts = Column(Integer, nullable=False, default=0, server_default="0")
     security_answer_locked_until = Column(TIMESTAMP(timezone=True), nullable=True)
+    # Migration 220: when the person ticked "I agree to the Terms of Service"
+    # making their own account, and the Terms' effective date then
+    # (`terms_acceptance.py`). NULL before 220, and on an account an admin made.
+    terms_accepted_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    terms_version = Column(Text, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     audits = relationship("ResultAudit", back_populates="changed_by_user")
@@ -1724,6 +1729,12 @@ class ShowCompany(Base):
     # The company's choice: a credit card payer pays the processing fee on top
     # of their balance, or the company absorbs it.
     pass_card_fees = Column(Boolean, nullable=False, server_default="false", default=False)
+    # Migration 219: the fee a credit card payer pays when it is passed on, as
+    # the company set it -- a percentage of the balance (basis points) plus a
+    # dollar amount (cents), added exactly, with no ceiling
+    # (`billing.company_card_fee_cents`). Starts at 2.9% + 30c.
+    card_fee_percent_bp = Column(Integer, nullable=False, server_default="290", default=290)
+    card_fee_fixed_cents = Column(Integer, nullable=False, server_default="30", default=30)
     # Migration 173: a Pro+ year bought by bank transfer, on its way -- so it is
     # not bought twice while it settles.
     pro_plus_payment_intent_id = Column(Text, nullable=True)
@@ -1742,6 +1753,31 @@ class ShowCompany(Base):
     verification_removed_at = Column(TIMESTAMP(timezone=True), nullable=True)
     # The company asked, from My Company.
     verification_requested_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    # Migration 217: the company's own details, from My Company's Details tab.
+    # Who to ask for -- the owner, club president or office manager, who need
+    # not have an account -- and the office's own phone, email and website.
+    contact_name = Column(Text, nullable=True)
+    contact_title = Column(Text, nullable=True)
+    contact_email = Column(Text, nullable=True)
+    contact_phone = Column(Text, nullable=True)
+    phone = Column(Text, nullable=True)
+    email = Column(Text, nullable=True)
+    website = Column(Text, nullable=True)
+    mailing_address = Column(Text, nullable=True)
+    mailing_city = Column(Text, nullable=True)
+    mailing_state = Column(Text, nullable=True)
+    mailing_zip = Column(Text, nullable=True)
+    # A bill goes to the mailing address unless this is false.
+    billing_same_as_mailing = Column(Boolean, nullable=False, server_default="true", default=True)
+    billing_name = Column(Text, nullable=True)
+    billing_address = Column(Text, nullable=True)
+    billing_city = Column(Text, nullable=True)
+    billing_state = Column(Text, nullable=True)
+    billing_zip = Column(Text, nullable=True)
+    # Gets GaitDesk's invoices too, beside the show managers; while it is
+    # blank, `contact_email` gets them (`show_companies.billing_address`).
+    billing_email = Column(Text, nullable=True)
+    details_updated_at = Column(TIMESTAMP(timezone=True), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     __table_args__ = (
@@ -1749,6 +1785,10 @@ class ShowCompany(Base):
         CheckConstraint(
             "verified_how IS NULL OR verified_how IN ('existing', 'admin', 'paid')",
             name="ck_show_companies_verified_how",
+        ),
+        CheckConstraint(
+            "card_fee_percent_bp >= 0 AND card_fee_fixed_cents >= 0",
+            name="ck_show_companies_card_fee",
         ),
     )
 
@@ -1908,6 +1948,93 @@ class ShowCompanyCrew(Base):
 
     company = relationship("ShowCompany", back_populates="crew")
     user = relationship("User", foreign_keys=[user_id])
+
+
+class ShowCompanyPerson(Base):
+    """The company's own card on one of its staff or crew (migration 217):
+    what the company typed about them, never what they keep on their own
+    profile. A company adds somebody by email without asking them, so reading
+    their profile through that would give any new company the phone of anybody
+    whose email it knew. Keyed on the person, so a card outlives a membership."""
+    __tablename__ = "show_company_people"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), nullable=False)
+    user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    phone = Column(Text, nullable=True)
+    address = Column(Text, nullable=True)
+    city = Column(Text, nullable=True)
+    state = Column(Text, nullable=True)
+    zip = Column(Text, nullable=True)
+    emergency_contact_name = Column(Text, nullable=True)
+    emergency_contact_phone = Column(Text, nullable=True)
+    notes = Column(Text, nullable=True)
+    updated_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now(), default=func.now())
+
+    __table_args__ = (UniqueConstraint("company_id", "user_id", name="uq_show_company_people"),)
+
+
+class ShowCompanyShowDefaults(Base):
+    """What a new show of the company's starts with (migration 217). Copied
+    onto the show when it is created (`company_show_defaults.apply_to_new_show`)
+    and never read again: the show's setup changes its own copy, and a change
+    here changes no show that exists. No row: the app's own defaults, which
+    are these columns' defaults and the same as `shows`'."""
+    __tablename__ = "show_company_show_defaults"
+
+    company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), primary_key=True)
+    back_number_per = Column(Text, nullable=False, server_default="exhibitor", default="exhibitor")
+    # NULL: Step 1 asks each time, as it always has. An `on_date` answer keeps
+    # a number of days before the first day, since the date is one show's.
+    self_entry_closes = Column(Text, nullable=True)
+    self_entry_days_before = Column(Integer, nullable=True)
+    entry_deadline_days_before = Column(Integer, nullable=True)
+    requires_coggins = Column(Boolean, nullable=False, server_default="true", default=True)
+    requires_health_certificate = Column(Boolean, nullable=False, server_default="false", default=False)
+    health_certificate_valid_days = Column(Integer, nullable=False, server_default="30", default=30)
+    requires_vaccination = Column(Boolean, nullable=False, server_default="false", default=False)
+    vaccination_valid_days = Column(Integer, nullable=False, server_default="365", default=365)
+    vaccination_notes = Column(Text, nullable=True)
+    requires_physical_document_check = Column(Boolean, nullable=False, server_default="true", default=True)
+    requires_membership_card_check = Column(Boolean, nullable=False, server_default="true", default=True)
+    requires_horse_age_check = Column(Boolean, nullable=False, server_default="true", default=True)
+    requires_registration_papers_check = Column(Boolean, nullable=False, server_default="true", default=True)
+    shavings_ban_outside = Column(Boolean, nullable=False, server_default="false", default=False)
+    stall_per_horse_required = Column(Boolean, nullable=False, server_default="false", default=False)
+    stall_inspection_required = Column(Boolean, nullable=False, server_default="false", default=False)
+    stall_inspection_fee_cents = Column(Integer, nullable=True)
+    stall_groups_enabled = Column(Boolean, nullable=False, server_default="false", default=False)
+    public_notes = Column(Text, nullable=True)
+    updated_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now(), default=func.now())
+
+    __table_args__ = (
+        CheckConstraint(
+            "back_number_per IN ('exhibitor', 'horse', 'pair')", name="ck_company_defaults_back_number_per"
+        ),
+        CheckConstraint(
+            "self_entry_closes IS NULL OR self_entry_closes IN ('class_start', 'office_only', 'on_date')",
+            name="ck_company_defaults_self_entry_closes",
+        ),
+        CheckConstraint(
+            "(self_entry_closes = 'on_date' AND self_entry_days_before BETWEEN 0 AND 365) "
+            "OR (self_entry_closes IS DISTINCT FROM 'on_date' AND self_entry_days_before IS NULL)",
+            name="ck_company_defaults_self_entry_days",
+        ),
+        CheckConstraint(
+            "entry_deadline_days_before IS NULL OR entry_deadline_days_before BETWEEN 0 AND 365",
+            name="ck_company_defaults_entry_deadline_days",
+        ),
+        CheckConstraint(
+            "health_certificate_valid_days BETWEEN 1 AND 3650 AND vaccination_valid_days BETWEEN 1 AND 3650",
+            name="ck_company_defaults_valid_days",
+        ),
+        CheckConstraint(
+            "stall_inspection_fee_cents IS NULL OR stall_inspection_fee_cents BETWEEN 1 AND 10000000",
+            name="ck_company_defaults_inspection_fee",
+        ),
+    )
 
 
 class ShowCompanyMember(Base):

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { safeFetchBackend } from '@/lib/backend-fetch';
 import { errorMessage } from '@/lib/api-error';
+import { withTermsVersion } from '@/lib/legal/acceptance';
 
 const API_URL = process.env.API_URL || 'http://backend:8000';
 
@@ -10,7 +11,8 @@ export async function POST(request: NextRequest) {
   const { json, status } = await safeFetchBackend(`${API_URL}/auth/register/trainer`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    // Which Terms were agreed to is stamped here, never taken from the browser.
+    body: JSON.stringify(withTermsVersion(body)),
   });
 
   if (status >= 400) {

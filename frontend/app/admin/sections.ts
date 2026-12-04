@@ -13,7 +13,7 @@ export type AdminSection = {
 export const MY_COMPANY_TILE: AdminSection = {
   href: '/admin/my-company',
   title: 'My Company',
-  description: 'Your plan, your managers and secretaries, and your crew of scribes and gate stewards — add or invite people, answer requests to join.',
+  description: 'Your company\'s details, your staff and crew, the settings every new show starts with, and your plan and invoices.',
   icon: 'S',
 };
 

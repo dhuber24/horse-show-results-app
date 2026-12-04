@@ -12,7 +12,7 @@ secretary's numbers, reported back.
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
 from cancellations import is_on_roster
 
@@ -1478,6 +1478,30 @@ def card_fee_cents(amount_cents: int, percent_bp: int, fixed_cents: int, cap_bp:
     return max(0, min(grossed_up, cap))
 
 
+# The most a show company may enter for its own card fee (migration 219). Not
+# a ceiling on the fee -- the company decides it, and answers for the card
+# networks' and its state's limits -- but a guard against a slip of the
+# keyboard: "29" typed for 2.9% would add 29% to every credit card payment.
+COMPANY_CARD_FEE_MAX_BP = 1_000  # 10%
+COMPANY_CARD_FEE_MAX_FIXED_CENTS = 5_000  # $50
+
+
+def company_card_fee_cents(amount_cents: int, percent_bp: int, fixed_cents: int) -> int:
+    """A show company's own card fee on an exhibitor's payment (migration
+    219): its percentage of `amount_cents`, rounded to the nearest cent, plus
+    its dollar amount -- exactly as the company set them.
+
+    Unlike `card_fee_cents` it is neither grossed up nor capped. The company
+    is the merchant and decides what to charge, and the payer sees the fee
+    before paying; what Stripe actually takes is between Stripe and the
+    company.
+    """
+    if amount_cents <= 0:
+        return 0
+    percent_part = (amount_cents * max(0, percent_bp) + 5_000) // 10_000
+    return percent_part + max(0, fixed_cents)
+
+
 def surcharge_applies(method_type: Optional[str], card_funding: Optional[str]) -> bool:
     """Is this payment method one a fee may be added to? A **credit** card only.
 
@@ -1496,11 +1520,16 @@ def payment_quote(
     pass_fee: bool,
     percent_bp: int,
     fixed_cents: int,
+    fee_rule: Callable[[int, int, int], int] = card_fee_cents,
 ) -> dict:
     """What one online payment of `amount_cents` costs the payer: the amount,
     the card fee on top (zero unless the payee passes it on and this is a
-    credit card), and the total charged."""
-    fee = card_fee_cents(amount_cents, percent_bp, fixed_cents) if pass_fee and surcharge_applies(
+    credit card), and the total charged.
+
+    `fee_rule` works the fee out from the amount and the rate: GaitDesk's own,
+    grossed up and capped (`card_fee_cents`, the default), or a show
+    company's, exactly as it set it (`company_card_fee_cents`)."""
+    fee = fee_rule(amount_cents, percent_bp, fixed_cents) if pass_fee and surcharge_applies(
         method_type, card_funding
     ) else 0
     return {

@@ -16,6 +16,7 @@ from show_companies import admin_emails, email_admins, place_in_company
 from trainer_registry import clean_disciplines, listing_email, listing_problem, unknown_disciplines
 from zip_locations import normalize_zip
 from welcome_email import send_welcome_email
+from terms_acceptance import AcceptsTerms, terms_acceptance
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +54,7 @@ class PasswordResetWithSecurityAnswer(BaseModel):
     new_password: str
 
 
-class UserRegister(BaseModel):
+class UserRegister(AcceptsTerms):
     email: EmailStr
     password: str
     first_name: str
@@ -65,7 +66,7 @@ class SecretaryCertificationIn(BaseModel):
     secretary_id_number: Optional[str] = None
 
 
-class ShowSecretaryRegister(BaseModel):
+class ShowSecretaryRegister(AcceptsTerms):
     email: EmailStr
     password: str
     first_name: str
@@ -76,7 +77,7 @@ class ShowSecretaryRegister(BaseModel):
     organization_name: Optional[str] = Field(default=None, max_length=200)
 
 
-class ShowManagerRegister(BaseModel):
+class ShowManagerRegister(AcceptsTerms):
     email: EmailStr
     password: str
     first_name: str
@@ -84,7 +85,7 @@ class ShowManagerRegister(BaseModel):
     organization_name: Optional[str] = Field(default=None, max_length=200)
 
 
-class TrainerRegister(BaseModel):
+class TrainerRegister(AcceptsTerms):
     email: EmailStr
     password: str
     first_name: str
@@ -337,6 +338,7 @@ async def register_user(
     background: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
+    terms = terms_acceptance(body)
     if len(body.password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters")
     validate_name_parts(body.first_name, body.last_name)
@@ -353,6 +355,7 @@ async def register_user(
         last_name=body.last_name.strip(),
         role="EXHIBITOR",  # self-registration always creates EXHIBITOR accounts
         hashed_password=hash_password(body.password),
+        **terms,
     )
     db.add(user)
     await db.flush()
@@ -382,6 +385,7 @@ async def register_show_secretary(
     background: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
+    terms = terms_acceptance(body)
     if len(body.password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters")
     validate_name_parts(body.first_name, body.last_name)
@@ -402,6 +406,7 @@ async def register_show_secretary(
         last_name=body.last_name.strip(),
         role="SHOW_SECRETARY",
         hashed_password=hash_password(body.password),
+        **terms,
     )
     db.add(user)
     await db.flush()
@@ -436,6 +441,7 @@ async def register_show_manager(
     background: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
+    terms = terms_acceptance(body)
     if len(body.password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters")
     validate_name_parts(body.first_name, body.last_name)
@@ -451,6 +457,7 @@ async def register_show_manager(
         last_name=body.last_name.strip(),
         role="SHOW_MANAGER",
         hashed_password=hash_password(body.password),
+        **terms,
     )
     db.add(user)
     await db.flush()
@@ -477,6 +484,7 @@ async def register_trainer(
     background: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
+    terms = terms_acceptance(body)
     if len(body.password) < 8:
         raise HTTPException(400, "Password must be at least 8 characters")
     if not body.private_phone.strip():
@@ -528,6 +536,7 @@ async def register_trainer(
         last_name=body.last_name.strip(),
         role="TRAINER",
         hashed_password=hash_password(body.password),
+        **terms,
     )
     db.add(user)
     await db.flush()

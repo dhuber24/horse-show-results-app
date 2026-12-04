@@ -70,6 +70,7 @@ from horse_rider_rules import rules_summary
 from venue_rings import adopt_venue_rings, apply_venue_change
 from self_entry import ON_DATE, class_entry_open, signup_open
 from show_access import SHOW_OFFICE_TABLES, show_office_users, worked_show_ids, works_show
+from company_show_defaults import apply_to_new_show, load_defaults
 from show_companies import (
     ALL_FEATURE_ROLES,
     ASSOCIATION_EXPORT,
@@ -339,7 +340,15 @@ async def create_show(
     # company on GaitDesk Free sets up no show (migration 169): this refuses
     # a caller with no company on Basic, Pro or Pro+.
     company_id = await show_setup_company_for(db, creator, x_user_role, body.company_id)
-    show = Show(**body.model_dump(exclude={"company_id"}), created_by_user_id=creator, company_id=company_id)
+    show = Show(
+        **body.model_dump(exclude={"company_id", "back_number_per"}),
+        created_by_user_id=creator,
+        company_id=company_id,
+    )
+    # Migration 217: the company's defaults for a new show -- its health
+    # papers, desk checks and stalling -- and the back numbers it uses unless
+    # the caller chose.
+    apply_to_new_show(show, await load_defaults(db, company_id), back_number_per=body.back_number_per)
     db.add(show)
     await db.flush()
     # Migration 204: a show at a venue starts with the venue's rings.

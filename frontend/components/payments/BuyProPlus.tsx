@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import BankVerificationNote from '@/components/payments/BankVerificationNote';
 import StripePaymentForm from '@/components/payments/StripePaymentForm';
 import { errorMessage } from '@/lib/api-error';
-import { cardRateLabel, formatCents, type PaymentSetup } from '@/lib/payments';
+import { cardFeeCapLabel, cardRateLabel, formatCents, type PaymentSetup } from '@/lib/payments';
 
 /** `ProPlusOfferOut` (migration 173). */
 interface ProPlusOffer {
@@ -98,8 +98,8 @@ export default function BuyProPlus({
             GaitDesk Pro+, {day(offer.starts_on)} to {day(offer.ends_on)}: {formatCents(offer.price_cents)}
           </span>
           . Pay by bank transfer for that amount, or by card — a credit card adds the{' '}
-          {cardRateLabel(setup.card_percent_bp, setup.card_fixed_cents)} processing fee, capped at{' '}
-          {setup.card_fee_cap_bp / 100}%; a debit card adds nothing.
+          {cardRateLabel(setup.card_percent_bp, setup.card_fixed_cents)} processing fee
+          {cardFeeCapLabel(setup.card_fee_cap_bp)}; a debit card adds nothing.
         </p>
         <StripePaymentForm
           setup={{ ...setup, pass_card_fees: false }}

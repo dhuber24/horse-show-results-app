@@ -15,9 +15,13 @@ export interface PaymentSetup {
   stripe_account: string | null;
   amount_cents: number;
   pass_card_fees: boolean;
+  /** The rate the fee is worked out from: a show company's own (migration
+   *  219), or Stripe's on a payment to GaitDesk. */
   card_percent_bp: number;
   card_fixed_cents: number;
-  card_fee_cap_bp: number;
+  /** The most the fee may be, as a share of the amount: 3% on a payment to
+   *  GaitDesk; null on a show company's, whose fee is exactly what it set. */
+  card_fee_cap_bp: number | null;
 }
 
 /** `PaymentQuoteOut`. */
@@ -92,17 +96,46 @@ export function formatCents(cents: number): string {
   return (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 }
 
-/** "2.9% + 30¢" */
-export function cardRateLabel(percentBp: number, fixedCents: number): string {
-  const percent = `${(percentBp / 100).toFixed(percentBp % 100 === 0 ? 0 : percentBp % 10 === 0 ? 1 : 2)}%`;
-  return fixedCents > 0 ? `${percent} + ${fixedCents}¢` : percent;
+/** "2.9%", "3%", "2.75%" */
+export function percentLabel(bp: number): string {
+  return `${(bp / 100).toFixed(bp % 100 === 0 ? 0 : bp % 10 === 0 ? 1 : 2)}%`;
 }
 
-/** The sentence a payment form shows before anything is typed. */
-export function cardFeeNotice(setup: Pick<PaymentSetup, 'pass_card_fees' | 'card_fee_cap_bp'>): string | null {
+/** "2.9% + 30¢", "3% + $1.00", "3%", "$2.00" */
+export function cardRateLabel(percentBp: number, fixedCents: number): string {
+  const fixed = fixedCents >= 100 ? formatCents(fixedCents) : `${fixedCents}¢`;
+  if (fixedCents <= 0) return percentLabel(percentBp);
+  if (percentBp <= 0) return fixed;
+  return `${percentLabel(percentBp)} + ${fixed}`;
+}
+
+/** ", capped at 3%" after a rate, or nothing where no ceiling applies. */
+export function cardFeeCapLabel(capBp: number | null): string {
+  return capBp == null ? '' : `, capped at ${percentLabel(capBp)}`;
+}
+
+/** The sentence a payment form shows before anything is typed: the show
+ *  company's own fee, or GaitDesk's ceiling on its own. */
+export function cardFeeNotice(
+  setup: Pick<PaymentSetup, 'pass_card_fees' | 'card_percent_bp' | 'card_fixed_cents' | 'card_fee_cap_bp'>,
+): string | null {
   if (!setup.pass_card_fees) return null;
-  const cap = `${setup.card_fee_cap_bp / 100}%`;
-  return `Paying by credit card adds a card processing fee of up to ${cap}. Debit cards and bank transfers add nothing.`;
+  const fee =
+    setup.card_fee_cap_bp == null
+      ? `a card processing fee of ${cardRateLabel(setup.card_percent_bp, setup.card_fixed_cents)}`
+      : `a card processing fee of up to ${percentLabel(setup.card_fee_cap_bp)}`;
+  return `Paying by credit card adds ${fee}. Debit cards and bank transfers add nothing.`;
+}
+
+/**
+ * What a show company's fee adds to an example balance, for its settings
+ * screen only (migration 219): its percentage to the nearest cent plus its
+ * dollar amount, the same sum as `billing.company_card_fee_cents`. Nobody is
+ * charged from this -- every real total is quoted by the backend.
+ */
+export function exampleCardFeeCents(amountCents: number, percentBp: number, fixedCents: number): number {
+  if (amountCents <= 0) return 0;
+  return Math.floor((amountCents * Math.max(0, percentBp) + 5_000) / 10_000) + Math.max(0, fixedCents);
 }
 
 /** "Paid by Visa ending 4242" style label for a quote. */
