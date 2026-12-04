@@ -315,7 +315,9 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'paying',
         q: 'How do I pay? Can I pay through GaitDesk?',
         a: [
-          'GaitDesk doesn\'t take payments. What I Owe on the show\'s page shows your itemized bill — class fees, stalls, shavings and the show\'s other charges — and you pay the show office the way they ask.',
+          'What I Owe on the show\'s page shows your itemized bill — class fees, stalls, shavings and the show\'s other charges.',
+          'Where the show takes payments online, What I Owe has Pay online: pay your balance by card or from your bank account. The money goes straight to the show company; GaitDesk never holds it. A show may add a fee to a credit card payment, and the payment screen shows it before you pay; a debit card or bank payment has no fee. A bank payment takes a few days to settle, and What I Owe says it\'s on its way until then.',
+          'Otherwise, pay the show office the way they ask.',
         ],
       },
       {
@@ -543,7 +545,8 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'payments-office',
         q: 'Does GaitDesk process payments?',
         a: [
-          'No. GaitDesk builds each exhibitor\'s bill from your fees and records the payments your office collects. Financials shows what has been billed, collected and is still owing, and its reports print or export to CSV.',
+          'GaitDesk builds each exhibitor\'s bill from your fees and records the payments your office collects. Financials shows what has been billed, collected and is still owing, and its reports print or export to CSV.',
+          'With GaitDesk Pro, exhibitors can also pay their balance online, by card or bank, from What I Owe. Choose Connect a Stripe account on My Company. The money goes straight to your company\'s own Stripe account, never through GaitDesk, and Stripe charges you its processing fee. You can pass the credit card fee on to exhibitors where surcharges are allowed. Payments made online show on each exhibitor\'s account alongside the ones you record.',
         ],
       },
       {
