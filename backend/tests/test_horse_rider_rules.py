@@ -414,3 +414,39 @@ def test_rules_out_lists_where_a_number_can_go():
     assert answered["limits"] == [
         {"rule": "horses_per_rider", "division_id": str(JR), "discipline_id": None, "max_count": 2}
     ]
+
+
+def test_a_rule_needs_its_numbers():
+    """No limit is answering "none": a rule needs its one number, or a number
+    for every division, event or pair a class runs in (2026-12-06)."""
+    from routers.horse_rider_rules import HorseRiderRulesIn, _missing_number
+
+    out = {
+        "divisions": [{"id": str(JR)}, {"id": str(SR)}],
+        "disciplines": [{"id": str(BARRELS)}],
+        "pairs": [{"division_id": str(JR), "discipline_id": str(BARRELS)}],
+    }
+
+    def body(**kw):
+        return HorseRiderRulesIn(**kw)
+
+    def limit(rule, division=None, discipline=None):
+        return {"rule": rule, "division_id": division, "discipline_id": discipline, "max_count": 2}
+
+    assert _missing_number(body(), out) is None
+    # One number for all: blank is refused, a number is fine.
+    assert "all divisions" in _missing_number(body(horses_per_rider="division"), out)
+    assert _missing_number(body(horses_per_rider="division", horses_per_rider_count=3), out) is None
+    # A number for each: every division needs one.
+    one = [limit(HORSES_PER_RIDER, JR)]
+    missing = _missing_number(body(horses_per_rider="division", horses_per_rider_each=True, limits=one), out)
+    assert missing == "Horses per rider: enter a number for each division, or choose No Rules."
+    both = one + [limit(HORSES_PER_RIDER, SR)]
+    assert _missing_number(body(horses_per_rider="division", horses_per_rider_each=True, limits=both), out) is None
+    # The other rule's numbers do not count, and pairs need a pair's number.
+    others = [limit(RIDERS_PER_HORSE, None, BARRELS)]
+    assert _missing_number(body(horses_per_rider="discipline", horses_per_rider_each=True, limits=others), out)
+    assert _missing_number(body(riders_per_horse="discipline", riders_per_horse_each=True, limits=others), out) is None
+    pair = [limit(RIDERS_PER_HORSE, JR, BARRELS)]
+    assert _missing_number(body(riders_per_horse="division_discipline", riders_per_horse_each=True, limits=pair), out) is None
+    assert _missing_number(body(riders_per_horse="division_discipline", riders_per_horse_each=True, limits=others), out)

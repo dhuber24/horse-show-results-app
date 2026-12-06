@@ -15,7 +15,7 @@ import { LayoutModeProvider } from '@/components/LayoutMode';
 // component makes (`refresh`, after a save) stands in for it.
 const ROUTER = { refresh: () => undefined } as unknown as AppRouterInstance;
 // An office setup step, so drawn as the office sees it: the desktop layout,
-// whose toggles say "click to expand".
+// whose toggles say "click to show".
 const render = (ui: ReactElement) =>
   renderDom(
     <LayoutModeProvider layout="desktop">
@@ -100,13 +100,33 @@ describe('HorseRiderRulesClient', () => {
   it('sets one number of horses per rider for all divisions', async () => {
     const user = userEvent.setup();
     render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
-    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! and)/));
+    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! per)/));
     // One number for all is the default; the list for each is not shown.
-    expect((screen.getByLabelText('One number for all divisions') as HTMLInputElement).checked).toBe(true);
+    expect((screen.getByLabelText(
+          'Max number of horses allowed for one rider is the same for all divisions. Enter the Max number here:',
+        ) as HTMLInputElement).checked).toBe(true);
     expect(screen.queryByRole('button', { name: /Numbers for 2 divisions/ })).toBeNull();
     await user.type(screen.getByLabelText('Horses per rider in all divisions'), '2');
     await user.click(screen.getByRole('button', { name: SAVE }));
     expect(puts[0].body).toEqual({ ...BODY, horses_per_rider: 'division', horses_per_rider_count: 2 });
+  });
+
+  it('asks for the one number of horses per rider for all events only once it is chosen', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
+    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Event/));
+    expect(
+      screen.getByText('Each event has a max number of horses per rider. Enter the max number of horses here:'),
+    ).toBeTruthy();
+    expect(screen.getByText('Max number of horses per rider depends on the event')).toBeTruthy();
+    await user.click(screen.getByLabelText('Max number of horses per rider depends on the event'));
+    expect(screen.getByText('Each event has a max number of horses per rider.')).toBeTruthy();
+    expect(screen.queryByText(/Enter the max number of horses here/)).toBeNull();
+    expect(
+      screen.getByText('Max number of horses per rider depends on the event, Enter the max number for each event below'),
+    ).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: /Numbers for 2 disciplines — 0 set.*click to show events/ }));
+    expect(screen.getByRole('button', { name: /click to hide events/ })).toBeTruthy();
   });
 
   it('refuses one number for all that is not a number', async () => {
@@ -122,13 +142,19 @@ describe('HorseRiderRulesClient', () => {
   it('sets a different number of horses per rider for each division, from a folded list', async () => {
     const user = userEvent.setup();
     render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
-    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! and)/));
-    await user.click(screen.getByLabelText('A different number for each division'));
+    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! per)/));
+    // Each option asks for its number only once it is chosen.
+    expect(screen.queryByText(/Enter the max number for each division below/)).toBeNull();
+    await user.click(screen.getByLabelText("Max number of horses per rider depends on the rider's division"));
+    expect(screen.getByText(/Enter the max number for each division below/)).toBeTruthy();
+    expect(screen.queryByText(/Enter the Max number here/)).toBeNull();
     expect(screen.queryByLabelText('Horses per rider in all divisions')).toBeNull();
     expect(screen.queryByLabelText('Horses per rider in Jr. (11-13)')).toBeNull();
-    await user.click(screen.getByRole('button', { name: /Numbers for 2 divisions — 0 set.*click to expand divisions/ }));
+    await user.click(screen.getByRole('button', { name: /Numbers for 2 divisions — 0 set.*click to show divisions/ }));
+    expect(screen.getByText('Max #')).toBeTruthy();
     await user.type(screen.getByLabelText('Horses per rider in Jr. (11-13)'), '2');
-    expect(screen.getByRole('button', { name: /Numbers for 2 divisions — 1 set.*click to collapse divisions/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Numbers for 2 divisions — 1 set.*click to hide divisions/ })).toBeTruthy();
+    await user.type(screen.getByLabelText('Horses per rider in Sr.'), '3');
     await user.click(screen.getByRole('button', { name: SAVE }));
     expect(puts).toHaveLength(1);
     expect(puts[0].url).toBe('/api/shows/s1/horse-rider-rules');
@@ -136,7 +162,10 @@ describe('HorseRiderRulesClient', () => {
       ...BODY,
       horses_per_rider: 'division',
       horses_per_rider_each: true,
-      limits: [{ rule: 'horses_per_rider', division_id: 'd-jr', discipline_id: null, max_count: 2 }],
+      limits: [
+        { rule: 'horses_per_rider', division_id: 'd-jr', discipline_id: null, max_count: 2 },
+        { rule: 'horses_per_rider', division_id: 'd-sr', discipline_id: null, max_count: 3 },
+      ],
     });
   });
 
@@ -145,29 +174,43 @@ describe('HorseRiderRulesClient', () => {
     render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
     await user.click(screen.getByLabelText(/^Number of Riders per Horse per Event Type\/Discipline/));
     await user.click(screen.getByLabelText('A different number for each event type/discipline'));
-    await user.click(screen.getByRole('button', { name: /click to expand disciplines/ }));
+    await user.click(screen.getByRole('button', { name: /click to show disciplines/ }));
     await user.type(screen.getByLabelText('Riders per horse in Barrel Racing'), '1');
+    await user.type(screen.getByLabelText('Riders per horse in Pole Bending'), '2');
     await user.click(screen.getByRole('button', { name: SAVE }));
     expect(puts[0].body).toEqual({
       ...BODY,
       riders_per_horse: 'discipline',
       riders_per_horse_each: true,
-      limits: [{ rule: 'riders_per_horse', division_id: null, discipline_id: 'e-barrels', max_count: 1 }],
+      limits: [
+        { rule: 'riders_per_horse', division_id: null, discipline_id: 'e-barrels', max_count: 1 },
+        { rule: 'riders_per_horse', division_id: null, discipline_id: 'e-poles', max_count: 2 },
+      ],
     });
   });
 
   it('lists division and discipline pairs grouped by discipline', async () => {
     const user = userEvent.setup();
     render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
-    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division and Event Type\/Discipline/));
-    expect(screen.getByLabelText('One number for all divisions and event types/disciplines')).toBeTruthy();
-    await user.click(screen.getByLabelText('A different number for each division and event type/discipline'));
+    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division per Event/));
+    expect(screen.getByLabelText('Max number of horses for one division per event:')).toBeTruthy();
+    expect(screen.queryByText(/Enter the max number of horses allowed per division\/event below/)).toBeNull();
+    await user.click(screen.getByLabelText('Max number of horses is different for each division and event.'));
+    expect(
+      screen.getByText(
+        'Max number of horses is different for each division and event. Enter the max number of horses allowed per division/event below:',
+      ),
+    ).toBeTruthy();
     await user.click(
-      screen.getByRole('button', { name: /3 division and discipline pairs.*click to expand divisions and disciplines/ }),
+      screen.getByRole('button', { name: /3 division and discipline pairs.*click to show divisions and disciplines/ }),
     );
+    await user.type(screen.getByLabelText('Horses per rider in Barrel Racing, Jr. (11-13)'), '1');
+    await user.type(screen.getByLabelText('Horses per rider in Barrel Racing, Sr.'), '2');
     await user.type(screen.getByLabelText('Horses per rider in Pole Bending, Jr. (11-13)'), '3');
     await user.click(screen.getByRole('button', { name: SAVE }));
     expect(puts[0].body.limits).toEqual([
+      { rule: 'horses_per_rider', division_id: 'd-jr', discipline_id: 'e-barrels', max_count: 1 },
+      { rule: 'horses_per_rider', division_id: 'd-sr', discipline_id: 'e-barrels', max_count: 2 },
       { rule: 'horses_per_rider', division_id: 'd-jr', discipline_id: 'e-poles', max_count: 3 },
     ]);
   });
@@ -182,19 +225,53 @@ describe('HorseRiderRulesClient', () => {
           answered: true,
           horses_per_rider: 'division',
           horses_per_rider_each: true,
-          limits: [{ rule: 'horses_per_rider', division_id: 'd-sr', discipline_id: null, max_count: 4 }],
+          limits: [
+            { rule: 'horses_per_rider', division_id: 'd-jr', discipline_id: null, max_count: 2 },
+            { rule: 'horses_per_rider', division_id: 'd-sr', discipline_id: null, max_count: 4 },
+          ],
         }}
       />,
     );
-    await user.click(screen.getByRole('button', { name: /Numbers for 2 divisions — 1 set/ }));
+    await user.click(screen.getByRole('button', { name: /Numbers for 2 divisions — 2 set/ }));
     const sr = screen.getByLabelText('Horses per rider in Sr.');
     await user.clear(sr);
     await user.type(sr, '0');
-    await user.click(screen.getByRole('button', { name: /click to collapse divisions/ }));
+    await user.click(screen.getByRole('button', { name: /click to hide divisions/ }));
     await user.click(screen.getByRole('button', { name: SAVE }));
     expect(puts).toHaveLength(0);
     expect(screen.getByRole('alert').textContent).toMatch(/1 to 99/);
     expect(screen.getByLabelText('Horses per rider in Sr.')).toBeTruthy();
+  });
+
+  it('refuses one number for all left blank: no limit is No Rules', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
+    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! per)/));
+    const box = screen.getByLabelText('Horses per rider in all divisions');
+    expect(box.getAttribute('aria-invalid')).toBe('false');
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Horses per rider: enter a number for all divisions, or choose No Rules.',
+    );
+    expect(box.getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('refuses a number for each with a box left blank, and opens the list it is in', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
+    await user.click(screen.getByLabelText(/^Number of Riders per Horse per Event Type\/Discipline/));
+    await user.click(screen.getByLabelText('A different number for each event type/discipline'));
+    await user.click(screen.getByRole('button', { name: /click to show disciplines/ }));
+    await user.type(screen.getByLabelText('Riders per horse in Barrel Racing'), '1');
+    await user.click(screen.getByRole('button', { name: /click to hide disciplines/ }));
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Riders per horse: enter a number for each event type/discipline, or choose No Rules.',
+    );
+    expect(screen.getByLabelText('Riders per horse in Pole Bending').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByLabelText('Riders per horse in Barrel Racing').getAttribute('aria-invalid')).toBe('false');
   });
 
   it('keeps the numbers of a choice it is not using', async () => {
@@ -229,7 +306,7 @@ describe('HorseRiderRulesClient', () => {
     expect(screen.queryByLabelText('A horse more than once in Class 90 (Egg & Spoon)')).toBeNull();
     // Ticking the box with nothing ticked under it opens the class list.
     await user.click(box);
-    expect(screen.getByRole('button', { name: /Allowed in 0 of 2 classes.*click to collapse classes/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Allowed in 0 of 2 classes.*click to hide classes/ })).toBeTruthy();
     expect(screen.getByText('not in high point')).toBeTruthy();
     await user.click(screen.getByLabelText('A horse more than once in Class 90 (Egg & Spoon)'));
     expect(screen.getByRole('button', { name: /Allowed in 1 of 2 classes/ })).toBeTruthy();
@@ -250,7 +327,7 @@ describe('HorseRiderRulesClient', () => {
         }}
       />,
     );
-    expect(screen.getByRole('button', { name: /Allowed in 1 of 2 classes.*click to expand classes/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Allowed in 1 of 2 classes.*click to show classes/ })).toBeTruthy();
     await user.click(screen.getByLabelText(/Allow a horse more than once in some classes/));
     expect(screen.queryByRole('button', { name: /Allowed in/ })).toBeNull();
     await user.click(screen.getByRole('button', { name: SAVE }));
@@ -277,7 +354,7 @@ describe('HorseRiderRulesClient', () => {
   it('folds each box from its title to a line saying what it is set to', async () => {
     const user = userEvent.setup();
     render(<HorseRiderRulesClient showId="s1" backNumberPer="horse" initial={RULES} />);
-    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! and)/));
+    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! per)/));
     await user.type(screen.getByLabelText('Horses per rider in all divisions'), '3');
 
     const back = screen.getByRole('button', { name: 'Back Numbers' });
@@ -302,7 +379,7 @@ describe('HorseRiderRulesClient', () => {
   it('folds every box to its line once a save succeeds', async () => {
     const user = userEvent.setup();
     render(<HorseRiderRulesClient showId="s1" backNumberPer="horse" initial={RULES} />);
-    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! and)/));
+    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division(?! per)/));
     await user.type(screen.getByLabelText('Horses per rider in all divisions'), '3');
     await user.click(screen.getByRole('button', { name: SAVE }));
 

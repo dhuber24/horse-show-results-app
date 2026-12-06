@@ -20,8 +20,9 @@ import { useTapOrClick } from '@/components/LayoutMode';
  * Under a choice, one number for all of its divisions or events, or a
  * different number for each (migration 214); the one number is the rule's,
  * whichever way it is counted. The lists of numbers start folded to a line
- * saying how many are set; a box left blank is no limit there. Until the office
- * saves, the show has no rules, and the banner says so.
+ * saying how many are set. Every box a rule shows needs a number: a show that
+ * wants no limit chooses No Rules (2026-12-06). Until the office saves, the
+ * show has no rules, and the banner says so.
  *
  * First on the page, who a back number belongs to (`shows.back_number_per`,
  * migrations 161 and 178) — moved here from Step 1 on 2026-12-02, since it is
@@ -48,7 +49,12 @@ type Division = {
 };
 type Discipline = { id: string; name: string; class_count: number };
 type Pair = { division_id: string; discipline_id: string; class_count: number };
-type Limit = { rule: RuleName; division_id: string | null; discipline_id: string | null; max_count: number };
+type Limit = {
+  rule: RuleName;
+  division_id: string | null;
+  discipline_id: string | null;
+  max_count: number;
+};
 /** A class, for the box that lets a horse into it more than once. */
 type StepClass = {
   id: string;
@@ -109,11 +115,17 @@ const labelOf = (d: Division) => d.label ?? d.name;
 
 function draftOf(rules: HorseRiderRules): Draft {
   return {
-    modes: { horses_per_rider: rules.horses_per_rider, riders_per_horse: rules.riders_per_horse },
+    modes: {
+      horses_per_rider: rules.horses_per_rider,
+      riders_per_horse: rules.riders_per_horse,
+    },
     numbers: Object.fromEntries(
       rules.limits.map((l) => [keyOf(l.rule, l.division_id, l.discipline_id), String(l.max_count)]),
     ),
-    each: { horses_per_rider: rules.horses_per_rider_each, riders_per_horse: rules.riders_per_horse_each },
+    each: {
+      horses_per_rider: rules.horses_per_rider_each,
+      riders_per_horse: rules.riders_per_horse_each,
+    },
     counts: {
       horses_per_rider: rules.horses_per_rider_count == null ? '' : String(rules.horses_per_rider_count),
       riders_per_horse: rules.riders_per_horse_count == null ? '' : String(rules.riders_per_horse_count),
@@ -133,7 +145,10 @@ function count(value: string | undefined): number | null {
   return Number.isInteger(n) && n >= 1 && n <= 99 ? n : Number.NaN;
 }
 
-const NOT_A_NUMBER = 'Enter a whole number from 1 to 99, or leave the box blank for no limit.';
+const NOT_A_NUMBER = 'Enter a whole number from 1 to 99.';
+/** A box left blank under a rule: no limit is No Rules, not a blank. */
+const NO_NUMBER = (rule: RuleName, where: string) =>
+  `${rule === 'horses_per_rider' ? 'Horses per rider' : 'Riders per horse'}: enter a number for ${where}, or choose No Rules.`;
 
 /** Which choice a number for one division, event or pair belongs to. */
 const shapeOf = (divisionId: string, disciplineId: string): RuleMode =>
@@ -142,17 +157,43 @@ const shapeOf = (divisionId: string, disciplineId: string): RuleMode =>
 /** The `requestOf` key of a rule's one number for all. */
 const COUNT_KEY = (rule: RuleName) => `${rule}|count`;
 
+/** The boxes a choice's list for a number each holds. */
+function listKeysOf(rule: RuleName, mode: Exclude<RuleMode, 'none'>, rules: HorseRiderRules): string[] {
+  if (mode === 'division') return rules.divisions.map((d) => keyOf(rule, d.id, null));
+  if (mode === 'discipline') return rules.disciplines.map((d) => keyOf(rule, null, d.id));
+  return rules.pairs.map((p) => keyOf(rule, p.division_id, p.discipline_id));
+}
+
 /** What a save sends — every number typed, whichever choice it was typed
- *  under — or why it cannot be sent yet. A box the office can see that is not
- *  a number stops the save; one under a choice it has left is dropped. */
-function requestOf(draft: Draft): { body: Record<string, unknown> } | { problem: string; key: string } {
+ *  under — or why it cannot be sent yet. A box the office can see that is
+ *  blank or not a number stops the save; one under a choice it has left is
+ *  dropped. */
+function requestOf(
+  draft: Draft,
+  rules: HorseRiderRules,
+): { body: Record<string, unknown> } | { problem: string; key: string } {
+  for (const rule of RULES) {
+    const mode = draft.modes[rule];
+    if (mode === 'none') continue;
+    if (!draft.each[rule]) {
+      if (count(draft.counts[rule]) == null)
+        return {
+          problem: NO_NUMBER(rule, PLACES[mode].all),
+          key: COUNT_KEY(rule),
+        };
+      continue;
+    }
+    const blank = listKeysOf(rule, mode, rules).find((k) => count(draft.numbers[k]) == null);
+    if (blank) return { problem: NO_NUMBER(rule, PLACES[mode].each), key: blank };
+  }
   const limits: Limit[] = [];
   for (const [key, value] of Object.entries(draft.numbers)) {
     const n = count(value);
     if (n == null) continue;
     const [rule, divisionId, disciplineId] = key.split('|') as [RuleName, string, string];
     if (Number.isNaN(n)) {
-      if (draft.each[rule] && draft.modes[rule] === shapeOf(divisionId, disciplineId)) return { problem: NOT_A_NUMBER, key };
+      if (draft.each[rule] && draft.modes[rule] === shapeOf(divisionId, disciplineId))
+        return { problem: NOT_A_NUMBER, key };
       continue;
     }
     limits.push({
@@ -192,6 +233,8 @@ function Collapsible({
   open,
   onToggle,
   children,
+  rows = true,
+  column,
 }: {
   summary: string;
   /** What the list holds, for the toggle: "divisions", "disciplines"… */
@@ -199,6 +242,11 @@ function Collapsible({
   open: boolean;
   onToggle: () => void;
   children: ReactNode;
+  /** Its children are the rows, shaded under the pointer (`data-rows`,
+   *  globals.css). False where they are groups that mark their own. */
+  rows?: boolean;
+  /** A title over the column of number boxes: "Max #". */
+  column?: string;
 }) {
   const tapOrClick = useTapOrClick();
   return (
@@ -212,27 +260,42 @@ function Collapsible({
       >
         <span>{summary}</span>
         <span className="text-xs shrink-0" style={{ color: COLORS.accent }}>
-          {`${tapOrClick('tap')} to ${open ? 'collapse' : 'expand'} ${toggle}`}
+          {`${tapOrClick('tap')} to ${open ? 'hide' : 'show'} ${toggle}`}
         </span>
       </button>
-      {open && <div className="px-3 pb-3 space-y-1">{children}</div>}
+      {open && (
+        <div className="px-3 pb-3">
+          {column && (
+            // Over the boxes, which are `NumberBox`'s width at the row's right.
+            <div className="flex justify-end pb-1 text-xs font-semibold" style={{ color: COLORS.muted }}>
+              <span className="w-20 text-center">{column}</span>
+            </div>
+          )}
+          <div className="space-y-1" data-rows={rows ? '' : undefined}>
+            {children}
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-/** A box for one number, 1-99; blank is no limit. */
+/** A box for one number, 1-99. Blank is marked once a save asked for it. */
 function NumberBox({
   id,
   value,
   onChange,
   aria,
+  flagBlank,
 }: {
   id: string;
   value: string;
   onChange: (value: string) => void;
   aria: string;
+  flagBlank: boolean;
 }) {
-  const invalid = Number.isNaN(count(value));
+  const n = count(value);
+  const invalid = Number.isNaN(n) || (flagBlank && n == null);
   return (
     <input
       id={id}
@@ -240,6 +303,7 @@ function NumberBox({
       inputMode="numeric"
       min={1}
       max={99}
+      required
       value={value}
       placeholder="—"
       onChange={(e) => onChange(e.target.value)}
@@ -258,6 +322,7 @@ function NumberRow({
   value,
   onChange,
   aria,
+  flagBlank,
 }: {
   id: string;
   label: string;
@@ -265,9 +330,10 @@ function NumberRow({
   value: string;
   onChange: (value: string) => void;
   aria: string;
+  flagBlank: boolean;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 text-sm py-0.5">
+    <div className="flex items-center justify-between gap-3 text-sm py-0.5 -mx-2 px-2 rounded">
       <label htmlFor={id} style={{ color: COLORS.text }}>
         {label}
         {hint && (
@@ -276,7 +342,7 @@ function NumberRow({
           </span>
         )}
       </label>
-      <NumberBox id={id} value={value} onChange={onChange} aria={aria} />
+      <NumberBox id={id} value={value} onChange={onChange} aria={aria} flagBlank={flagBlank} />
     </div>
   );
 }
@@ -284,7 +350,10 @@ function NumberRow({
 /** What one number covers, and what a number for each is set on, per choice. */
 const PLACES: Record<Exclude<RuleMode, 'none'>, { all: string; each: string }> = {
   division: { all: 'all divisions', each: 'each division' },
-  discipline: { all: 'all event types/disciplines', each: 'each event type/discipline' },
+  discipline: {
+    all: 'all event types/disciplines',
+    each: 'each event type/discipline',
+  },
   division_discipline: {
     all: 'all divisions and event types/disciplines',
     each: 'each division and event type/discipline',
@@ -292,6 +361,30 @@ const PLACES: Record<Exclude<RuleMode, 'none'>, { all: string; each: string }> =
 };
 
 const classes = (n: number) => `${n} class${n === 1 ? '' : 'es'}`;
+
+/** Horses per Rider's own words for the two numbers options, where the office
+ *  has set them: the option, and the prompt it adds once chosen. The rest say
+ *  "One number for …" and "A different number for …". */
+const HORSE_WORDS: Partial<Record<Exclude<RuleMode, 'none'>, { all: [string, string]; each?: [string, string] }>> = {
+  division: {
+    all: ['Max number of horses allowed for one rider is the same for all divisions.', ' Enter the Max number here:'],
+    each: [
+      "Max number of horses per rider depends on the rider's division",
+      ', Enter the max number for each division below:',
+    ],
+  },
+  discipline: {
+    all: ['Each event has a max number of horses per rider.', ' Enter the max number of horses here:'],
+    each: ['Max number of horses per rider depends on the event', ', Enter the max number for each event below'],
+  },
+  division_discipline: {
+    all: ['Max number of horses for one division per event:', ''],
+    each: [
+      'Max number of horses is different for each division and event.',
+      ' Enter the max number of horses allowed per division/event below:',
+    ],
+  },
+};
 
 /** The one horse per class rule, and the classes a show lets a horse into
  *  more than once. */
@@ -356,7 +449,11 @@ function OneHorseSection({
               onToggle={() => setOpen(!open)}
             >
               {rules.classes.map((c) => (
-                <label key={c.id} className="flex items-center gap-2 text-sm py-0.5" style={{ color: COLORS.text }}>
+                <label
+                  key={c.id}
+                  className="flex items-center gap-2 text-sm py-0.5 -mx-2 px-2 rounded"
+                  style={{ color: COLORS.text }}
+                >
                   <input
                     type="checkbox"
                     checked={ticked.has(c.id)}
@@ -394,6 +491,7 @@ function RuleSection({
   setMode,
   setEach,
   setCount,
+  flagBlank,
 }: {
   rule: RuleName;
   rules: HorseRiderRules;
@@ -406,6 +504,8 @@ function RuleSection({
   setMode: (mode: RuleMode) => void;
   setEach: (each: boolean) => void;
   setCount: (value: string) => void;
+  /** A save was stopped for a blank box: mark the blank ones. */
+  flagBlank: boolean;
 }) {
   const horses = rule === 'horses_per_rider';
   const noun = horses ? 'Horses per Rider' : 'Riders per Horse';
@@ -416,9 +516,9 @@ function RuleSection({
   const setInList = (keys: string[]) => keys.filter((k) => count(draft.numbers[k]) != null).length;
   /** The boxes each choice's list for a number each holds. */
   const listKeys: Record<Exclude<RuleMode, 'none'>, string[]> = {
-    division: rules.divisions.map((d) => keyOf(rule, d.id, null)),
-    discipline: rules.disciplines.map((d) => keyOf(rule, null, d.id)),
-    division_discipline: rules.pairs.map((p) => keyOf(rule, p.division_id, p.discipline_id)),
+    division: listKeysOf(rule, 'division', rules),
+    discipline: listKeysOf(rule, 'discipline', rules),
+    division_discipline: listKeysOf(rule, 'division_discipline', rules),
   };
   const listKey = (m: RuleMode) => `${rule}:${m}`;
 
@@ -426,6 +526,7 @@ function RuleSection({
     <Collapsible
       summary={`Numbers for ${rules.divisions.length} division${rules.divisions.length === 1 ? '' : 's'} — ${setInList(listKeys.division)} set`}
       toggle="divisions"
+      column="Max #"
       open={Boolean(open[listKey('division')])}
       onToggle={() => setOpen(listKey('division'), !open[listKey('division')])}
     >
@@ -438,6 +539,7 @@ function RuleSection({
           value={draft.numbers[keyOf(rule, d.id, null)] ?? ''}
           onChange={(v) => setNumber(keyOf(rule, d.id, null), v)}
           aria={`${aria} in ${labelOf(d)}`}
+          flagBlank={flagBlank}
         />
       ))}
     </Collapsible>
@@ -446,7 +548,8 @@ function RuleSection({
   const disciplineList = (
     <Collapsible
       summary={`Numbers for ${rules.disciplines.length} discipline${rules.disciplines.length === 1 ? '' : 's'} — ${setInList(listKeys.discipline)} set`}
-      toggle="disciplines"
+      toggle={horses ? 'events' : 'disciplines'}
+      column="Max #"
       open={Boolean(open[listKey('discipline')])}
       onToggle={() => setOpen(listKey('discipline'), !open[listKey('discipline')])}
     >
@@ -459,6 +562,7 @@ function RuleSection({
           value={draft.numbers[keyOf(rule, null, d.id)] ?? ''}
           onChange={(v) => setNumber(keyOf(rule, null, d.id), v)}
           aria={`${aria} in ${d.name}`}
+          flagBlank={flagBlank}
         />
       ))}
     </Collapsible>
@@ -475,6 +579,8 @@ function RuleSection({
     <Collapsible
       summary={`Numbers for ${rules.pairs.length} division and discipline pair${rules.pairs.length === 1 ? '' : 's'} — ${setInList(listKeys.division_discipline)} set`}
       toggle="divisions and disciplines"
+      column="Max #"
+      rows={false}
       open={Boolean(open[listKey('division_discipline')])}
       onToggle={() => setOpen(listKey('division_discipline'), !open[listKey('division_discipline')])}
     >
@@ -483,21 +589,24 @@ function RuleSection({
           <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: COLORS.muted }}>
             {disciplineName.get(group.disciplineId)}
           </p>
-          {group.pairs.map((p) => {
-            const division = divisionById.get(p.division_id);
-            const name = division ? labelOf(division) : '';
-            return (
-              <NumberRow
-                key={`${p.discipline_id}-${p.division_id}`}
-                id={`${rule}-pair-${p.discipline_id}-${p.division_id}`}
-                label={name}
-                hint={classes(p.class_count)}
-                value={draft.numbers[keyOf(rule, p.division_id, p.discipline_id)] ?? ''}
-                onChange={(v) => setNumber(keyOf(rule, p.division_id, p.discipline_id), v)}
-                aria={`${aria} in ${disciplineName.get(group.disciplineId)}, ${name}`}
-              />
-            );
-          })}
+          <div data-rows="">
+            {group.pairs.map((p) => {
+              const division = divisionById.get(p.division_id);
+              const name = division ? labelOf(division) : '';
+              return (
+                <NumberRow
+                  key={`${p.discipline_id}-${p.division_id}`}
+                  id={`${rule}-pair-${p.discipline_id}-${p.division_id}`}
+                  label={name}
+                  hint={classes(p.class_count)}
+                  value={draft.numbers[keyOf(rule, p.division_id, p.discipline_id)] ?? ''}
+                  onChange={(v) => setNumber(keyOf(rule, p.division_id, p.discipline_id), v)}
+                  aria={`${aria} in ${disciplineName.get(group.disciplineId)}, ${name}`}
+                  flagBlank={flagBlank}
+                />
+              );
+            })}
+          </div>
         </div>
       ))}
     </Collapsible>
@@ -507,12 +616,18 @@ function RuleSection({
   const numbers = (m: Exclude<RuleMode, 'none'>, list: ReactNode) => {
     const places = PLACES[m];
     const each = draft.each[rule];
+    const words = horses ? HORSE_WORDS[m] : undefined;
+    // The prompt to enter a number shows once its option is chosen.
+    const allLabel = words ? `${words.all[0]}${each ? '' : words.all[1]}` : `One number for ${places.all}`;
+    const eachLabel = words?.each
+      ? `${words.each[0]}${each ? words.each[1] : ''}`
+      : `A different number for ${places.each}`;
     return (
       <div className="space-y-2">
         <div className="flex items-center gap-3 text-sm">
           <label className="flex items-center gap-2" style={{ color: COLORS.text }}>
             <input type="radio" name={`${rule}-numbers`} checked={!each} onChange={() => setEach(false)} />
-            One number for {places.all}
+            {allLabel}
           </label>
           {!each && (
             <NumberBox
@@ -520,36 +635,45 @@ function RuleSection({
               value={draft.counts[rule]}
               onChange={setCount}
               aria={`${aria} in ${places.all}`}
+              flagBlank={flagBlank}
             />
           )}
         </div>
         <label className="flex items-center gap-2 text-sm" style={{ color: COLORS.text }}>
           <input type="radio" name={`${rule}-numbers`} checked={each} onChange={() => setEach(true)} />
-          A different number for {places.each}
+          {eachLabel}
         </label>
         {each && <div className="ml-6">{list}</div>}
       </div>
     );
   };
 
-  const options: { value: RuleMode; label: string; detail?: string; more?: ReactNode }[] = [
-    { value: 'none', label: 'No Rules (default) - Nothing will be enforced by GaitDesk' },
+  const options: {
+    value: RuleMode;
+    label: string;
+    detail?: string;
+    more?: ReactNode;
+  }[] = [
+    {
+      value: 'none',
+      label: 'No Rules (default) - Nothing will be enforced by GaitDesk',
+    },
     {
       value: 'division',
       label: `Number of ${noun} per Division`,
-      detail: "Counted across all of a division's classes.",
       more: numbers('division', divisionList),
     },
     {
       value: 'discipline',
-      label: `Number of ${noun} per Event Type/Discipline`,
-      detail: "Counted across all of an event's classes, whatever the division.",
+      label: horses ? `Number of ${noun} per Event` : `Number of ${noun} per Event Type/Discipline`,
+      detail: "Counted across all of an event's classes.",
       more: numbers('discipline', disciplineList),
     },
     {
       value: 'division_discipline',
-      label: `Number of ${noun} per Division and Event Type/Discipline`,
-      detail: "Counted across an event's classes within one division.",
+      label: horses
+        ? `Number of ${noun} per Division per Event`
+        : `Number of ${noun} per Division and Event Type/Discipline`,
       more: numbers('division_discipline', pairList),
     },
   ];
@@ -562,7 +686,7 @@ function RuleSection({
       summary += ` — a different number for ${PLACES[mode].each}, ${setInList(listKeys[mode])} set`;
     } else {
       const n = count(draft.counts[rule]);
-      summary += ` — ${n == null ? 'no limit' : Number.isNaN(n) ? 'not a number' : n} for ${PLACES[mode].all}`;
+      summary += ` — ${n == null ? 'no number yet' : Number.isNaN(n) ? 'not a number' : n} for ${PLACES[mode].all}`;
     }
   }
 
@@ -574,8 +698,8 @@ function RuleSection({
       onToggle={onToggleCard}
       hint={
         horses
-          ? 'Choose the rule that governs how many different horses one rider may show. Leave a box blank for no limit.'
-          : 'Choose the rule that governs how many different riders may show one horse. Leave a box blank for no limit.'
+          ? 'Choose the rule that governs how many different horses one rider may show.'
+          : 'Choose the rule that governs how many different riders may show one horse.'
       }
     >
       <fieldset className="space-y-2">
@@ -633,9 +757,11 @@ export default function HorseRiderRulesClient({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  // A save was stopped for a blank box: the blank boxes are marked from then on.
+  const [flagBlank, setFlagBlank] = useState(false);
 
   const savedDraft = useRef(draftOf(initial));
-  const request = requestOf(draft);
+  const request = requestOf(draft, rules);
   const canSave = 'body' in request;
   const changed = () => JSON.stringify(draft) !== JSON.stringify(savedDraft.current);
 
@@ -645,9 +771,10 @@ export default function HorseRiderRulesClient({
    *  `saveRules` — the button always saves an unanswered show's rules, leaving
    *  saves them only when they changed. */
   const save = async (saveRules: boolean): Promise<boolean> => {
-    const req = requestOf(draft);
+    const req = requestOf(draft, rules);
     if (saveRules && !('body' in req)) {
       setError(req.problem);
+      setFlagBlank(true);
       // Open the list the bad box is in, wherever it was folded. The one
       // number for all is never folded.
       const [rule, divisionId, disciplineId] = req.key.split('|');
@@ -681,7 +808,9 @@ export default function HorseRiderRulesClient({
         if (!res.ok) {
           const detail = body?.detail ?? body?.error;
           setError(
-            typeof detail === 'string' ? detail : (detail?.message as string | undefined) ?? 'Could not save these rules.',
+            typeof detail === 'string'
+              ? detail
+              : ((detail?.message as string | undefined) ?? 'Could not save these rules.'),
           );
           return false;
         }
@@ -723,7 +852,10 @@ export default function HorseRiderRulesClient({
     setError(null);
   };
   const setCount = (rule: RuleName) => (value: string) => {
-    setDraft((prev) => ({ ...prev, counts: { ...prev.counts, [rule]: value } }));
+    setDraft((prev) => ({
+      ...prev,
+      counts: { ...prev.counts, [rule]: value },
+    }));
     setSaved(false);
     setError(null);
   };
@@ -733,7 +865,10 @@ export default function HorseRiderRulesClient({
     setError(null);
   };
   const setNumber = (key: string, value: string) => {
-    setDraft((prev) => ({ ...prev, numbers: { ...prev.numbers, [key]: value } }));
+    setDraft((prev) => ({
+      ...prev,
+      numbers: { ...prev.numbers, [key]: value },
+    }));
     setSaved(false);
     setError(null);
   };
@@ -780,7 +915,11 @@ export default function HorseRiderRulesClient({
         <div
           className="rounded border p-3 text-sm"
           role="status"
-          style={{ borderColor: 'var(--warning)', backgroundColor: COLORS.subtle, color: COLORS.text }}
+          style={{
+            borderColor: 'var(--warning)',
+            backgroundColor: COLORS.subtle,
+            color: COLORS.text,
+          }}
         >
           <span className="font-medium">Not saved yet.</span> Until you save, this show has no horse or rider rules.
         </div>
@@ -811,6 +950,7 @@ export default function HorseRiderRulesClient({
           setMode={setMode(rule)}
           setEach={setEach(rule)}
           setCount={setCount(rule)}
+          flagBlank={flagBlank}
         />
       ))}
 

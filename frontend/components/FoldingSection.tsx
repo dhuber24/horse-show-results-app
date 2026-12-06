@@ -29,8 +29,8 @@ export function useFoldSection(): () => void {
  * (2026-12-03), so a long page is a column of one-line answers the office opens
  * one at a time:
  *
- * - **Its title folds and unfolds it**, saying *click to collapse* or *click to
- *   expand* (*tap*, on the mobile layout — `useTapOrClick`). Folded, it shows one line saying where it stands (`summary`) in
+ * - **Its title folds and unfolds it**, saying *click to hide* or *click to
+ *   show* (*tap*, on the mobile layout — `useTapOrClick`). Folded, it shows one line saying where it stands (`summary`) in
  *   place of its hint and controls.
  * - **A section with its own Save button folds once that save succeeds**, and
  *   stays open when it fails, so the reason is in view. Pass `open` and
@@ -97,7 +97,7 @@ export default function FoldingSection({
           >
             <span>{title}</span>
             <span aria-hidden="true" className="text-xs font-normal normal-case tracking-normal shrink-0">
-              {`${tapOrClick('tap')} to ${isOpen ? 'collapse' : 'expand'}`}
+              {`${tapOrClick('tap')} to ${isOpen ? 'hide' : 'show'}`}
             </span>
           </button>
         </h2>

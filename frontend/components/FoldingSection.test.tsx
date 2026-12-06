@@ -17,9 +17,9 @@ describe('FoldingSection', () => {
         </FoldingSection>
       </LayoutModeProvider>,
     );
-    expect(screen.getByText('click to expand')).toBeTruthy();
+    expect(screen.getByText('click to show')).toBeTruthy();
     await user.click(screen.getByRole('button', { name: 'Show Staff' }));
-    expect(screen.getByText('click to collapse')).toBeTruthy();
+    expect(screen.getByText('click to hide')).toBeTruthy();
   });
 
   it('starts folded when it has no Save button, showing its line and not its controls', () => {
@@ -31,7 +31,7 @@ describe('FoldingSection', () => {
     const title = screen.getByRole('button', { name: 'Rings & arenas' });
     expect(title.getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByText('2 rings: Main, Warm-up')).toBeTruthy();
-    expect(screen.getByText('tap to expand')).toBeTruthy();
+    expect(screen.getByText('tap to show')).toBeTruthy();
     expect(screen.queryByLabelText('New ring')).toBeNull();
     expect(screen.queryByText('Where classes run.')).toBeNull();
   });
@@ -47,7 +47,7 @@ describe('FoldingSection', () => {
     expect(screen.getByLabelText('Email')).toBeTruthy();
     expect(screen.getByText('Who works the show.')).toBeTruthy();
     expect(screen.queryByText('Run by Acme')).toBeNull();
-    expect(screen.getByText('tap to collapse')).toBeTruthy();
+    expect(screen.getByText('tap to hide')).toBeTruthy();
 
     await user.click(screen.getByRole('button', { name: 'Show Staff' }));
     expect(screen.queryByLabelText('Email')).toBeNull();

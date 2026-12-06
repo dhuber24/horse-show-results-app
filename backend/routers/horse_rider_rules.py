@@ -33,16 +33,15 @@ class LimitIn(BaseModel):
 class HorseRiderRulesIn(BaseModel):
     horses_per_rider: Mode = NONE
     riders_per_horse: Mode = NONE
-    # Under each answer: one number for every division or event (`_count`,
-    # None for no limit), or a different number for each (`_each`, `limits`)
-    # (migration 214).
+    # Under each answer: one number for every division or event (`_count`),
+    # or a different number for each (`_each`, `limits`) (migration 214). A
+    # rule needs its numbers (`_missing_number`): no limit is answering "none".
     horses_per_rider_each: bool = False
     horses_per_rider_count: Optional[int] = Field(default=None, ge=MIN_COUNT, le=MAX_COUNT)
     riders_per_horse_each: bool = False
     riders_per_horse_count: Optional[int] = Field(default=None, ge=MIN_COUNT, le=MAX_COUNT)
     # Every number the office has typed, for every answer -- the step keeps the
-    # ones it is not using, so switching back brings them back. A division or
-    # event left out has no limit.
+    # ones it is not using, so switching back brings them back.
     limits: list[LimitIn] = Field(default_factory=list, max_length=5000)
     # A horse more than once in a class (migration 213): the box, and the
     # classes it applies to. The ticks are kept while the box is off. None
@@ -167,6 +166,52 @@ def _rules_out(show, classes, divisions, disciplines, rules, limits) -> dict:
     }
 
 
+# Per answer: `_rules_out`'s list of places, the one number's words, a number each's.
+_PLACES = {
+    "division": ("divisions", "all divisions", "each division"),
+    "discipline": ("disciplines", "all event types/disciplines", "each event type/discipline"),
+    "division_discipline": (
+        "pairs",
+        "all divisions and event types/disciplines",
+        "each division and event type/discipline",
+    ),
+}
+_NOUNS = {"horses_per_rider": "Horses per rider", "riders_per_horse": "Riders per horse"}
+
+
+def _missing_number(body: HorseRiderRulesIn, out: dict) -> Optional[str]:
+    """Why these rules cannot be saved for want of a number, or None. A rule
+    other than "none" needs its one number, or -- a number for each -- one for
+    every division, event or pair a class runs in (`_rules_out`'s lists); a
+    show that wants no limit answers "none" (2026-12-06, on the user's
+    instruction)."""
+    for rule, noun in _NOUNS.items():
+        mode = getattr(body, rule)
+        if mode == NONE:
+            continue
+        key, all_of, each = _PLACES[mode]
+        if not getattr(body, f"{rule}_each"):
+            if getattr(body, f"{rule}_count") is None:
+                return f"{noun}: enter a number for {all_of}, or choose No Rules."
+            continue
+        have = {
+            (str(l.division_id) if l.division_id else None, str(l.discipline_id) if l.discipline_id else None)
+            for l in body.limits
+            if l.rule == rule
+        }
+        for place in out[key]:
+            scope = (
+                (place["id"], None)
+                if key == "divisions"
+                else (None, place["id"])
+                if key == "disciplines"
+                else (place["division_id"], place["discipline_id"])
+            )
+            if scope not in have:
+                return f"{noun}: enter a number for {each}, or choose No Rules."
+    return None
+
+
 @router.get("/shows/{show_id}/horse-rider-rules", dependencies=[Depends(require_admin_or_show_admin)])
 async def get_horse_rider_rules(
     show_id: UUID,
@@ -217,6 +262,9 @@ async def put_horse_rider_rules(
         if key in seen:
             raise _refuse(422, "DUPLICATE_LIMIT", "The same division or event has two numbers.")
         seen.add(key)
+    missing = _missing_number(body, _rules_out(show, classes, divisions, disciplines, rules, limits))
+    if missing:
+        raise _refuse(422, "MISSING_NUMBER", missing)
 
     if rules is None:
         rules = HorseRiderRules(show_id=show_id)
