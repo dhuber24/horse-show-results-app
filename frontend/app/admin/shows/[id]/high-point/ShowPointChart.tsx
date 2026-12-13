@@ -14,14 +14,14 @@ import { ChartGridEditor, ChartPreview } from '@/components/PointChart';
 import { useFoldSection } from '@/components/FoldingSection';
 import { useRegisterStepAutosave } from '../setup/_lib/StepAutosave';
 
-export type AssociationOption = { id: string; code: string; name: string };
-
 const inputStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--background)' } as const;
 const labelStyle = { color: 'var(--text-deep)' } as const;
 const primaryButton = { backgroundColor: 'var(--accent)', color: 'var(--surface)' } as const;
 const quietButton = { borderColor: 'var(--border)', color: 'var(--accent)', backgroundColor: 'var(--surface)' } as const;
 const panelStyle = { borderColor: 'var(--border-subtle)', backgroundColor: 'var(--background)' } as const;
 
+/** `associationId` is carried from the template and never asked for: it is a
+ *  label that scores nothing, and a question here read as choosing the rules. */
 type Draft = { name: string; associationId: string; notes: string; chart: ChartDraft };
 
 /** `custom`: built from scratch with *Create a custom High Point System*, so
@@ -86,7 +86,6 @@ export default function ShowPointChart({
   showName,
   templates,
   current,
-  associations,
   isAdmin,
 }: {
   showId: string;
@@ -95,7 +94,6 @@ export default function ShowPointChart({
    *  their company's (every company's, for an admin). */
   templates: PointSystem[];
   current: PointSystem | null;
-  associations: AssociationOption[];
   isAdmin: boolean;
 }) {
   const router = useRouter();
@@ -257,32 +255,16 @@ export default function ShowPointChart({
           {isOwn && ' Saving replaces the chart this show uses now.'}
         </p>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="flex flex-col gap-1">
-            <span className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>Name</span>
-            <input
-              value={draft.name}
-              onChange={(e) => updateDraft({ name: e.target.value })}
-              className="border rounded px-3 py-2 text-sm"
-              style={inputStyle}
-              maxLength={200}
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>Whose rules</span>
-            <select
-              value={draft.associationId}
-              onChange={(e) => updateDraft({ associationId: e.target.value })}
-              className="border rounded px-3 py-2 text-sm"
-              style={inputStyle}
-            >
-              <option value="">None — this show&apos;s own scale</option>
-              {associations.map((a) => (
-                <option key={a.id} value={a.id}>{a.code} — {a.name}</option>
-              ))}
-            </select>
-          </label>
-        </div>
+        <label className="flex flex-col gap-1">
+          <span className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>Name</span>
+          <input
+            value={draft.name}
+            onChange={(e) => updateDraft({ name: e.target.value })}
+            className="border rounded px-3 py-2 text-sm"
+            style={inputStyle}
+            maxLength={200}
+          />
+        </label>
 
         <label className="flex flex-col gap-1">
           <span className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>Notes</span>

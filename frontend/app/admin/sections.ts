@@ -31,7 +31,7 @@ export const CONTACT_MESSAGES_TILE: AdminSection = {
 const POINT_SYSTEMS_TILE: AdminSection = {
   href: '/admin/point-systems',
   title: 'Points Systems',
-  description: "Your organization's high-point charts — how a posted placing becomes points at your shows.",
+  description: "Your organization's own high-point templates — make one once and use it at any show you set up.",
   icon: 'P',
 };
 

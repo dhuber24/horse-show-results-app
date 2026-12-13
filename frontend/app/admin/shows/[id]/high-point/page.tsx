@@ -2,7 +2,6 @@ import Link from 'next/link';
 import { auth } from '@/auth';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import {
-  fetchAssociations,
   fetchHighPointClasses,
   fetchPointSystems,
   fetchShow,
@@ -13,7 +12,7 @@ import { formatPoints } from '@/lib/high-point';
 import HighPointClasses from './HighPointClasses';
 import TeamPointsSetting from './TeamPointsSetting';
 import ClubPointsSetup from '@/components/ClubPointsSetup';
-import ShowPointChart, { type AssociationOption } from './ShowPointChart';
+import ShowPointChart from './ShowPointChart';
 
 /**
  * The show's high point (migration 147): the chart its public leaderboard
@@ -29,11 +28,10 @@ export default async function ShowHighPointPage({ params }: { params: Promise<{ 
   const session = await auth();
   const isAdmin = (session?.user as { role?: string } | undefined)?.role === 'ADMIN';
   const headers = await getAuthHeaders();
-  const [show, systems, board, associations, highPoint] = await Promise.all([
+  const [show, systems, board, highPoint] = await Promise.all([
     fetchShow(id),
     fetchPointSystems(headers),
     fetchShowLeaderboard(id),
-    fetchAssociations(headers ?? undefined).catch(() => [] as AssociationOption[]),
     fetchHighPointClasses(id, headers),
   ]);
   const leaders = (board?.divisions ?? []).map((d) => ({ division: d.label ?? d.name, top: d.standings[0] }));
@@ -63,7 +61,6 @@ export default async function ShowHighPointPage({ params }: { params: Promise<{ 
           showName={show.name}
           templates={systems}
           current={board?.point_system ?? null}
-          associations={(associations as AssociationOption[]).map((a) => ({ id: a.id, code: a.code, name: a.name }))}
           isAdmin={isAdmin}
         />
       </section>

@@ -1,5 +1,5 @@
 import { auth } from '@/auth';
-import { fetchAssociations, fetchClasses, fetchHighPointClasses, fetchPointSystems, fetchShow } from '@/lib/api';
+import { fetchClasses, fetchHighPointClasses, fetchPointSystems, fetchShow } from '@/lib/api';
 import { API_URL, getAuthHeaders, readJsonBody } from '@/lib/backend-fetch';
 import type { PointSystem } from '@/lib/high-point';
 import StepLayout from '../../setup/_lib/StepLayout';
@@ -8,7 +8,7 @@ import { DeclineFeature } from '../../setup/_lib/SkipStep';
 import { buildSteps, featureDeclined } from '../../../_wizard/steps';
 import HighPointClasses from '../../high-point/HighPointClasses';
 import TeamPointsSetting from '../../high-point/TeamPointsSetting';
-import ShowPointChart, { type AssociationOption } from '../../high-point/ShowPointChart';
+import ShowPointChart from '../../high-point/ShowPointChart';
 import ClassScoringClient, { type ScoringClass, type SheetOption } from './ClassScoringClient';
 import FoldingSection from '@/components/FoldingSection';
 
@@ -68,13 +68,12 @@ export default async function ScoringStepPage({
   const session = await auth();
   const isAdmin = (session?.user as { role?: string } | undefined)?.role === 'ADMIN';
   const headers = (await getAuthHeaders()) || {};
-  const [show, classes, stepsInput, templates, current, associations, highPoint] = await Promise.all([
+  const [show, classes, stepsInput, templates, current, highPoint] = await Promise.all([
     fetchShow(id),
     fetchClasses(id),
     fetchStepCounts(id),
     fetchPointSystems(headers),
     fetchShowPointSystem(id, headers),
-    fetchAssociations(headers).catch(() => [] as AssociationOption[]),
     fetchHighPointClasses(id, headers),
   ]);
   const pointClasses = highPoint.classes;
@@ -132,7 +131,6 @@ export default async function ScoringStepPage({
             showName={show.name}
             templates={templates}
             current={current}
-            associations={(associations as AssociationOption[]).map((a) => ({ id: a.id, code: a.code, name: a.name }))}
             isAdmin={isAdmin}
           />
           {/* Which classes count (migration 167) — the same list as the High

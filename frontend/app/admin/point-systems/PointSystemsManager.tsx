@@ -42,8 +42,11 @@ function draftFrom(system: PointSystem): Draft {
 /**
  * Points systems (migrations 147, 148): the charts that turn a posted placing
  * into high-point points, each kept by a show company for its own shows. A
- * GaitDesk admin sees every company's, and may keep one under no company,
- * which only admins can use. Each association scores its own way, usually scaled by
+ * manager or secretary is shown their company's alone, called **templates**,
+ * and starts with none: the page leaves the GaitDesk standard charts to the
+ * show and circuit pickers. A GaitDesk admin sees every company's and the
+ * standard ones, and may keep one under no company, which makes it a standard
+ * one. Each association scores its own way, usually scaled by
  * class size, so a chart is a grid — a row per class size the rules name, a
  * column per place. A flat scale is one row starting at 1. The largest row at
  * or below a class's size applies, which is how a printed chart's "11 or more
@@ -60,18 +63,23 @@ export default function PointSystemsManager({
   isAdmin,
 }: {
   initialSystems: PointSystem[];
+  /** For an admin's association tag; empty for anybody else, who has none. */
   associations: AssociationOption[];
   /** The companies the caller may keep a system under, organizations first. */
   owners: PointSystemOwner[];
   isAdmin: boolean;
 }) {
   // Somebody in one company is never asked which; an admin always is, since
-  // "no company" means a system only admins can use.
+  // "no company" means a GaitDesk standard system.
   const choosesOwner = isAdmin || owners.length > 1;
   const defaultOwner = isAdmin ? '' : (owners[0]?.id ?? '');
+  // Every new template is kept by a company, so an account in none has nowhere
+  // to save one. Said before the chart is typed in, not after.
+  const canCreate = isAdmin || owners.length > 0;
+  const noun = isAdmin ? 'points system' : 'template';
   const [systems, setSystems] = useState<PointSystem[]>(initialSystems);
-  // The company's own charts first -- the ones it can change -- then the
-  // GaitDesk standard ones it can choose or start one of its own from.
+  // Companies' charts first, then the GaitDesk standard ones (an admin's list
+  // only).
   const ordered = [...systems].sort(
     (a, b) => Number(a.standard) - Number(b.standard) || a.name.localeCompare(b.name),
   );
@@ -85,12 +93,14 @@ export default function PointSystemsManager({
     setDraft(next);
     setError(null);
   };
+  const startNew = () =>
+    edit({ id: null, name: '', companyId: defaultOwner, associationId: '', notes: '', chart: blankChart() });
   const update = (patch: Partial<Draft>) => setDraft((d) => (d ? { ...d, ...patch } : d));
 
   const save = async () => {
     if (!draft) return;
     if (!draft.name.trim()) {
-      setError('Give the points system a name.');
+      setError(`Give the ${noun} a name.`);
       return;
     }
     const chart = awardsFromChart(draft.chart);
@@ -114,7 +124,7 @@ export default function PointSystemsManager({
       });
       const body = await res.json().catch(() => null);
       if (!res.ok) {
-        setError(errorMessage(body, 'The points system could not be saved.'));
+        setError(errorMessage(body, `The ${noun} could not be saved.`));
         return;
       }
       const saved = body as PointSystem;
@@ -134,7 +144,7 @@ export default function PointSystemsManager({
       const res = await fetch(`/api/point-systems/${system.id}`, { method: 'DELETE' });
       if (!res.ok) {
         const body = await res.json().catch(() => null);
-        setDeleteError({ id: system.id, message: errorMessage(body, 'The points system could not be deleted.') });
+        setDeleteError({ id: system.id, message: errorMessage(body, `The ${noun} could not be deleted.`) });
         return;
       }
       setSystems((list) => list.filter((s) => s.id !== system.id));
@@ -146,26 +156,20 @@ export default function PointSystemsManager({
 
   return (
     <div className="space-y-6">
-      {!draft && (
-        <button
-          type="button"
-          onClick={() =>
-            edit({ id: null, name: '', companyId: defaultOwner, associationId: '', notes: '', chart: blankChart() })
-          }
-          className="px-4 py-2 rounded text-sm font-medium"
-          style={primaryButton}
-        >
-          + Add a points system
+      {/* With no templates yet, the button is in the empty state below. */}
+      {!draft && canCreate && (isAdmin || systems.length > 0) && (
+        <button type="button" onClick={startNew} className="px-4 py-2 rounded text-sm font-medium" style={primaryButton}>
+          {isAdmin ? '+ Add a points system' : '+ Create a template'}
         </button>
       )}
 
       {draft && (
         <section className="border rounded-lg p-4 space-y-4" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
           <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>
-            {draft.id ? `Edit ${draft.name || 'points system'}` : 'New points system'}
+            {draft.id ? `Edit ${draft.name || noun}` : `New ${noun}`}
           </h2>
 
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className={isAdmin ? 'grid gap-3 sm:grid-cols-2' : 'grid gap-3'}>
             <label className="flex flex-col gap-1">
               <span className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>Name</span>
               <input
@@ -177,20 +181,25 @@ export default function PointSystemsManager({
                 maxLength={200}
               />
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>Whose rules</span>
-              <select
-                value={draft.associationId}
-                onChange={(e) => update({ associationId: e.target.value })}
-                className="border rounded px-3 py-2 text-sm"
-                style={inputStyle}
-              >
-                <option value="">None — a show or club&apos;s own scale</option>
-                {associations.map((a) => (
-                  <option key={a.id} value={a.id}>{a.code} — {a.name}</option>
-                ))}
-              </select>
-            </label>
+            {/* A tag on the card and nothing more: it scores nothing. Only an
+                admin's list, with every association's chart in it, needs one;
+                asking a company whose rules it follows read as picking them. */}
+            {isAdmin && (
+              <label className="flex flex-col gap-1">
+                <span className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>Association tag</span>
+                <select
+                  value={draft.associationId}
+                  onChange={(e) => update({ associationId: e.target.value })}
+                  className="border rounded px-3 py-2 text-sm"
+                  style={inputStyle}
+                >
+                  <option value="">None — a show or club&apos;s own scale</option>
+                  {associations.map((a) => (
+                    <option key={a.id} value={a.id}>{a.code} — {a.name}</option>
+                  ))}
+                </select>
+              </label>
+            )}
           </div>
 
           {choosesOwner && (
@@ -208,7 +217,7 @@ export default function PointSystemsManager({
                 ))}
               </select>
               <span className="text-xs" style={{ color: 'var(--muted)' }}>
-                Only people in this organization see the system and can choose it for a show or circuit.
+                Only people in this organization see the {noun} and can choose it for a show or circuit.
               </span>
             </label>
           )}
@@ -231,7 +240,7 @@ export default function PointSystemsManager({
           {error && <p className="text-sm" style={{ color: 'var(--error)' }}>{error}</p>}
           <div className="flex items-center gap-3">
             <button type="button" onClick={save} disabled={busy} className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50" style={primaryButton}>
-              {busy ? 'Saving…' : 'Save points system'}
+              {busy ? 'Saving…' : `Save ${noun}`}
             </button>
             <button type="button" onClick={() => edit(null)} disabled={busy} className="text-sm hover:underline" style={{ color: 'var(--muted)' }}>
               Cancel
@@ -241,11 +250,25 @@ export default function PointSystemsManager({
       )}
 
       {systems.length === 0 ? (
-        <p className="text-sm" style={{ color: 'var(--muted)' }}>
-          {isAdmin
-            ? 'No show management organization has a points system yet.'
-            : 'Your show management organization has no points systems yet. Add each association’s chart from its rule book, and your shows and circuits can then choose one.'}
-        </p>
+        isAdmin ? (
+          <p className="text-sm" style={{ color: 'var(--muted)' }}>
+            No show management organization has a points system yet.
+          </p>
+        ) : !draft && (
+          <section className="border border-dashed rounded-lg px-4 py-10 text-center space-y-3" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
+            <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>No templates yet</h2>
+            <p className="text-sm max-w-md mx-auto" style={{ color: 'var(--muted)' }}>
+              {canCreate
+                ? 'Create a template with the points each place earns. It is then listed under “Your organization” on the Scoring step of every show you set up.'
+                : 'Your account isn’t in a show management organization yet, so there is nowhere to keep a template. Ask GaitDesk to set your show management organization up.'}
+            </p>
+            {canCreate && (
+              <button type="button" onClick={startNew} className="px-4 py-2 rounded text-sm font-medium" style={primaryButton}>
+                Create a template
+              </button>
+            )}
+          </section>
+        )
       ) : (
         <ul className="space-y-3">
           {ordered.map((system) => {
@@ -261,34 +284,44 @@ export default function PointSystemsManager({
                         {system.standard ? 'GaitDesk standard' : system.company_name}
                       </span>
                     )}
-                    {system.association_code && (
+                    {isAdmin && system.association_code && (
                       <span className="ml-2 text-xs font-mono font-semibold px-2 py-0.5 rounded" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent)' }}>
                         {system.association_code}
                       </span>
                     )}
                   </div>
-                  <div className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
-                    Used by {system.show_count} {system.show_count === 1 ? 'show' : 'shows'} and{' '}
-                    {system.circuit_count} {system.circuit_count === 1 ? 'circuit' : 'circuits'}
-                  </div>
+                  {/* Counts only what scores by this very system. A show that
+                      used the template took a copy (migration 153), so "Used
+                      by 0 shows" would be wrong under a template in regular
+                      use: a company is told only when there is something. */}
+                  {(isAdmin || system.show_count + system.circuit_count > 0) && (
+                    <div className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+                      Used by {system.show_count} {system.show_count === 1 ? 'show' : 'shows'} and{' '}
+                      {system.circuit_count} {system.circuit_count === 1 ? 'circuit' : 'circuits'}
+                    </div>
+                  )}
                   {system.notes && <p className="text-sm mt-1" style={labelStyle}>{system.notes}</p>}
                 </div>
                 <div className="flex items-center gap-3 text-sm">
-                  {/* A starting point for a company that scores a little
-                      differently: the chart opens as a new system under the
-                      company, keeping the template's name -- the template
-                      itself is badged, so the two cannot be confused. A show
-                      that only wants its own copy takes it on the show's High
-                      Point page instead. */}
+                  {/* The chart opened as a new system. A company's copy sits
+                      beside the original under the same owner, where names are
+                      unique, so it takes a name of its own. A show takes its
+                      copy on its Scoring step or High Point page instead. */}
                   <button
                     type="button"
-                    onClick={() => edit({ ...draftFrom(system), id: null, companyId: defaultOwner })}
+                    onClick={() =>
+                      edit(
+                        isAdmin
+                          ? { ...draftFrom(system), id: null, companyId: defaultOwner }
+                          : { ...draftFrom(system), id: null, name: `${system.name.slice(0, 193)} (copy)` },
+                      )
+                    }
                     disabled={busy || Boolean(draft)}
-                    title="Start a points system for your organization from this chart"
+                    title={isAdmin ? 'Start a points system from this chart' : 'Start another template from this one'}
                     className="hover:underline disabled:opacity-40"
                     style={{ color: 'var(--accent)' }}
                   >
-                    Use this template
+                    {isAdmin ? 'Use this template' : 'Make a copy'}
                   </button>
                   {editable && (
                   <button type="button" onClick={() => edit(draftFrom(system))} disabled={busy || Boolean(draft)} className="hover:underline disabled:opacity-40" style={{ color: 'var(--accent)' }}>
