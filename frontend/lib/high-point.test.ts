@@ -7,6 +7,7 @@ import {
   chartDraftFrom,
   placeLimit,
   setChartCell,
+  setChartFrom,
   setChartTo,
   topStandings,
   type PointAward,
@@ -56,6 +57,37 @@ describe('ranges', () => {
     const chart = setChartTo(chartDraftFrom(APHA_START), 0, '9');
     // Row 1 is now 2–9, so it may pay down to 9th.
     expect(placeLimit(chart.bands, 0)).toBe(9);
+  });
+});
+
+describe('typing where a row starts', () => {
+  const rows = (...starts: number[]) => ({
+    places: 1,
+    bands: starts.map((n) => ({ minEntries: String(n), points: ['1'] })),
+  });
+  const starts = (chart: { bands: { minEntries: string }[] }) => chart.bands.map((b) => b.minEntries);
+
+  it('ends the row at the same size, whether that is higher or lower', () => {
+    expect(starts(setChartFrom(rows(1, 2, 3), 1, '5'))).toEqual(['1', '5', '6']);
+    expect(starts(setChartFrom(rows(1, 5, 10), 1, '3'))).toEqual(['1', '3', '4']);
+  });
+
+  it('moves later rows only as far as they must go', () => {
+    // 3–4, 5–9, 10–14, 15 & over: the rows past 6 are already clear of it.
+    expect(starts(setChartFrom(rows(3, 5, 10, 15), 0, '6'))).toEqual(['6', '7', '10', '15']);
+    expect(starts(setChartFrom(rows(3, 5, 10, 15), 0, '12'))).toEqual(['12', '13', '14', '15']);
+  });
+
+  it('leaves every other row alone until there is a number', () => {
+    expect(starts(setChartFrom(rows(1, 5, 10), 1, ''))).toEqual(['1', '', '10']);
+  });
+
+  it('moves nothing from the last row, which has no end', () => {
+    expect(starts(setChartFrom(rows(1, 2), 1, '7'))).toEqual(['1', '7']);
+  });
+
+  it('a raised end pushes the rows it passes, which would otherwise read 7–2', () => {
+    expect(starts(setChartTo(rows(1, 2, 3), 0, '6'))).toEqual(['1', '7', '8']);
   });
 });
 

@@ -344,15 +344,33 @@ export function setChartCell(chart: ChartDraft, bandIndex: number, place: number
   };
 }
 
-/** Where a row starts. Neither this nor `setChartTo` clears a cell: a cell past
- *  a row's range is greyed out and not saved, but it keeps what was typed --
- *  typing "14" goes through "1" on the way, and that must not wipe the row it
- *  briefly narrowed. */
+/** Start a row at `value`, and move each row after it up only as far as it must
+ *  go to stay after the one before: a row's end is the next row's start less
+ *  one, so a next row left behind would read "7–2". Rows already clear of it
+ *  keep their ranges. */
+function startRowAt(bands: ChartRow[], index: number, value: string): ChartRow[] {
+  const next = bands.map((b, i) => (i === index ? { ...b, minEntries: value } : b));
+  for (let i = index + 1; i < next.length; i++) {
+    const before = wholeNumber(next[i - 1].minEntries);
+    const from = wholeNumber(next[i].minEntries);
+    if (before === null || from === null || from > before) break;
+    next[i] = { ...next[i], minEntries: String(before + 1) };
+  }
+  return next;
+}
+
+/** Where a row starts, and so where it ends: typing 5 makes the row 5–5, ready
+ *  to be raised to a range, and starts the next row at 6. Nothing but the
+ *  row's own start moves until a whole number is typed.
+ *
+ *  Neither this nor `setChartTo` clears a cell: a cell past a row's range is
+ *  greyed out and not saved, but it keeps what was typed -- typing "14" goes
+ *  through "1" on the way, and that must not wipe the row it briefly narrowed. */
 export function setChartFrom(chart: ChartDraft, bandIndex: number, value: string): ChartDraft {
-  return {
-    ...chart,
-    bands: chart.bands.map((b, i) => (i === bandIndex ? { ...b, minEntries: value } : b)),
-  };
+  const from = wholeNumber(value);
+  const bands = startRowAt(chart.bands, bandIndex, value);
+  if (from === null || bandIndex + 1 >= bands.length) return { ...chart, bands };
+  return { ...chart, bands: startRowAt(bands, bandIndex + 1, String(from + 1)) };
 }
 
 /** Where a row ends is where the next one starts, less one -- so typing the end
@@ -361,10 +379,14 @@ export function setChartTo(chart: ChartDraft, bandIndex: number, value: string):
   if (bandIndex + 1 >= chart.bands.length) return chart;
   const top = Number(value);
   const nextFrom = value.trim() === '' || !Number.isFinite(top) ? '' : String(Math.trunc(top) + 1);
-  return {
-    ...chart,
-    bands: chart.bands.map((b, i) => (i === bandIndex + 1 ? { ...b, minEntries: nextFrom } : b)),
-  };
+  return { ...chart, bands: startRowAt(chart.bands, bandIndex + 1, nextFrom) };
+}
+
+/** Whether a row ends before it starts, which no range of class sizes can. */
+export function endsBeforeItStarts(bands: ChartRow[], index: number): boolean {
+  const from = wholeNumber(bands[index].minEntries);
+  const top = rowTop(bands, index);
+  return from !== null && top !== null && top < from;
 }
 
 /** Widen or narrow every row to `places` columns, within what any row may pay. */

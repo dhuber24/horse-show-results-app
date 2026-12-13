@@ -1,9 +1,11 @@
 'use client';
 
+import { useRef } from 'react';
 import {
   addChartBand,
   bandLabel,
   chartBands,
+  endsBeforeItStarts,
   formatPoints,
   ordinal,
   placeLimit,
@@ -80,13 +82,21 @@ export function ChartGridEditor({
 }) {
   const widest = widestRow(chart.bands);
   const { bands } = chart;
+  // The chart as it was when a class-size box was entered. A class size moves
+  // the rows below it, so each keystroke is worked out from here rather than
+  // from the one before: "144" corrected to "14" leaves no row pushed to 145.
+  const beforeTyping = useRef<ChartDraft | null>(null);
+  const startTyping = () => {
+    beforeTyping.current = chart;
+  };
 
   return (
     <div className="space-y-2">
       <div className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>Points by place</div>
       <p className="text-xs" style={{ color: 'var(--muted)' }}>
         One row per range of class sizes, the way the rules print them &mdash; 3&ndash;4, 5&ndash;9,
-        10&ndash;14. Typing where a row ends starts the next row one higher. A row pays as many
+        10&ndash;14. Typing where a row starts fills in the same size for where it ends; raise the
+        second number for a range, and the next row starts one higher. A row pays as many
         places as the largest class in its range, so a 5&ndash;9 row can pay down to 9th; the last
         row covers every bigger class and pays as many places as its first size. A class
         smaller than the first row earns nothing. A flat 6-5-4-3-2-1 scale is two rows,
@@ -113,7 +123,9 @@ export function ChartGridEditor({
                       min={1}
                       inputMode="numeric"
                       value={band.minEntries}
-                      onChange={(e) => onChange(setChartFrom(chart, bandIndex, e.target.value))}
+                      onFocus={startTyping}
+                      onBlur={() => { beforeTyping.current = null; }}
+                      onChange={(e) => onChange(setChartFrom(beforeTyping.current ?? chart, bandIndex, e.target.value))}
                       aria-label={`Row ${bandIndex + 1}: smallest class size`}
                       className="border rounded px-2 py-1 w-16 text-sm"
                       style={inputStyle}
@@ -126,10 +138,18 @@ export function ChartGridEditor({
                     ) : (
                       <input
                         type="number"
-                        min={1}
+                        min={band.minEntries || 1}
                         inputMode="numeric"
                         value={rowTop(bands, bandIndex) ?? ''}
-                        onChange={(e) => onChange(setChartTo(chart, bandIndex, e.target.value))}
+                        onFocus={startTyping}
+                        // Not while typing: "14" in a row from 5 starts as "1".
+                        onBlur={() => {
+                          beforeTyping.current = null;
+                          if (endsBeforeItStarts(bands, bandIndex)) {
+                            onChange(setChartTo(chart, bandIndex, band.minEntries));
+                          }
+                        }}
+                        onChange={(e) => onChange(setChartTo(beforeTyping.current ?? chart, bandIndex, e.target.value))}
                         aria-label={`Row ${bandIndex + 1}: largest class size`}
                         title="Where this row ends. The next row starts one higher."
                         className="border rounded px-2 py-1 w-16 text-sm"
