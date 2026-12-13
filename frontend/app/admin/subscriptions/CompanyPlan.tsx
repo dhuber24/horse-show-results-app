@@ -113,15 +113,15 @@ export default function CompanyPlan({
             : onGrant
             ? `On ${company.effective_plan_label}${onGrant.ends_on ? ` through ${formatDay(onGrant.ends_on)}; ${company.plan_label} after that` : ', with no end date'}. Shows that start while it runs cost nothing per exhibitor. `
             : lapsedSince
-            ? `Pro+ renewal unpaid since ${formatDay(lapsedSince)}: the company sets up no show, and its shows that hadn't finished by then are frozen until it renews or moves to Basic or Pro. `
+            ? `Pro+ renewal unpaid since ${formatDay(lapsedSince)}: the organization sets up no show, and its shows that hadn't finished by then are frozen until it renews or moves to Basic or Pro. `
             : onProPlus && renews
               ? `On ${company.effective_plan_label} through ${formatDay(yearEnds)}. It renews as Pro+, and its shows freeze if the renewal isn't paid. `
             : onProPlus
             ? `On ${company.effective_plan_label} through ${formatDay(yearEnds)}; ${company.plan_label} after that. `
             : company.plan === 'free'
-              ? 'GaitDesk Free: the company can staff itself but set up no show until it picks Basic or Pro. '
+              ? 'GaitDesk Free: the organization can staff itself but set up no show until it picks Basic or Pro. '
               : `${company.plan_label}, at ${formatRate(company.plan_rate_cents)} per exhibitor registered to each of its shows. `}
-          The company picks Basic or Pro itself on My Company. <TapOrClick word="Tap" /> a plan to move it here: the change reaches
+          The organization picks Basic or Pro itself on My Organization. <TapOrClick word="Tap" /> a plan to move it here: the change reaches
           every account in it and every show it runs straight away, is logged for pricing, and emails its show
           managers. Pro+ opens a form to start a paid year.
         </p>

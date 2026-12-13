@@ -82,7 +82,7 @@ function PersonLine({ name, email, role, badge }: { name: string; email: string;
  * Setup Step 1's staff, drawn from the company that runs the show (migration
  * 156). Everybody in the company works the show, so this list *is* the
  * company's: adding or removing somebody here changes who works for the
- * company, on every show it runs — the same list as My Company Staff, through
+ * company, on every show it runs — the same list as My Organization Staff, through
  * the same rules. Adding is a request a GaitDesk admin approves (migration
  * 149), unless an admin is the one adding.
  *
@@ -159,11 +159,11 @@ export default function ShowCompanyStaff({
     const { ok } = await send(
       `/api/shows/${showId}/company`,
       { method: 'PUT', body: JSON.stringify({ company_id: companyId }) },
-      'The show could not be put under that company.',
+      'The show could not be put under that organization.',
     );
     if (ok) {
       setChanging(false);
-      setNotice(`${target?.name ?? 'The company'} runs this show now. Everyone in it works the show.`);
+      setNotice(`${target?.name ?? 'The organization'} runs this show now. Everyone in it works the show.`);
     }
   }
 
@@ -231,18 +231,18 @@ export default function ShowCompanyStaff({
     ? `Run by ${company.name}, with ${
         companyCount === 1 ? '1 manager or secretary' : `${companyCount} managers and secretaries`
       }`
-    : 'No company runs this show yet';
+    : 'No organization runs this show yet';
 
   const companyPicker = (onCancel?: () => void) => (
     <div className="flex gap-2 flex-wrap items-center">
       <select
         value={pick}
         onChange={(e) => setPick(e.target.value)}
-        aria-label="Company that runs this show"
+        aria-label="Organization that runs this show"
         className="border rounded px-3 py-2 text-sm flex-1 min-w-0"
         style={inputStyle}
       >
-        <option value="" disabled>Choose a company…</option>
+        <option value="" disabled>Choose an organization…</option>
         {(company ? otherChoices : staff.choices).map((c) => (
           <option key={c.id} value={c.id}>{c.name}{c.personal ? ' (independent)' : ''}</option>
         ))}
@@ -251,11 +251,11 @@ export default function ShowCompanyStaff({
         type="button"
         onClick={() => pick && chooseCompany(pick)}
         disabled={busy || !pick}
-        title={!pick ? 'Choose a company first' : undefined}
+        title={!pick ? 'Choose an organization first' : undefined}
         className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50"
         style={primaryButton}
       >
-        {company ? 'Move the show' : 'Run it under this company'}
+        {company ? 'Move the show' : 'Run it under this organization'}
       </button>
       {onCancel && (
         <button type="button" onClick={onCancel} className="text-sm hover:underline" style={{ color: 'var(--muted)' }}>
@@ -286,21 +286,21 @@ export default function ShowCompanyStaff({
                     className="text-sm hover:underline"
                     style={{ color: 'var(--accent)' }}
                   >
-                    Change company
+                    Change organization
                   </button>
                 )}
               </div>
               <p className="text-sm" style={{ color: 'var(--muted)' }}>
                 Everyone at {company.name} works this show, and every other show it runs. Adding or
                 removing someone here changes {company.name}&apos;s own staff, the same list
-                as <Link href="/admin/my-company?tab=staff" className="underline">My Company Staff</Link>.
+                as <Link href="/admin/my-company?tab=staff" className="underline">My Organization Staff</Link>.
               </p>
             </div>
 
             {changing && (
               <div className="rounded border p-3 space-y-2" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--warning-bg)' }}>
                 <p className="text-sm" style={{ color: 'var(--text-deep)' }}>
-                  Moving the show changes who works it. Everyone at the new company works it, and
+                  Moving the show changes who works it. Everyone at the new organization works it, and
                   {' '}{company.name}&apos;s staff stop unless they are also listed below as working this show.
                 </p>
                 {companyPicker(() => setChanging(false))}
@@ -319,8 +319,8 @@ export default function ShowCompanyStaff({
                   Asking to join ({asking.length})
                 </h4>
                 <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                  They typed {company.name} as their company when they signed up. Approve only people who work for you.
-                  {!staff.adds_directly && ' GaitDesk then confirms it, since everyone in the company gets its paid features.'}
+                  They typed {company.name} as their organization when they signed up. Approve only people who work for you.
+                  {!staff.adds_directly && ' GaitDesk then confirms it, since everyone in the organization gets its paid features.'}
                 </p>
                 <ul className="divide-y rounded border" style={listStyle}>
                   {asking.map((request) => (
@@ -388,9 +388,9 @@ export default function ShowCompanyStaff({
                 <ul className="divide-y rounded border" style={listStyle}>
                   {company.members.map((member) => {
                     const blocked = member.is_me
-                      ? `To leave ${company.name}, use My Company Staff. From here it would also take you off this show.`
+                      ? `To leave ${company.name}, use My Organization Staff. From here it would also take you off this show.`
                       : member.is_owner
-                        ? 'This is their own company, named after them. They cannot be removed from it.'
+                        ? 'This is their own organization, named after them. They cannot be removed from it.'
                         : null;
                     return (
                       <li key={member.user_id} className="px-3 py-2 space-y-1" style={listStyle}>
@@ -466,7 +466,7 @@ export default function ShowCompanyStaff({
                 </div>
                 <p className="text-xs" style={{ color: 'var(--muted)' }}>
                   They need a show manager or show secretary account.
-                  {!staff.adds_directly && ' A GaitDesk admin approves each new member, since everyone in the company gets its paid features.'}
+                  {!staff.adds_directly && ' A GaitDesk admin approves each new member, since everyone in the organization gets its paid features.'}
                 </p>
               </form>
             )}
@@ -474,11 +474,11 @@ export default function ShowCompanyStaff({
         ) : (
           <div className="space-y-3">
             <h3 className="text-base font-semibold" style={{ color: 'var(--foreground)' }}>
-              Which company runs this show?
+              Which organization runs this show?
             </h3>
             <p className="text-sm" style={{ color: 'var(--muted)' }}>
-              This show isn&apos;t under a company yet, so only the people listed below work it. Choose the
-              company that runs it and all of its managers and secretaries will work it too.
+              This show isn&apos;t under an organization yet, so only the people listed below work it. Choose the
+              organization that runs it and all of its managers and secretaries will work it too.
             </p>
             {staff.can_change ? (
               companyPicker()
@@ -548,7 +548,7 @@ function byRoleThenName(a: { role: string; full_name: string }, b: { role: strin
  * Each role keeps its own per-show table (`show_managers`, `show_secretaries`,
  * `show_scribes`, `show_gate_stewards`); adding somebody goes to the one their
  * account's role names. Scribes and gate stewards are picked from the company's
- * crew on My Company (migration 169) -- an admin picks from everybody. Anybody
+ * crew on My Organization (migration 169) -- an admin picks from everybody. Anybody
  * new is invited by email with the role the office chooses: a scribe or gate
  * steward also joins the crew when they accept, a secretary works this show
  * only (`routers/user_invites.py`).
@@ -746,7 +746,7 @@ function GuestStaff({
         <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
           {companyName
             ? `People who work this show only: a manager or secretary hired for the weekend, the scribes who enter placings, and the gate stewards who run the in-gate. They aren't part of ${companyName} and don't see its other shows.`
-            : 'Everyone who works this show until it has a company: managers, secretaries, scribes and gate stewards.'}
+            : 'Everyone who works this show until it has an organization: managers, secretaries, scribes and gate stewards.'}
         </p>
       </div>
 
@@ -779,7 +779,7 @@ function GuestStaff({
 
       {people.length === 0 ? (
         <p className="text-sm" style={{ color: 'var(--muted)' }}>
-          {companyName ? 'Nobody from outside the company.' : 'Nobody is assigned to this show.'}
+          {companyName ? 'Nobody from outside the organization.' : 'Nobody is assigned to this show.'}
         </p>
       ) : (
         <ul className="divide-y rounded border" style={listStyle}>

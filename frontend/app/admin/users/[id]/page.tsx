@@ -201,8 +201,8 @@ export default async function UserDetailPage({
         <section className="p-5 rounded-lg border" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
           <h2 className="text-base font-semibold mb-1" style={{ color: 'var(--foreground)' }}>Show Management Organizations</h2>
           <p className="text-xs mb-3" style={{ color: 'var(--muted)' }}>
-            Paid features reach this account through the companies it works for. Add or remove it on the
-            company&apos;s page.
+            Paid features reach this account through the organizations it works for. Add or remove it on the
+            organization&apos;s page.
           </p>
           {companies.length === 0 ? (
             <p className="text-sm" style={{ color: 'var(--muted)' }}>
@@ -221,7 +221,7 @@ export default async function UserDetailPage({
                       {company.name}
                     </Link>
                     {company.owner_user_id === user.id && (
-                      <span className="ml-2 text-xs" style={{ color: 'var(--muted)' }}>their own company</span>
+                      <span className="ml-2 text-xs" style={{ color: 'var(--muted)' }}>their own organization</span>
                     )}
                     <p className="text-xs" style={{ color: 'var(--muted)' }}>
                       {on.length === 0 ? 'No paid features on' : on.map((f) => f.label).join(', ')}

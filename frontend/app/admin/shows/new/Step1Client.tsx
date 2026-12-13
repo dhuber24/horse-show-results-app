@@ -381,7 +381,7 @@ export default function Step1Client({
               className="w-full border rounded px-3 py-2"
               style={{ borderColor: COLORS.border }}
             >
-              <option value="" disabled>Choose a company…</option>
+              <option value="" disabled>Choose an organization…</option>
               {companies.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -390,7 +390,7 @@ export default function Step1Client({
               ))}
             </select>
             <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
-              Everyone at this company works the show. You can move it later on Basics &amp; Staff.
+              Everyone at this organization works the show. You can move it later on Basics &amp; Staff.
             </p>
           </Field>
         )}
@@ -478,7 +478,7 @@ export default function Step1Client({
           />
           {prefilled && (
             <p className="text-xs mt-2" style={{ color: COLORS.muted }}>
-              Filled in from your company&apos;s Show Settings on My Company — change anything for this show.
+              Filled in from your organization&apos;s Show Settings on My Organization — change anything for this show.
             </p>
           )}
         </div>

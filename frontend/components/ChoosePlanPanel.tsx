@@ -10,7 +10,7 @@ import { PRO_PLUS, formatDay, formatRate, type CompanyRef, type PlanInfo, type P
  * Pick GaitDesk Basic or Pro for a company (migration 169), or ask about Pro+.
  *
  * Where a company on Free meets the wall -- the New Show page -- and where it
- * changes plan later, on My Company. Choosing is **agreeing to the price**,
+ * changes plan later, on My Organization. Choosing is **agreeing to the price**,
  * so the box must be ticked; nothing is charged now, and each show is
  * invoiced after it runs. The plans and their prices come from the backend
  * (`show_companies.PLANS`); nothing here spells one.
@@ -57,7 +57,7 @@ export default function ChoosePlanPanel({
   if (companies.length === 0) {
     return (
       <p className="text-sm" style={{ color: 'var(--muted)' }}>
-        Your account isn&apos;t in a show management organization yet. Ask GaitDesk to set your company up.
+        Your account isn&apos;t in a show management organization yet. Ask GaitDesk to set your organization up.
       </p>
     );
   }
@@ -106,7 +106,7 @@ export default function ChoosePlanPanel({
         </h2>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
           Nothing is charged now. Each show is billed after it runs, per exhibitor registered to it, at the plan
-          your company was on during the show — and is paid for before you set up the next one.
+          your organization was on during the show — and is paid for before you set up the next one.
         </p>
       </div>
 
@@ -185,8 +185,8 @@ export default function ChoosePlanPanel({
       <label className="flex items-start gap-2 text-sm" style={{ color: 'var(--text-deep)' }}>
         <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-1" />
         <span>
-          I agree that GaitDesk bills my company, after each show, for every exhibitor registered to it at the
-          plan&apos;s price, and that each show is paid for before my company sets up its next one.
+          I agree that GaitDesk bills my organization, after each show, for every exhibitor registered to it at the
+          plan&apos;s price, and that each show is paid for before my organization sets up its next one.
         </span>
       </label>
 

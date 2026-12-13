@@ -140,7 +140,7 @@ def test_a_basic_show_refuses_its_office_and_names_the_plan(monkeypatch):
     assert refused.value.status_code == 403
     assert refused.value.detail == show_feature_not_enabled_message(FINANCIAL_REPORTS)
     assert PLANS[PRO].label in refused.value.detail
-    assert "this show's company" in refused.value.detail
+    assert "this show's organization" in refused.value.detail
 
 
 def test_an_admin_passes_a_show_gate_without_a_lookup(monkeypatch):

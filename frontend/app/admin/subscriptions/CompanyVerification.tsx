@@ -87,7 +87,7 @@ export default function CompanyVerification({
       <div className="text-xs space-y-1" style={{ color: 'var(--muted)' }}>
         <p>
           Putting somebody on a show lets the office read their phone, home address and emergency contact, so
-          verification decides who a company can put there.
+          verification decides who an organization can put there.
         </p>
         <ul className="list-disc pl-5 space-y-0.5">
           <li>

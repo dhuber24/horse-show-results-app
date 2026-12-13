@@ -52,7 +52,7 @@ function CircuitFields({ form, onChange, systems, idPrefix, current }: {
         <select id={`${idPrefix}-system`} value={form.pointSystemId} onChange={(e) => onChange({ pointSystemId: e.target.value })}
           className="border rounded px-3 py-2 text-sm" style={inputStyle}>
           <option value="">Not chosen yet — no standings until one is</option>
-          {foreign && <option value={foreign.id}>{foreign.name} (another company&apos;s)</option>}
+          {foreign && <option value={foreign.id}>{foreign.name} (another organization&apos;s)</option>}
           {systems.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
       </label>

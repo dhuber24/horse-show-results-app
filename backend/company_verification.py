@@ -61,9 +61,9 @@ def not_verified() -> HTTPException:
         {
             "code": NOT_VERIFIED_CODE,
             "message": (
-                "GaitDesk hasn't verified this show's company yet. Until it has, the office "
+                "GaitDesk hasn't verified this show's organization yet. Until it has, the office "
                 "can add people who signed up to one of its shows, or type somebody in. "
-                "Ask for verification on My Company."
+                "Ask for verification on My Organization."
             ),
         },
     )

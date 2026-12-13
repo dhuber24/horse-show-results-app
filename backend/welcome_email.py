@@ -107,7 +107,7 @@ ROLE_WELCOMES: dict[str, RoleWelcome] = {
             "Your scribes enter placings at the ring, and results go public "
             "when a class is posted -- on the show's results pages and on any "
             "board you put up in the arena.",
-            "You belong to a show management organization. At My Company Staff "
+            "You belong to a show management organization. At My Organization Staff "
             "you can ask for colleagues to be added; a GaitDesk administrator "
             "approves each one.",
         ),
@@ -211,16 +211,16 @@ ROLE_WELCOMES: dict[str, RoleWelcome] = {
         facts=(
             "You can reach everything in GaitDesk, including every paid feature.",
             "Only an administrator creates show management organizations. Plans "
-            "are changed by hand at Manage Subscriptions: a company's, and a "
+            "are changed by hand at Manage Subscriptions: an organization's, and a "
             "trainer's Pro.",
             "Requests waiting on you are counted on the admin home: somebody "
-            "asking to join one on the Show Management Organizations tile, and a "
-            "company or trainer asking for a plan on the Manage Subscriptions tile.",
+            "asking to join one on the Show Management Organizations tile, and an "
+            "organization or trainer asking for a plan on the Manage Subscriptions tile.",
         ),
         tips=(
             "Check those counts daily: whoever asked is waiting on you.",
             "Paid features come with a show management organization's plan, "
-            "never per person -- everybody in the company gets them.",
+            "never per person -- everybody in the organization gets them.",
         ),
     ),
 }
@@ -260,7 +260,7 @@ def welcome_message(
     carries the password itself.
 
     `show_name` is the show an invite assigned them to; `company_name` the
-    company whose staff or crew an invite from My Company put them on.
+    company whose staff or crew an invite from My Organization put them on.
     """
     url = public_app_url()
     welcome = welcome_for(role)

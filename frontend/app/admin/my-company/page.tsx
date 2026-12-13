@@ -9,7 +9,7 @@ import MyCompanyTabs, { type CompanyExtras } from './MyCompanyTabs';
 import { MY_COMPANY_TABS, type MyCompany, type MyCompanyTab, type ShowDefaults } from './types';
 
 /**
- * My Company — the caller's show company, run by its own managers and
+ * My Organization — the caller's show company, run by its own managers and
  * secretaries, in four tabs (migration 217): its details; its staff, crew and
  * invites (migration 169), each person opening to the company's card on them;
  * its show settings — what a new show starts with, the self-cancel cut-off
@@ -102,16 +102,16 @@ export default async function MyCompanyPage({
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
       <div>
-        <Breadcrumbs crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'My Company' }]} />
-        <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>My Company</h1>
+        <Breadcrumbs crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'My Organization' }]} />
+        <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>My Organization</h1>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-          Your company&apos;s details, the people who work your shows, the settings every new show starts with, and
+          Your organization&apos;s details, the people who work your shows, the settings every new show starts with, and
           your GaitDesk plan and invoices.
         </p>
       </div>
       {loadFailed ? (
         <p className="text-sm rounded border p-3" style={{ borderColor: 'var(--error-border)', backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}>
-          Your company could not be loaded. Refresh in a moment.
+          Your organization could not be loaded. Refresh in a moment.
         </p>
       ) : (
         <MyCompanyTabs

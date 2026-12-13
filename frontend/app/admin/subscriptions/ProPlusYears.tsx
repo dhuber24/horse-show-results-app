@@ -141,8 +141,8 @@ export default function ProPlusYears({
             <p className="text-sm font-semibold" style={{ color: 'var(--foreground)' }}>Start a {label} year</p>
             <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
               {listPrice !== null ? `${formatRate(listPrice)} a year` : 'A year'} for unlimited shows and exhibitors. Start a year whether or not it has
-              been paid for — it is in force straight away, emails the company&apos;s show managers, and they&apos;re
-              reminded a month before it ends. The company renews Pro+ from then on: a year that runs out unpaid
+              been paid for — it is in force straight away, emails the organization&apos;s show managers, and they&apos;re
+              reminded a month before it ends. The organization renews Pro+ from then on: a year that runs out unpaid
               freezes its unfinished shows until the renewal is paid or it moves to Basic or Pro.
             </p>
           </div>
@@ -197,7 +197,7 @@ export default function ProPlusYears({
             )}
           </div>
           <div className="flex gap-3 items-center">
-            <button type="submit" disabled={busy} title={busy ? 'Saving…' : 'Starts the year now and emails the company'}
+            <button type="submit" disabled={busy} title={busy ? 'Saving…' : 'Starts the year now and emails the organization'}
               className="px-4 py-2 rounded text-sm font-semibold disabled:opacity-50"
               style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}>
               {busy ? 'Saving…' : 'Start Pro+ year'}

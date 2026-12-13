@@ -179,7 +179,7 @@ export function companyVerificationLine(company: ShowCompany): string {
   if (company.verified_at) {
     const day = dayOf(company.verified_at);
     if (company.verified_how === 'existing') {
-      return `Verified automatically on ${day}, when GaitDesk began verifying companies, because it already had a show or had paid. Nobody at GaitDesk has checked it.`;
+      return `Verified automatically on ${day}, when GaitDesk began verifying organizations, because it already had a show or had paid. Nobody at GaitDesk has checked it.`;
     }
     if (company.verified_how === 'paid') return `Verified by its first payment to GaitDesk, ${day}.`;
     return `Verified by a GaitDesk admin, ${day}.`;

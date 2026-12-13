@@ -70,7 +70,7 @@ function TabButton({
 }
 
 /**
- * My Company, in four tabs (migration 217): the company's **details**, its
+ * My Organization, in four tabs (migration 217): the company's **details**, its
  * **staff** and crew, its **show settings** -- what every new show starts with,
  * and the policies that hold at all of them -- and its **subscription** to
  * GaitDesk, with the invoices. Somebody in more than one company picks which
@@ -186,10 +186,7 @@ export default function MyCompanyTabs({
   return (
     <div className="space-y-4">
       {companies.length > 1 && (
-        <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Which company">
-          <span className="text-sm" style={{ color: 'var(--muted)' }}>
-            Company:
-          </span>
+        <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Which organization">
           {companies.map((c) => (
             <button
               key={c.id}

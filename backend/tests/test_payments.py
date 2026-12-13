@@ -254,7 +254,7 @@ def test_a_paid_or_complimentary_year_is_not_invoiced(year_id, message):
 
 
 def test_another_companys_show_is_refused():
-    with pytest.raises(InvoiceRefused, match="not run by this company"):
+    with pytest.raises(InvoiceRefused, match="not run by this organization"):
         invoice_lines(_usage(), [uuid4()], [], _nothing_invoiced(), TODAY)
 
 
@@ -508,7 +508,7 @@ def test_these_shows_never_hold_a_company_back(line):
 def test_the_block_says_what_is_owed_and_how_to_settle_it():
     message = settle_up_message("Minnesota Paint Club", [_line("Summer Classic", date(2026, 7, 12), 16_000)])
     assert "Summer Classic" in message and "$160.00" in message
-    assert "My Company" in message and "check" in message
+    assert "My Organization" in message and "check" in message
 
 
 def test_creating_a_show_is_refused_while_the_company_owes(monkeypatch):

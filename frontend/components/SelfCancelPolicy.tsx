@@ -12,7 +12,7 @@ import { useId, useState } from 'react';
  * number — 0 is "until the show starts" — so there is no second field that
  * could disagree with it.
  *
- * Rendered on My Company (the company's own managers and secretaries) and on
+ * Rendered on My Organization (the company's own managers and secretaries) and on
  * the company's admin page (a GaitDesk admin); both save through `onSave`.
  */
 
@@ -38,7 +38,7 @@ export default function SelfCancelPolicy({
   /** Save the new cut-off. Resolves to an error to show, or null. */
   onSave: (daysBefore: number) => Promise<string | null>;
 }) {
-  // One radio group per company: My Company can list several on one page.
+  // One radio group per company: My Organization can list several on one page.
   const group = useId();
   const [mode, setMode] = useState<'start' | 'days'>(value > 0 ? 'days' : 'start');
   // A string, so the box can be cleared while somebody types a new number.
@@ -73,7 +73,7 @@ export default function SelfCancelPolicy({
         Exhibitor cancellations
       </h3>
       <p className="text-xs" style={{ color: 'var(--muted)' }}>
-        How late an exhibitor can cancel their own registration, at every show this company runs.
+        How late an exhibitor can cancel their own registration, at every show this organization runs.
         After that, the show office cancels from the desk.
       </p>
       <fieldset className="space-y-1.5">

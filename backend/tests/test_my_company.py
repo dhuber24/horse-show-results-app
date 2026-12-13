@@ -1,4 +1,4 @@
-"""My Company Staff: a company's own managers and secretaries manage its people.
+"""My Organization Staff: a company's own managers and secretaries manage its people.
 
 The Show Companies screens stay a GaitDesk admin's, because features and notes
 stand for a payment. What moved to the company is who works for it, and the
@@ -106,7 +106,7 @@ def test_an_admin_may_empty_a_company():
 def test_nobody_is_removed_from_their_own_company():
     for caller in (ME, None):
         message = _refusal(COLLEAGUE, {ME, COLLEAGUE}, owner=COLLEAGUE, caller=caller)
-        assert message and "own company" in message
+        assert message and "own organization" in message
 
 
 # ── Adding is a request a GaitDesk admin approves (migration 149) ────────────

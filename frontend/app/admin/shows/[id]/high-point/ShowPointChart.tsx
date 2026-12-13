@@ -51,7 +51,7 @@ function badgeFor(
   if (isAdmin) return system.company_name;
   // A show a co-manager from another company set up may score by a system this
   // caller cannot see in their own list; say so rather than claim it is theirs.
-  return templates.some((t) => t.id === system.id) ? 'Your company’s' : 'Another company’s';
+  return templates.some((t) => t.id === system.id) ? 'Your organization’s' : 'Another organization’s';
 }
 
 /**
@@ -182,7 +182,7 @@ export default function ShowPointChart({
         setNotice({
           tone: 'success',
           text:
-            `Saved. “${saved.template.name}” is now in ${saved.template.company_name ?? 'your company'}’s templates, ` +
+            `Saved. “${saved.template.name}” is now in ${saved.template.company_name ?? 'your organization'}’s templates, ` +
             'ready for your next show — no other show management organization can see it.',
         });
       } else if (saved?.template_skipped) {
@@ -252,7 +252,7 @@ export default function ShowPointChart({
           {mode.startedFrom
             ? <>Starting from <strong>{mode.startedFrom}</strong>. Change anything you need for this show — the template itself is not changed.</>
             : mode.custom
-              ? <>A High Point System of your own, from scratch. Add a row per range of class sizes and the points each place earns. Saving also adds it to your company&apos;s templates under this name, so your next show can start from it — no other show management organization can see it.</>
+              ? <>A High Point System of your own, from scratch. Add a row per range of class sizes and the points each place earns. Saving also adds it to your organization&apos;s templates under this name, so your next show can start from it — no other show management organization can see it.</>
               : <>Change anything you need for this show.</>}
           {isOwn && ' Saving replaces the chart this show uses now.'}
         </p>
@@ -370,7 +370,7 @@ export default function ShowPointChart({
                 onClick={openCustom}
                 className="px-3 py-1.5 rounded border text-sm font-medium"
                 style={quietButton}
-                title="Build a new chart from scratch for this show — it is also added to your company’s templates"
+                title="Build a new chart from scratch for this show — it is also added to your organization’s templates"
               >
                 Create a custom High Point System
               </button>
@@ -388,7 +388,7 @@ export default function ShowPointChart({
             Create a custom High Point System
           </button>
           <span className="text-xs" style={{ color: 'var(--muted)' }}>
-            Built from scratch, and added to your company&apos;s templates for next time. Or start from a pre-built template below.
+            Built from scratch, and added to your organization&apos;s templates for next time. Or start from a pre-built template below.
           </span>
         </div>
       )}
@@ -412,7 +412,7 @@ export default function ShowPointChart({
                 </optgroup>
               )}
               {companies.length > 0 && (
-                <optgroup label={isAdmin ? 'Show management organizations' : 'Your company'}>
+                <optgroup label={isAdmin ? 'Show management organizations' : 'Your organization'}>
                   {companies.map((t) => (
                     <option key={t.id} value={t.id}>
                       {isAdmin && t.company_name ? `${t.name} — ${t.company_name}` : t.name}

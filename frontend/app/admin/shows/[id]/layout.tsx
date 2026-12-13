@@ -13,7 +13,7 @@ import Breadcrumbs from '@/components/Breadcrumbs';
  * -- one running mid-show included -- is frozen. The backend refuses every
  * office, gate and scribe request for it (`show_freeze`); this says why in
  * place of a page that would only fail to load. Somebody in the show's company
- * is sent to My Company, where both ways out are; a guest secretary is told
+ * is sent to My Organization, where both ways out are; a guest secretary is told
  * whose call it is. A GaitDesk admin is never frozen, and sees the page under
  * a banner so support can see what the customer can't.
  */
@@ -71,7 +71,7 @@ export default async function ShowOfficeLayout({
             className="inline-block px-4 py-2 rounded text-sm font-semibold"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
           >
-            Renew or choose a plan on My Company
+            Renew or choose a plan on My Organization
           </Link>
         ) : (
           <p className="text-sm" style={{ color: 'var(--muted)' }}>

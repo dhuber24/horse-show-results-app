@@ -98,44 +98,44 @@ A Show Management Organization may use GaitDesk on one of four plans. Its plan d
 
 | Plan | Price | What the plan licenses |
 | --- | --- | --- |
-| GaitDesk Free | $0 | Setting up the company and its people: show managers, secretaries, scribes and gate stewards. No shows. |
+| GaitDesk Free | $0 | Setting up the organization and its people: show managers, secretaries, scribes and gate stewards. No shows. |
 | GaitDesk Basic | $2 per billable exhibitor, per show | Running shows: registration, back numbers, the in-gate, scribing and judge's cards, live results on public pages, exhibitor bills and payment recording. |
 | GaitDesk Pro | $4 per billable exhibitor, per show | Everything in Basic, plus financial reports, show bill import, association results exports, Live Boards (screens and monitors not included) and online payments from exhibitors. |
 | GaitDesk Pro+ | $1,499 per year, paid in advance | Everything in Pro, with no per-exhibitor charge for any show that starts during a paid year. Renews as Pro+ (section 7). |
 
 Prices are in US dollars and exclude any applicable taxes.
 
-**License.** While a Show Management Organization is on a plan and keeps to these Terms, GaitDesk grants it a non-exclusive, non-transferable license to use the Service and the features of its plan to run its own shows, and to let its Show Staff and Exhibitors use them for those shows. The license cannot be sublicensed or used to run shows for another company on its plan. All rights not granted are kept by GaitDesk.
+**License.** While a Show Management Organization is on a plan and keeps to these Terms, GaitDesk grants it a non-exclusive, non-transferable license to use the Service and the features of its plan to run its own shows, and to let its Show Staff and Exhibitors use them for those shows. The license cannot be sublicensed or used to run shows for another organization on its plan. All rights not granted are kept by GaitDesk.
 
 **Billable exhibitor.** A billable exhibitor is each person on a show's roster when the show is invoiced: signed up for the show and not cancelled. A person counts once per show however many horses or classes they enter. A person who cancels their sign-up before the show is invoiced is not counted. An exhibitor who scratches every class but stays signed up is counted.
 
-**Choosing a plan.** A show manager or secretary of the Show Management Organization chooses Basic or Pro on the My Company page. Choosing a plan is agreeing to its price and to these Terms. Nothing is charged at that moment; each show is invoiced after it ends.
+**Choosing a plan.** A show manager or secretary of the Show Management Organization chooses Basic or Pro on the My Organization page. Choosing a plan is agreeing to its price and to these Terms. Nothing is charged at that moment; each show is invoiced after it ends.
 
-**Changing plans.** A Show Management Organization may move between Basic and Pro at any time, and the change takes effect at once. A show is billed at the highest plan its Show Management Organization held on any day from the show's first day to its last day. A show run while the company was on Free is billed as Basic. To move back to Free, ask us at danjhuber@hotmail.com.
+**Changing plans.** A Show Management Organization may move between Basic and Pro at any time, and the change takes effect at once. A show is billed at the highest plan its Show Management Organization held on any day from the show's first day to its last day. A show run while the organization was on Free is billed as Basic. To move back to Free, ask us at danjhuber@hotmail.com.
 
-**A show uses its own company's plan.** The features available at a show are the plan of the Show Management Organization that runs it, not the plan of any staff member's other company.
+**A show uses its own organization's plan.** The features available at a show are the plan of the Show Management Organization that runs it, not the plan of any staff member's other organization.
 
-**Changes to plans and prices.** We may add features, change how a feature works, or change prices. We will give at least 30 days' notice by email and on My Company before raising a price or removing a feature from a plan. A show that starts before a price change takes effect is billed at the old price, and a Pro+ year already paid for keeps its price and features for the rest of that year.
+**Changes to plans and prices.** We may add features, change how a feature works, or change prices. We will give at least 30 days' notice by email and on My Organization before raising a price or removing a feature from a plan. A show that starts before a price change takes effect is billed at the old price, and a Pro+ year already paid for keeps its price and features for the rest of that year.
 
 ## 7. Fees, invoicing and payment
 
-**Basic and Pro shows are invoiced after they end.** After a show's last day, GaitDesk invoices the Show Management Organization for its billable exhibitors at the show's plan rate. The invoice is emailed to the company's show managers and shown on My Company. It is due 30 days after it is issued.
+**Basic and Pro shows are invoiced after they end.** After a show's last day, GaitDesk invoices the Show Management Organization for its billable exhibitors at the show's plan rate. The invoice is emailed to the organization's show managers and shown on My Organization. It is due 30 days after it is issued.
 
-**Ways to pay an invoice.** A Show Management Organization may pay on My Company by bank transfer (ACH) for the invoice amount, or by credit card with a processing fee added (see section 8). It may also pay by check to 27901 Teale Ave, New Prague, MN 56071; a check counts as paid when GaitDesk records it.
+**Ways to pay an invoice.** A Show Management Organization may pay on My Organization by bank transfer (ACH) for the invoice amount, or by credit card with a processing fee added (see section 8). It may also pay by check to 27901 Teale Ave, New Prague, MN 56071; a check counts as paid when GaitDesk records it.
 
 **Pay for a finished show before setting up the next.** A Show Management Organization cannot set up a new show, or move a show onto its account, while it has a finished Basic or Pro show that is not paid for. A show counts as paid once its invoice is paid or a bank payment for it is on its way. If that bank payment fails, the hold comes back until the invoice is paid.
 
-**Pro+ is paid in advance.** A Show Management Organization buys a Pro+ year on My Company: $1,499 by bank transfer, or by credit card with the processing fee added. The year starts when the payment succeeds and ends the day before its one-year anniversary. A show whose first day falls inside a paid Pro+ year carries no per-exhibitor charge. GaitDesk may also start a Pro+ year by arrangement, paid by check, invoiced on 30-day terms, or at no charge.
+**Pro+ is paid in advance.** A Show Management Organization buys a Pro+ year on My Organization: $1,499 by bank transfer, or by credit card with the processing fee added. The year starts when the payment succeeds and ends the day before its one-year anniversary. A show whose first day falls inside a paid Pro+ year carries no per-exhibitor charge. GaitDesk may also start a Pro+ year by arrangement, paid by check, invoiced on 30-day terms, or at no charge.
 
-**Pro+ renews as Pro+.** Unless the Show Management Organization chooses Basic or Pro on My Company before its year ends, its plan stays Pro+ and the next year is due when the current year ends. We email the company's show managers a reminder about 30 days before the end, and My Company shows a notice for the last 30 days. Renewal is not charged automatically; the company pays it on My Company. A renewal can be paid during the last 30 days of a year, and the new year starts the day after the current one ends.
+**Pro+ renews as Pro+.** Unless the Show Management Organization chooses Basic or Pro on My Organization before its year ends, its plan stays Pro+ and the next year is due when the current year ends. We email the organization's show managers a reminder about 30 days before the end, and My Organization shows a notice for the last 30 days. Renewal is not charged automatically; the organization pays it on My Organization. A renewal can be paid during the last 30 days of a year, and the new year starts the day after the current one ends.
 
-**An unpaid Pro+ renewal freezes the company's shows.** If a Pro+ year ends without its renewal paid, then from the next day until the company pays the renewal or chooses Basic or Pro:
+**An unpaid Pro+ renewal freezes the organization's shows.** If a Pro+ year ends without its renewal paid, then from the next day until the organization pays the renewal or chooses Basic or Pro:
 
 - the Show Management Organization cannot set up new shows and has no paid features;
-- every show of the company that had not finished by that day is frozen, including a show already in progress, and its Show Staff, gate and scribes cannot work it;
+- every show of the organization that had not finished by that day is frozen, including a show already in progress, and its Show Staff, gate and scribes cannot work it;
 - Exhibitors can still sign up for its shows, and public show pages and published results stay up.
 
-There is no grace period. When the company pays the renewal, the new year is dated from the day after the old year ended, so every frozen show is covered. If a whole year has passed unpaid, a new year starts on the day of payment. If the company chooses Basic or Pro instead, its shows unfreeze at once; a show that started inside the paid year stays covered, and a show starting after the year ended is billed at the chosen plan.
+There is no grace period. When the organization pays the renewal, the new year is dated from the day after the old year ended, so every frozen show is covered. If a whole year has passed unpaid, a new year starts on the day of payment. If the organization chooses Basic or Pro instead, its shows unfreeze at once; a show that started inside the paid year stays covered, and a show starting after the year ended is billed at the chosen plan.
 
 **Taxes.** Prices exclude taxes. The Show Management Organization pays any sales, use or similar taxes on its fees, other than taxes on GaitDesk's income.
 
@@ -143,7 +143,7 @@ There is no grace period. When the company pays the renewal, the new year is dat
 
 **Late payment.** If an invoice is more than 30 days past due, we may suspend the Show Management Organization's access to paid features after giving notice, as well as holding new shows as described above.
 
-**Refunds.** Fees for a show that has run are not refundable. A Pro+ year is not refundable, including if the company chooses another plan or stops using GaitDesk part-way through the year. We may give a refund or credit at our discretion, and where the law requires it.
+**Refunds.** Fees for a show that has run are not refundable. A Pro+ year is not refundable, including if the organization chooses another plan or stops using GaitDesk part-way through the year. We may give a refund or credit at our discretion, and where the law requires it.
 
 ## 8. Online payments through Stripe
 
@@ -151,7 +151,7 @@ There is no grace period. When the company pays the renewal, the new year is dat
 
 **Card numbers are never stored by GaitDesk.** Card and bank details are entered into Stripe's own form and go straight to Stripe. GaitDesk keeps only Stripe's reference for each payment and the card brand, never any part of the card number.
 
-**A Show Management Organization's own Stripe account (Pro and Pro+).** A Show Management Organization on Pro or Pro+ may connect its own Stripe account on My Company so Exhibitors can pay their show balance online. In that case:
+**A Show Management Organization's own Stripe account (Pro and Pro+).** A Show Management Organization on Pro or Pro+ may connect its own Stripe account on My Organization so Exhibitors can pay their show balance online. In that case:
 
 - the Show Management Organization opens and owns the Stripe account, and Stripe verifies it, pays it out and charges it Stripe's fees directly;
 - the Show Management Organization is the merchant: Exhibitors' payments go to its account, not through GaitDesk;

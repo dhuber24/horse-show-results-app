@@ -2,7 +2,7 @@
 
 import type { ReactNode } from 'react';
 
-/** Small pieces My Company's tabs share. */
+/** Small pieces My Organization's tabs share. */
 
 export const inputStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--background)' } as const;
 export const primaryButton = { backgroundColor: 'var(--accent)', color: 'var(--surface)' } as const;

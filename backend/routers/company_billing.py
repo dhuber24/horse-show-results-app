@@ -116,7 +116,7 @@ admin_router = APIRouter(
 
 company_router = APIRouter(
     prefix="/my-company",
-    tags=["My Company Billing"],
+    tags=["My Organization Billing"],
     dependencies=[Depends(require_admin_or_show_admin)],
 )
 
@@ -471,7 +471,7 @@ def card_fee_refusal(company, body: OnlinePaymentsSettingsIn) -> Optional[str]:
     if not body.pass_card_fees:
         return None
     if percent_bp == 0 and fixed_cents == 0:
-        return "Enter a percentage or a dollar amount for the fee, or let your company absorb it."
+        return "Enter a percentage or a dollar amount for the fee, or let your organization absorb it."
     return None
 
 
@@ -531,7 +531,7 @@ async def connect_stripe(
             await db.commit()
             logger.info("Stripe account %s created for company %s", company.stripe_account_id, company.id)
         # Stripe sends the manager to `refresh` when this link has expired or
-        # was already opened; My Company then makes a new one and carries on.
+        # was already opened; My Organization then makes a new one and carries on.
         # The company is named because a manager may work for several.
         url = await stripe_gateway.run(
             stripe_gateway.create_onboarding_link,
@@ -842,7 +842,7 @@ async def pro_plus_payment_status(
         raise HTTPException(400, exc.message)
     metadata = intent.get("metadata") or {}
     if metadata.get("kind") != KIND_PRO_PLUS or metadata.get("company_id") != str(company_id):
-        raise HTTPException(404, "That payment is not for this company's Pro+.")
+        raise HTTPException(404, "That payment is not for this organization's Pro+.")
     await _settle_pro_plus_intent(db, company_id, intent)
     return payment_result(intent, int(intent.get("amount") or 0))
 

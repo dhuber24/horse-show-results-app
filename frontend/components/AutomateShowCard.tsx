@@ -10,7 +10,7 @@ import UpgradeToProLink from './UpgradeToProLink';
  * strip tells somebody exactly what they are missing; only the action differs.
  * A company that has it (migration 142) gets the upload button. One that does
  * not gets a lock line naming whose company it is, and the way out of it: an
- * Upgrade link to the plan chooser on My Company, since the company picks Pro
+ * Upgrade link to the plan chooser on My Organization, since the company picks Pro
  * itself (migration 170) and is billed after each show.
  *
  * A strip, not a panel: it sits above Step 1's form on New Show, the one place

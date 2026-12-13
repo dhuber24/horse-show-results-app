@@ -38,7 +38,7 @@ export interface PlanInfo {
   annual_cents?: number;
   /** Free sets up no show (migration 169). */
   sets_up_shows?: boolean;
-  /** A company may pick it itself, from My Company. */
+  /** A company may pick it itself, from My Organization. */
   self_serve?: boolean;
   /** A price change on the way (migration 179), in the price's own unit. */
   upcoming_cents?: number | null;
@@ -215,7 +215,7 @@ export interface CompanyFeature {
 
 /** Somebody waiting to be added (migration 143): they typed this
  *  organization's name at sign-up, or somebody in the company asked for them
- *  from My Company Staff (migration 149). */
+ *  from My Organization Staff (migration 149). */
 export interface CompanyJoinRequest {
   user_id: string;
   full_name: string;

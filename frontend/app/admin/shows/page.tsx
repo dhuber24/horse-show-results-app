@@ -91,7 +91,7 @@ export default async function AdminShowsPage({
           style={{ borderColor: 'var(--success-border)', backgroundColor: 'var(--success-bg)', color: 'var(--success-strong)' }}
         >
           You&apos;ve joined {joinedCompany.name}. Its shows are listed here with any others you work, and its staff
-          are on My Company.
+          are on My Organization.
         </p>
       )}
 

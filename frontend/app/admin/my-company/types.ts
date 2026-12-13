@@ -1,6 +1,6 @@
 import type { PlanKey } from '@/lib/show-companies';
 
-/** Shared by My Company's tabs, and by setup Step 1's staff section. */
+/** Shared by My Organization's tabs, and by setup Step 1's staff section. */
 
 export type StaffMember = {
   user_id: string;

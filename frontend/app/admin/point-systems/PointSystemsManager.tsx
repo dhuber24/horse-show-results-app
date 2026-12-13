@@ -202,13 +202,13 @@ export default function PointSystemsManager({
                 className="border rounded px-3 py-2 text-sm"
                 style={inputStyle}
               >
-                {isAdmin && <option value="">None — GaitDesk standard, every company can use it</option>}
+                {isAdmin && <option value="">None — GaitDesk standard, every organization can use it</option>}
                 {owners.map((o) => (
                   <option key={o.id} value={o.id}>{o.name}{o.personal ? ' (independent)' : ''}</option>
                 ))}
               </select>
               <span className="text-xs" style={{ color: 'var(--muted)' }}>
-                Only people in this company see the system and can choose it for a show or circuit.
+                Only people in this organization see the system and can choose it for a show or circuit.
               </span>
             </label>
           )}
@@ -284,7 +284,7 @@ export default function PointSystemsManager({
                     type="button"
                     onClick={() => edit({ ...draftFrom(system), id: null, companyId: defaultOwner })}
                     disabled={busy || Boolean(draft)}
-                    title="Start a points system for your company from this chart"
+                    title="Start a points system for your organization from this chart"
                     className="hover:underline disabled:opacity-40"
                     style={{ color: 'var(--accent)' }}
                   >

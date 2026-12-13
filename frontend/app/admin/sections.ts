@@ -12,8 +12,8 @@ export type AdminSection = {
 
 export const MY_COMPANY_TILE: AdminSection = {
   href: '/admin/my-company',
-  title: 'My Company',
-  description: 'Your company\'s details, your staff and crew, the settings every new show starts with, and your plan and invoices.',
+  title: 'My Organization',
+  description: 'Your organization\'s details, your staff and crew, the settings every new show starts with, and your plan and invoices.',
   icon: 'S',
 };
 
@@ -31,7 +31,7 @@ export const CONTACT_MESSAGES_TILE: AdminSection = {
 const POINT_SYSTEMS_TILE: AdminSection = {
   href: '/admin/point-systems',
   title: 'Points Systems',
-  description: "Your company's high-point charts — how a posted placing becomes points at your shows.",
+  description: "Your organization's high-point charts — how a posted placing becomes points at your shows.",
   icon: 'P',
 };
 

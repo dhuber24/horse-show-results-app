@@ -452,7 +452,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'office-getting-started',
         q: 'How do we start running our shows on GaitDesk?',
         a: [
-          '[Register as a Show Manager or a Show Secretary](/register/show-office) — one form, where you choose which you are. You can name your club or company as you register: a new name sets up your organization, and a request to join one already on GaitDesk is approved by a GaitDesk administrator.',
+          '[Register as a Show Manager or a Show Secretary](/register/show-office) — one form, where you choose which you are. You can name your club or organization as you register: a new name sets up your organization, and a request to join one already on GaitDesk is approved by a GaitDesk administrator.',
           'Questions first? [Contact GaitDesk](/contact?topic=running_shows).',
         ],
       },
@@ -467,14 +467,14 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'manager-vs-secretary',
         q: 'What\'s the difference between a show manager and a show secretary?',
         a: [
-          'A show manager creates shows, runs them and assigns their staff. A show secretary runs the office for the shows they work: classes, entries, back numbers, results and the registration desk. Both can manage their company\'s staff list on the Staff tab of My Company.',
+          'A show manager creates shows, runs them and assigns their staff. A show secretary runs the office for the shows they work: classes, entries, back numbers, results and the registration desk. Both can manage their organization\'s staff list on the Staff tab of My Organization.',
         ],
       },
       {
         id: 'show-company',
         q: 'What is a show management organization?',
         a: [
-          'The club or business that runs your shows. Everyone in a company can work its shows from the office, and paid features are switched on for a whole company. Managers and secretaries can ask for colleagues to be added; a GaitDesk administrator approves each one.',
+          'The club or business that runs your shows. Everyone in an organization can work its shows from the office, and paid features are switched on for a whole organization. Managers and secretaries can ask for colleagues to be added; a GaitDesk administrator approves each one.',
         ],
       },
       {
@@ -500,7 +500,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Can GaitDesk set up a show from our printed show bill?',
         a: [
           'Yes, as a paid feature. Upload your show bill and GaitDesk reads it into a draft — details, judges, classes and fees — for you to check and correct. Nothing it reads is saved until you create the show.',
-          'If your company doesn\'t have it yet, the Request upgrade button on your show list asks a GaitDesk administrator.',
+          'If your organization doesn\'t have it yet, the Request upgrade button on your show list asks a GaitDesk administrator.',
         ],
       },
       {
@@ -553,30 +553,30 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Does GaitDesk process payments?',
         a: [
           'GaitDesk builds each exhibitor\'s bill from your fees and records the payments your office collects. Financials shows what has been billed, collected and is still owing, and its reports print or export to CSV.',
-          'With GaitDesk Pro, exhibitors can also pay their balance online, by card or bank, from What I Owe. Choose Connect a Stripe account on the Show Settings tab of My Company. The money goes straight to your company\'s own Stripe account, never through GaitDesk, and Stripe charges you its processing fee. You can pass a credit card fee on to exhibitors where surcharges are allowed: you set it there, as a percentage of the balance plus a dollar amount, and exhibitors see it before they pay. Payments made online show on each exhibitor\'s account alongside the ones you record.',
+          'With GaitDesk Pro, exhibitors can also pay their balance online, by card or bank, from What I Owe. Choose Connect a Stripe account on the Show Settings tab of My Organization. The money goes straight to your organization\'s own Stripe account, never through GaitDesk, and Stripe charges you its processing fee. You can pass a credit card fee on to exhibitors where surcharges are allowed: you set it there, as a percentage of the balance plus a dollar amount, and exhibitors see it before they pay. Payments made online show on each exhibitor\'s account alongside the ones you record.',
         ],
       },
       {
         id: 'company-show-settings',
         q: 'Can every new show start with our usual settings?',
         a: [
-          'Yes. On the Show Settings tab of My Company, set what each new show starts with: the sign-up deadline and class-change window as days before the show, back numbers, which health papers you require, what the desk checks, your stalling rules and your standing notes for exhibitors. Step 1 of a new show fills these in for you, and you can change any of them for that show.',
+          'Yes. On the Show Settings tab of My Organization, set what each new show starts with: the sign-up deadline and class-change window as days before the show, back numbers, which health papers you require, what the desk checks, your stalling rules and your standing notes for exhibitors. Step 1 of a new show fills these in for you, and you can change any of them for that show.',
           'They are copied when a show is created, so changing them later does not touch a show you have already set up. A show set up from its show bill keeps what the bill says. Your cancellation cut-off and online payment settings are different: they apply to every show you run, straight away.',
         ],
       },
       {
         id: 'company-name',
-        q: 'Can we change our company\'s name?',
+        q: 'Can we change our organization\'s name?',
         a: [
-          'Yes. On the Details tab of My Company, change the company name and press Save details. Your shows and anybody asking to join your staff see the new name straight away; invoices GaitDesk has already sent keep the old one. It can\'t be a name another club or company on GaitDesk already goes by, because people type it to ask to join.',
-          'If the company is just you, it follows the name on your profile until you rename it here. After that it keeps the name you gave it.',
+          'Yes. On the Details tab of My Organization, change the organization name and press Save details. Your shows and anybody asking to join your staff see the new name straight away; invoices GaitDesk has already sent keep the old one. It can\'t be a name another club or organization on GaitDesk already goes by, because people type it to ask to join.',
+          'If the organization is just you, it follows the name on your profile until you rename it here. After that it keeps the name you gave it.',
         ],
       },
       {
         id: 'company-invite',
         q: 'How do we add somebody to our staff or crew?',
         a: [
-          'On the Staff tab of My Company, open Staff and press Invite staff. Type their email address, choose their role — show manager, show secretary, scribe or gate steward — and press Send invite. Not sure which? Press Role helper for what each one does. GaitDesk emails them a link that works for 14 days. If they already have a GaitDesk account under that address, they sign in to accept it; if not, they make one from the link. Nobody joins until they open it, and only the account under that address can accept it. If the email doesn\'t arrive, press Send again.',
+          'On the Staff tab of My Organization, open Staff and press Invite staff. Type their email address, choose their role — show manager, show secretary, scribe or gate steward — and press Send invite. Not sure which? Press Role helper for what each one does. GaitDesk emails them a link that works for 14 days. If they already have a GaitDesk account under that address, they sign in to accept it; if not, they make one from the link. Nobody joins until they open it, and only the account under that address can accept it. If the email doesn\'t arrive, press Send again.',
           'Somebody who already enters shows as an exhibitor keeps everything they have: accepting makes their account a show office or crew account, and they still sign up for other shows with their horses and entries as before.',
         ],
       },
@@ -584,7 +584,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'company-staff-details',
         q: 'Where do we keep our staff\'s phone numbers?',
         a: [
-          'On the Staff tab of My Company, open Staff and press anybody\'s name. Their card shows their email, the phone, address and emergency contact your office keeps for them, your notes, and the shows of yours they have worked, with anything coming up. Your office types these in; GaitDesk never shows you what somebody keeps on their own profile, because a company can add people by email without asking them.',
+          'On the Staff tab of My Organization, open Staff and press anybody\'s name. Their card shows their email, the phone, address and emergency contact your office keeps for them, your notes, and the shows of yours they have worked, with anything coming up. Your office types these in; GaitDesk never shows you what somebody keeps on their own profile, because an organization can add people by email without asking them.',
         ],
       },
       {
@@ -606,7 +606,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'high-point-circuits',
         q: 'Can we run high point and season circuits?',
         a: [
-          'Yes. Choose a points chart for the show — a GaitDesk standard chart, one of your company\'s own, or a custom one — and the show\'s public Leaderboard keeps the standings. A season circuit adds the standings up across several shows.',
+          'Yes. Choose a points chart for the show — a GaitDesk standard chart, one of your organization\'s own, or a custom one — and the show\'s public Leaderboard keeps the standings. A season circuit adds the standings up across several shows.',
         ],
       },
       {

@@ -29,7 +29,7 @@ const ROLES: {
   {
     value: 'SHOW_MANAGER',
     label: 'Show Manager',
-    description: 'You create and run shows for your club or company.',
+    description: 'You create and run shows for your club or organization.',
     endpoint: '/api/auth/register/show-manager',
     // There has been no per-show approval gate for a long time — a manager
     // creates the show themselves at /admin/shows/new, and POST /shows/ links
@@ -190,7 +190,7 @@ export default function ShowOfficeRegisterForm({ initialRole }: { initialRole?: 
           // company's paid features.
           {
             name: 'organization_name',
-            label: 'Company / Organization',
+            label: 'Organization',
             type: 'text',
             placeholder: 'e.g. Minnesota Paint Horse Club',
             optional: true,

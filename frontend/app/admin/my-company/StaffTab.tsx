@@ -289,7 +289,7 @@ export default function StaffTab({
         ? await send(
             `${base}/members/${person.user_id}`,
             { method: 'DELETE' },
-            person.is_me ? 'You could not leave the company.' : 'That account could not be removed.',
+            person.is_me ? 'You could not leave the organization.' : 'That account could not be removed.',
           )
         : await send(`${base}/crew/${person.user_id}`, { method: 'DELETE' }, 'They could not be taken off the crew.');
     setConfirmRemove(null);
@@ -320,9 +320,9 @@ export default function StaffTab({
       role: m.role,
       is_me: m.is_me,
       blocked: m.is_owner
-        ? 'This is their own company, named after them — they cannot be removed from it.'
+        ? 'This is their own organization, named after them — they cannot be removed from it.'
         : m.is_me && company.members.length === 1
-          ? 'You are the only person in this company. Add a colleague before you leave.'
+          ? 'You are the only person in this organization. Add a colleague before you leave.'
           : null,
     })),
     ...(company.crew ?? []).map((c) => ({
@@ -345,8 +345,8 @@ export default function StaffTab({
             Asking to join ({company.join_requests.length})
           </h3>
           <p className="text-xs" style={{ color: 'var(--muted)' }}>
-            They typed this company&apos;s name when they signed up. Approve only people who work for you — they
-            join straight away and work every show the company runs.
+            They typed this organization&apos;s name when they signed up. Approve only people who work for you — they
+            join straight away and work every show the organization runs.
           </p>
           <ul className="divide-y rounded border" style={{ borderColor: 'var(--border-subtle)' }}>
             {company.join_requests.map((request) => (
@@ -429,8 +429,8 @@ export default function StaffTab({
             {confirming.kind === 'crew'
               ? 'They come off every show of yours that hasn’t finished. Finished shows keep the record of who worked them.'
               : confirming.is_me
-                ? 'You will stop working the shows this company runs.'
-                : 'They stop working the shows this company runs. Their account is not affected.'}
+                ? 'You will stop working the shows this organization runs.'
+                : 'They stop working the shows this organization runs. Their account is not affected.'}
           </p>
         )}
         <InviteBox company={company} busy={busy} onInvite={invite} />

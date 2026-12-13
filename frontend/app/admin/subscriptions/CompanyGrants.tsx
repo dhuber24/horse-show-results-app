@@ -21,7 +21,7 @@ function upgradeNote(company: ShowCompany): string {
   if (company.plan === 'basic') {
     return `${company.name} pays for GaitDesk Basic, at ${formatRate(company.plan_rate_cents)} per exhibitor, and goes on paying it.`;
   }
-  if (company.plan === 'free') return `${company.name} is on GaitDesk Free, so it applies once the company chooses Basic.`;
+  if (company.plan === 'free') return `${company.name} is on GaitDesk Free, so it applies once the organization chooses Basic.`;
   return `${company.name} already pays for GaitDesk Pro, so this changes nothing unless it moves to Basic.`;
 }
 
@@ -218,14 +218,14 @@ export default function CompanyGrants({
           </div>
           {kind === 'upgrade' ? (
             <p className="text-xs" style={{ color: 'var(--muted)' }}>
-              Starts today if left blank. While it runs the company has every GaitDesk Pro feature, and each show is
+              Starts today if left blank. While it runs the organization has every GaitDesk Pro feature, and each show is
               billed at its own plan as usual. {upgradeNote(company)} It doesn&apos;t unfreeze an unpaid Pro+ renewal.
-              The company&apos;s show managers are emailed, and reminded a week before it ends.
+              The organization&apos;s show managers are emailed, and reminded a week before it ends.
             </p>
           ) : (
             <p className="text-xs" style={{ color: 'var(--muted)' }}>
               Starts today if left blank. A date in the past comps shows already run, though an invoice already issued
-              stands until it is voided. No show that starts while it runs is charged per exhibitor. The company&apos;s
+              stands until it is voided. No show that starts while it runs is charged per exhibitor. The organization&apos;s
               show managers are emailed, and reminded a week before it ends. Afterwards it is on{' '}
               {company.plan_label}; a Pro+ show or year is not affected.
             </p>

@@ -37,7 +37,7 @@ We collect what is needed to enter, run and follow horse shows. Most of it comes
 | Payments | Amounts billed and paid, how they were paid, the card brand and Stripe's payment reference. Never a card number | You, the show office and Stripe |
 | Trainer listings | Business name, disciplines, city, state, zip code, phone, email, website and social links, bio, photos, logo, video links, rate sheet, SafeSport completion date, background check expiry, whether you carry liability insurance, Registry Pro status | Trainers |
 | Messages | Contact Trainer messages (name, email, phone, message) and messages sent through our Contact page | The person sending them |
-| Show Management Organizations | Company name, its staff and crew, plan, invoices, and whether its Stripe account is set up | Company staff, GaitDesk and Stripe |
+| Show Management Organizations | Organization name, its staff and crew, plan, invoices, and whether its Stripe account is set up | Organization staff, GaitDesk and Stripe |
 | Usage | Pages visited, device and browser type, approximate location worked out from your IP address, and your account role (never your name or email). Where a visitor is signed in to a Google account and allows personalized ads, Google may connect these visits to that account (Google signals) | Your browser, through Google Analytics and our hosting provider's server logs |
 
 **Your location in a trainer search.** If you search the Trainer Registry near you, your browser's location is rounded to within about a mile and used to sort the results. We do not save it.
@@ -135,7 +135,7 @@ Google Analytics is not loaded on staff invitation or horse transfer links, whic
 | Account, profile and horses | While your account is open, and until you ask us to delete it |
 | Uploaded documents | Until you or the show office delete them, or the account or horse they belong to is deleted |
 | Show records: entries, results, judge's cards, signed paperwork | As part of the show's permanent record. Published results stay public as the show's history |
-| Bills, payments and GaitDesk invoices | As long as tax and accounting rules require, generally up to seven years, even after an account or company is closed |
+| Bills, payments and GaitDesk invoices | As long as tax and accounting rules require, generally up to seven years, even after an account or organization is closed |
 | Trainer listing | Until the trainer deletes it or asks us to. Pro details are kept while Pro is off, so they come back if the trainer subscribes again |
 | Contact Trainer and Contact page messages | As long as needed to answer them |
 | Google Analytics data | Up to 14 months, then deleted by Google |

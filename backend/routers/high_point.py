@@ -226,8 +226,8 @@ def template_company(show_companies: list[UUID], caller: Caller) -> Optional[UUI
 
 
 TEMPLATE_SKIPPED = (
-    "Saved for this show only. It was not added to a company's templates because this show "
-    "isn't run by a show management organization yet. Choose the show's company in Step 1, Basics & Staff, "
+    "Saved for this show only. It was not added to an organization's templates because this show "
+    "isn't run by a show management organization yet. Choose the show's organization in Step 1, Basics & Staff, "
     "then create the chart again to keep it as a template."
 )
 
@@ -770,7 +770,7 @@ async def save_show_chart(
         if template_owner is not None and await _name_taken(db, body.name, template_owner):
             raise HTTPException(
                 409,
-                f"Your company already has a template called {body.name.strip()}. "
+                f"Your organization already has a template called {body.name.strip()}. "
                 "Give this High Point System a different name.",
             )
 

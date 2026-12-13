@@ -165,7 +165,7 @@ export default function ContactGaitDeskForm({
             onChange={set('sender_phone')} className={inputClass} style={inputStyle} />
         </label>
         <label className="text-xs" style={{ color: 'var(--muted)' }}>
-          Club or company (optional)
+          Club or organization (optional)
           <input maxLength={150} autoComplete="organization" value={form.organization}
             onChange={set('organization')} placeholder="if you run shows" className={inputClass} style={inputStyle} />
         </label>

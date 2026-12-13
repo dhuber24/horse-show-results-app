@@ -476,10 +476,10 @@ export default function AddExhibitorForm({
 
       {!reachesEverybody && (
         <p className="text-xs" style={{ color: COLORS.muted }}>
-          GaitDesk hasn&apos;t verified this show&apos;s company yet, so this lists people who signed up to one of its
+          GaitDesk hasn&apos;t verified this show&apos;s organization yet, so this lists people who signed up to one of its
           shows and people typed in here. Anybody else, create them as a new exhibitor. You can ask to be verified on{' '}
           <Link href="/admin/my-company?tab=details" className="underline" style={{ color: COLORS.accent }}>
-            My Company
+            My Organization
           </Link>
           .
         </p>

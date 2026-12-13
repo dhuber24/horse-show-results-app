@@ -51,7 +51,7 @@ export default async function AdminSubscriptionsPage({
         <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>Manage Subscriptions</h1>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
           Who is on which plan, what they owe, and what GaitDesk charges. This is where plans are changed. A
-          show&apos;s plan is its show management organization&apos;s, so shows are managed through their companies. Give a plan away
+          show&apos;s plan is its show management organization&apos;s, so shows are managed through their organizations. Give a plan away
           as a comp or a trial from a row&apos;s Manage.
         </p>
       </div>

@@ -338,7 +338,7 @@ export default function StartClient({
         {asksCompany && (
           <Field label="Show management organization *">
             <select className={input} style={inputStyle} value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
-              <option value="" disabled>Choose a company…</option>
+              <option value="" disabled>Choose an organization…</option>
               {companies.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
@@ -347,7 +347,7 @@ export default function StartClient({
               ))}
             </select>
             <p className="text-xs mt-1" style={muted}>
-              Everyone at this company works the show. You can move it later on Basics &amp; Staff.
+              Everyone at this organization works the show. You can move it later on Basics &amp; Staff.
             </p>
           </Field>
         )}

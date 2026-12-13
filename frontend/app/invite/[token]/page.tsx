@@ -8,18 +8,18 @@ import SwitchAccount from './SwitchAccount';
 import { INVITE_ROLE_NAMES, joinedLanding, withArticle } from './landing';
 
 type InvitePayload = {
-  /** None on an invite from My Company until it is accepted (migration 218). */
+  /** None on an invite from My Organization until it is accepted (migration 218). */
   first_name: string | null;
   last_name: string | null;
   email: string;
   role: string;
   show_id: string | null;
   show_name: string | null;
-  /** An invite from My Company (migration 169). */
+  /** An invite from My Organization (migration 169). */
   company_name?: string | null;
   expires_at: string;
   status: string;
-  // Migration 218: an invite from My Company, and whoever opened it.
+  // Migration 218: an invite from My Organization, and whoever opened it.
   company_id?: string | null;
   kind?: 'staff' | 'crew' | null;
   has_account?: boolean;
@@ -39,7 +39,7 @@ const INVITE_JOB: Record<string, string> = {
   SHOW_MANAGER: 'be a show manager',
 };
 
-/** The invite, read as whoever is signed in — so an invite from My Company
+/** The invite, read as whoever is signed in — so an invite from My Organization
  *  can say what accepting it does to their account. */
 async function fetchInvite(token: string): Promise<InvitePayload | { error: string }> {
   const headers = (await getAuthHeaders()) ?? {
@@ -83,7 +83,7 @@ function Notice({ title, children }: { title: string; children: ReactNode }) {
 /**
  * Where an invite link lands.
  *
- * **An invite from My Company** (migration 218, `company_invites.py`) is an
+ * **An invite from My Organization** (migration 218, `company_invites.py`) is an
  * address and a role, and the link is how it is accepted:
  *   not signed in, the address has an account → sign in, and back here
  *   not signed in, it has none                 → make one here, typing a name
@@ -119,7 +119,7 @@ export default async function AcceptInvitePage({
     );
   }
 
-  const company = result.company_id ? result.company_name ?? 'the company' : null;
+  const company = result.company_id ? result.company_name ?? 'the organization' : null;
 
   if (result.status !== 'pending') {
     const label =

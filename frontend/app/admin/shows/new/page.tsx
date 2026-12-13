@@ -101,7 +101,7 @@ export default async function NewShowPage() {
               never chose Free, so it is told what happened instead. */}
           <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
             {myFeatures.pro_plus_lapsed_message ??
-              'Your company is on GaitDesk Free, which lets you build your team but not set up a show yet.'}
+              'Your organization is on GaitDesk Free, which lets you build your team but not set up a show yet.'}
           </p>
         </div>
         <div className="rounded-lg border p-5" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
@@ -118,7 +118,7 @@ export default async function NewShowPage() {
   }
 
   // A finished show to pay for (migration 173): the next one waits until it is
-  // settled — online on My Company, or by check that GaitDesk marks paid.
+  // settled — online on My Organization, or by check that GaitDesk marks paid.
   // `POST /shows` refuses it either way; this only says so up front.
   if (role !== 'ADMIN' && myFeatures.settle_up_message) {
     return (
@@ -148,14 +148,14 @@ export default async function NewShowPage() {
             className="inline-block text-sm font-medium px-4 py-2 rounded"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
           >
-            Settle up on My Company
+            Settle up on My Organization
           </Link>
         </div>
       </main>
     );
   }
 
-  // An ADMIN belongs to no company and reads nobody's My Company.
+  // An ADMIN belongs to no company and reads nobody's My Organization.
   const setupCompanyIds = [
     ...new Set(
       [...(myFeatures.show_setup_companies ?? []).map((c) => c.id), myFeatures.default_show_company_id].filter(

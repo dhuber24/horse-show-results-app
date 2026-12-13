@@ -37,7 +37,7 @@ async function pendingCompanyRequests(): Promise<{ companies: string | null; sub
 /**
  * Somebody waiting to join one of the caller's show companies -- they typed
  * its name at sign-up (migration 143), and the company's own staff answer
- * them on My Company Staff. Like the admin's count above, anything short of a
+ * them on My Organization Staff. Like the admin's count above, anything short of a
  * clean answer shows no badge rather than a wrong one.
  */
 async function pendingJoinRequests(): Promise<string | null> {

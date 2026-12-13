@@ -170,7 +170,7 @@ async def _catch_up(db: AsyncSession, show_entry: ShowEntry, company) -> None:
     """A bank payment held on the exhibitor's account: ask Stripe where it
     stands before the balance is read. The webhook says the same thing, but a
     delivery that never arrives must not leave an exhibitor unable to pay
-    online for good -- as My Company asks Stripe about a company's account."""
+    online for good -- as My Organization asks Stripe about a company's account."""
     try:
         intent = await stripe_gateway.run(
             stripe_gateway.retrieve_payment, show_entry.online_payment_intent_id, company.stripe_account_id

@@ -31,7 +31,7 @@ export default async function AdminPointSystemsPage() {
           enter each chart from its rule book. A show chooses one for its leaderboard, and a season
           circuit chooses one for its standings.{' '}
           {isAdmin
-            ? 'You see every show management organization’s systems, and the GaitDesk standard ones — the associations’ own charts — which every company can choose.'
+            ? 'You see every show management organization’s systems, and the GaitDesk standard ones — the associations’ own charts — which every organization can choose.'
             : 'Your show management organization’s systems are yours alone. The GaitDesk standard ones are the associations’ own charts: choose one as it is, or use it as a template for your own.'}
         </p>
       </div>

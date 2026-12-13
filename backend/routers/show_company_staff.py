@@ -5,21 +5,21 @@ A show is run by a show company, and everyone in the company works it
 company's own staff list, and **a change made there changes the company** --
 who works for it, on every show it runs -- rather than a copy of it kept for
 one show. That is the third door onto company membership, beside a GaitDesk
-admin's Show Companies screens and a member's My Company Staff, and it runs
+admin's Show Companies screens and a member's My Organization Staff, and it runs
 through the same `show_companies` functions as both:
 
   * **Adding somebody takes effect at once** (migration 169), from a member
-    as from an admin -- exactly what My Company Staff does. Until then each
+    as from an admin -- exactly what My Organization Staff does. Until then each
     addition was a request a GaitDesk admin approved (migration 149), because
     membership carried paid features bought once for the whole company; now a
     show is billed for itself, and who works for the company is the company's
     call.
   * **Only from inside the company.** Somebody working the show as a guest -- a
     per-show row, not a member -- sees the company's staff and changes nothing
-    about it, the rule My Company Staff is built on.
+    about it, the rule My Organization Staff is built on.
   * **Removing somebody takes them off every show the company runs**, including
     any per-show row on one of them (`release_company_shows`), and nobody
-    removes themselves here: leaving the company is My Company Staff's, since
+    removes themselves here: leaving the company is My Organization Staff's, since
     from this screen it would also take them off the show they are setting up.
 
 Which company runs the show is chosen here too. A new show gets its creator's
@@ -240,7 +240,7 @@ async def _managed_company(db: AsyncSession, show_id: UUID, role: str, caller: U
     """The show's company, loaded for writing -- if the caller may change it."""
     show = await _show(db, show_id)
     if show.company_id is None:
-        raise HTTPException(409, "Choose the company that runs this show first.")
+        raise HTTPException(409, "Choose the organization that runs this show first.")
     company = await _load(db, show.company_id)
     if not may_manage(role, caller, {m.user_id for m in company.members}):
         raise HTTPException(
@@ -290,13 +290,13 @@ async def set_show_company(
             404 if x_user_role == "ADMIN" else 403,
             "Show management organization not found"
             if x_user_role == "ADMIN"
-            else "You can only run a show under a company you work for.",
+            else "You can only run a show under an organization you work for.",
         )
     if x_user_role != "ADMIN" and not sets_up_shows((await effective_plans(db, [target.id]))[target.id]):
         raise HTTPException(
             403,
             f"{target.name} is on GaitDesk Free, which doesn't run shows. Choose GaitDesk Basic or Pro "
-            "for it on My Company first -- nothing is charged until after the show.",
+            "for it on My Organization first -- nothing is charged until after the show.",
         )
     # Moving a show onto a company that owes for a finished one would be the
     # way round the settle-up rule (migration 173).
@@ -311,7 +311,7 @@ async def set_show_company(
         if not may_change_company(x_user_role, caller, current_members, {c.id for c in choices}):
             raise HTTPException(
                 403,
-                f"Only {current.name}'s own staff can move its show to another company.",
+                f"Only {current.name}'s own staff can move its show to another organization.",
             )
     show.company_id = target.id
     await db.commit()
@@ -339,7 +339,7 @@ async def add_company_staff(
     ).scalar_one_or_none()
     if user is None or user.role not in SHOW_OFFICE_ROLES:
         # The same answer for no account and a non-office one, as on My
-        # Company Staff: this screen does not tell anybody who uses the app.
+        # Organization Staff: this screen does not tell anybody who uses the app.
         raise HTTPException(
             404,
             f"No show manager or secretary account uses {email}. Ask them to sign up as a "
@@ -361,14 +361,14 @@ async def remove_company_staff(
     db: AsyncSession = Depends(get_db),
 ):
     """Take somebody out of the show's company -- and so off every show it
-    runs. Nobody removes themselves here; that is My Company Staff's."""
+    runs. Nobody removes themselves here; that is My Organization Staff's."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     caller = safe_uuid(x_user_id)
     company = await _managed_company(db, show_id, x_user_role, caller)
     if user_id == caller:
         raise HTTPException(
             409,
-            f"Leave {company.name} from My Company Staff. From here it would also take you "
+            f"Leave {company.name} from My Organization Staff. From here it would also take you "
             "off the show you are setting up.",
         )
     await remove_company_member(
@@ -394,7 +394,7 @@ async def approve_company_request(
     company = await _managed_company(db, show_id, x_user_role, caller)
     request = next((r for r in company.join_requests if r.user_id == user_id), None)
     if request is None or request.user is None:
-        raise HTTPException(404, "That account has not asked to join this company.")
+        raise HTTPException(404, "That account has not asked to join this organization.")
     await add_company_member(company, request.user, caller, db)
     await _commit(db, f"{request.user.full_name} is already in {company.name}.")
     return await _staff_out(db, show_id, x_user_role, caller)

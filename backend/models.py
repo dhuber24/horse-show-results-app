@@ -1758,9 +1758,9 @@ class ShowCompany(Base):
     verified_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     # An admin took it away, which a later payment does not undo.
     verification_removed_at = Column(TIMESTAMP(timezone=True), nullable=True)
-    # The company asked, from My Company.
+    # The company asked, from My Organization.
     verification_requested_at = Column(TIMESTAMP(timezone=True), nullable=True)
-    # Migration 217: the company's own details, from My Company's Details tab.
+    # Migration 217: the company's own details, from My Organization's Details tab.
     # Who to ask for -- the owner, club president or office manager, who need
     # not have an account -- and the office's own phone, email and website.
     contact_name = Column(Text, nullable=True)
@@ -2087,7 +2087,7 @@ class ShowCompanyJoinRequest(Base):
 
     Since migration 149 it has two sources. `signup`: the person typed an
     existing organization's name when they signed up. `company`: somebody in
-    the company asked for them from My Company Staff. `vouched_by` is the
+    the company asked for them from My Organization Staff. `vouched_by` is the
     company member standing behind it -- always, on a `company` row, and on a
     `signup` row once the company approves it on its side."""
     __tablename__ = "show_company_join_requests"
@@ -4475,7 +4475,7 @@ class UserInvite(Base):
     show_id = Column(
         UUID(as_uuid=True), ForeignKey("shows.id", ondelete="SET NULL"), nullable=True
     )
-    # Migration 169: an invite from My Company, into the company (a manager or
+    # Migration 169: an invite from My Organization, into the company (a manager or
     # secretary) or onto its crew (a scribe or gate steward).
     company_id = Column(
         UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), nullable=True

@@ -110,7 +110,7 @@ export default function CompaniesManager({ initialCompanies: companies }: { init
               className="px-4 py-2 rounded text-sm font-medium"
               style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
             >
-              Add Company
+              Add Organization
             </button>
           )}
         </div>
@@ -151,11 +151,11 @@ export default function CompaniesManager({ initialCompanies: companies }: { init
               <button
                 onClick={create}
                 disabled={busy || !name.trim()}
-                title={!name.trim() ? 'Type the company name first' : busy ? 'Adding…' : undefined}
+                title={!name.trim() ? 'Type the organization name first' : busy ? 'Adding…' : undefined}
                 className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
               >
-                {busy ? 'Adding…' : 'Add Company'}
+                {busy ? 'Adding…' : 'Add Organization'}
               </button>
               <button
                 onClick={() => {
@@ -177,16 +177,16 @@ export default function CompaniesManager({ initialCompanies: companies }: { init
       <section className="space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
           <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>
-            {filter === 'all' && !query.trim() ? `All Companies (${listedCount})` : `Companies (${shown.length} of ${listedCount})`}
+            {filter === 'all' && !query.trim() ? `All Organizations (${listedCount})` : `Organizations (${shown.length} of ${listedCount})`}
           </h2>
           <div className="flex flex-col sm:flex-row gap-2">
-            <label htmlFor="company-search" className="sr-only">Search companies</label>
+            <label htmlFor="company-search" className="sr-only">Search organizations</label>
             <input
               id="company-search"
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by company, person or email"
+              placeholder="Search by organization, person or email"
               className="border rounded px-3 py-1.5 text-sm sm:w-64"
               style={inputStyle}
             />
@@ -198,8 +198,8 @@ export default function CompaniesManager({ initialCompanies: companies }: { init
               className="border rounded px-3 py-1.5 text-sm"
               style={inputStyle}
             >
-              <option value="all">All companies</option>
-              <option value="organizations">Organizations</option>
+              <option value="all">All organizations</option>
+              <option value="organizations">Clubs and businesses</option>
               <option value="independent">Independent people</option>
               <option value="requests">Asking to join ({requestCount})</option>
               <option value="upgrades">Asking to upgrade ({upgradeCount})</option>
@@ -209,9 +209,9 @@ export default function CompaniesManager({ initialCompanies: companies }: { init
         {folded.size > 0 && !query.trim() && (
           <p className="text-sm" style={{ color: 'var(--muted)' }}>
             {folded.size === 1
-              ? "1 independent now works for an organization, so their own company isn't listed."
-              : `${folded.size} independents now work for an organization, so their own companies aren't listed.`}{' '}
-            Search a name to see every company somebody is in.
+              ? "1 independent now works for another organization, so their own isn't listed."
+              : `${folded.size} independents now work for another organization, so their own aren't listed.`}{' '}
+            Search a name to see every organization somebody is in.
           </p>
         )}
         {companies.length === 0 ? (

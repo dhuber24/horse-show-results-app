@@ -90,7 +90,7 @@ def test_the_email_says_whether_the_sender_was_signed_in():
 def test_the_email_carries_the_message_and_where_to_find_it():
     _, body = notification_email(_message(organization="Valley Paint Club", subject="Help"), None)
     assert "The results page will not load." in body
-    assert "Club or company: Valley Paint Club" in body
+    assert "Club or organization: Valley Paint Club" in body
     assert "Subject: Help" in body
     assert "/admin/contact-messages" in body
     assert "Replying to this email goes to pat@example.com" in body

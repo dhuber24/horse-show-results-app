@@ -8,7 +8,7 @@ import CompaniesManager from './CompaniesManager';
  * Show companies — the business a plan is sold to (migrations 142, 168).
  *
  * A company's plan reaches every account in it, and is changed at Manage Subscriptions. Each company's page
- * issues its invoices (migration 172); the company pays them on My Company.
+ * issues its invoices (migration 172); the company pays them on My Organization.
  */
 export default async function AdminCompaniesPage() {
   const headers = await getAuthHeaders();
@@ -29,7 +29,7 @@ export default async function AdminCompaniesPage() {
           The clubs and firms that run shows, the staff accounts that work for them, and the plan
           each is on. Plans are changed at{' '}
           <Link href="/admin/subscriptions" className="underline" style={{ color: 'var(--accent)' }}>Manage Subscriptions</Link>;
-          each company&apos;s page has its usage statement and invoices.
+          each organization&apos;s page has its usage statement and invoices.
         </p>
       </div>
       {loadFailed ? (

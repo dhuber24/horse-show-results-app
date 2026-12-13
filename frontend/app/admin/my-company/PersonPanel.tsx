@@ -448,8 +448,8 @@ export default function PersonPanel({
                   )}
                   <p className="text-xs" style={{ color: 'var(--muted)' }}>
                     {person.kind === 'staff'
-                      ? 'Staff work every show the company runs, so every show since they joined is listed, with anything they were assigned to or did there.'
-                      : 'The shows they were assigned to. Only your own company’s shows are listed.'}
+                      ? 'Staff work every show the organization runs, so every show since they joined is listed, with anything they were assigned to or did there.'
+                      : 'The shows they were assigned to. Only your own organization’s shows are listed.'}
                   </p>
                 </div>
               )}

@@ -1,4 +1,4 @@
-"""My Company Staff: a show company's own managers and secretaries managing who
+"""My Organization Staff: a show company's own managers and secretaries managing who
 works for it.
 
 The Show Companies screens are a GaitDesk admin's (`routers/show_companies.py`),
@@ -125,7 +125,7 @@ from show_companies import (
 
 router = APIRouter(
     prefix="/my-company",
-    tags=["My Company Staff"],
+    tags=["My Organization Staff"],
     dependencies=[Depends(require_admin_or_show_admin)],
 )
 
@@ -173,7 +173,7 @@ class CrewMemberOut(BaseModel):
 
 
 class CompanyInviteOut(BaseModel):
-    """An invite from My Company still waiting to be accepted. No name since
+    """An invite from My Organization still waiting to be accepted. No name since
     migration 218: whoever accepts types their own."""
     id: UUID
     email: str
@@ -197,7 +197,7 @@ class ProPlusYearOut(BaseModel):
 
 
 class MyPlanOut(BaseModel):
-    """The plan the company is on, as My Company shows it (migration 169)."""
+    """The plan the company is on, as My Organization shows it (migration 169)."""
     plan: str
     plan_label: str
     effective_plan: str
@@ -634,7 +634,7 @@ def _caller(x_user_id: str, x_user_role: str) -> UUID:
     """Show managers and secretaries only. A GaitDesk admin manages every
     company from Show Companies and belongs to none."""
     if x_user_role not in SHOW_OFFICE_ROLES:
-        raise HTTPException(403, "My Company Staff is for show managers and secretaries.")
+        raise HTTPException(403, "My Organization Staff is for show managers and secretaries.")
     return safe_uuid(x_user_id)
 
 
@@ -642,7 +642,7 @@ async def _my_company(company_id: UUID, caller: UUID, db: AsyncSession) -> ShowC
     """The company, loaded for writing -- if the caller works for it."""
     company = await _load(db, company_id)
     if not any(m.user_id == caller for m in company.members):
-        raise HTTPException(403, "You can only manage the staff of a company you work for.")
+        raise HTTPException(403, "You can only manage the staff of an organization you work for.")
     return company
 
 
@@ -754,7 +754,7 @@ def _on_company(company: ShowCompany, user_id: UUID):
     crew = next((c for c in company.crew if c.user_id == user_id and c.user is not None), None)
     if crew is not None:
         return crew, "crew"
-    raise HTTPException(404, "That person isn't on this company's staff or crew.")
+    raise HTTPException(404, "That person isn't on this organization's staff or crew.")
 
 
 async def _name_of(db: AsyncSession, user_id: Optional[UUID]) -> Optional[str]:
@@ -809,7 +809,7 @@ async def _shows_worked(
             )
         ).scalars().all()
         for show_id in since:
-            note(show_id, "Company staff")
+            note(show_id, "Organization staff")
 
     photos = dict(
         (
@@ -1070,7 +1070,7 @@ async def approve_request(
     company = await _my_company(company_id, caller, db)
     request = next((r for r in company.join_requests if r.user_id == user_id), None)
     if request is None or request.user is None:
-        raise HTTPException(404, "That account has not asked to join this company.")
+        raise HTTPException(404, "That account has not asked to join this organization.")
     await add_company_member(company, request.user, caller, db)
     await _commit(db, f"{request.user.full_name} is already in {company.name}.")
     return await _full_out(db, company_id, caller)
@@ -1158,7 +1158,7 @@ async def remove_crew(
     company = await _my_company(company_id, caller, db)
     row = next((c for c in company.crew if c.user_id == user_id), None)
     if row is None:
-        raise HTTPException(404, "That person isn't on this company's crew.")
+        raise HTTPException(404, "That person isn't on this organization's crew.")
     company.crew.remove(row)
     open_shows = select(Show.id).where(Show.company_id == company_id, Show.status != "COMPLETED")
     for table in (ShowScribe, ShowGateSteward):

@@ -1,4 +1,4 @@
-"""Invites from My Company by email alone (migration 218, `company_invites.py`).
+"""Invites from My Organization by email alone (migration 218, `company_invites.py`).
 
 Pinned without a database:
 

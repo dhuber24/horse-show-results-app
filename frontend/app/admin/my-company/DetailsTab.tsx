@@ -86,11 +86,11 @@ function Verification({ company, onChange }: { company: MyCompany; onChange: (ne
       </div>
       <p className="text-xs" style={{ color: 'var(--muted)' }}>
         Putting somebody on a show lets your office read their phone, home address and emergency contact, so
-        GaitDesk checks who a company is first. Your first payment to GaitDesk verifies you on its own.
+        GaitDesk checks who an organization is first. Your first payment to GaitDesk verifies you on its own.
       </p>
       {company.verification_requested_at ? (
         <p className="text-sm" style={{ color: 'var(--muted)' }}>
-          You asked on {formatDay(company.verification_requested_at.slice(0, 10))}. GaitDesk will email your company
+          You asked on {formatDay(company.verification_requested_at.slice(0, 10))}. GaitDesk will email your organization
           when it is verified.
         </p>
       ) : (
@@ -194,7 +194,7 @@ export default function DetailsTab({ company, onChange }: { company: MyCompany; 
           <div>
             <h2 className="text-lg font-semibold flex items-center gap-2 flex-wrap" style={{ color: 'var(--foreground)' }}>
               {company.name}
-              {company.personal && <Badge>Your own company</Badge>}
+              {company.personal && <Badge>Your own organization</Badge>}
             </h2>
           </div>
           {company.details?.updated_at && (
@@ -215,10 +215,10 @@ export default function DetailsTab({ company, onChange }: { company: MyCompany; 
         }}
       >
         <Field
-          label="Company name"
+          label="Organization name"
           hint={
             company.personal
-              ? 'Your own company follows the name on your profile until you change it here. After that it keeps the name you give it.'
+              ? 'Your own organization follows the name on your profile until you change it here. After that it keeps the name you give it.'
               : 'What exhibitors see on your shows, and what people type to ask to join your staff.'
           }
         >

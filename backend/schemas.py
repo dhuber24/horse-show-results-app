@@ -640,13 +640,13 @@ class UserInviteCreate(BaseModel):
 class UserInviteOut(BaseModel):
     id: UUID
     email: str
-    # Migration 218: an invite from My Company carries no name until it is
+    # Migration 218: an invite from My Organization carries no name until it is
     # accepted, when it takes the one the account has.
     first_name: Optional[str] = None
     last_name: Optional[str] = None
     role: str
     show_id: Optional[UUID]
-    # Migration 169: an invite from My Company, into the company or its crew.
+    # Migration 169: an invite from My Organization, into the company or its crew.
     company_id: Optional[UUID] = None
     status: str
     expires_at: datetime
@@ -673,7 +673,7 @@ class UserInviteByTokenOut(BaseModel):
     company_name: Optional[str] = None
     expires_at: datetime
     status: str
-    # Migration 218: what the page an invite from My Company links to needs to
+    # Migration 218: what the page an invite from My Organization links to needs to
     # send the person the right way (`company_invites.py`). `has_account` says
     # whether the invited address has an account -- to whoever holds the link,
     # as a stalling-group invite does. The rest is about whoever is signed in,
@@ -692,13 +692,13 @@ class UserInviteAcceptBody(AcceptsTerms):
     # Migration 220: the person makes their own account here, so they tick
     # the Terms box like every sign-up form (`terms_acceptance.py`).
     password: str = Field(min_length=8, max_length=200)
-    # Migration 218: an invite from My Company has no name, so the person
+    # Migration 218: an invite from My Organization has no name, so the person
     # types theirs. A show's invite has the office's and sends none.
     first_name: Optional[str] = Field(default=None, max_length=100)
     last_name: Optional[str] = Field(default=None, max_length=100)
 
 class UserInviteJoinOut(BaseModel):
-    """An invite from My Company, accepted by the account it was sent to."""
+    """An invite from My Organization, accepted by the account it was sent to."""
     company_id: UUID
     company_name: str
     kind: Literal["staff", "crew"]
@@ -2072,7 +2072,7 @@ class ShowCompanyFeatureOut(BaseModel):
 class ShowCompanyJoinRequestOut(BaseModel):
     """Somebody waiting to be added (migration 143): they typed this
     organization's name at sign-up, or (migration 149) somebody in the company
-    asked for them from My Company Staff."""
+    asked for them from My Organization Staff."""
     user_id: UUID
     full_name: str
     email: str
@@ -2166,7 +2166,7 @@ class PlanInfoOut(BaseModel):
     sets_up_shows: bool = True
     self_serve: bool = False
     # Migration 179: a price change on the way -- choosing a plan is agreeing to
-    # its price, and the Terms promise notice of a raise on My Company.
+    # its price, and the Terms promise notice of a raise on My Organization.
     upcoming_cents: Optional[int] = None
     upcoming_on: Optional[date] = None
 
@@ -2406,7 +2406,7 @@ class SettleUpOut(BaseModel):
 
 
 class ProPlusOfferOut(BaseModel):
-    """Buying a Pro+ year on My Company (migration 173)."""
+    """Buying a Pro+ year on My Organization (migration 173)."""
     price_cents: int
     starts_on: date
     ends_on: date
@@ -2418,7 +2418,7 @@ class ProPlusOfferOut(BaseModel):
 
 
 class OnlinePaymentsOut(BaseModel):
-    """A show company's own Stripe account, as My Company shows it."""
+    """A show company's own Stripe account, as My Organization shows it."""
     # Stripe is set up for GaitDesk at all.
     configured: bool
     # The company's plan includes online payments (GaitDesk Pro or Pro+).
@@ -2512,7 +2512,7 @@ class MyFeaturesOut(BaseModel):
     # Migration 173: set while the company a new show would run under owes for
     # a finished show -- the New Show page says so instead of Step 1.
     settle_up_message: Optional[str] = None
-    # Migration 173: online payment is set up, so Pro+ is bought on My Company
+    # Migration 173: online payment is set up, so Pro+ is bought on My Organization
     # rather than asked for.
     can_pay_online: bool = False
     # Migration 175: why the caller can't set up a show, when it is their

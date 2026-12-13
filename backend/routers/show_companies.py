@@ -2,7 +2,7 @@
 
 GaitDesk admin only: creating a company, any company's plan (Free included),
 recording a Pro+ payment, and the billing notes. A company's own staff pick
-Basic or Pro and manage their people from My Company. See `show_companies.py`.
+Basic or Pro and manage their people from My Organization. See `show_companies.py`.
 
 The one way in that is not an admin's is the sign-up form (migration 143): an
 independent gets a company of their own, and somebody who types an existing
@@ -10,7 +10,7 @@ organization's name leaves a **join request** here for an admin to answer.
 Approving one is adding the member, which clears the request.
 
 A company's own managers and secretaries manage their colleagues from **My
-Company Staff** (`routers/my_company.py`), but **only an admin adds anybody**:
+Organization Staff** (`routers/my_company.py`), but **only an admin adds anybody**:
 a company asking to add somebody, or approving a sign-up's request on its side,
 leaves a join request here with who vouched for it (migration 149), and adding
 the member answers it. Removing and leaving run through the same
@@ -267,7 +267,7 @@ def _clean_notes(value: str | None) -> str | None:
 
 @router.get("/", response_model=list[ShowCompanyOut])
 async def list_companies(
-    user_id: UUID | None = Query(None, description="Only the companies this account works for."),
+    user_id: UUID | None = Query(None, description="Only the organizations this account works for."),
     db: AsyncSession = Depends(get_db),
 ):
     query = select(ShowCompany).options(*_LOAD).order_by(func.lower(ShowCompany.name))
@@ -378,7 +378,7 @@ async def update_company(
 
 async def _mail_plan(background: BackgroundTasks, db: AsyncSession, company: ShowCompany, term=None) -> None:
     """Tell the company's show managers the plan it is now on, after the
-    response. Best-effort, like every email here; the plan is on My Company
+    response. Best-effort, like every email here; the plan is on My Organization
     whether or not this arrives."""
     recipients = await company_manager_emails(db, company.id)
     if not recipients:
@@ -409,7 +409,7 @@ async def start_pro_plus_year(
     whichever it is. Mails the company's show managers.
 
     A year started still owed is invoiced at once (net 30), and the managers
-    are emailed the invoice with a link that opens its payment on My Company
+    are emailed the invoice with a link that opens its payment on My Organization
     -- Pro+ is paid for up front, so a year GaitDesk starts on credit is a
     bill, not a favour.
 
@@ -476,7 +476,7 @@ async def mark_pro_plus_paid(
     company = await _load(db, company_id)
     term = next((t for t in company.subscriptions if t.id == subscription_id), None)
     if term is None:
-        raise HTTPException(404, "That Pro+ year isn't on this company.")
+        raise HTTPException(404, "That Pro+ year isn't on this organization.")
     term.payment_received_on = body.payment_received_on or utc_today()
     if term.price_cents > 0:
         verify_company(company, VERIFIED_BY_PAYMENT)
@@ -484,7 +484,7 @@ async def mark_pro_plus_paid(
         term.payment_method = body.payment_method.strip() or None
     if body.payment_reference is not None:
         term.payment_reference = body.payment_reference.strip() or None
-    # The year's own invoice is settled with it, so My Company stops asking the
+    # The year's own invoice is settled with it, so My Organization stops asking the
     # company to pay what GaitDesk has just recorded as paid.
     for invoice in await open_invoices_for_year(db, term.id):
         method = (term.payment_method or "").lower()
@@ -513,7 +513,7 @@ async def delete_pro_plus_year(
     company = await _load(db, company_id)
     term = next((t for t in company.subscriptions if t.id == subscription_id), None)
     if term is None:
-        raise HTTPException(404, "That Pro+ year isn't on this company.")
+        raise HTTPException(404, "That Pro+ year isn't on this organization.")
     paid = term.payment_received_on is not None and term.price_cents > 0
     (logger.warning if paid else logger.info)(
         "Pro+ year removed: company=%s %s to %s price_cents=%d paid_on=%s method=%s reference=%r "
@@ -597,8 +597,8 @@ async def delete_company(company_id: UUID, db: AsyncSession = Depends(get_db)):
         ):
             raise HTTPException(
                 409,
-                f"This is {owner.full_name}'s own company and the only one they are in. "
-                "Add them to the company they work for first -- this one then goes by itself.",
+                f"This is {owner.full_name}'s own organization and the only one they are in. "
+                "Add them to the organization they work for first -- this one then goes by itself.",
             )
     staff = [m.user for m in company.members if m.user is not None and m.user.role in SHOW_OFFICE_ROLES]
     for system in systems:
@@ -657,7 +657,7 @@ async def dismiss_upgrade_request(company_id: UUID, feature: str, db: AsyncSessi
     company = await _load(db, company_id)
     request = next((r for r in company.upgrade_requests if r.feature == feature), None)
     if request is None:
-        raise HTTPException(404, "This company has not asked for that feature.")
+        raise HTTPException(404, "This organization has not asked for that feature.")
     company.upgrade_requests.remove(request)
     await db.commit()
     return await _respond(db, await _load(db, company_id))

@@ -97,7 +97,7 @@ export default function UsageStatement({
     setNote('');
     setMessage({
       ok: true,
-      text: `Invoice ${body.label} issued for ${formatMoney(body.amount_cents)}, due ${formatDay(body.due_on)}. The company's show managers were emailed.`,
+      text: `Invoice ${body.label} issued for ${formatMoney(body.amount_cents)}, due ${formatDay(body.due_on)}. The organization's show managers were emailed.`,
     });
     onInvoiced?.();
   };
@@ -112,8 +112,8 @@ export default function UsageStatement({
           Usage
         </h2>
         <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
-          Every show this company runs, and the exhibitors on its roster — signed up and not
-          cancelled — each at the highest plan the company held across the show&apos;s dates. A show
+          Every show this organization runs, and the exhibitors on its roster — signed up and not
+          cancelled — each at the highest plan the organization held across the show&apos;s dates. A show
           that starts inside a Pro+ year costs nothing per exhibitor; the year is its own line. Tick
           finished shows and unpaid Pro+ years to invoice them, net 30.
         </p>

@@ -17,7 +17,7 @@ const COLORS = {
  * Make the account an invite is for.
  *
  * An invite from a show's staff page carries the name the office typed, so
- * only a password is asked, and they sign in after. One from My Company
+ * only a password is asked, and they sign in after. One from My Organization
  * (migration 218) is an address alone: they type their name, and are signed
  * in and sent on through `/welcome` to `next` — the shows they now work.
  */

@@ -527,7 +527,7 @@ export function OnlinePaymentsPanel({
     body = (
       <div className="space-y-3 text-sm" style={{ color: 'var(--text-deep)' }}>
         <p>
-          Exhibitors pay their balance from My Shows, straight into your company&apos;s own Stripe account — Stripe pays
+          Exhibitors pay their balance from My Shows, straight into your organization&apos;s own Stripe account — Stripe pays
           it out to your bank, and GaitDesk never handles the money. Stripe charges your account its processing fee
           (usually {rate} a card); you choose below whether credit card payers cover it.
         </p>
@@ -556,7 +556,7 @@ export function OnlinePaymentsPanel({
           <legend className="font-medium" style={{ color: 'var(--foreground)' }}>Card processing fee</legend>
           <label className="flex items-start gap-2">
             <input type="radio" name={`fees-${companyId}`} checked={!passFees} onChange={() => setPassFees(false)} className="mt-1" />
-            <span>Your company absorbs it. Exhibitors pay their balance and nothing more.</span>
+            <span>Your organization absorbs it. Exhibitors pay their balance and nothing more.</span>
           </label>
           <label className="flex items-start gap-2">
             <input type="radio" name={`fees-${companyId}`} checked={passFees} onChange={() => setPassFees(true)} className="mt-1" />
@@ -603,7 +603,7 @@ export function OnlinePaymentsPanel({
                       {formatCents(balance + exampleCardFeeCents(balance, feeBp, feeCents))}
                     </span>
                   ))}
-                  . For comparison, Stripe charges your company {rate} a card.
+                  . For comparison, Stripe charges your organization {rate} a card.
                 </p>
               ) : (
                 <p className="text-xs" style={{ color: 'var(--error-strong)' }}>
@@ -611,7 +611,7 @@ export function OnlinePaymentsPanel({
                 </p>
               )}
               <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                Your company is responsible for the fee it charges, including any limits set by your state or the card
+                Your organization is responsible for the fee it charges, including any limits set by your state or the card
                 networks (section 8 of the{' '}
                 <Link href="/terms" className="underline">
                   Terms of Service

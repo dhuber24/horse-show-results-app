@@ -37,7 +37,7 @@ export default function PlanBlock({
   if (!plan) return null;
   const year = plan.pro_plus;
   const renews = plan.renews_pro_plus === true;
-  // The Terms promise notice of a raise on My Company too (section 6).
+  // The Terms promise notice of a raise on My Organization too (section 6).
   const priceNotice = plans.find((p) => p.key === (renews ? PRO_PLUS : plan.plan));
   const afterYear = plans.find((p) => p.key === plan.plan);
   const proPlus = plans.find((p) => p.key === 'pro_plus');

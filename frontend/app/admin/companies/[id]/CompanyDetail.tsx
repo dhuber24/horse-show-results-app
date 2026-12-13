@@ -136,7 +136,7 @@ export default function CompanyDetail({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: name.trim(), notes: notes.trim() || null }),
       },
-      'The company could not be saved.',
+      'The organization could not be saved.',
     );
     if (saved) {
       // The backend tidies the name (inner spaces closed up), so the boxes take
@@ -153,7 +153,7 @@ export default function CompanyDetail({
     const res = await fetch(base, { method: 'DELETE' }).catch(() => null);
     if (!res?.ok) {
       setBusy(null);
-      setError(errorMessage(res ? await res.json().catch(() => null) : null, 'The company could not be deleted.'));
+      setError(errorMessage(res ? await res.json().catch(() => null) : null, 'The organization could not be deleted.'));
       return;
     }
     router.push('/admin/companies');
@@ -178,7 +178,7 @@ export default function CompanyDetail({
           style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-deep)' }}
         >
           <span className="font-semibold">Independent.</span> This is{' '}
-          {owner ? `${owner.full_name}'s` : 'one person’s'} own company, made with their account because they
+          {owner ? `${owner.full_name}'s` : 'one person’s'} own organization, made with their account because they
           work for no club or firm. It follows their name until you give it another one.
         </p>
       )}
@@ -193,8 +193,8 @@ export default function CompanyDetail({
               Asked to join ({company.join_requests.length})
             </h2>
             <p className="text-xs mt-1" style={{ color: 'var(--text-deep)' }}>
-              They typed this company&apos;s name when they signed up, or somebody in the company asked for
-              them before companies added people themselves. The company can approve them on My Company too.
+              They typed this organization&apos;s name when they signed up, or somebody in the organization asked for
+              them before organizations added people themselves. The organization can approve them on My Organization too.
             </p>
           </div>
           <ul className="divide-y" style={{ borderColor: 'var(--warning-border)' }}>
@@ -215,8 +215,8 @@ export default function CompanyDetail({
                   {request.vouched_by_name && (
                     <p className="text-xs" style={{ color: 'var(--text-deep)' }}>
                       {request.source === 'company'
-                        ? `Asked for by ${request.vouched_by_name}, of this company — they did not ask themselves`
-                        : `Approved by ${request.vouched_by_name}, of this company`}
+                        ? `Asked for by ${request.vouched_by_name}, of this organization — they did not ask themselves`
+                        : `Approved by ${request.vouched_by_name}, of this organization`}
                     </p>
                   )}
                 </div>
@@ -228,7 +228,7 @@ export default function CompanyDetail({
                     className="px-3 py-1.5 rounded text-sm font-medium disabled:opacity-50"
                     style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
                   >
-                    {busy === `request:${request.user_id}` ? 'Saving…' : 'Add to company'}
+                    {busy === `request:${request.user_id}` ? 'Saving…' : 'Add to organization'}
                   </button>
                   <button
                     onClick={() => declineRequest(request.user_id)}
@@ -319,7 +319,7 @@ export default function CompanyDetail({
                       )}
                     </p>
                     <p style={{ color: 'var(--muted)' }}>
-                      The company can choose {feature.plan} itself on My Company; moving it there answers the
+                      The organization can choose {feature.plan} itself on My Organization; moving it there answers the
                       request.{' '}
                       <button
                         onClick={() => dismissUpgrade(feature.key)}
@@ -355,8 +355,8 @@ export default function CompanyDetail({
             Accounts ({company.members.length})
           </h2>
           <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
-            The staff who work for this company, and so every show it runs. An account can be in more
-            than one company, and gets every feature any of them has.
+            The staff who work for this organization, and so every show it runs. An account can be in more
+            than one organization, and gets every feature any of them has.
           </p>
         </div>
         {company.members.length === 0 ? (
@@ -385,9 +385,9 @@ export default function CompanyDetail({
                   <span
                     className="shrink-0 text-xs"
                     style={{ color: 'var(--muted)' }}
-                    title="Their own company goes by itself once they are added to the company they work for."
+                    title="Their own organization goes by itself once they are added to the organization they work for."
                   >
-                    Their own company
+                    Their own organization
                   </span>
                 ) : (
                   <button
@@ -470,7 +470,7 @@ export default function CompanyDetail({
           disabled={!detailsDirty || !name.trim() || busy !== null}
           title={
             !name.trim()
-              ? 'A company needs a name'
+              ? 'An organization needs a name'
               : !detailsDirty
                 ? 'Nothing has changed'
                 : busy !== null
@@ -485,7 +485,7 @@ export default function CompanyDetail({
       </section>
 
       {/* The company's own policy, which its managers and secretaries set on
-          My Company. Here too so a GaitDesk admin can set it up for a club, or
+          My Organization. Here too so a GaitDesk admin can set it up for a club, or
           answer "why can't my exhibitors cancel?" without asking. */}
       <section className="p-5 rounded-lg border" style={sectionStyle}>
         <SelfCancelPolicy
@@ -508,7 +508,7 @@ export default function CompanyDetail({
       </section>
 
       <section className="p-5 rounded-lg border space-y-3" style={{ borderColor: 'var(--error-border)', backgroundColor: 'var(--error-bg)' }}>
-        <h2 className="text-base font-semibold" style={{ color: 'var(--error-strong)' }}>Delete this company</h2>
+        <h2 className="text-base font-semibold" style={{ color: 'var(--error-strong)' }}>Delete this organization</h2>
         {!confirmDelete ? (
           <button
             onClick={() => setConfirmDelete(true)}
@@ -517,13 +517,13 @@ export default function CompanyDetail({
             className="px-4 py-2 rounded border text-sm font-medium disabled:opacity-50"
             style={{ borderColor: 'var(--error-border)', color: 'var(--error-strong)', backgroundColor: 'var(--surface)' }}
           >
-            Delete company
+            Delete organization
           </button>
         ) : (
           <div className="space-y-2 text-sm" style={{ color: 'var(--text-deep)' }}>
             <p>
               Delete {company.name}? Its {accountsText(company.members.length)} keep their logins and their
-              shows, but lose every feature they had only through this company.
+              shows, but lose every feature they had only through this organization.
             </p>
             <div className="flex items-center gap-3">
               <button

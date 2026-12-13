@@ -143,7 +143,7 @@ def notification_email(message: GaitDeskContactMessage, sender: Optional[User]) 
     if message.sender_phone:
         lines.append(f"Phone: {message.sender_phone}")
     if message.organization:
-        lines.append(f"Club or company: {message.organization}")
+        lines.append(f"Club or organization: {message.organization}")
     lines.append(
         f"Signed in as: {sender.full_name} ({sender.email}, {sender.role})"
         if sender

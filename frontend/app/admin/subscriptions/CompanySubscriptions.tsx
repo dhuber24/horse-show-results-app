@@ -102,20 +102,20 @@ export default function CompanySubscriptions({
     <div className="space-y-4">
       <CountFilters counts={counts} active={filter} onChoose={setFilter} />
       <div>
-        <label htmlFor="subscription-company-search" className="sr-only">Search companies</label>
+        <label htmlFor="subscription-company-search" className="sr-only">Search organizations</label>
         <input
           id="subscription-company-search"
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search by company, person or email"
+          placeholder="Search by organization, person or email"
           className="border rounded px-3 py-1.5 text-sm w-full sm:w-72"
           style={{ borderColor: 'var(--border)', backgroundColor: 'var(--background)' }}
         />
       </div>
       {money === null && (
         <p className="text-sm" style={{ color: 'var(--muted)' }}>
-          What each company owes could not be loaded. Its own page still has it.
+          What each organization owes could not be loaded. Its own page still has it.
         </p>
       )}
       {error && (

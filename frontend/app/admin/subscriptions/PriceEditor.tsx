@@ -20,7 +20,7 @@ function resultText(change: PriceChange, label: string): Result {
   }
   return {
     ok: true,
-    text: `${label} saved. ${change.companies_notified} ${change.companies_notified === 1 ? 'company is' : 'companies are'} being emailed the notice.`,
+    text: `${label} saved. ${change.companies_notified} ${change.companies_notified === 1 ? 'organization is' : 'organizations are'} being emailed the notice.`,
   };
 }
 
@@ -181,8 +181,8 @@ function PriceRowEditor({
             {price.audience === 'trainers'
               ? 'New subscribers pay this. A trainer already paying by card keeps the price they started at until they subscribe again.'
               : price.per === 'year'
-                ? 'A Pro+ year already started keeps its price. A raise emails every company renewing Pro+ the notice the Terms promise, and it must be at least 30 days away.'
-                : 'A show that starts before that day keeps the old price. A raise emails every company on this plan the notice the Terms promise, and it must be at least 30 days away.'}
+                ? 'A Pro+ year already started keeps its price. A raise emails every organization renewing Pro+ the notice the Terms promise, and it must be at least 30 days away.'
+                : 'A show that starts before that day keeps the old price. A raise emails every organization on this plan the notice the Terms promise, and it must be at least 30 days away.'}
           </p>
           <div className="flex items-center gap-3">
             <button

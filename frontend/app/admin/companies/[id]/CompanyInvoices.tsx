@@ -179,7 +179,7 @@ function InvoiceItem({
 
 /**
  * GaitDesk's invoices to this company (migration 172): issued from the usage
- * statement above, paid online by the company on My Company, or marked paid
+ * statement above, paid online by the company on My Organization, or marked paid
  * here for a check or wire. Voiding frees an invoice's lines to be invoiced
  * again, so it tells the page to re-read the statement.
  */
@@ -231,7 +231,7 @@ export default function CompanyInvoices({
       <div>
         <h2 className="text-base font-semibold" style={{ color: 'var(--foreground)' }}>Invoices</h2>
         <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
-          Net 30. The company pays on My Company — by bank transfer, or by card with the processing fee added — or
+          Net 30. The organization pays on My Organization — by bank transfer, or by card with the processing fee added — or
           mark a check or wire paid here.
         </p>
       </div>
