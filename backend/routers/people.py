@@ -20,7 +20,7 @@ from welcome_email import send_welcome_email
 from models import User, Horse, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ExhibitorCompetitionCard, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
 from schemas import (
     StaffPickOut,
-    UserCreate, UserOut,
+    AdminUserOut, UserCreate, UserOut, UserTesterFlag,
     CreatedHorseResult,
     HorseCreate, HorseCreateWithRegistrations, HorseWithRegistrationsBase,
     HorseUpdate, HorseOut, MyHorseOut, HorseSearchMatch,
@@ -144,7 +144,7 @@ async def _ensure_role_profile(user: User, db: AsyncSession):
 
 users_router = APIRouter(prefix="/users", tags=["Users"])
 
-@users_router.get("/", response_model=list[UserOut], dependencies=[Depends(require_admin)])
+@users_router.get("/", response_model=list[AdminUserOut], dependencies=[Depends(require_admin)])
 async def list_users(
     limit: Optional[int] = Query(None, ge=1, le=1000),
     offset: int = Query(0, ge=0),
@@ -752,6 +752,28 @@ async def get_user(user_id: UUID, db: AsyncSession = Depends(get_db)):
     if not user:
         raise HTTPException(404, "User not found")
     return user
+
+
+@users_router.get("/{user_id}/tester", response_model=UserTesterFlag, dependencies=[Depends(require_admin)])
+async def get_user_tester(user_id: UUID, db: AsyncSession = Depends(get_db)):
+    """Whether the account sees testing-only shows (migration 221). Admin only:
+    not on UserOut, which GET /users/me hands the account itself."""
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(404, "User not found")
+    return {"is_tester": bool(user.is_tester)}
+
+
+@users_router.put("/{user_id}/tester", response_model=UserTesterFlag, dependencies=[Depends(require_admin)])
+async def set_user_tester(user_id: UUID, body: UserTesterFlag, db: AsyncSession = Depends(get_db)):
+    """Let the account see testing-only shows, or stop it (migration 221). Read
+    on every list request, so it takes effect on their next page load."""
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(404, "User not found")
+    user.is_tester = body.is_tester
+    await db.commit()
+    return {"is_tester": bool(user.is_tester)}
 
 
 @users_router.patch("/{user_id}/approve", response_model=UserOut, dependencies=[Depends(require_admin)])

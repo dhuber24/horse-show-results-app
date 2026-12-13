@@ -36,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backnumbers import back_numbers_for_show
 from database import get_db
 from dependencies import INTERNAL_API_KEY, require_admin_or_show_admin, safe_uuid
+from testing_visibility import sees_testing_shows, without_testing_shows
 from high_point import (
     build_chart,
     load_cards,
@@ -186,15 +187,15 @@ def owning_company(caller: Caller, requested: Optional[UUID]) -> Optional[UUID]:
     if not caller.member_of:
         raise HTTPException(
             409,
-            "Your account isn't in a show company yet, so there is nowhere to keep a points system. "
-            "Ask GaitDesk to set your show company up.",
+            "Your account isn't in a show management organization yet, so there is nowhere to keep a points system. "
+            "Ask GaitDesk to set your show management organization up.",
         )
     if requested is None:
         if len(caller.member_of) == 1:
             return caller.member_of[0]
-        raise HTTPException(422, "You work for more than one show company. Choose which one the points system is for.")
+        raise HTTPException(422, "You work for more than one show management organization. Choose which one the points system is for.")
     if requested not in caller.member_of:
-        raise HTTPException(403, "You can only keep a points system for a show company you work for.")
+        raise HTTPException(403, "You can only keep a points system for a show management organization you work for.")
     return requested
 
 
@@ -226,7 +227,7 @@ def template_company(show_companies: list[UUID], caller: Caller) -> Optional[UUI
 
 TEMPLATE_SKIPPED = (
     "Saved for this show only. It was not added to a company's templates because this show "
-    "isn't run by a show company yet. Choose the show's company in Step 1, Basics & Staff, "
+    "isn't run by a show management organization yet. Choose the show's company in Step 1, Basics & Staff, "
     "then create the chart again to keep it as a template."
 )
 
@@ -357,7 +358,7 @@ async def _apply_system(
     if not name:
         raise HTTPException(422, "Give the points system a name.")
     if company_id is not None and not await db.get(ShowCompany, company_id):
-        raise HTTPException(422, "That show company does not exist.")
+        raise HTTPException(422, "That show management organization does not exist.")
     if await _name_taken(db, name, company_id, system.id, system.show_id):
         raise HTTPException(409, f"There is already a points system called {name}.")
     if body.association_id and not await db.get(Association, body.association_id):
@@ -838,14 +839,20 @@ def _assert_circuit_owner(circuit: Circuit, x_user_id: str, x_user_role: str) ->
     raise HTTPException(403, "Only whoever created this circuit, or a GaitDesk admin, may change it.")
 
 
-async def _shows_by_id(circuits: list[Circuit], db: AsyncSession, include_drafts: bool) -> dict:
-    """Every show the circuits name, in one query rather than one per circuit."""
+async def _shows_by_id(
+    circuits: list[Circuit], db: AsyncSession, include_drafts: bool, include_testing: bool = True
+) -> dict:
+    """Every show the circuits name, in one query rather than one per circuit.
+    A testing-only show (migration 221) is left out unless `include_testing`,
+    so a demo's placings never reach a real season's standings."""
     show_ids = {cs.show_id for c in circuits for cs in c.circuit_shows}
     if not show_ids:
         return {}
     query = select(Show).where(Show.id.in_(show_ids))
     if not include_drafts:
         query = query.where(Show.status != "DRAFT")
+    if not include_testing:
+        query = without_testing_shows(query)
     return {s.id: s for s in (await db.execute(query)).scalars().all()}
 
 
@@ -877,8 +884,10 @@ def _circuit_body(circuit: Circuit, shows_by_id: dict) -> dict:
     }
 
 
-async def _circuit_payload(circuit: Circuit, db: AsyncSession, include_drafts: bool) -> dict:
-    return _circuit_body(circuit, await _shows_by_id([circuit], db, include_drafts))
+async def _circuit_payload(
+    circuit: Circuit, db: AsyncSession, include_drafts: bool, include_testing: bool = True
+) -> dict:
+    return _circuit_body(circuit, await _shows_by_id([circuit], db, include_drafts, include_testing))
 
 
 async def _check_point_system(
@@ -892,13 +901,19 @@ async def _check_point_system(
 @router.get("/circuits")
 async def list_circuits(
     x_api_key: Optional[str] = Header(None),
+    x_user_id: Optional[str] = Header(None),
+    x_user_role: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Every circuit. Public; a DRAFT show is listed only to staff callers."""
+    """Every circuit. Public; a DRAFT show is listed only to staff callers, and
+    a testing-only show only to an admin or a tester (migration 221)."""
     circuits = (
         await db.execute(select(Circuit).order_by(Circuit.season.desc().nulls_last(), func.lower(Circuit.name)))
     ).scalars().all()
-    shows_by_id = await _shows_by_id(list(circuits), db, _is_staff_caller(x_api_key))
+    shows_by_id = await _shows_by_id(
+        list(circuits), db, _is_staff_caller(x_api_key),
+        await sees_testing_shows(db, x_api_key, x_user_id, x_user_role),
+    )
     return [_circuit_body(c, shows_by_id) for c in circuits]
 
 
@@ -906,18 +921,34 @@ async def list_circuits(
 async def get_circuit(
     circuit_id: UUID,
     x_api_key: Optional[str] = Header(None),
+    x_user_id: Optional[str] = Header(None),
+    x_user_role: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
     circuit = await _get_circuit_or_404(circuit_id, db)
-    return await _circuit_payload(circuit, db, _is_staff_caller(x_api_key))
+    return await _circuit_payload(
+        circuit, db, _is_staff_caller(x_api_key),
+        await sees_testing_shows(db, x_api_key, x_user_id, x_user_role),
+    )
 
 
 @router.get("/circuits/{circuit_id}/leaderboard")
-async def circuit_leaderboard(circuit_id: UUID, db: AsyncSession = Depends(get_db)):
+async def circuit_leaderboard(
+    circuit_id: UUID,
+    x_api_key: Optional[str] = Header(None),
+    x_user_id: Optional[str] = Header(None),
+    x_user_role: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
     """Season standings: every posted class at every show in the circuit, under
-    the circuit's own points system. Public."""
+    the circuit's own points system. Public. A testing-only show counts only
+    for an admin or a tester (migration 221), so a demo never moves anybody's
+    real standings."""
     circuit = await _get_circuit_or_404(circuit_id, db)
-    payload = await _circuit_payload(circuit, db, include_drafts=False)
+    payload = await _circuit_payload(
+        circuit, db, include_drafts=False,
+        include_testing=await sees_testing_shows(db, x_api_key, x_user_id, x_user_role),
+    )
     system = await _get_system_or_404(circuit.point_system_id, db) if circuit.point_system_id else None
 
     cards, posted = await load_cards(db, [UUID(s["id"]) for s in payload["shows"]])

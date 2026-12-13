@@ -288,7 +288,7 @@ async def set_show_company(
     if target is None:
         raise HTTPException(
             404 if x_user_role == "ADMIN" else 403,
-            "Show company not found"
+            "Show management organization not found"
             if x_user_role == "ADMIN"
             else "You can only run a show under a company you work for.",
         )

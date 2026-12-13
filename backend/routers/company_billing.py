@@ -586,7 +586,7 @@ async def online_payment_settings(
 async def _settle_up(db: AsyncSession, company_id: UUID) -> SettleUpOut:
     company = await load_company_for_usage(db, company_id)
     if company is None:
-        raise HTTPException(404, "Show company not found")
+        raise HTTPException(404, "Show management organization not found")
     shows = unsettled_shows(await usage_statement(db, company), company.settle_shows_from, utc_today())
     return SettleUpOut(
         blocked=bool(shows),

@@ -73,7 +73,7 @@ BASE_FIELDS = [
     _field("show_start_date", "Show start date", "show", default=True),
     _field("show_end_date", "Show end date", "show"),
     _field("show_type", "Show type", "show"),
-    _field("show_company", "Show company", "show"),
+    _field("show_company", "Show management organization", "show"),
     _field("venue", "Venue", "show"),
     _field("venue_location", "Venue city and state", "show"),
     _field("show_id", "GaitDesk show ID", "show"),

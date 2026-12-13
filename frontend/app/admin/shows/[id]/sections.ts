@@ -31,12 +31,25 @@ export type ShowSection = {
 
 // The grid is two across (three on the desktop layout), so this order is the
 // layout, and the sidebar's, below its Overview — the show office's own order:
-// the desk and scoring, then what is worked alongside them (Patterns, High
-// Point, Futurities, Side Pots), then the money and the record, then Setup.
+// Setup, then the desk and scoring, then what is worked alongside them
+// (Patterns, High Point, Futurities, Side Pots), then the money and the record,
+// then the Discussion Board.
 // Messages is not a section: it is the envelope in the top bar
 // (`app/components/MessagesButton.tsx`), so a new question is in view from
 // every page of the show rather than from one row of the menu.
 export const showSections = (showId: string): ShowSection[] => [
+  // First, because it comes first: setup is done before the screens worked
+  // while the show runs. Its steps open beneath it in the sidebar.
+  // Staff and the class schedule were tiles of their own. Both are things you
+  // set up once, before the show runs, so both are steps of the setup wizard —
+  // staff in Step 1 next to the dates, classes in Step 4.
+  {
+    href: `/admin/shows/${showId}/setup`,
+    title: 'Setup',
+    description:
+      'Basics and staff, judges, lodging, classes, sanctioning, futurities, side pots, fees and paperwork — the setup wizard.',
+    icon: '🎪',
+  },
   // Entries, back numbers, and paperwork check-in were three tiles and three
   // screens; they are one conversation at the counter, so they are one tile and
   // one screen. The old routes redirect here.
@@ -104,17 +117,17 @@ export const showSections = (showId: string): ShowSection[] => [
       'Results, entry cards, judges’ cards and the compliance sheet — what the office sends on, plus the retention bundle to keep on file.',
     icon: '📁',
   },
-  // After the screens worked while the show runs: setup is done before it,
-  // and its steps open beneath it in the sidebar.
-  // Staff and the class schedule were tiles of their own. Both are things you
-  // set up once, before the show runs, so both are steps of the setup wizard —
-  // staff in Step 1 next to the dates, classes in Step 4.
+  // The public board (migration 183), moderated on the board itself: a
+  // moderator is sent the posts the office hid, and Hide and Pin beside each.
+  // Not a `publicScreen`, though the public reads it: answering questions and
+  // pinning updates is office work, so it sits with the office's own screens.
   {
-    href: `/admin/shows/${showId}/setup`,
-    title: 'Setup',
+    href: `/shows/${showId}/board`,
+    title: 'Discussion Board',
     description:
-      'Basics and staff, judges, lodging, classes, sanctioning, futurities, side pots, fees and paperwork — the setup wizard.',
-    icon: '🎪',
+      'The show’s public board — answer questions, pin updates, hide posts, and choose who can post.',
+    icon: '🗨️',
+    board: true,
   },
   // The public screens, reached from the office rather than by finding the
   // show's own page. Not status-gated: what the rail sees is worth checking
@@ -129,17 +142,6 @@ export const showSections = (showId: string): ShowSection[] => [
       'Schedule, posted placings, leaderboard, and the show bill — what exhibitors and spectators see on their own phones.',
     icon: '📱',
     publicScreen: true,
-  },
-  // The public board (migration 183), moderated on the board itself: a
-  // moderator is sent the posts the office hid, and Hide and Pin beside each.
-  {
-    href: `/shows/${showId}/board`,
-    title: 'Discussion Board',
-    description:
-      'The show’s public board — answer questions, pin updates, hide posts, and choose who can post.',
-    icon: '🗨️',
-    publicScreen: true,
-    board: true,
   },
   // The wall display. Staff-only, and reached only from here — it is not a
   // tile on the public hub, because deciding to put a show up on a screen in

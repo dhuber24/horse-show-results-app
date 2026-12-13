@@ -63,25 +63,29 @@ export default function EditUserForm({ user, showAqhaWorkshop }: Props) {
 
   return (
     <div className="space-y-3">
-      <div>
-        <label className="block text-sm font-medium mb-1" style={{ color: 'var(--text-deep)' }}>First Name</label>
-        <input
-          value={firstName}
-          onChange={e => setFirstName(e.target.value)}
-          className={inputClass}
-          style={inputStyle}
-        />
+      {/* Fields sized to what they hold: full width on a phone, the names side
+          by side and the email no wider than an address needs from sm up. */}
+      <div className="grid gap-3 sm:grid-cols-2 sm:max-w-lg">
+        <div>
+          <label className="block text-sm font-medium mb-1" style={{ color: 'var(--text-deep)' }}>First Name</label>
+          <input
+            value={firstName}
+            onChange={e => setFirstName(e.target.value)}
+            className={inputClass}
+            style={inputStyle}
+          />
+        </div>
+        <div>
+          <label className="block text-sm font-medium mb-1" style={{ color: 'var(--text-deep)' }}>Last Name</label>
+          <input
+            value={lastName}
+            onChange={e => setLastName(e.target.value)}
+            className={inputClass}
+            style={inputStyle}
+          />
+        </div>
       </div>
-      <div>
-        <label className="block text-sm font-medium mb-1" style={{ color: 'var(--text-deep)' }}>Last Name</label>
-        <input
-          value={lastName}
-          onChange={e => setLastName(e.target.value)}
-          className={inputClass}
-          style={inputStyle}
-        />
-      </div>
-      <div>
+      <div className="sm:max-w-md">
         <label className="block text-sm font-medium mb-1" style={{ color: 'var(--text-deep)' }}>Email</label>
         <input
           type="email"
@@ -100,7 +104,7 @@ export default function EditUserForm({ user, showAqhaWorkshop }: Props) {
             type="date"
             value={aqhaWorkshopDate}
             onChange={e => setAqhaWorkshopDate(e.target.value)}
-            className={inputClass}
+            className={`${inputClass} sm:max-w-[12rem]`}
             style={inputStyle}
           />
           <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>

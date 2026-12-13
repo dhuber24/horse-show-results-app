@@ -88,7 +88,7 @@ export default function CompaniesManager({ initialCompanies: companies }: { init
     const body = await res.json().catch(() => null);
     if (!res.ok) {
       setBusy(false);
-      setError(errorMessage(body, 'The show company could not be added.'));
+      setError(errorMessage(body, 'The show management organization could not be added.'));
       return;
     }
     // Straight to the company, because a company with no members and nothing
@@ -100,7 +100,7 @@ export default function CompaniesManager({ initialCompanies: companies }: { init
     <div className="space-y-6">
       <section className="border rounded-lg p-4 space-y-4" style={{ borderColor: 'var(--border)' }}>
         <div className="flex items-center justify-between gap-3">
-          <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>Add a show company</h2>
+          <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>Add a show management organization</h2>
           {!isAdding && (
             <button
               onClick={() => {
@@ -215,7 +215,7 @@ export default function CompaniesManager({ initialCompanies: companies }: { init
           </p>
         )}
         {companies.length === 0 ? (
-          <p className="text-sm" style={{ color: 'var(--muted)' }}>No show companies yet.</p>
+          <p className="text-sm" style={{ color: 'var(--muted)' }}>No show management organizations yet.</p>
         ) : shown.length === 0 ? (
           <p className="text-sm" style={{ color: 'var(--muted)' }}>Nothing matches.</p>
         ) : (

@@ -189,7 +189,7 @@ export default function CircuitsManager({
 
       {systems.length === 0 && (
         <p className="text-sm rounded border p-3" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--background)', color: 'var(--text-deep)' }}>
-          Your show company has no points systems yet. A circuit can be set up now, and its
+          Your show management organization has no points systems yet. A circuit can be set up now, and its
           standings appear once it has one — add your association&apos;s chart under{' '}
           <Link href="/admin/point-systems" className="underline" style={{ color: 'var(--accent)' }}>Points Systems</Link>.
         </p>

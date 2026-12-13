@@ -1,9 +1,10 @@
 import Link from 'next/link';
+import { getAuthHeaders } from '@/lib/backend-fetch';
 import { fetchShows, fetchShowTypes } from '@/lib/api';
 import ShowList from '../../ShowList';
 
 export default async function PastShowsPage() {
-  const [showsResult, showTypesResult] = await Promise.allSettled([fetchShows(), fetchShowTypes()]);
+  const [showsResult, showTypesResult] = await Promise.allSettled([getAuthHeaders().catch(() => null).then(fetchShows), fetchShowTypes()]);
   const shows = showsResult.status === 'fulfilled' ? showsResult.value : [];
   const showTypes = showTypesResult.status === 'fulfilled' ? showTypesResult.value : [];
   const loadError = showsResult.status === 'rejected' || showTypesResult.status === 'rejected';

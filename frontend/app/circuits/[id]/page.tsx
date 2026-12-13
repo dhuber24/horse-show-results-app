@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { fetchCircuitLeaderboard } from '@/lib/api';
+import { getAuthHeaders } from '@/lib/backend-fetch';
 import AutoRefresh from '@/components/AutoRefresh';
 import HighPointStandings from '@/components/HighPointStandings';
 
@@ -19,7 +20,7 @@ function formatDate(dateStr: string | null): string {
 
 export default async function CircuitPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const circuit = await fetchCircuitLeaderboard(id);
+  const circuit = await fetchCircuitLeaderboard(id, await getAuthHeaders().catch(() => null));
   if (!circuit) notFound();
 
   const running = circuit.shows.some((s) => s.status === 'ACTIVE');

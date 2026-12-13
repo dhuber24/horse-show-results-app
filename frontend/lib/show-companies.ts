@@ -374,7 +374,7 @@ export function upgradeText(mine: MyFeatures, key: string): { headline: string; 
       detail:
         mine.companies.length > 0
           ? `Your account isn't on ${plan} yet.`
-          : 'Ask GaitDesk to set your show company up.',
+          : 'Ask GaitDesk to set your show management organization up.',
     };
   }
   const whose =

@@ -13,8 +13,14 @@ import type {
 
 const API_URL = process.env.API_URL || process.env.NEXT_PUBLIC_API_URL || 'http://backend:8000';
 
-export async function fetchShows() {
-  const res = await fetch(`${API_URL}/shows/`);
+/**
+ * The public list of shows: every show but DRAFTs. Pass the signed-in viewer's
+ * headers (`getAuthHeaders()`) so a GaitDesk admin or a tester also gets the
+ * testing-only shows (migration 221); `scope=public` keeps a show manager on
+ * the whole list rather than only the shows they work.
+ */
+export async function fetchShows(headers?: Record<string, string> | null) {
+  const res = await fetch(`${API_URL}/shows/?scope=public`, headers ? { headers } : {});
   if (!res.ok) throw new Error('Failed to fetch shows');
   return res.json();
 }
@@ -479,9 +485,17 @@ export async function fetchShowLeaderboard(showId: string): Promise<ShowLeaderbo
 }
 
 /** A season circuit and its standings. Public; null on 404 or failure. */
-export async function fetchCircuitLeaderboard(circuitId: string): Promise<CircuitLeaderboard | null> {
+export async function fetchCircuitLeaderboard(
+  circuitId: string,
+  headers?: Record<string, string> | null,
+): Promise<CircuitLeaderboard | null> {
   try {
-    const res = await fetch(`${API_URL}/circuits/${circuitId}/leaderboard`, { cache: 'no-store' });
+    // The viewer's headers count a testing-only show for an admin or a tester
+    // (migration 221); without them it is left out.
+    const res = await fetch(`${API_URL}/circuits/${circuitId}/leaderboard`, {
+      cache: 'no-store',
+      ...(headers ? { headers } : {}),
+    });
     if (!res.ok) return null;
     return await res.json();
   } catch {

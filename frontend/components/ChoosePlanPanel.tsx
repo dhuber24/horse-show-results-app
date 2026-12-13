@@ -57,7 +57,7 @@ export default function ChoosePlanPanel({
   if (companies.length === 0) {
     return (
       <p className="text-sm" style={{ color: 'var(--muted)' }}>
-        Your account isn&apos;t in a show company yet. Ask GaitDesk to set your company up.
+        Your account isn&apos;t in a show management organization yet. Ask GaitDesk to set your company up.
       </p>
     );
   }

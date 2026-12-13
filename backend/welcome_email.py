@@ -107,8 +107,9 @@ ROLE_WELCOMES: dict[str, RoleWelcome] = {
             "Your scribes enter placings at the ring, and results go public "
             "when a class is posted -- on the show's results pages and on any "
             "board you put up in the arena.",
-            "You belong to a show company. At My Company Staff you can ask for "
-            "colleagues to be added; a GaitDesk administrator approves each one.",
+            "You belong to a show management organization. At My Company Staff "
+            "you can ask for colleagues to be added; a GaitDesk administrator "
+            "approves each one.",
         ),
         tips=(
             "Add a co-manager in Step 1 of the show's setup (Basics & Staff), "
@@ -209,16 +210,17 @@ ROLE_WELCOMES: dict[str, RoleWelcome] = {
         start_label="Open the admin home",
         facts=(
             "You can reach everything in GaitDesk, including every paid feature.",
-            "Only an administrator creates show companies. Plans are changed "
-            "by hand at Manage Subscriptions: a company's, and a trainer's Pro.",
+            "Only an administrator creates show management organizations. Plans "
+            "are changed by hand at Manage Subscriptions: a company's, and a "
+            "trainer's Pro.",
             "Requests waiting on you are counted on the admin home: somebody "
-            "asking to join a show company on the Show Companies tile, and a "
+            "asking to join one on the Show Management Organizations tile, and a "
             "company or trainer asking for a plan on the Manage Subscriptions tile.",
         ),
         tips=(
             "Check those counts daily: whoever asked is waiting on you.",
-            "Paid features come with a show company's plan, never per person "
-            "-- everybody in the company gets them.",
+            "Paid features come with a show management organization's plan, "
+            "never per person -- everybody in the company gets them.",
         ),
     ),
 }

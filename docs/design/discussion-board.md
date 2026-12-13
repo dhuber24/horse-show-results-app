@@ -18,7 +18,7 @@ One claim per bullet, the claim first. Add new ones under the heading they belon
 ## What it is
 
 - **A public board per show, on every plan** (migration 183; the owner's call, 2026-11-07). Questions, callouts, show updates, lost & found: things the people at a show say to each other, where everybody at the rail can read them on a phone. Neither the marquee (office only, one line) nor the Contact form (private, to the office) did that.
-- **Anybody may read it and anybody may post**: a visitor with no account, an exhibitor, a trainer, the show office. It is a tile on the show's hub (`lib/show-hub.ts`, beside *Message the Show Office*) and a public-screen tile on the office's menu (`sections.ts`).
+- **Anybody may read it and anybody may post**: a visitor with no account, an exhibitor, a trainer, the show office. It is a tile on the show's hub (`lib/show-hub.ts`, beside *Message the Show Office*) and the last of the office's own sections on the show's menu (`sections.ts`) — not under *On screen*, because answering and moderating is office work.
 - **Readable at a PUBLISHED, ACTIVE or COMPLETED show, and posted to until the show is over.** A finished show's board is read-only, since nobody is watching it any longer to moderate. A DRAFT show's board is a 404, the same answer as no such show, so a stranger cannot learn which drafts exist.
 - **One level of replies.** A reply to a reply is refused (422): a thread a phone has to indent twice is one nobody at the rail can follow. A reply has no category of its own.
 

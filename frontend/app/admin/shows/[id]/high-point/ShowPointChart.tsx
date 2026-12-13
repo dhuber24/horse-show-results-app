@@ -183,7 +183,7 @@ export default function ShowPointChart({
           tone: 'success',
           text:
             `Saved. “${saved.template.name}” is now in ${saved.template.company_name ?? 'your company'}’s templates, ` +
-            'ready for your next show — no other show company can see it.',
+            'ready for your next show — no other show management organization can see it.',
         });
       } else if (saved?.template_skipped) {
         // Asked for a template and none could be made: say so, or the save
@@ -252,7 +252,7 @@ export default function ShowPointChart({
           {mode.startedFrom
             ? <>Starting from <strong>{mode.startedFrom}</strong>. Change anything you need for this show — the template itself is not changed.</>
             : mode.custom
-              ? <>A High Point System of your own, from scratch. Add a row per range of class sizes and the points each place earns. Saving also adds it to your company&apos;s templates under this name, so your next show can start from it — no other show company can see it.</>
+              ? <>A High Point System of your own, from scratch. Add a row per range of class sizes and the points each place earns. Saving also adds it to your company&apos;s templates under this name, so your next show can start from it — no other show management organization can see it.</>
               : <>Change anything you need for this show.</>}
           {isOwn && ' Saving replaces the chart this show uses now.'}
         </p>
@@ -412,7 +412,7 @@ export default function ShowPointChart({
                 </optgroup>
               )}
               {companies.length > 0 && (
-                <optgroup label={isAdmin ? 'Show companies' : 'Your company'}>
+                <optgroup label={isAdmin ? 'Show management organizations' : 'Your company'}>
                   {companies.map((t) => (
                     <option key={t.id} value={t.id}>
                       {isAdmin && t.company_name ? `${t.name} — ${t.company_name}` : t.name}

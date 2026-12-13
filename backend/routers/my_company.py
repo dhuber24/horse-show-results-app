@@ -736,7 +736,7 @@ async def update_details(
         subject, mail = company_renamed_email(
             old_name, new_name, company_id, me.full_name, renamed_by, verified=company.verified_at is not None
         )
-    await _commit(db, f"There is already a show company called {new_name}.")
+    await _commit(db, f"There is already a show management organization called {new_name}.")
     if new_name is not None:
         background.add_task(email_admins, await admin_emails(db), subject, mail, renamed_by)
     return await _full_out(db, company_id, caller)

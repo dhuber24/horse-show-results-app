@@ -53,7 +53,7 @@ export default function ChangeRoleForm({ user }: Props) {
       <select
         value={role}
         onChange={e => setRole(e.target.value)}
-        className="border rounded px-3 py-2 text-sm focus:outline-none"
+        className="w-full sm:w-auto sm:min-w-[12rem] border rounded px-3 py-2 text-sm focus:outline-none"
         style={{ borderColor: 'var(--border)' }}
       >
         {ROLES.map(r => <option key={r} value={r}>{ROLE_LABELS[r] ?? r}</option>)}

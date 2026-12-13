@@ -547,7 +547,7 @@ ALL_FEATURE_ROLES = frozenset({"ADMIN"})
 SHOW_OFFICE_ROLES = frozenset({"SHOW_MANAGER", "SHOW_SECRETARY"})
 
 FEATURE_NOT_ENABLED = (
-    "{label} needs the {plan} subscription, and your show company isn't on it yet. "
+    "{label} needs the {plan} subscription, and your show management organization isn't on it yet. "
     "Choose GaitDesk Pro on My Company -- nothing is charged until after the show."
 )
 
@@ -1175,15 +1175,15 @@ def resolve_upgrade_company(role: str, requested: UUID | None, member_of: Sequen
     if not member_of:
         raise HTTPException(
             409,
-            "Your account isn't in a show company yet, so there is nothing to upgrade. "
-            "Ask GaitDesk to set your show company up.",
+            "Your account isn't in a show management organization yet, so there is nothing to upgrade. "
+            "Ask GaitDesk to set your show management organization up.",
         )
     if requested is None:
         if len(member_of) == 1:
             return member_of[0]
-        raise HTTPException(422, "You work for more than one show company. Choose which one the upgrade is for.")
+        raise HTTPException(422, "You work for more than one show management organization. Choose which one the upgrade is for.")
     if requested not in member_of:
-        raise HTTPException(403, "You can only ask for an upgrade for a show company you work for.")
+        raise HTTPException(403, "You can only ask for an upgrade for a show management organization you work for.")
     return requested
 
 
@@ -1916,7 +1916,7 @@ async def show_setup_company_for(
         company_id = await _show_setup_company(db, user_id, role)
     elif role in ALL_FEATURE_ROLES:
         if await db.get(ShowCompany, chosen) is None:
-            raise HTTPException(404, "Show company not found")
+            raise HTTPException(404, "Show management organization not found")
         return chosen
     elif role not in SHOW_OFFICE_ROLES:
         return None

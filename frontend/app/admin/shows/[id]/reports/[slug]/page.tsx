@@ -37,8 +37,12 @@ export default async function ShowReportPage({
 
   if (report === 'missing') notFound();
 
+  // `crumbs` and `heading` are keyed: React's dev build flags an element handed
+  // from a server component to a client one as a list child missing a key once
+  // the payload beside it (here, the report's rows) is large. Harmless, but noisy.
   const crumbs = (
     <Breadcrumbs
+      key="crumbs"
       crumbs={[
         { label: 'Admin', href: '/admin' },
         { label: 'Shows', href: '/admin/shows' },
@@ -80,7 +84,7 @@ export default async function ShowReportPage({
         crumbs={crumbs}
         myClassIds={myClassIds}
         heading={
-          <div>
+          <div key="heading">
             <h1 className="text-2xl font-bold flex items-center gap-2" style={{ color: 'var(--foreground)' }}>
               <span aria-hidden>{reportIcon(report.slug)}</span>
               {report.title}

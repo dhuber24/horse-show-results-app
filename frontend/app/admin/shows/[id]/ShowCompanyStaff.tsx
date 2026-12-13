@@ -485,8 +485,8 @@ export default function ShowCompanyStaff({
             ) : (
               <p className="text-sm" style={{ color: 'var(--text-deep)' }}>
                 {isAdmin
-                  ? 'There are no show companies yet. Create one on Show Companies first.'
-                  : 'You are not in a show company yet. Message GaitDesk and they will set one up.'}
+                  ? 'There are no show management organizations yet. Create one on Show Management Organizations first.'
+                  : 'You are not in a show management organization yet. Message GaitDesk and they will set one up.'}
               </p>
             )}
           </div>

@@ -14,6 +14,7 @@ import {
   type ShowPlan,
 } from '@/lib/show-companies';
 import ShowStatusControl from './ShowStatusControl';
+import TestingOnlyToggle from '@/components/TestingOnlyToggle';
 import { registrationAnswered } from '@/lib/registration-window';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import VenueMapLink from '@/components/VenueMapLink';
@@ -188,6 +189,13 @@ async function getAssociationValidation(
   return res.ok ? res.json() : null;
 }
 
+/** Whether the show is testing-only (migration 221). Admin only. */
+async function fetchIsTesting(showId: string, headers: Record<string, string>): Promise<boolean> {
+  const res = await fetch(`${API_URL}/shows/${showId}/testing`, { headers, cache: 'no-store' });
+  if (!res.ok) return false;
+  return Boolean((await res.json()).is_testing);
+}
+
 export default async function AdminShowPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const [show, classes, stepCounts, officeNotes] = await Promise.all([
@@ -209,6 +217,7 @@ export default async function AdminShowPage({ params }: { params: Promise<{ id: 
   let aphaValidation: AphaValidationData | null = null;
   let showPlan: ShowPlan | null = null;
   let mine: MyFeatures = NO_FEATURES;
+  let isTesting = false;
   if ((isAdmin || isShowAdmin) && user?.id) {
     const INTERNAL_API_KEY = process.env.INTERNAL_API_KEY || '';
     const headers = {
@@ -218,6 +227,8 @@ export default async function AdminShowPage({ params }: { params: Promise<{ id: 
       'X-User-Role': user.role ?? '',
     };
     scribeNames = await fetchScribeNames(id, headers);
+    // Testing-only (migration 221) is a GaitDesk admin's flag alone.
+    if (isAdmin) isTesting = await fetchIsTesting(id, headers);
     if (show.show_type_code === 'AQHA') {
       aqhaValidation = await getAssociationValidation(id, 'aqha', headers);
     } else if (show.show_type_code === 'APHA') {
@@ -268,6 +279,20 @@ export default async function AdminShowPage({ params }: { params: Promise<{ id: 
             registrationAnswered={registrationAnswered(show)}
           />
         </div>
+        {isAdmin && (
+          <div
+            className="mt-3 rounded-lg border px-4 py-3"
+            style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
+          >
+            <TestingOnlyToggle
+              endpoint={`/api/shows/${id}/testing`}
+              field="is_testing"
+              initial={isTesting}
+              label="Testing only"
+              description="Left out of every public list of shows and circuit standings except a GaitDesk admin's and a tester's. Anyone handed the link can still open it. Only GaitDesk admins see this setting."
+            />
+          </div>
+        )}
         {(isAdmin || isShowAdmin) && (
           <p className="text-sm mt-2" style={{ color: 'var(--muted)' }}>
             {scribeNames.length > 0 ? (

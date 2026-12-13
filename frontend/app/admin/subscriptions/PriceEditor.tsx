@@ -251,7 +251,7 @@ function PriceRowEditor({
 export default function PriceEditor({ initialPrices }: { initialPrices: SubscriptionPrice[] }) {
   const [prices, setPrices] = useState(initialPrices);
   const groups: { audience: SubscriptionPrice['audience']; title: string }[] = [
-    { audience: 'companies', title: 'Show companies' },
+    { audience: 'companies', title: 'Show management organizations' },
     { audience: 'trainers', title: 'Trainer Registry' },
   ];
 

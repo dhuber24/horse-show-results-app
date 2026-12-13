@@ -251,6 +251,18 @@ class ShowOfficeNotesOut(BaseModel):
     office_notes: Optional[str] = None
 
 
+class ShowTestingFlag(BaseModel):
+    """Whether a show is testing-only (migration 221). A GaitDesk admin's to
+    read and set, behind `require_admin`; never on ShowOut."""
+    is_testing: bool
+
+
+class UserTesterFlag(BaseModel):
+    """Whether an account sees testing-only shows (migration 221). A GaitDesk
+    admin's to read and set; never on UserOut, which the account reads itself."""
+    is_tester: bool
+
+
 class ShowAffiliationOut(BaseModel):
     show_type_id: UUID
     show_type_code: str
@@ -1540,6 +1552,12 @@ class UserOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class AdminUserOut(UserOut):
+    """UserOut and what only a GaitDesk admin reads about an account: whether it
+    sees testing-only shows (migration 221). For the admin's list of users."""
+    is_tester: bool = False
 
 
 class StaffPickOut(BaseModel):

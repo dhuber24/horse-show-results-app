@@ -42,7 +42,7 @@ describe('upgradeText', () => {
 
   it('tells somebody in no company what to sort out first', () => {
     // No company means no Request upgrade button, so the words have to do it.
-    expect(upgradeText(mine({}), SHOWBILL_IMPORT).detail).toBe('Ask GaitDesk to set your show company up.');
+    expect(upgradeText(mine({}), SHOWBILL_IMPORT).detail).toBe('Ask GaitDesk to set your show management organization up.');
   });
 });
 

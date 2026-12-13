@@ -218,7 +218,7 @@ export default function StartClient({
     if (!form || !imp) return;
     setConflictShowId(null);
     const found = [
-      ...(asksCompany && !companyId ? ['Choose the show company that runs this show.'] : []),
+      ...(asksCompany && !companyId ? ['Choose the show management organization that runs this show.'] : []),
       ...startProblems(form, imp, canAddVenue),
     ];
     setProblems(found);
@@ -336,7 +336,7 @@ export default function StartClient({
           </p>
         </div>
         {asksCompany && (
-          <Field label="Show company *">
+          <Field label="Show management organization *">
             <select className={input} style={inputStyle} value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
               <option value="" disabled>Choose a company…</option>
               {companies.map((c) => (

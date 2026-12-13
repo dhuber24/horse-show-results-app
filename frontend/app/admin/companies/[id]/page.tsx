@@ -38,7 +38,7 @@ export default async function AdminCompanyPage({ params }: { params: Promise<{ i
         <Breadcrumbs
           crumbs={[
             { label: 'Admin', href: '/admin' },
-            { label: 'Show Companies', href: '/admin/companies' },
+            { label: 'Show Management Organizations', href: '/admin/companies' },
             { label: company.name },
           ]}
         />

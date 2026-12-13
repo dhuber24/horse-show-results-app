@@ -30,9 +30,12 @@ export const SELF_ENTRY_OPTIONS: { value: SelfEntryCloses; label: string; hint: 
     value: 'class_start',
     label: 'Until each class starts',
     hint:
-      'Exhibitors keep adding and dropping classes from their phone while the show runs, ' +
-      'until the class is started at the in-gate. After that, and once its scores are ' +
-      'published, only the show office can change the class.',
+      'Exhibitors can add and scratch classes from their phone until the class is started at the in-gate.',
+  },
+  {
+    value: 'on_date',
+    label: 'Until a date',
+    hint: 'The show office makes every class change after this date:',
   },
   {
     value: 'office_only',
@@ -40,11 +43,6 @@ export const SELF_ENTRY_OPTIONS: { value: SelfEntryCloses; label: string; hint: 
     hint:
       'Exhibitors still sign up online, but only the show office enters and scratches classes, ' +
       'before and during the show.',
-  },
-  {
-    value: 'on_date',
-    label: 'Until a date',
-    hint: 'After the day you pick, the show office makes every class change.',
   },
 ];
 

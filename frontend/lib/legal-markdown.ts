@@ -46,7 +46,8 @@ function unescape(text: string): string {
   return text.replace(/\\([[\]_*])/g, '$1');
 }
 
-/** `6. Plans for Show Companies` → `6-plans-for-show-companies`, so a section
+/** `6. Plans for Show Management Organizations` →
+ *  `6-plans-for-show-management-organizations`, so a section
  *  can be linked as `/terms#7-fees-invoicing-and-payment`. */
 export function legalSlug(heading: string): string {
   return heading

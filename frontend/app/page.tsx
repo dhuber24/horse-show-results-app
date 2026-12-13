@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import Image from 'next/image';
+import { getAuthHeaders } from '@/lib/backend-fetch';
 import { fetchShows } from '@/lib/api';
 
 export default async function Home() {
-  const showsResult = await Promise.allSettled([fetchShows()]);
+  const showsResult = await Promise.allSettled([getAuthHeaders().catch(() => null).then(fetchShows)]);
   const shows = showsResult[0].status === 'fulfilled' ? showsResult[0].value : [];
   const loadError = showsResult[0].status === 'rejected';
   const activeCount = Array.isArray(shows) ? shows.filter((s: any) => s.status === 'ACTIVE').length : 0;

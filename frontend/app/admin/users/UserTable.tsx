@@ -33,6 +33,8 @@ type User = {
   email: string;
   role: string;
   is_approved: boolean;
+  /** Sees testing-only shows (migration 221). On the admin's list only. */
+  is_tester?: boolean;
   last_login_at: string | null;
   created_at: string;
 };
@@ -182,6 +184,15 @@ export default function UserTable({ initialUsers }: { initialUsers: User[] }) {
                       {(user.role === 'SHOW_SECRETARY' || user.role === 'SHOW_MANAGER') && !user.is_approved && (
                         <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-amber-100" style={{ color: 'var(--warning-strong)' }}>
                           Pending
+                        </span>
+                      )}
+                      {user.is_tester && (
+                        <span
+                          className="text-xs font-semibold px-2 py-0.5 rounded-full"
+                          style={{ color: 'var(--accent)', backgroundColor: 'var(--bg-subtle)' }}
+                          title="Sees testing-only shows"
+                        >
+                          Tester
                         </span>
                       )}
                     </div>

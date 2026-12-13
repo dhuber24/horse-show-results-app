@@ -195,7 +195,7 @@ export default function PointSystemsManager({
 
           {choosesOwner && (
             <label className="flex flex-col gap-1">
-              <span className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>Show company</span>
+              <span className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>Show management organization</span>
               <select
                 value={draft.companyId}
                 onChange={(e) => update({ companyId: e.target.value })}
@@ -243,8 +243,8 @@ export default function PointSystemsManager({
       {systems.length === 0 ? (
         <p className="text-sm" style={{ color: 'var(--muted)' }}>
           {isAdmin
-            ? 'No show company has a points system yet.'
-            : 'Your show company has no points systems yet. Add each association’s chart from its rule book, and your shows and circuits can then choose one.'}
+            ? 'No show management organization has a points system yet.'
+            : 'Your show management organization has no points systems yet. Add each association’s chart from its rule book, and your shows and circuits can then choose one.'}
         </p>
       ) : (
         <ul className="space-y-3">

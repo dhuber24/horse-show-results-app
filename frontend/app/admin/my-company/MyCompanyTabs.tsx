@@ -108,7 +108,7 @@ export default function MyCompanyTabs({
   if (!company) {
     return (
       <p className="text-sm" style={{ color: 'var(--muted)' }}>
-        You are not in a show company yet. Message GaitDesk and they will set one up.
+        You are not in a show management organization yet. Message GaitDesk and they will set one up.
       </p>
     );
   }

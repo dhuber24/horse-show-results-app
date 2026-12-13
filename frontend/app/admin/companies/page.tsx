@@ -23,8 +23,8 @@ export default async function AdminCompaniesPage() {
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-8">
       <div>
-        <Breadcrumbs crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'Show Companies' }]} />
-        <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>Show Companies</h1>
+        <Breadcrumbs crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'Show Management Organizations' }]} />
+        <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>Show Management Organizations</h1>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
           The clubs and firms that run shows, the staff accounts that work for them, and the plan
           each is on. Plans are changed at{' '}
@@ -34,7 +34,7 @@ export default async function AdminCompaniesPage() {
       </div>
       {loadFailed ? (
         <p className="text-sm rounded border p-3" style={{ borderColor: 'var(--error-border)', backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}>
-          The show companies could not be loaded.
+          The show management organizations could not be loaded.
         </p>
       ) : (
         <CompaniesManager initialCompanies={companies} />

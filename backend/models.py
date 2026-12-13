@@ -283,6 +283,10 @@ class Show(Base):
     # show created before the column, until its office chooses a company.
     company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="SET NULL"), nullable=True)
     created_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    # A testing-only (demo) show (migration 221): listed only to GaitDesk
+    # admins and `User.is_tester` accounts -- its own office included. Hidden
+    # from lists, not locked -- see `testing_visibility.py`.
+    is_testing = Column(Boolean, nullable=False, server_default="false", default=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     venue_rel = relationship("Venue", back_populates="shows")
@@ -1064,6 +1068,9 @@ class User(Base):
     # (`terms_acceptance.py`). NULL before 220, and on an account an admin made.
     terms_accepted_at = Column(TIMESTAMP(timezone=True), nullable=True)
     terms_version = Column(Text, nullable=True)
+    # Migration 221: sees testing-only shows (`Show.is_testing`) in every list
+    # of shows. Set by a GaitDesk admin, and shown to nobody else.
+    is_tester = Column(Boolean, nullable=False, server_default="false", default=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     audits = relationship("ResultAudit", back_populates="changed_by_user")

@@ -8,6 +8,7 @@ import ResetPasswordForm from './ResetPasswordForm';
 import SecurityQuestionPanel from './SecurityQuestionPanel';
 import DeleteUserButton from './DeleteUserButton';
 import Breadcrumbs from '@/components/Breadcrumbs';
+import TestingOnlyToggle from '@/components/TestingOnlyToggle';
 import AdminTrainerDetail from '@/app/admin/trainers/[id]/AdminTrainerDetail';
 import { coatDescription } from '@/lib/horse-coat';
 import type { ShowCompany } from '@/lib/show-companies';
@@ -16,6 +17,13 @@ async function getUser(id: string, headers: Record<string, string>) {
   const res = await fetch(`${API_URL}/users/${id}`, { headers, cache: 'no-store' });
   if (!res.ok) return null;
   return res.json();
+}
+
+/** Whether the account sees testing-only shows (migration 221). */
+async function getIsTester(id: string, headers: Record<string, string>): Promise<boolean> {
+  const res = await fetch(`${API_URL}/users/${id}/tester`, { headers, cache: 'no-store' });
+  if (!res.ok) return false;
+  return Boolean((await res.json()).is_tester);
 }
 
 async function getExhibitorByUser(userId: string, headers: Record<string, string>) {
@@ -84,7 +92,7 @@ export default async function UserDetailPage({
     'X-User-Role': sessionUser.role ?? '',
   };
 
-  const user = await getUser(id, headers);
+  const [user, isTester] = await Promise.all([getUser(id, headers), getIsTester(id, headers)]);
   if (!user) notFound();
 
   let exhibitor: any = null;
@@ -151,6 +159,17 @@ export default async function UserDetailPage({
         </div>
       </div>
 
+      {/* At the top: the switch an admin flips before a demo (migration 221). */}
+      <section className="p-5 rounded-lg border" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
+        <TestingOnlyToggle
+          endpoint={`/api/users/${user.id}/tester`}
+          field="is_tester"
+          initial={isTester}
+          label="Sees testing-only shows"
+          description="Shows marked testing-only appear on this account's show lists alongside every other show. Only GaitDesk admins see this setting."
+        />
+      </section>
+
       {user.role === 'TRAINER' ? (
         <section className="p-5 rounded-lg border space-y-1" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
           <h2 className="text-base font-semibold mb-3" style={{ color: 'var(--foreground)' }}>Trainer Profile</h2>
@@ -180,16 +199,16 @@ export default async function UserDetailPage({
 
       {isShowOffice && (
         <section className="p-5 rounded-lg border" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
-          <h2 className="text-base font-semibold mb-1" style={{ color: 'var(--foreground)' }}>Show Companies</h2>
+          <h2 className="text-base font-semibold mb-1" style={{ color: 'var(--foreground)' }}>Show Management Organizations</h2>
           <p className="text-xs mb-3" style={{ color: 'var(--muted)' }}>
             Paid features reach this account through the companies it works for. Add or remove it on the
             company&apos;s page.
           </p>
           {companies.length === 0 ? (
             <p className="text-sm" style={{ color: 'var(--muted)' }}>
-              Not in any show company, so no paid features.{' '}
+              Not in any show management organization, so no paid features.{' '}
               <Link href="/admin/companies" className="underline" style={{ color: 'var(--accent)' }}>
-                Show companies →
+                Show management organizations →
               </Link>
             </p>
           ) : (

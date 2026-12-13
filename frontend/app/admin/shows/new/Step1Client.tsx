@@ -193,7 +193,7 @@ export default function Step1Client({
   }
 
   function validateBasics(): string | null {
-    if (asksCompany && !companyId) return 'Choose the show company that runs this show.';
+    if (asksCompany && !companyId) return 'Choose the show management organization that runs this show.';
     if (!form.name.trim()) return 'Show name is required.';
     if (!form.show_type_id) return 'Show type is required.';
     if (!form.start_date) return 'Start date is required.';
@@ -374,7 +374,7 @@ export default function Step1Client({
       >
 
         {asksCompany && (
-          <Field label="Show company *">
+          <Field label="Show management organization *">
             <select
               value={companyId}
               onChange={(e) => pickCompany(e.target.value)}

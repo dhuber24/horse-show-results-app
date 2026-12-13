@@ -10,7 +10,7 @@ import TrainerSubscriptions from './TrainerSubscriptions';
 export type SubscriptionsTab = 'companies' | 'trainers' | 'prices';
 
 const TABS: { key: SubscriptionsTab; label: string }[] = [
-  { key: 'companies', label: 'Show Companies' },
+  { key: 'companies', label: 'Show Management Organizations' },
   { key: 'trainers', label: 'Trainers' },
   { key: 'prices', label: 'Prices' },
 ];
@@ -80,7 +80,7 @@ export default function SubscriptionsManager({
         (companies ? (
           <CompanySubscriptions initialCompanies={companies} money={money} plans={plans} linkedCompany={linkedCompany} />
         ) : (
-          <LoadFailed what="The show companies" />
+          <LoadFailed what="The show management organizations" />
         ))}
       {tab === 'trainers' &&
         (trainers ? <TrainerSubscriptions trainers={trainers} linkedTrainer={linkedTrainer} /> : <LoadFailed what="The trainers" />)}

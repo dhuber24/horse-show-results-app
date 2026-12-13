@@ -12,16 +12,16 @@
  * to `PRIVACY_EFFECTIVE`.
  */
 
-export const PRIVACY_EFFECTIVE = 'October 23, 2026';
+export const PRIVACY_EFFECTIVE = 'December 13, 2026';
 
 export const PRIVACY_MARKDOWN = `
 ## 1. Who we are and what this policy covers
 
-GaitDesk is run by Daniel J Huber dba GaitDesk ("GaitDesk", "we", "us"). This policy explains what personal information we collect through gaitdesk.com and the GaitDesk web app (the "Service"), how we use it, who can see it, and the choices you have. It is part of the GaitDesk [Terms of Service](/terms), and terms such as Show Company, Show Staff, Exhibitor and Trainer mean the same here as there.
+GaitDesk is run by Daniel J Huber dba GaitDesk ("GaitDesk", "we", "us"). This policy explains what personal information we collect through gaitdesk.com and the GaitDesk web app (the "Service"), how we use it, who can see it, and the choices you have. It is part of the GaitDesk [Terms of Service](/terms), and terms such as Show Management Organization, Show Staff, Exhibitor and Trainer mean the same here as there.
 
-**Two kinds of records.** Your account, profile, horses and Trainer Registry listing are GaitDesk's records about you, and we decide how they are used under this policy. A show's records, such as its entries, back numbers, results, bills, payments and signed paperwork, are kept for the Show Company that runs the show. That Show Company also decides how they are used, under its own policies as well as this one.
+**Two kinds of records.** Your account, profile, horses and Trainer Registry listing are GaitDesk's records about you, and we decide how they are used under this policy. A show's records, such as its entries, back numbers, results, bills, payments and signed paperwork, are kept for the Show Management Organization that runs the show. That Show Management Organization also decides how they are used, under its own policies as well as this one.
 
-**What this policy does not cover.** It does not cover what a Show Company does with information outside GaitDesk, what an association does with results it receives, or how Stripe handles payment details (see section 7). Each of them has its own privacy practices.
+**What this policy does not cover.** It does not cover what a Show Management Organization does with information outside GaitDesk, what an association does with results it receives, or how Stripe handles payment details (see section 7). Each of them has its own privacy practices.
 
 ## 2. Information we collect
 
@@ -32,12 +32,12 @@ We collect what is needed to enter, run and follow horse shows. Most of it comes
 | Account | Name, email address, role, password and security answer (both stored only in scrambled, hashed form), last sign-in time | You, or the person who invited you or set up your account |
 | Exhibitor profile | Date of birth, phone, mailing address, emergency contact, a parent or guardian's name and phone for anyone under 18, association membership and competition card numbers and expiry dates | You, or show office staff entering it for you |
 | Horses | Name, barn name, owner, trainer, sire and dam, foaling date, sex, breed, color, registration numbers | Owners, exhibitors and trainers |
-| Documents | Health certificates, Coggins tests, registration papers, membership cards, and the dates read from them; a Show Company's show bill | Uploaded by you or Show Staff |
+| Documents | Health certificates, Coggins tests, registration papers, membership cards, and the dates read from them; a Show Management Organization's show bill | Uploaded by you or Show Staff |
 | Show records | Sign-ups, class entries, back numbers, arrival and departure dates, stall requests, notes to the office, waivers and releases signed by typing your name, placings, scores and judge's cards | You, Show Staff and scribes |
 | Payments | Amounts billed and paid, how they were paid, the card brand and Stripe's payment reference. Never a card number | You, the show office and Stripe |
 | Trainer listings | Business name, disciplines, city, state, zip code, phone, email, website and social links, bio, photos, logo, video links, rate sheet, SafeSport completion date, background check expiry, whether you carry liability insurance, Registry Pro status | Trainers |
 | Messages | Contact Trainer messages (name, email, phone, message) and messages sent through our Contact page | The person sending them |
-| Show Companies | Company name, its staff and crew, plan, invoices, and whether its Stripe account is set up | Company staff, GaitDesk and Stripe |
+| Show Management Organizations | Company name, its staff and crew, plan, invoices, and whether its Stripe account is set up | Company staff, GaitDesk and Stripe |
 | Usage | Pages visited, device and browser type, approximate location worked out from your IP address, and your account role (never your name or email). Where a visitor is signed in to a Google account and allows personalized ads, Google may connect these visits to that account (Google signals) | Your browser, through Google Analytics and our hosting provider's server logs |
 
 **Your location in a trainer search.** If you search the Trainer Registry near you, your browser's location is rounded to within about a mile and used to sort the results. We do not save it.
@@ -47,9 +47,9 @@ We collect what is needed to enter, run and follow horse shows. Most of it comes
 We use personal information only to run GaitDesk and the shows on it:
 
 - **Running shows:** sign-ups, class entries, back numbers, the in-gate, scribing, results, bills and payment records.
-- **Publishing results** and show information on public pages and Live Boards, as the Show Company decides.
+- **Publishing results** and show information on public pages and Live Boards, as the Show Management Organization decides.
 - **Flagging eligibility problems,** such as an expired membership or a missing health certificate, for the show office to sort out.
-- **Taking payments** and issuing GaitDesk's invoices to Show Companies, through Stripe.
+- **Taking payments** and issuing GaitDesk's invoices to Show Management Organizations, through Stripe.
 - **Reading documents.** When you upload a document or show bill, an AI service may read it to suggest values that a person then checks and saves.
 - **The Trainer Registry:** showing listings, sorting them by distance, and passing Contact Trainer messages to the trainer.
 - **Email:** sign-up and plan confirmations, invoices, renewal reminders, staff invitations, account recovery and messages a show needs to send. We do not send marketing email.
@@ -69,13 +69,13 @@ Under our Terms only adults may hold show office or trainer accounts, and every 
 
 **Anyone, without signing in.** A show's schedule, patterns, show bill and details are public. Its class lists show each entry's exhibitor and back number, and the horse with its owner, sire and dam. Its published results and high-point standings add the placing, score or points. Trainer Registry listings are public: a Basic listing shows name, business, disciplines and town, and a Pro listing adds the profile, photos and public email the trainer chooses to publish. A trainer can hide their listing at any time.
 
-**The Show Companies you enter.** When you sign up for a show, its Show Company and the office staff working that show can see what you gave for that show: your profile details, horses, the documents you attach, your entries, signed paperwork, bill and payments. Scribes and gate stewards see what they need to run their classes, such as names, horses and back numbers.
+**The Show Management Organizations you enter.** When you sign up for a show, its Show Management Organization and the office staff working that show can see what you gave for that show: your profile details, horses, the documents you attach, your entries, signed paperwork, bill and payments. Scribes and gate stewards see what they need to run their classes, such as names, horses and back numbers.
 
 **Others with a part in your records.** A horse's owner, and the exhibitors and trainers linked to that horse, can see its record. A trainer sees the messages people send through their Contact Trainer form.
 
-**Associations.** A Show Company may send results and entry details to an association, for example as an APHA results file. Once sent, the association's own policies apply.
+**Associations.** A Show Management Organization may send results and entry details to an association, for example as an APHA results file. Once sent, the association's own policies apply.
 
-**GaitDesk.** Our administrators can see records when they need to support you, a Show Company or the Service.
+**GaitDesk.** Our administrators can see records when they need to support you, a Show Management Organization or the Service.
 
 **When the law requires it, or to protect people.** We may disclose information to comply with a law, court order or lawful request, to enforce our Terms, or to protect anyone's rights, safety or property. If GaitDesk is sold or merged, information may pass to the new owner, who must keep to this policy for what was collected under it.
 
@@ -88,7 +88,7 @@ GaitDesk relies on these companies to run the Service. Each handles personal inf
 | [Neon](https://www.databricks.com/legal/privacynotice) (a Databricks company) | Hosts GaitDesk's database, including uploaded documents and photos | Everything stored in GaitDesk |
 | [Render](https://render.com/privacy) | Hosts the GaitDesk website and app servers | Everything passing through the Service, and server logs that include IP addresses |
 | [Cloudflare](https://www.cloudflare.com/privacypolicy/) | Runs the gaitdesk.com domain and passes all web traffic to GaitDesk, protecting it from attacks | Everything passing through the Service, including IP addresses |
-| [Stripe](https://stripe.com/privacy) | Processes online payments, Show Companies' own payment accounts and Registry Pro subscriptions | Names, email addresses, payment amounts, and the card or bank details you enter into Stripe's form |
+| [Stripe](https://stripe.com/privacy) | Processes online payments, Show Management Organizations' own payment accounts and Registry Pro subscriptions | Names, email addresses, payment amounts, and the card or bank details you enter into Stripe's form |
 | [Resend](https://resend.com/legal/privacy-policy) | Delivers GaitDesk's email | Recipients' email addresses and the contents of each email |
 | [Anthropic](https://www.anthropic.com/legal/privacy) | Reads uploaded documents and show bills to suggest values | The contents of the document being read. Under Anthropic's [commercial terms](https://www.anthropic.com/legal/commercial-terms), it may not train its models on this content |
 | [Google Analytics](https://policies.google.com/technologies/partner-sites) | Measures how the Service is used and, through Google signals and Google's advertising features, lets us show GaitDesk ads to past visitors within the limits in section 3 | Pages visited, device and browser, approximate location and account role, which Google may link to a visitor's own Google account. Never names or email addresses from GaitDesk |
@@ -107,9 +107,9 @@ Some of these providers store or process information outside your state or count
 
 **GaitDesk never stores card numbers.** When you pay online, you type your card or bank details into Stripe's own payment form, and they go straight to Stripe. GaitDesk keeps only what the payment was for, the amount, any card fee, the card brand (such as Visa) and Stripe's reference for the payment. We never keep any part of the card number.
 
-**Paying a show.** An Exhibitor's payment goes to the Show Company's own Stripe account. Stripe and the Show Company handle the payment details under their own privacy policies, and GaitDesk records the payment on your show bill.
+**Paying a show.** An Exhibitor's payment goes to the Show Management Organization's own Stripe account. Stripe and the Show Management Organization handle the payment details under their own privacy policies, and GaitDesk records the payment on your show bill.
 
-**Paying GaitDesk.** When a Show Company pays an invoice or buys Pro+, or a Trainer subscribes to Registry Pro, the payment goes to GaitDesk's Stripe account. A Trainer's card for renewals is saved by Stripe, not by GaitDesk, and can be changed or removed through Manage subscription.
+**Paying GaitDesk.** When a Show Management Organization pays an invoice or buys Pro+, or a Trainer subscribes to Registry Pro, the payment goes to GaitDesk's Stripe account. A Trainer's card for renewals is saved by Stripe, not by GaitDesk, and can be changed or removed through Manage subscription.
 
 **Payments recorded by the show office,** such as cash or checks, are entered by Show Staff and appear on your bill.
 
@@ -155,7 +155,7 @@ You can ask us at any time, wherever you live, to:
 
 **How to ask.** Write to danjhuber@hotmail.com from the email address on your account, or through the [Contact page](/contact). We may need to confirm it is you before acting. A parent or guardian may ask for a child, and someone you authorize in writing may ask for you. We will reply within 45 days. If we turn down a request, you may ask us to reconsider by replying to our answer.
 
-**Show records.** Because a Show Company also decides how its show records are used, we may pass a request about them to that Show Company, or follow its instructions.
+**Show records.** Because a Show Management Organization also decides how its show records are used, we may pass a request about them to that Show Management Organization, or follow its instructions.
 
 **Opting out of advertising.** Wherever you live, you can keep GaitDesk's ads from being aimed at you:
 
@@ -180,7 +180,7 @@ No system is perfectly secure. Keep your password private and tell us at danjhub
 
 ## 12. Changes to this policy and how to contact us
 
-**Effective date:** 10/23/2026.
+**Effective date:** 12/13/2026.
 
 **Changes.** We will post any update here with its new effective date. If a change materially affects how we use information we already hold, we will email account holders at least 30 days before it takes effect.
 

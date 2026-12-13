@@ -1,6 +1,6 @@
 import csv
 import io
-from fastapi import APIRouter, Depends, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
@@ -54,6 +54,7 @@ from schemas import (
     ShowAffiliationUpdate,
     ShowOfficeNotesOut,
     ShowPlanOut,
+    ShowTestingFlag,
 )
 from apha_context import apha_entry_context
 from registration_profile import exhibitor_views, load_copies_for_show
@@ -70,6 +71,7 @@ from horse_rider_rules import rules_summary
 from venue_rings import adopt_venue_rings, apply_venue_change
 from self_entry import ON_DATE, class_entry_open, signup_open
 from show_access import SHOW_OFFICE_TABLES, show_office_users, worked_show_ids, works_show
+from testing_visibility import sees_testing_shows, without_testing_shows
 from company_show_defaults import apply_to_new_show, load_defaults
 from show_companies import (
     ALL_FEATURE_ROLES,
@@ -271,17 +273,24 @@ async def _get_show_with_type(db: AsyncSession, show_id: UUID) -> Show | None:
 
 @router.get("/")
 async def list_shows(
+    scope: Optional[str] = Query(None),
     x_api_key: Optional[str] = Header(None),
     x_user_id: Optional[str] = Header(None),
     x_user_role: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
+    """The shows the caller may list. `?scope=public` asks for the public list
+    -- every show but DRAFTs -- whatever the caller's role, so a public page
+    can send who is signed in (for testing-only shows, migration 221) without
+    a show manager getting only the shows they work."""
     is_authenticated = x_api_key and x_api_key == INTERNAL_API_KEY
+    is_admin = bool(is_authenticated and x_user_role == "ADMIN")
+    public = scope == "public"
 
-    if is_authenticated and x_user_role == "ADMIN":
+    if is_admin and not public:
         # Admins see all shows including DRAFTs
         query = select(Show).options(selectinload(Show.show_type), selectinload(Show.venue_rel)).order_by(Show.start_date)
-    elif is_authenticated and x_user_role in SHOW_OFFICE_TABLES and x_user_id:
+    elif not public and is_authenticated and x_user_role in SHOW_OFFICE_TABLES and x_user_id:
         # Show managers and secretaries see the shows they work, DRAFTs
         # included: their company's, and any they are assigned to by hand.
         query = (
@@ -290,7 +299,7 @@ async def list_shows(
             .where(Show.id.in_(worked_show_ids(safe_uuid(x_user_id), x_user_role)))
             .order_by(Show.start_date)
         )
-    elif is_authenticated and x_user_role == "SCRIBE" and x_user_id:
+    elif not public and is_authenticated and x_user_role == "SCRIBE" and x_user_id:
         # Scribes see their assigned shows, but not DRAFTs
         query = (
             select(Show)
@@ -299,7 +308,7 @@ async def list_shows(
             .where(ShowScribe.user_id == safe_uuid(x_user_id), Show.status != "DRAFT")
             .order_by(Show.start_date)
         )
-    elif is_authenticated and x_user_role == "GATE_STEWARD" and x_user_id:
+    elif not public and is_authenticated and x_user_role == "GATE_STEWARD" and x_user_id:
         # Gate stewards see their assigned shows, but not DRAFTs
         query = (
             select(Show)
@@ -317,8 +326,18 @@ async def list_shows(
             .order_by(Show.start_date)
         )
 
+    # Migration 221: a testing-only show is listed to an admin or a tester and
+    # nobody else -- its own office, scribes and gate stewards included. To let
+    # a company's staff work a demo, an admin makes them testers.
+    if not await sees_testing_shows(db, x_api_key, x_user_id, x_user_role):
+        query = without_testing_shows(query)
+
     result = await db.execute(query)
-    return [_serialize(s) for s in result.scalars().all()]
+    shows = result.scalars().all()
+    if not is_admin:
+        return [_serialize(s) for s in shows]
+    # The flag is a GaitDesk admin's alone to read: on nobody else's payload.
+    return [{**_serialize(s), "is_testing": bool(s.is_testing)} for s in shows]
 
 
 @router.post("/", response_model=ShowOut, status_code=201)
@@ -768,6 +787,29 @@ async def update_show(
     await db.commit()
     show = await _get_show_with_type(db, show_id)
     return _serialize(show)
+
+
+@router.get("/{show_id}/testing", response_model=ShowTestingFlag, dependencies=[Depends(require_admin)])
+async def get_show_testing(show_id: UUID, db: AsyncSession = Depends(get_db)):
+    """Whether the show is testing-only (migration 221). Admin only, as is the
+    flag: the show's own office does not see it."""
+    show = await db.get(Show, show_id)
+    if not show:
+        raise HTTPException(404, "Show not found")
+    return {"is_testing": bool(show.is_testing)}
+
+
+@router.put("/{show_id}/testing", response_model=ShowTestingFlag, dependencies=[Depends(require_admin)])
+async def set_show_testing(show_id: UUID, body: ShowTestingFlag, db: AsyncSession = Depends(get_db)):
+    """Mark a show testing-only, or put it back in every list (migration 221).
+    Its own route rather than a field on PATCH /shows/{id}, which the show's
+    office may call."""
+    show = await db.get(Show, show_id)
+    if not show:
+        raise HTTPException(404, "Show not found")
+    show.is_testing = body.is_testing
+    await db.commit()
+    return {"is_testing": bool(show.is_testing)}
 
 
 @router.get("/{show_id}/office-notes", response_model=ShowOfficeNotesOut)

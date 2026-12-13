@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
+import ToggleSwitch from '@/components/ToggleSwitch';
 
 interface Show {
   id: string;
@@ -10,6 +11,8 @@ interface Show {
   start_date: string;
   end_date: string;
   status: string;
+  /** Testing-only (migration 221): on a GaitDesk admin's list only. */
+  is_testing?: boolean;
 }
 
 const STATUS_TABS = ['ALL', 'DRAFT', 'PUBLISHED', 'ACTIVE', 'COMPLETED'] as const;
@@ -32,6 +35,10 @@ export default function ShowList({ initialShows, role }: { initialShows: Show[];
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<{ id: string; message: string } | null>(null);
+  // Testing-only (migration 221): which rows are saving, and the last failure.
+  const [savingTesting, setSavingTesting] = useState<Set<string>>(new Set());
+  const [testingError, setTestingError] = useState<{ id: string; message: string } | null>(null);
+  const isAdmin = role === 'ADMIN';
 
   const counts = useMemo(() => {
     const c: Record<string, number> = { ALL: shows.length };
@@ -62,6 +69,40 @@ export default function ShowList({ initialShows, role }: { initialShows: Show[];
     } else {
       const json = await res.json().catch(() => ({}));
       setDeleteError({ id: show.id, message: json.detail ?? 'Failed to delete show.' });
+    }
+  };
+
+  /** Flip a show's testing-only flag from the list: shown at once, put back
+   *  if the save fails. A GaitDesk admin's alone, as the backend insists. */
+  const handleTestingToggle = async (show: Show) => {
+    const next = !show.is_testing;
+    const setFlag = (value: boolean) =>
+      setShows((prev) => prev.map((s) => (s.id === show.id ? { ...s, is_testing: value } : s)));
+    setFlag(next);
+    setTestingError(null);
+    setSavingTesting((prev) => new Set(prev).add(show.id));
+    try {
+      const res = await fetch(`/api/shows/${show.id}/testing`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_testing: next }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setFlag(!next);
+        setTestingError({ id: show.id, message: json.detail || json.error || 'Could not save. Try again.' });
+        return;
+      }
+      setFlag(Boolean(json.is_testing));
+    } catch {
+      setFlag(!next);
+      setTestingError({ id: show.id, message: 'Could not save. Try again.' });
+    } finally {
+      setSavingTesting((prev) => {
+        const rest = new Set(prev);
+        rest.delete(show.id);
+        return rest;
+      });
     }
   };
 
@@ -122,6 +163,15 @@ export default function ShowList({ initialShows, role }: { initialShows: Show[];
                   <span className={`text-xs font-medium px-2 py-0.5 rounded-full ${statusStyle(show.status)}`}>
                     {show.status}
                   </span>
+                  {show.is_testing && (
+                    <span
+                      className="text-xs font-medium px-2 py-0.5 rounded-full"
+                      style={{ color: 'var(--accent)', backgroundColor: 'var(--bg-subtle)' }}
+                      title="Listed only to GaitDesk admins and testers"
+                    >
+                      Testing only
+                    </span>
+                  )}
                 </div>
                 <div className="text-sm mt-0.5" style={{ color: 'var(--muted)' }}>
                   {show.venue ? `${show.venue} · ` : ''}{show.start_date} – {show.end_date}
@@ -129,8 +179,19 @@ export default function ShowList({ initialShows, role }: { initialShows: Show[];
                 {deleteError?.id === show.id && (
                   <p className="text-xs text-red-600 mt-1">{deleteError.message}</p>
                 )}
+                {testingError?.id === show.id && (
+                  <p className="text-xs text-red-600 mt-1" role="alert">{testingError.message}</p>
+                )}
               </Link>
               <div className="flex items-center gap-3 shrink-0 flex-wrap justify-end">
+                {isAdmin && (
+                  <TestingSwitch
+                    on={Boolean(show.is_testing)}
+                    saving={savingTesting.has(show.id)}
+                    showName={show.name}
+                    onToggle={() => handleTestingToggle(show)}
+                  />
+                )}
                 {confirmDeleteId === show.id ? (
                   <>
                     <span className="text-xs" style={{ color: 'var(--text-deep)' }}>Delete {show.name}?</span>
@@ -166,5 +227,36 @@ export default function ShowList({ initialShows, role }: { initialShows: Show[];
         </ul>
       )}
     </section>
+  );
+}
+
+/** The per-row testing-only switch. Admin only; the label says what it is,
+ *  and the title says what it does. */
+function TestingSwitch({
+  on,
+  saving,
+  showName,
+  onToggle,
+}: {
+  on: boolean;
+  saving: boolean;
+  showName: string;
+  onToggle: () => void;
+}) {
+  return (
+    <ToggleSwitch
+      on={on}
+      onToggle={onToggle}
+      label="Testing"
+      ariaLabel={`Testing only: ${showName}`}
+      disabled={saving}
+      title={
+        saving
+          ? 'Saving, please wait…'
+          : on
+            ? 'Testing only: listed to GaitDesk admins and testers alone. Click to list it to everybody.'
+            : 'Click to make this testing only: listed to GaitDesk admins and testers alone.'
+      }
+    />
   );
 }

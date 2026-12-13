@@ -314,7 +314,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'cancel-registration',
         q: 'How do I cancel my registration?',
         a: [
-          'Use Cancel my registration at the foot of the My Registration page. You can cancel yourself while the show is open for sign-up, up to the cut-off its show company set — some allow it until the show starts, others close it some days before. After that, message the show office and they\'ll do it for you.',
+          'Use Cancel my registration at the foot of the My Registration page. You can cancel yourself while the show is open for sign-up, up to the cut-off its show management organization set — some allow it until the show starts, others close it some days before. After that, message the show office and they\'ll do it for you.',
           'Cancelling takes off your classes, stalls, futurity entries and side pot buy-ins. Any payment you\'ve already made stays on record for the office to refund.',
         ],
       },
@@ -323,7 +323,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'How do I pay? Can I pay through GaitDesk?',
         a: [
           'What I Owe on the show\'s page shows your itemized bill — class fees, stalls, shavings and the show\'s other charges.',
-          'Where the show takes payments online, What I Owe has Pay online: pay your balance by card or from your bank account. The money goes straight to the show company; GaitDesk never holds it. A show may add a fee to a credit card payment, and the payment screen shows it before you pay; a debit card or bank payment has no fee. A bank payment takes a few days to settle, and What I Owe says it\'s on its way until then.',
+          'Where the show takes payments online, What I Owe has Pay online: pay your balance by card or from your bank account. The money goes straight to the show management organization; GaitDesk never holds it. A show may add a fee to a credit card payment, and the payment screen shows it before you pay; a debit card or bank payment has no fee. A bank payment takes a few days to settle, and What I Owe says it\'s on its way until then.',
           'Otherwise, pay the show office the way they ask.',
         ],
       },
@@ -472,7 +472,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         id: 'show-company',
-        q: 'What is a show company?',
+        q: 'What is a show management organization?',
         a: [
           'The club or business that runs your shows. Everyone in a company can work its shows from the office, and paid features are switched on for a whole company. Managers and secretaries can ask for colleagues to be added; a GaitDesk administrator approves each one.',
         ],

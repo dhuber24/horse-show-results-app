@@ -4,7 +4,7 @@ import { TERMS_EFFECTIVE, TERMS_MARKDOWN } from '@/lib/legal/terms';
 
 export const metadata: Metadata = {
   title: 'Terms of Service',
-  description: 'The terms for using GaitDesk, and the plan, license and payment terms for show companies and trainers.',
+  description: 'The terms for using GaitDesk, and the plan, license and payment terms for show management organizations and trainers.',
 };
 
 /** The Terms of Service. The text is `lib/legal/terms.ts`; the site footer

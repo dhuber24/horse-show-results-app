@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { getAuthHeaders } from '@/lib/backend-fetch';
 import { fetchShows } from '@/lib/api';
 import { signUpLink } from '@/lib/show-signup';
 import VenueMapLink from '@/components/VenueMapLink';
@@ -23,7 +24,7 @@ interface Show {
 }
 
 export default async function ActiveShowsPage() {
-  const result = await Promise.allSettled([fetchShows()]);
+  const result = await Promise.allSettled([getAuthHeaders().catch(() => null).then(fetchShows)]);
   const shows: Show[] = result[0].status === 'fulfilled' ? result[0].value : [];
   const loadError = result[0].status === 'rejected';
   const active = shows.filter((s) => s.status === 'ACTIVE');

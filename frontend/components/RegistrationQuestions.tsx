@@ -75,7 +75,7 @@ export default function RegistrationQuestions({
         <span className="block text-xs mt-1" style={{ color: afterStart ? 'var(--error)' : 'var(--muted)' }}>
           {afterStart
             ? 'This can be no later than the show’s first day.'
-            : 'Exhibitors can sign up through the end of this day. Anyone later is signed up by the show office. This is the last day you allow exhibitors to go online to say they’re coming. The deadline for how late they can sign themselves up for classes is answered in the next question.'}
+            : 'Exhibitors can sign up through the end of this day.'}
         </span>
       </label>
 
@@ -84,48 +84,50 @@ export default function RegistrationQuestions({
           Until when can exhibitors enter and scratch their own classes? *
         </legend>
         {SELF_ENTRY_OPTIONS.map((option) => (
-          <label key={option.value} className="flex items-start gap-2">
-            <input
-              type="radio"
-              name={group}
-              value={option.value}
-              checked={selfEntryCloses === option.value}
-              onChange={() => onSelfEntryCloses(option.value)}
-              className="mt-1"
-            />
-            <span className="text-sm" style={{ color: 'var(--foreground)' }}>
-              {option.label}
-              <span className="block text-xs" style={{ color: 'var(--muted)' }}>
-                {option.hint}
+          <div key={option.value} className="space-y-1.5">
+            <label className="flex items-start gap-2">
+              <input
+                type="radio"
+                name={group}
+                value={option.value}
+                checked={selfEntryCloses === option.value}
+                onChange={() => onSelfEntryCloses(option.value)}
+                className="mt-1"
+              />
+              <span className="text-sm" style={{ color: 'var(--foreground)' }}>
+                {option.label}
+                <span className="block text-xs" style={{ color: 'var(--muted)' }}>
+                  {option.hint}
+                </span>
               </span>
-            </span>
-          </label>
-        ))}
-        {onDate && (
-          // Outside the radio's label, so clicking the box does not re-pick it.
-          <div className="ml-6">
-            <input
-              type="date"
-              value={selfEntryClosesOn}
-              max={endDate || undefined}
-              onChange={(e) => onSelfEntryClosesOn(e.target.value)}
-              aria-label="Last day exhibitors can enter and scratch their own classes"
-              aria-invalid={closesAfterEnd || !selfEntryClosesOn || undefined}
-              className="w-full sm:w-56 border rounded px-3 py-2"
-              style={{ borderColor: closesAfterEnd ? 'var(--error)' : 'var(--border)' }}
-            />
-            <span
-              className="block text-xs mt-1"
-              style={{ color: closesAfterEnd ? 'var(--error)' : 'var(--muted)' }}
-            >
-              {closesAfterEnd
-                ? 'This can be no later than the show’s last day.'
-                : !selfEntryClosesOn
-                  ? 'Pick the last day.'
-                  : 'Exhibitors can make class changes through the end of this day.'}
-            </span>
+            </label>
+            {option.value === 'on_date' && onDate && (
+              // Outside the radio's label, so clicking the box does not re-pick it.
+              <div className="ml-6">
+                <input
+                  type="date"
+                  value={selfEntryClosesOn}
+                  max={endDate || undefined}
+                  onChange={(e) => onSelfEntryClosesOn(e.target.value)}
+                  aria-label="Last day exhibitors can enter and scratch their own classes"
+                  aria-invalid={closesAfterEnd || !selfEntryClosesOn || undefined}
+                  className="w-full sm:w-56 border rounded px-3 py-2"
+                  style={{ borderColor: closesAfterEnd ? 'var(--error)' : 'var(--border)' }}
+                />
+                <span
+                  className="block text-xs mt-1"
+                  style={{ color: closesAfterEnd ? 'var(--error)' : 'var(--muted)' }}
+                >
+                  {closesAfterEnd
+                    ? 'This can be no later than the show’s last day.'
+                    : !selfEntryClosesOn
+                      ? 'Pick the last day.'
+                      : 'Exhibitors can make class changes through the end of this day.'}
+                </span>
+              </div>
+            )}
           </div>
-        )}
+        ))}
       </fieldset>
 
       {unanswered && unansweredNote && (

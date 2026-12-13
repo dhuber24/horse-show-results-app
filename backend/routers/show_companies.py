@@ -235,7 +235,7 @@ async def _load(db: AsyncSession, company_id: UUID) -> ShowCompany:
         )
     ).scalar_one_or_none()
     if company is None:
-        raise HTTPException(404, "Show company not found")
+        raise HTTPException(404, "Show management organization not found")
     return company
 
 
@@ -249,13 +249,13 @@ async def _assert_name_free(db: AsyncSession, name: str, except_id: UUID | None 
     if except_id is not None:
         query = query.where(ShowCompany.id != except_id)
     if (await db.execute(query)).first() is not None:
-        raise HTTPException(409, f"There is already a show company called {name}.")
+        raise HTTPException(409, f"There is already a show management organization called {name}.")
 
 
 def _require_name(value: str | None) -> str:
     name = normalize_company_name(value)
     if name is None:
-        raise HTTPException(422, "A show company needs a name.")
+        raise HTTPException(422, "A show management organization needs a name.")
     return name
 
 
@@ -300,7 +300,7 @@ async def create_company(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(409, f"There is already a show company called {name}.")
+        raise HTTPException(409, f"There is already a show management organization called {name}.")
     return await _respond(db, await _load(db, company.id))
 
 
@@ -369,7 +369,7 @@ async def update_company(
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        raise HTTPException(409, "There is already a show company with that name.")
+        raise HTTPException(409, "There is already a show management organization with that name.")
     company = await _load(db, company_id)
     if plan_changed:
         await _mail_plan(background, db, company)

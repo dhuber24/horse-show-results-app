@@ -31,7 +31,7 @@ export default function ResetPasswordForm({ userId }: Props) {
 
   return (
     <div className="space-y-3">
-      <div>
+      <div className="sm:max-w-xs">
         <label className="block text-sm font-medium mb-1" style={{ color: 'var(--text-deep)' }}>New Password</label>
         <input
           type="password"

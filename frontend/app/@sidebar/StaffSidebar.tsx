@@ -181,7 +181,9 @@ function ShowBlock({ context, pathname }: { context: ShowContext; pathname: stri
 
   const highlighted = (section: ShowSection): boolean => {
     if (section.scoring) return pathname === scoreHref || pathname.startsWith(`${scoreHref}/classes/`);
-    if (section.publicScreen) return !section.newTab && pathname.startsWith(section.href);
+    // The board is office work at a public address, so `active`, which reads
+    // office addresses only, never names it.
+    if (section.publicScreen || section.board) return !section.newTab && pathname.startsWith(section.href);
     return active === section.href && (!inSetup || section.href === hubHref);
   };
 
