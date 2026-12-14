@@ -63,14 +63,14 @@ from cancellations import (
     is_on_roster,
     remove_registration,
 )
-from company_verification import (
-    assert_may_reach_exhibitors,
+from exhibitor_reach import (
+    assert_may_bring_exhibitors,
     exhibitors_out_of_reach,
-    people_within_reach_of_show,
-    show_reaches_everybody,
+    people_at_show,
+    reaches_everybody,
 )
 from database import get_db
-from dependencies import require_admin_or_show_admin, safe_uuid
+from dependencies import require_admin, require_admin_or_show_admin, safe_uuid
 from models import (
     Class,
     Entry,
@@ -99,6 +99,7 @@ from horse_rider_rules import show_rules
 from rules.apha import division_for_class
 from teams import is_team_class, team_out, teammates_of
 from stabling import stall_checks_for_roster
+from self_entry import signup_open
 from stall_groups import desk_groups, groups_on
 from club_points import club_names, declared_clubs, held_clubs, load_settings, seat_clubs_for, settings_out
 from schemas import (
@@ -160,7 +161,7 @@ async def get_desk(
     show = await _get_show_or_404(show_id, db)
 
     financials = await _load_financials(show_id, db)
-    checklist = await build_verification_checklist(show_id, db)
+    checklist = await build_verification_checklist(show_id, db, x_user_role)
     paperwork_by_exhibitor = {
         row["exhibitor_id"]: row for row in checklist["exhibitors"]
     }
@@ -366,6 +367,9 @@ async def get_desk(
             # desk does not read `exhibitors` a second time to answer a question
             # `show_office` already answered off the same row.
             "contact": paperwork["contact"] if paperwork else {"has_any": False},
+            # False where they never registered, so none of the above is shown
+            # (`exhibitor_reach.py`) and the panel says why it is blank.
+            "details_shared": paperwork["details_shared"] if paperwork else True,
             "paperwork_outstanding": paperwork["outstanding"] if paperwork else 0,
             "billed_cents": account["bill"]["total_cents"],
             "net_paid_cents": account["net_paid_cents"],
@@ -421,6 +425,9 @@ async def get_desk(
         "show_id": show.id,
         "show_name": show.name,
         "show_status": show.status,
+        # Whether an account not here yet can still register online, so the desk
+        # knows whether to ask for that or to type them in (`self_entry.signup_open`).
+        "signup_open": signup_open(show.status, show.entry_deadline),
         "show_type_code": show_type_code,
         "club_points": await settings_out(db, club_settings),
         "back_number_per": show.back_number_per or "exhibitor",
@@ -551,8 +558,8 @@ async def get_desk(
 
 
 class ShowDeskAddable(BaseModel):
-    # False at a show whose company GaitDesk hasn't verified, where the list is
-    # only who it can reach (`company_verification.py`), so the form can say why.
+    # True for a GaitDesk admin. For a show office the list is short
+    # (`exhibitor_reach.py`), and the form says why.
     reaches_everybody: bool
     exhibitors: list[ExhibitorBasic]
 
@@ -565,17 +572,24 @@ async def list_addable_exhibitors(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """Who the desk can offer to add, one row per record: a desk looking at somebody
-    who is on the app twice has to see both. Anybody a picker may offer, or until
-    GaitDesk has verified the company, only who it can reach."""
+    """Who the desk's add form finds by name, one row per record: a desk looking at
+    somebody who is on the app twice has to see both. For a show office that is whoever
+    is on this show already, so a typed name opens them instead of making a second
+    record. It has nobody else to add (`exhibitor_reach.py`): somebody with an account
+    registers for this show, which puts them on it, and anybody else is typed in."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    reaches_everybody = await show_reaches_everybody(db, show_id, x_user_role)
-    query = picker_exhibitors()
-    if not reaches_everybody:
-        query = query.where(Exhibitor.id.in_(await people_within_reach_of_show(db, show_id, x_user_id)))
+    everybody = reaches_everybody(x_user_role)
+    if everybody:
+        query = picker_exhibitors()
+    else:
+        query = (
+            select(Exhibitor)
+            .where(Exhibitor.id.in_(people_at_show(show_id)))
+            .order_by(Exhibitor.full_name)
+        )
     rows = (await db.execute(query)).scalars().all()
     return ShowDeskAddable(
-        reaches_everybody=reaches_everybody,
+        reaches_everybody=everybody,
         exhibitors=[_exhibitor_basic(row) for row in rows],
     )
 
@@ -605,10 +619,11 @@ async def add_exhibitor_to_roster(
     Idempotent. Two staff members adding the same walk-up at once is a normal
     Saturday, not an error worth showing anyone.
 
-    Until GaitDesk has verified the company, only somebody it can already reach
-    (`company_verification.py`): being on a roster is what lets the office read
-    someone's phone, address and emergency contact, and anybody can sign up as a
-    show secretary.
+    Only a GaitDesk admin brings anybody new this way (`exhibitor_reach.py`). Anybody
+    can sign up as a show secretary, so an office's adding somebody is not what lets
+    it read them: a person with an account registers for this show themselves, and
+    one without is typed in here (`create_exhibitor_at_desk`), whichever of the
+    organization's other shows they have been to.
     """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     await _get_show_or_404(show_id, db)
@@ -616,7 +631,7 @@ async def add_exhibitor_to_roster(
     exhibitor = await db.get(Exhibitor, body.exhibitor_id)
     if not exhibitor:
         raise HTTPException(404, "Exhibitor not found")
-    await assert_may_reach_exhibitors(db, show_id, [exhibitor.id], x_user_id, x_user_role)
+    await assert_may_bring_exhibitors(db, show_id, [exhibitor.id], x_user_role)
 
     existing_result = await db.execute(
         select(ShowEntry).where(
@@ -693,7 +708,7 @@ async def create_exhibitor_at_desk(
     Not idempotent, unlike adding an existing exhibitor: two staff members
     typing the same name in twice is two records, because two people at one show
     really can be called Sarah Johnson and the app must never decide otherwise.
-    The desk groups them under one roster entry and offers to merge them.
+    The desk groups them under one roster entry, and GaitDesk merges them.
 
     **An email is different, so it is asked about first.** A name is no evidence
     that two records are one person; an address is the person, and an office
@@ -705,9 +720,10 @@ async def create_exhibitor_at_desk(
     parent's address all the time: `acknowledge_email_on_file` creates the new
     record anyway once staff have said this is somebody else.
 
-    Until GaitDesk has verified the company, the question leaves out a record it
-    cannot reach: naming it would tell a stranger who an address belongs to. They
-    get a new record of their own, holding only what they typed.
+    The question leaves out a record the office may not reach at this show
+    (`exhibitor_reach.py`): naming it would tell a stranger who an address belongs
+    to. They get a new record of their own, holding only what they typed. Where that
+    makes two records of one person, a GaitDesk admin merges them.
     """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     await _get_show_or_404(show_id, db)
@@ -721,7 +737,7 @@ async def create_exhibitor_at_desk(
     if email and not body.acknowledge_email_on_file:
         on_file = await records_with_email(email, db)
         hidden = await exhibitors_out_of_reach(
-            db, show_id, [row.id for row, _ in on_file], x_user_id, x_user_role
+            db, show_id, [row.id for row, _ in on_file], x_user_role
         )
         on_file = [pair for pair in on_file if pair[0].id not in hidden]
         if on_file:
@@ -738,7 +754,7 @@ async def create_exhibitor_at_desk(
                 {
                     "code": "EMAIL_ON_FILE",
                     "message": (
-                        f"{email} is already on file for {names}. Add that record "
+                        f"{email} is already on file for {names}. Use that record "
                         "instead, or say this is somebody else."
                     ),
                     "matches": [
@@ -787,65 +803,57 @@ async def create_exhibitor_at_desk(
     }
 
 
+# ── Merging, for a GaitDesk admin ───────────────────────────────────────────
+#
+# **No show office merges records, or is told that one matches** (the owner's
+# call, 2026-12-14). Anybody can sign up as a show manager, and a match names
+# somebody who may never have registered for this show. The desk still draws the
+# control for an admin, because this is where a duplicate is seen, and where the
+# two can be compared answer by answer; the registry merges any two
+# (`routers/people.py`).
+
+
 @router.get(
     "/exhibitors/{exhibitor_id}/merge-candidates",
     response_model=list[ExhibitorMergeCandidate],
+    dependencies=[Depends(require_admin)],
 )
 async def list_merge_candidates_at_desk(
     show_id: UUID,
     exhibitor_id: UUID,
-    x_api_key: str = Header(...),
-    x_user_id: str = Header(...),
-    x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
     """Records that might be this same person, with what each is carrying.
 
-    Read when staff open the merge control, not on every desk load: it is two
+    Read as an admin opens somebody's panel, not on every desk load: it is two
     queries per candidate and the desk is one read by design.
 
-    Not scoped to this show. The whole point of the office record is that it
-    outlives the weekend it was made at, so the account somebody opens in
-    November has to be findable against the record the office typed in at the
-    August show — which is not on this roster and never will be. Until GaitDesk has
-    verified the company, only the ones it can reach: a candidate carries an email
-    and a summary, and typing in a name would otherwise be enough to read them.
+    Not only this show's. A record typed in at the August show is seen at no other
+    (`exhibitor_reach.py`), so this is where it meets the same person typed in again
+    here, or the account they opened and registered with in November.
     """
-    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     exhibitor = await db.get(Exhibitor, exhibitor_id)
     if not exhibitor:
         raise HTTPException(404, "Exhibitor not found")
-    await assert_may_reach_exhibitors(db, show_id, [exhibitor.id], x_user_id, x_user_role)
-
     candidates = await merge_candidates(exhibitor, db)
-    hidden = await exhibitors_out_of_reach(
-        db, show_id, [candidate["exhibitor_id"] for candidate in candidates], x_user_id, x_user_role
-    )
-    candidates = [candidate for candidate in candidates if candidate["exhibitor_id"] not in hidden]
     for candidate in candidates:
         candidate["summary"] = await merge_summary(candidate["exhibitor_id"], db)
     return candidates
 
 
 async def _merge_pair(
-    show_id: UUID,
-    keep_id: UUID,
-    remove_id: UUID,
-    x_user_id: str,
-    x_user_role: str,
-    db: AsyncSession,
+    show_id: UUID, keep_id: UUID, remove_id: UUID, db: AsyncSession
 ) -> tuple[Exhibitor, Exhibitor]:
-    """The two records of a desk merge, once the desk may merge them: both
-    exist and differ, both are within reach, at least one is on this show,
-    and they do not both hold a login. Shared by the merge and its preview, so
-    the preview refuses what the merge would."""
+    """The two records of a desk merge, once they may be merged from here: both
+    exist and differ, at least one is on this show, and they do not both hold a
+    login. Shared by the merge and its preview, so the preview refuses what the
+    merge would."""
     keep = await db.get(Exhibitor, keep_id)
     remove = await db.get(Exhibitor, remove_id)
     if not keep or not remove:
         raise HTTPException(404, "Exhibitor not found")
     if keep.id == remove.id:
         raise HTTPException(422, "Pick two different records to merge.")
-    await assert_may_reach_exhibitors(db, show_id, [keep.id, remove.id], x_user_id, x_user_role)
 
     on_roster = await db.execute(
         select(ShowEntry.exhibitor_id).where(
@@ -856,8 +864,7 @@ async def _merge_pair(
     if not on_roster.scalars().all():
         raise HTTPException(
             403,
-            "Neither of those records is on this show. The desk merges records it "
-            "is working with; an admin merges any two from the exhibitor registry.",
+            "Neither of those records is on this show. Merge any two from Exhibitor Records.",
         )
 
     if keep.user_id is not None and remove.user_id is not None:
@@ -867,8 +874,9 @@ async def _merge_pair(
                 "code": "TWO_ACCOUNTS",
                 "message": (
                     f"{keep.full_name} and {remove.full_name} each have their own login. "
-                    "Merging would leave one of the two accounts with no entries, so an "
-                    "admin does this one — they can close the account that is not wanted."
+                    "Merging leaves one of the two accounts with no entries, so do this "
+                    "one from Exhibitor Records, then close the account that is not "
+                    "wanted from Users."
                 ),
             },
         )
@@ -879,62 +887,48 @@ async def _merge_pair(
 @router.get(
     "/exhibitors/{exhibitor_id}/merge-conflicts",
     response_model=list[ExhibitorMergeConflict],
+    dependencies=[Depends(require_admin)],
 )
 async def preview_merge_at_desk(
     show_id: UUID,
     exhibitor_id: UUID,
     other: UUID,
-    x_api_key: str = Header(...),
-    x_user_id: str = Header(...),
-    x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
     """Where `other` and this record give different answers, before merging
-    `other` into this one -- each for the office to pick the right one. Empty
-    when nothing disagrees. Refuses what the merge itself would refuse."""
-    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    keep, remove = await _merge_pair(show_id, exhibitor_id, other, x_user_id, x_user_role, db)
+    `other` into this one -- each to be settled by whoever is merging. Empty when
+    nothing disagrees. Refuses what the merge itself would refuse."""
+    keep, remove = await _merge_pair(show_id, exhibitor_id, other, db)
     return await merge_conflicts(keep, remove, db)
 
 
-@router.post("/exhibitors/{exhibitor_id}/merge", response_model=ExhibitorMergeResult)
+@router.post(
+    "/exhibitors/{exhibitor_id}/merge",
+    response_model=ExhibitorMergeResult,
+    dependencies=[Depends(require_admin)],
+)
 async def merge_exhibitor_at_desk(
     show_id: UUID,
     exhibitor_id: UUID,
     body: ExhibitorMergeRequest,
-    x_api_key: str = Header(...),
-    x_user_id: str = Header(...),
-    x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
     """Fold one exhibitor record into another. The one in the path stays.
 
-    The desk is where duplicates are *seen* — it has grouped same-name records
-    under one roster entry since it was built, and its note has said "remove the
-    one that should not be here" because removing was all it could offer.
-
-    At least one of the two has to be on this show's roster, and that is the
-    whole scope rule. It is deliberately not "both": the case this exists for is
-    an office record made at a show last spring meeting the account its owner
-    opened afterwards, and the old record is not on this roster. Show staff get
-    this reach for the same reason they may edit a horse or take an emergency
-    contact — the person is standing in front of them at their show.
-
-    Until GaitDesk has verified the company, both have to be people it can reach:
-    folding somebody's account into a record on this roster would otherwise put them
-    on it, past every other check.
+    At least one of the two has to be on this show's roster. Deliberately not
+    "both": the case this exists for is a record typed in at a show last spring
+    meeting the account its owner opened afterwards, and the old record is not on
+    this roster.
 
     Refuses to merge somebody into themselves, and refuses two records that both
-    hold accounts: that is two logins, and deciding which of somebody's two
-    accounts is the real one is not a question to answer from a registration
-    desk. An admin does that from the exhibitor registry.
+    hold accounts: that is two logins, and which of somebody's two accounts is the
+    real one is settled from the exhibitor registry.
     """
-    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    keep, remove = await _merge_pair(show_id, exhibitor_id, body.remove_exhibitor_id, x_user_id, x_user_role, db)
+    keep, remove = await _merge_pair(show_id, exhibitor_id, body.remove_exhibitor_id, db)
 
-    # Two different answers to one question are the office's to settle, never
-    # the merge's: refused until each has a choice, and the refusal carries the
-    # list so the screen can ask.
+    # Two different answers to one question are a person's to settle, never the
+    # merge's: refused until each has a choice, and the refusal carries the list
+    # so the screen can ask.
     conflicts = await merge_conflicts(keep, remove, db)
     if unanswered(conflicts, body.choices):
         raise HTTPException(

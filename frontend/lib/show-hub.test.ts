@@ -11,8 +11,10 @@ const ASK_THE_OFFICE = `/shows/${SHOW_ID}/contact?about=entering`;
 const OPEN: HubShow = { status: 'PUBLISHED', signup_open: true, entry_deadline: '2026-10-01' };
 const PAST_DEADLINE: HubShow = { status: 'PUBLISHED', signup_open: false, entry_deadline: '2026-10-01' };
 const ACTIVE: HubShow = { status: 'ACTIVE', signup_open: false };
+/** Under way, and its last day to sign up online still to come. */
+const ACTIVE_OPEN: HubShow = { status: 'ACTIVE', signup_open: true, entry_deadline: '2026-10-04' };
 const COMPLETED: HubShow = { status: 'COMPLETED', signup_open: false };
-const EVERY_STATE = [OPEN, PAST_DEADLINE, ACTIVE, COMPLETED];
+const EVERY_STATE = [OPEN, PAST_DEADLINE, ACTIVE, ACTIVE_OPEN, COMPLETED];
 
 function standing(overrides: Partial<MyShowStanding> = {}): MyShowStanding {
   return {
@@ -107,9 +109,20 @@ describe('the sign-up bar, for everybody who isn’t an exhibitor', () => {
     expect(signUp?.hint).toBe('Profile, horses and any stalls, then classes. Sign up online by Thu, Oct 1.');
   });
 
-  it('goes to the show office past the last day, and while the show runs', () => {
+  it('is still the registration flow at a running show taking sign-ups', () => {
+    const { signUp } = buildShowHub(SHOW_ID, ACTIVE_OPEN, visitor);
+    expect(signUp?.href).toBe(REGISTER);
+    expect(signUp?.hint).toBe('This show is under way and still taking sign-ups. Sign up online by Sun, Oct 4.');
+  });
+
+  it('goes to the show office past the last day, the show under way or not', () => {
     expect(buildShowHub(SHOW_ID, PAST_DEADLINE, visitor).signUp?.href).toBe(ASK_THE_OFFICE);
     expect(buildShowHub(SHOW_ID, ACTIVE, visitor).signUp?.href).toBe(ASK_THE_OFFICE);
+  });
+
+  it('is not promised by a running show whose answer is missing', () => {
+    expect(buildShowHub(SHOW_ID, { status: 'ACTIVE' }, visitor).signUp?.href).toBe(ASK_THE_OFFICE);
+    expect(buildShowHub(SHOW_ID, { status: 'PUBLISHED' }, visitor).signUp?.href).toBe(REGISTER);
   });
 
   it('has nothing to offer once the show is over', () => {
@@ -156,6 +169,13 @@ describe('an exhibitor', () => {
     ]);
   });
 
+  it('signed up keeps My Registration at a running show while it takes sign-ups, without the stalls', () => {
+    const { mine: tiles, signUp } = buildShowHub(SHOW_ID, ACTIVE_OPEN, exhibitor({ signed_up: true }));
+    expect(tiles.map((tile) => tile.title)).toEqual(['Add/Drop Classes', 'My Registration', 'What I Owe']);
+    expect(tiles[1].description).not.toMatch(/stalls/);
+    expect(signUp).toBeNull();
+  });
+
   it('reads My Classes throughout at a show whose office makes every class change', () => {
     const officeOnly = { self_entry_closes: 'office_only' };
     expect(mine({ ...OPEN, ...officeOnly }, exhibitor({ signed_up: true }))[0]).toBe('My Classes');
@@ -181,6 +201,7 @@ describe('an exhibitor', () => {
   it('cancelled hears it from the banner, which carries the way back in while sign-up is open', () => {
     const cancelled = { cancelled_at: '2026-09-20T12:00:00Z' };
     expect(buildShowHub(SHOW_ID, OPEN, exhibitor(cancelled))).toMatchObject({ statusBanner: true, signUp: null, mine: [] });
+    expect(buildShowHub(SHOW_ID, ACTIVE_OPEN, exhibitor(cancelled))).toMatchObject({ statusBanner: true, signUp: null });
     expect(buildShowHub(SHOW_ID, PAST_DEADLINE, exhibitor(cancelled)).signUp?.href).toBe(ASK_THE_OFFICE);
     expect(buildShowHub(SHOW_ID, ACTIVE, exhibitor(cancelled)).signUp?.href).toBe(ASK_THE_OFFICE);
   });
@@ -191,6 +212,8 @@ describe('an exhibitor', () => {
     expect(open).toMatchObject({ statusBanner: true, signUp: null });
     expect(open.mine.map((tile) => tile.title)).toEqual(['What I Owe']);
     expect(buildShowHub(SHOW_ID, PAST_DEADLINE, exhibitor(entered)).signUp?.href).toBe(ASK_THE_OFFICE);
-    expect(buildShowHub(SHOW_ID, ACTIVE, exhibitor(entered)).signUp).toBeNull();
+    for (const running of [ACTIVE, ACTIVE_OPEN]) {
+      expect(buildShowHub(SHOW_ID, running, exhibitor(entered))).toMatchObject({ statusBanner: true, signUp: null });
+    }
   });
 });

@@ -6,6 +6,7 @@ import {
   fetchHorseColors,
   fetchHorsePatterns,
 } from '@/lib/api';
+import { auth } from '@/auth';
 import { getAuthHeaders } from '@/lib/backend-fetch';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import DeskClient from './DeskClient';
@@ -47,7 +48,7 @@ export default async function ShowDeskPage({
 }) {
   const { id } = await params;
   const { exhibitor } = await searchParams;
-  const headers = await getAuthHeaders();
+  const [session, headers] = await Promise.all([auth(), getAuthHeaders()]);
 
   const [show, associations, breeds, colors, patterns] = await Promise.all([
     fetchShow(id),
@@ -100,6 +101,7 @@ export default async function ShowDeskPage({
         breeds={breeds}
         colors={colors}
         patterns={patterns}
+        canMerge={(session?.user as { role?: string } | undefined)?.role === 'ADMIN'}
         initialExhibitorId={exhibitor ?? null}
       />
     </main>

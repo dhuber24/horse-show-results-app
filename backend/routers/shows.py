@@ -45,7 +45,7 @@ from models import (
 from schemas import (
     CLASS_CHANGES_DATE_AFTER_END,
     CLASS_CHANGES_DATE_MISSING,
-    SIGNUP_DEADLINE_AFTER_START,
+    SIGNUP_DEADLINE_AFTER_END,
     APHAValidationOut,
     AssociationValidationOut,
     ShowCreate,
@@ -57,6 +57,7 @@ from schemas import (
     ShowTestingFlag,
 )
 from apha_context import apha_entry_context
+from exhibitor_reach import hidden_at_show
 from registration_profile import exhibitor_views, load_copies_for_show
 from rules import get_rules
 from rules.apha import (
@@ -659,14 +660,14 @@ async def update_show(
     new_status = updates.get("status")
     effective_status = new_status or show.status
 
-    # The last day to sign up online, against the show's first day. Checked only
-    # when one of the three moves, so a show carrying an older bad pair can still
+    # The last day to sign up online, against the show's last day. Checked only
+    # when one of the two moves, so a show carrying an older bad pair can still
     # save its paperwork or its lodging without being asked about it.
-    if {"entry_deadline", "start_date"} & updates.keys():
+    if {"entry_deadline", "end_date"} & updates.keys():
         effective_deadline = updates.get("entry_deadline", show.entry_deadline)
-        effective_start = updates.get("start_date", show.start_date)
-        if effective_deadline and effective_start and effective_deadline > effective_start:
-            raise HTTPException(422, SIGNUP_DEADLINE_AFTER_START)
+        effective_end = updates.get("end_date", show.end_date)
+        if effective_deadline and effective_end and effective_deadline > effective_end:
+            raise HTTPException(422, SIGNUP_DEADLINE_AFTER_END)
 
     # How late exhibitors change their own classes (migration 206): an `on_date`
     # answer carries its day, no later than the show's last; any other answer
@@ -989,7 +990,9 @@ async def aqha_validation(
     # Membership numbers and dates of birth as each exhibitor gave them to this
     # show, where they changed either on their registration (migration 145).
     views = exhibitor_views(
-        (entry.exhibitor for entry in entries), await load_copies_for_show(show_id, db)
+        (entry.exhibitor for entry in entries),
+        await load_copies_for_show(show_id, db),
+        await hidden_at_show(db, show_id, x_user_role),
     )
     for entry in entries:
         class_ = entry.class_
@@ -1096,7 +1099,9 @@ async def apha_validation(
     # Dates of birth as each exhibitor gave them to this show, where they
     # corrected one on their registration (migration 145).
     entry_context["exhibitor_views"] = exhibitor_views(
-        (entry.exhibitor for entry in entries), await load_copies_for_show(show_id, db)
+        (entry.exhibitor for entry in entries),
+        await load_copies_for_show(show_id, db),
+        await hidden_at_show(db, show_id, x_user_role),
     )
     for entry in entries:
         entry_issues = rules.validate_entry(entry, show, entry.class_, entry_context)
@@ -1277,7 +1282,9 @@ async def apha_export(
     # The membership number each exhibitor gave this show, where they changed
     # it on their registration (migration 145).
     views = exhibitor_views(
-        (entry.exhibitor for entry in entries), await load_copies_for_show(show_id, db)
+        (entry.exhibitor for entry in entries),
+        await load_copies_for_show(show_id, db),
+        await hidden_at_show(db, show_id, x_user_role),
     )
 
     for entry in entries:

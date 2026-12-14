@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AddExhibitorForm from './AddExhibitorForm';
 import MergeExhibitors from './MergeExhibitors';
@@ -12,6 +13,7 @@ import {
   exhibitorNumbers,
   healthAlerts,
   needsBackNumber,
+  onlineSignup,
   paperworkToDo,
   unsignedWaivers,
 } from './types';
@@ -118,6 +120,7 @@ export default function DeskClient({
   breeds,
   colors,
   patterns,
+  canMerge = false,
   initialExhibitorId = null,
 }: {
   showId: string;
@@ -125,6 +128,9 @@ export default function DeskClient({
   breeds: LookupOption[];
   colors: LookupOption[];
   patterns: LookupOption[];
+  /** A GaitDesk admin. Nobody else joins two records of one person, or is told
+   *  that one matches (`backend/exhibitor_reach.py`). */
+  canMerge?: boolean;
   /** From `?exhibitor=` — whose panel to open on arrival. Financials links back
    *  here with it so the office can toggle between somebody's registration and
    *  their account without finding them in the roster twice. */
@@ -316,6 +322,7 @@ export default function DeskClient({
             {adding ? (
               <AddExhibitorForm
                 showId={showId}
+                signup={onlineSignup(desk)}
                 onRoster={rosterNumbers}
                 associations={associations}
                 breeds={breeds}
@@ -329,10 +336,10 @@ export default function DeskClient({
                   await load();
                   setSelectedId(exhibitorId);
                   if (opts?.addHorse) {
-                    // The form they just asked for is in the panel, which is
-                    // beside the roster on a desktop and *below* it once the
-                    // columns stack — where a button that appeared to do
-                    // nothing is the whole failure.
+                    // The horse form is in the panel, which is beside the
+                    // roster on a desktop and *below* it once the columns
+                    // stack — where a button that appeared to do nothing is
+                    // the whole failure.
                     requestAnimationFrame(() =>
                       document
                         .getElementById('desk-exhibitor-panel')
@@ -436,28 +443,44 @@ export default function DeskClient({
                   >
                     <strong>{selectedGroup.name}</strong> is on this show under{' '}
                     {selectedGroup.members.length} exhibitor records, each with its own back number,
-                    classes, paperwork and account — shown together below. If they are the same
-                    person, join the records: everything moves onto the one you keep.
+                    classes, paperwork and account — shown together below.{' '}
+                    {canMerge ? (
+                      'If they are the same person, join the records: everything moves onto the one you keep.'
+                    ) : (
+                      <>
+                        If they are the same person, remove the one that shouldn&rsquo;t be here.
+                        Where both have classes or payments,{' '}
+                        <Link
+                          href="/contact?topic=running_shows"
+                          className="underline font-medium"
+                          style={{ color: COLORS.accent }}
+                        >
+                          ask GaitDesk to join them
+                        </Link>
+                        : to protect exhibitors&rsquo; details, only GaitDesk can.
+                      </>
+                    )}
                   </div>
                 )}
                 {/* Draws nothing unless it finds a match, which it looks for
                     beyond this show's roster: the office record typed in at
-                    the August show is not on it and never will be; the
-                    account its owner opened in November is what has to find
-                    it. */}
-                <MergeExhibitors
-                  // Keyed so switching to another person on the roster starts
-                  // the control closed rather than showing the last person's
-                  // candidate list.
-                  key={selectedGroup.key}
-                  showId={showId}
-                  exhibitor={selectedGroup.members[0]}
-                  onRoster={rosterNumbers}
-                  onMerged={async (keptId) => {
-                    await load();
-                    setSelectedId(keptId);
-                  }}
-                />
+                    the August show is not on it, and the same person here is
+                    what has to find it. */}
+                {canMerge && (
+                  <MergeExhibitors
+                    // Keyed so switching to another person on the roster starts
+                    // the control closed rather than showing the last person's
+                    // candidate list.
+                    key={selectedGroup.key}
+                    showId={showId}
+                    exhibitor={selectedGroup.members[0]}
+                    onRoster={rosterNumbers}
+                    onMerged={async (keptId) => {
+                      await load();
+                      setSelectedId(keptId);
+                    }}
+                  />
+                )}
                 {selectedGroup.members.map((member, index) => (
                   <div key={member.exhibitor_id} className="space-y-2">
                     {selectedGroup.members.length > 1 && (

@@ -108,9 +108,6 @@ export type MyCompany = {
   plan?: MyPlan | null;
   crew?: CrewMember[];
   invites?: CompanyInvite[];
-  /** Migration 180: whether GaitDesk has verified it, and when it asked. */
-  verified?: boolean;
-  verification_requested_at?: string | null;
   /** Migration 217. */
   details?: CompanyDetails | null;
 };
@@ -151,8 +148,8 @@ export type Person = {
   added_by_name: string | null;
   on_gaitdesk_since: string | null;
   is_me: boolean;
-  /** Null until GaitDesk verifies the company; [] is none on their profile. */
-  certifications: { association_code: string; association_name: string; secretary_id_number: string | null }[] | null;
+  /** [] is none on their profile. */
+  certifications: { association_code: string; association_name: string; secretary_id_number: string | null }[];
   aqha_workshop_completed_on: string | null;
   card: PersonCard;
   shows: ShowWorked[];
@@ -163,7 +160,7 @@ export type SelfEntryDefault = 'class_start' | 'office_only' | 'on_date';
 /** What a new show starts with (migration 217). */
 export type ShowDefaults = {
   back_number_per: 'exhibitor' | 'horse' | 'pair';
-  /** Null: Step 1 asks each time. */
+  /** Null: no default, so each show's setup answers it. */
   self_entry_closes: SelfEntryDefault | null;
   self_entry_days_before: number | null;
   entry_deadline_days_before: number | null;
@@ -196,5 +193,5 @@ export const ROLE_LABELS: Record<string, string> = {
   GATE_STEWARD: 'Gate Steward',
 };
 
-export type MyCompanyTab = 'details' | 'staff' | 'settings' | 'subscription';
-export const MY_COMPANY_TABS: MyCompanyTab[] = ['details', 'staff', 'settings', 'subscription'];
+export type MyCompanyTab = 'details' | 'staff' | 'settings' | 'payments' | 'subscription';
+export const MY_COMPANY_TABS: MyCompanyTab[] = ['details', 'staff', 'settings', 'payments', 'subscription'];

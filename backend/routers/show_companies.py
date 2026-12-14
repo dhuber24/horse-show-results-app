@@ -86,9 +86,6 @@ from show_companies import (
     plan_confirmation_email,
     plan_features,
     record_pro_plus,
-    VERIFIED_BY_ADMIN,
-    VERIFIED_BY_PAYMENT,
-    verify_company,
     set_company_plan,
     utc_today,
     SHOW_OFFICE_ROLES,
@@ -152,10 +149,6 @@ def _company_out(company: ShowCompany, prices: PriceBook) -> ShowCompanyOut:
         effective_plan_label=effective_label(effective, lapse, grant, company.plan),
         grants=[GrantOut.model_validate(g) for g in company.grants],
         active_grant_id=grant.id if grant is not None else None,
-        verified_at=company.verified_at,
-        verified_how=company.verified_how,
-        verification_removed_at=company.verification_removed_at,
-        verification_requested_at=company.verification_requested_at,
         subscriptions=[SubscriptionOut.model_validate(t) for t in company.subscriptions],
         renews_pro_plus=bool(company.renews_pro_plus),
         pro_plus_lapsed_since=lapse,
@@ -293,8 +286,6 @@ async def create_company(
         notes=_clean_notes(body.notes),
         created_by_user_id=safe_uuid(x_user_id),
     )
-    # A GaitDesk admin made it, so one already knows who it is (migration 180).
-    verify_company(company, VERIFIED_BY_ADMIN, by=safe_uuid(x_user_id))
     db.add(company)
     try:
         await db.commit()
@@ -318,16 +309,10 @@ async def pending_requests(db: AsyncSession = Depends(get_db)):
         .select_from(ShowCompanyUpgradeRequest)
         .where(ShowCompanyUpgradeRequest.feature.in_(list(REQUESTABLE)))
     )
-    verifications = await db.scalar(
-        select(func.count())
-        .select_from(ShowCompany)
-        .where(ShowCompany.verification_requested_at.is_not(None), ShowCompany.verified_at.is_(None))
-    )
     return PendingCompanyRequestsOut(
         join_requests=joins or 0,
         upgrade_requests=upgrades or 0,
         trainer_pro_requests=trainers or 0,
-        verification_requests=verifications or 0,
     )
 
 
@@ -478,8 +463,6 @@ async def mark_pro_plus_paid(
     if term is None:
         raise HTTPException(404, "That Pro+ year isn't on this organization.")
     term.payment_received_on = body.payment_received_on or utc_today()
-    if term.price_cents > 0:
-        verify_company(company, VERIFIED_BY_PAYMENT)
     if body.payment_method is not None:
         term.payment_method = body.payment_method.strip() or None
     if body.payment_reference is not None:
@@ -552,9 +535,12 @@ async def _in_other_company(db: AsyncSession, user_id: UUID, company_id: UUID) -
     ).first() is not None
 
 
-@router.delete("/{company_id}", status_code=204)
-async def delete_company(company_id: UUID, db: AsyncSession = Depends(get_db)):
-    """Takes its memberships and its plan with it -- every account that had a
+async def close_company(db: AsyncSession, company: ShowCompany) -> None:
+    """Delete a company, in the caller's transaction: one implementation behind
+    both doors, a GaitDesk admin's and the company's own show office's (My
+    Organization, which refuses far more first -- `my_company.delete_refusal`).
+
+    Takes its memberships and its plan with it -- every account that had a
     feature only through this company loses it on the next request.
 
     Every show manager and secretary belongs to a company (migration 143), so
@@ -566,9 +552,8 @@ async def delete_company(company_id: UUID, db: AsyncSession = Depends(get_db)):
     while one of them still scores a show or a circuit. Left behind with no
     company, a system would read as a GaitDesk standard one (migration 151) and
     appear in every other company's list under GaitDesk's name."""
-    company = await _load(db, company_id)
     systems = (
-        await db.execute(select(PointSystem).where(PointSystem.company_id == company_id))
+        await db.execute(select(PointSystem).where(PointSystem.company_id == company.id))
     ).scalars().all()
     if systems:
         ids = [s.id for s in systems]
@@ -609,6 +594,12 @@ async def delete_company(company_id: UUID, db: AsyncSession = Depends(get_db)):
     await db.flush()
     for user in staff:
         await place_in_company(user, db)
+
+
+@router.delete("/{company_id}", status_code=204)
+async def delete_company(company_id: UUID, db: AsyncSession = Depends(get_db)):
+    """A GaitDesk admin deletes a company: `close_company`."""
+    await close_company(db, await _load(db, company_id))
     await db.commit()
 
 

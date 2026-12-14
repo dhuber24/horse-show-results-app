@@ -1,4 +1,4 @@
-"""Exhibitor self-registration for a published show.
+"""Exhibitor self-registration for a published show, or a running one.
 
 Registration is three steps, in order:
 
@@ -39,18 +39,26 @@ sort out before shipping in.
 The exhibitor is derived from the authenticated user — never trusted from the
 request body — so a logged-in EXHIBITOR can only register themselves.
 
-Once a show flips out of PUBLISHED (ACTIVE / COMPLETED / DRAFT), these
-endpoints return 403 and the secretary must add late entries through the admin
-flow -- **except the class doors** (`POST /`, `DELETE /entries/{id}` and the
-`/preview` they are drawn from), which stay open while the show is ACTIVE for
-somebody already signed up, unless the show office answered that class changes
-stop when the show starts. A class the ring has finished is closed to both, and
-only the show office takes an exhibitor out of it: see `self_entry.py`.
+**Sign-up closes on the show's last day to sign up online**
+(`shows.entry_deadline`, migration 159), which can be as late as the show's last
+day, so a running show takes sign-ups for as long as its office wants
+(`self_entry.signup_open`). After it `PUT /signup` refuses anybody not already on
+the roster with `SIGNUP_CLOSED`. The office cannot add them, since only their own
+sign-up shares their details (`exhibitor_reach.py`): it moves the day, or types
+them in as somebody new.
 
-**Sign-up also closes on the show's last day to sign up online**
-(`shows.entry_deadline`, migration 159): after it `PUT /signup` refuses anybody
-not already on the roster with `SIGNUP_CLOSED`, and the office signs them up at
-the desk.
+**What closes when the show starts (ACTIVE):**
+
+* Stalls, shavings and camping somebody has already booked
+  (`BOOKINGS_CLOSED`). Their first sign-up books what is still on offer.
+* Asking for a back number, futurity entries, and cancelling. All the office's.
+* Details, memberships and horses, unless sign-up is still open
+  (`self_entry.registration_open`).
+
+**The class doors** (`POST /`, `DELETE /entries/{id}` and the `/preview` they are
+drawn from) have an answer of their own, `shows.self_entry_closes`. A class the
+ring has finished is closed whatever it says, and only the show office takes an
+exhibitor out of it. A DRAFT or COMPLETED show answers 403 to everything here.
 """
 import uuid
 from datetime import date
@@ -97,7 +105,13 @@ from registration_profile import (
     take_memberships,
 )
 from reservations import minimum_shortfall
-from stabling import load_stall_periods, pass_refusal, stall_checks_for_exhibitor, stall_kind_of
+from stabling import (
+    load_stall_periods,
+    pass_refusal,
+    stall_checks_for_exhibitor,
+    stall_kind_of,
+    still_bookable,
+)
 from stall_groups import group_for, group_mates_booking, leader_pays_refusal, pooled_booking
 from show_associations import show_associations
 from billing import (
@@ -170,6 +184,7 @@ from futurity_enrollment import (
 )
 from self_entry import (
     SELF_ENTRY_STATUSES,
+    bookings_closed_refusal,
     class_completed,
     class_entry_closed_refusal,
     class_entry_open,
@@ -178,6 +193,8 @@ from self_entry import (
     futurities_without_entry,
     futurity_entry_closed_refusal,
     futurity_entry_open,
+    registration_closed_refusal,
+    registration_open,
     registration_window,
     scratch_refusal,
     signup_closed_refusal,
@@ -319,6 +336,12 @@ async def _load_published_show_or_403(
     if not show:
         raise HTTPException(404, "Show not found")
     if show.status not in allowed:
+        # A running show may still be taking sign-ups, so what is shut is this one
+        # change (a back number, a futurity, cancelling), not registration.
+        if show.status == "ACTIVE":
+            raise HTTPException(
+                403, "The show is under way, so the show office makes this change now."
+            )
         raise HTTPException(
             403,
             "Self-registration is only available while the show is open for "
@@ -334,15 +357,23 @@ async def _load_entry_window_show_or_403(show_id: UUID, db: AsyncSession) -> Sho
     has passed, or answered that the office makes every class change
     (`shows.self_entry_closes`, migrations 159, 185 and 206).
 
-    Everything else in this router stays PUBLISHED-only -- sign-up, stalls,
-    horses, back numbers and futurity entries are settled before the show,
-    and a running show's office takes those at the counter.
+    Signing up has a day of its own (`_load_registration_show_or_403`), and the
+    rest of this router stays PUBLISHED-only.
     """
     show = await _load_published_show_or_403(show_id, db, SELF_ENTRY_STATUSES)
     if not class_entry_open(show.status, show.self_entry_closes, show.self_entry_closes_on):
         raise HTTPException(
             403, class_entry_closed_refusal(show.self_entry_closes, show.self_entry_closes_on)
         )
+    return show
+
+
+async def _load_registration_show_or_403(show_id: UUID, db: AsyncSession) -> Show:
+    """The loader for the steps before sign-up -- details, memberships, horses:
+    PUBLISHED, or ACTIVE for as long as somebody may still sign up."""
+    show = await _load_published_show_or_403(show_id, db, SELF_ENTRY_STATUSES)
+    if not registration_open(show.status, show.entry_deadline):
+        raise HTTPException(403, registration_closed_refusal())
     return show
 
 
@@ -381,6 +412,17 @@ async def _load_reservable_fees(show_id: UUID, db: AsyncSession) -> list[ShowFee
         select(ShowFee).where(ShowFee.show_id == show_id).order_by(ShowFee.sort_order, ShowFee.label)
     )
     return reservable_fees(result.scalars().all())
+
+
+async def _bookable_fees(
+    show: Show, show_entry: Optional[ShowEntry], periods, db: AsyncSession
+) -> list[ShowFee]:
+    """What this exhibitor may book. Somebody signing up once the show is running
+    is not offered what is already over (`stabling.still_bookable`)."""
+    fees = await _load_reservable_fees(show.id, db)
+    if show.status == "PUBLISHED" or is_on_roster(show_entry):
+        return fees
+    return still_bookable(fees, {p.id: p for p in periods}, date.today())
 
 
 def _fee_options_out(fees: list[ShowFee], show_entry: Optional[ShowEntry]) -> list[dict]:
@@ -631,7 +673,7 @@ async def get_profile_status(
     memberships are worth prompting for depends on which bodies the show runs
     under.
     """
-    show = await _load_published_show_or_403(show_id, db)
+    show = await _load_registration_show_or_403(show_id, db)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(user_id), db)
     copy = await load_copy(show.id, exhibitor.id, db)
     return await _profile_status(show, exhibitor, copy, db)
@@ -647,11 +689,15 @@ async def get_signup(
 
     `signup` is null until they complete it, which is also what the class
     registration screen keys off to decide whether to let them in.
+
+    Readable while the show runs, sign-up closed or not: it is the page releases
+    are signed on. `registration` says what is still theirs to change.
     """
-    show = await _load_published_show_or_403(show_id, db)
+    show = await _load_published_show_or_403(show_id, db, SELF_ENTRY_STATUSES)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(user_id), db)
     show_entry = await _load_show_entry(show_id, exhibitor.id, db)
-    fees = await _load_reservable_fees(show_id, db)
+    periods = await load_stall_periods(db, show.id)
+    fees = await _bookable_fees(show, show_entry, periods, db)
 
     return {
         "show": {
@@ -676,7 +722,7 @@ async def get_signup(
         "fee_options": _fee_options_out(fees, show_entry),
         # The windows stall lines are sold for (migration 194). Empty at a show
         # selling every stall for the whole show.
-        "stall_periods": _stall_periods_out(await load_stall_periods(db, show.id)),
+        "stall_periods": _stall_periods_out(periods),
         # What the show would want to know about these stalls -- horses
         # without one, a tack stall short of horses (`stabling.stall_checks`).
         # Of the saved booking; the form asks `POST .../stall-checks` again as
@@ -741,7 +787,8 @@ async def save_signup(
     count while the show is still PUBLISHED, and the same call handles both the
     first sign-up and every edit after it. The body is the complete booking, so
     a fee the exhibitor removed disappears instead of lingering at its old
-    quantity.
+    quantity. At a running show it takes the first sign-up and no edit: somebody
+    could otherwise hand back a stall they have slept a horse in.
 
     Lines they still want are updated in place rather than deleted and
     recreated, because `reserved_at` is what decides whether they get the
@@ -752,7 +799,7 @@ async def save_signup(
     if not INTERNAL_API_KEY or x_api_key != INTERNAL_API_KEY:
         raise HTTPException(401, "Unauthorized")
 
-    show = await _load_published_show_or_403(show_id, db)
+    show = await _load_published_show_or_403(show_id, db, SELF_ENTRY_STATUSES)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(x_user_id), db)
 
     # The last day to sign up online (migration 159). It closes *new* sign-ups:
@@ -761,9 +808,11 @@ async def save_signup(
     # new sign-up -- they called it off, and past the deadline the office takes
     # them back. Checked first, because nothing further down is worth reporting
     # to somebody who cannot sign up here at all.
-    if not signup_open(show.status, show.entry_deadline) and not is_on_roster(
-        await _load_show_entry(show_id, exhibitor.id, db)
-    ):
+    show_entry = await _load_show_entry(show_id, exhibitor.id, db)
+    if is_on_roster(show_entry):
+        if show.status != "PUBLISHED":
+            raise HTTPException(409, bookings_closed_refusal())
+    elif not signup_open(show.status, show.entry_deadline):
         raise HTTPException(403, signup_closed_refusal(show))
 
     # Step one, and this is the first write in the flow — so this is where it
@@ -782,7 +831,8 @@ async def save_signup(
     if body.arrival_date and body.departure_date and body.departure_date < body.arrival_date:
         raise HTTPException(400, "Departure date cannot be before the arrival date")
 
-    fees_by_id = {f.id: f for f in await _load_reservable_fees(show_id, db)}
+    periods = await load_stall_periods(db, show_id)
+    fees_by_id = {f.id: f for f in await _bookable_fees(show, show_entry, periods, db)}
     for item in body.reservations:
         if item.show_fee_id not in fees_by_id:
             raise HTTPException(400, "One or more selected options are not offered by this show")
@@ -860,7 +910,6 @@ async def save_signup(
     # leader pays for everybody's stalls may not add one of their own -- the
     # double payment the leader's choice is there to prevent
     # (`stall_groups.leader_pays_refusal`).
-    show_entry = await _load_show_entry(show_id, exhibitor.id, db)
     saved = {r.show_fee_id: r.quantity for r in (show_entry.reservations if show_entry else [])}
     group = await group_for(db, show, exhibitor.id)
     refusal = leader_pays_refusal(group, exhibitor.id, fees_by_id.values(), requested, saved)
@@ -871,7 +920,7 @@ async def save_signup(
         fees_by_id.values(),
         pooled_booking([others, requested]),
         pooled_booking([others, saved]),
-        {period.id: period for period in await load_stall_periods(db, show_id)},
+        {period.id: period for period in periods},
     )
     if refusal is not None:
         raise HTTPException(422, refusal)
@@ -902,6 +951,11 @@ async def save_signup(
         item.show_fee_id: item.quantity for item in body.reservations if item.quantity > 0
     }
     existing_by_fee = {r.show_fee_id: r for r in (show_entry.reservations or [])}
+    if show.status != "PUBLISHED":
+        # What the office booked for somebody it added stays booked: this sign-up
+        # may add to it, but a stall in use at a running show is not theirs to drop.
+        for fee_id, row in existing_by_fee.items():
+            wanted[fee_id] = max(row.quantity, wanted.get(fee_id, 0))
     for fee_id, quantity in wanted.items():
         row = existing_by_fee.get(fee_id)
         if row is None:
@@ -1077,7 +1131,7 @@ async def save_registration_details(
     and keeps them there.
     """
     _check_internal_key(x_api_key)
-    show = await _load_published_show_or_403(show_id, db)
+    show = await _load_registration_show_or_403(show_id, db)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(x_user_id), db)
     values = body.model_dump()
 
@@ -1119,7 +1173,7 @@ async def add_registration_horse(
     horse is already listed -- and for a horse already on the list.
     """
     _check_internal_key(x_api_key)
-    show = await _load_published_show_or_403(show_id, db)
+    show = await _load_registration_show_or_403(show_id, db)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(x_user_id), db)
 
     profile_links = await profile_horse_links(exhibitor.id, db)
@@ -1155,7 +1209,7 @@ async def remove_registration_horse(
     longer withdraw from.
     """
     _check_internal_key(x_api_key)
-    show = await _load_published_show_or_403(show_id, db)
+    show = await _load_registration_show_or_403(show_id, db)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(x_user_id), db)
 
     copy = await load_copy(show.id, exhibitor.id, db)
@@ -1237,7 +1291,7 @@ async def set_horse_relationship(
     on file, which changes nothing.
     """
     _check_internal_key(x_api_key)
-    show = await _load_published_show_or_403(show_id, db)
+    show = await _load_registration_show_or_403(show_id, db)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(x_user_id), db)
 
     copy = await load_copy(show.id, exhibitor.id, db)
@@ -1306,7 +1360,7 @@ async def add_registration_membership(
     (`_require_expiry_for_breed`), because the desk judges it against the show.
     """
     _check_internal_key(x_api_key)
-    show = await _load_published_show_or_403(show_id, db)
+    show = await _load_registration_show_or_403(show_id, db)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(x_user_id), db)
 
     if await db.get(Association, body.association_id) is None:
@@ -1343,7 +1397,7 @@ async def update_registration_membership(
     """Correct a membership on this show's registration -- usually supplying the
     expiry a breed row was filed without. The profile's row is not touched."""
     _check_internal_key(x_api_key)
-    show = await _load_published_show_or_403(show_id, db)
+    show = await _load_registration_show_or_403(show_id, db)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(x_user_id), db)
 
     copy = await load_copy(show.id, exhibitor.id, db)
@@ -1378,7 +1432,7 @@ async def remove_registration_membership(
 ):
     """Take a membership off this show's registration. It stays on the profile."""
     _check_internal_key(x_api_key)
-    show = await _load_published_show_or_403(show_id, db)
+    show = await _load_registration_show_or_403(show_id, db)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(x_user_id), db)
 
     copy = await load_copy(show.id, exhibitor.id, db)
@@ -1665,10 +1719,10 @@ async def start_registration_draft(
     what My Shows sorts on.
     """
     show = await db.get(Show, show_id)
-    # A bookmark points at a form. Registration closes when the show leaves
-    # PUBLISHED, or on the last day to sign up online (migration 159), so a draft
-    # for anything else would point at a screen that turns them away -- see
-    # `_load_published_show_or_403` and `self_entry.signup_open`.
+    # A bookmark points at a form. Registration closes after the last day to sign
+    # up online (migration 159), or when the show is over, so a draft for anything
+    # else would point at a screen that turns them away -- see
+    # `self_entry.signup_open`.
     if show is None or not signup_open(show.status, show.entry_deadline):
         return
 
@@ -1729,9 +1783,9 @@ async def dismiss_registration_draft(
     hold -- registrations in progress.
 
     Deliberately not status-scoped, unlike the rest of this router. Those
-    endpoints 403 outside PUBLISHED because they *change a registration*; this
-    one clears a bookmark, and a stale bookmark on a show that has since
-    started is exactly the one somebody wants rid of.
+    endpoints close because they *change a registration*; this one clears a
+    bookmark, and a stale bookmark on a show that has since closed its sign-up is
+    exactly the one somebody wants rid of.
     """
     exhibitor_result = await db.execute(
         select(Exhibitor).where(Exhibitor.user_id == safe_uuid(user_id))
@@ -1755,10 +1809,10 @@ async def preview_registration(
     The frontend uses this to render the registration form: a horse picker per
     class, with already-entered (class, horse) combinations preselected.
 
-    Open while the show is ACTIVE too, for the class doors -- the screen then
-    renders the classes alone. Each class says whether it is under way or
-    completed, and each entry whether its exhibitor may still scratch it, so the
-    screen offers exactly what `POST /` and `DELETE /entries/{id}` will accept.
+    Open while the show is ACTIVE too, for the class doors and for a sign-up
+    that is still open. Each class says whether it is under way or completed, and
+    each entry whether its exhibitor may still scratch it, so the screen offers
+    exactly what `POST /` and `DELETE /entries/{id}` will accept.
     """
     # Readable whenever the class page is, even where the class doors have shut
     # (`self_entry_closes = on_date` past its day, or `office_only` at

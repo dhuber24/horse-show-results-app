@@ -3,8 +3,8 @@ import { getAuthHeaders, API_URL, safeFetchBackend } from '@/lib/backend-fetch';
 
 /**
  * Before merging `?other=` into this record: every question the two records
- * answer differently, for the office to pick the right answer to. Refuses what
- * the merge itself would refuse (two logins, neither record on this show).
+ * answer differently, for a GaitDesk admin to pick the right answer to. Refuses
+ * what the merge itself would refuse (two logins, neither record on this show).
  */
 export async function GET(
   request: NextRequest,

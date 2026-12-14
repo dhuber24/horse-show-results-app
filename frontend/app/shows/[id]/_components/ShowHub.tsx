@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import type { MyShowStanding } from '@/lib/my-shows';
 import { buildShowHub, type HubTile } from '@/lib/show-hub';
+import { signupIsOpen } from '@/lib/show-signup';
 import ExhibitorStatusBanner from './ExhibitorStatusBanner';
 import ShowHubHeader from './ShowHubHeader';
 
@@ -63,15 +64,15 @@ export default function ShowHub({
           showId={showId}
           showStatus={show.status}
           standing={standing}
-          signupOpen={show.signup_open !== false}
+          signupOpen={signupIsOpen(show)}
           classesOfficeOnly={show.self_entry_closes === 'office_only' || show.class_entry_open === false}
         />
       )}
 
-      {/* While the show is taking entries it is the registration flow; once it
-          is past the last day to sign up online, or under way, the show
-          office's contact form, because the office may still take a late entry
-          at the counter (`lib/show-signup.ts`). */}
+      {/* While the show is taking sign-ups, before it or while it runs, this is
+          the registration flow; past the last day to sign up online it is the
+          show office's contact form, because the office may still take a late
+          entry (`lib/show-signup.ts`). */}
       {hub.signUp && (
         <Link
           href={hub.signUp.href}

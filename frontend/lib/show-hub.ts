@@ -1,7 +1,7 @@
 import type { MyShowStanding } from './my-shows';
 import { signupDeadlineText } from './registration-window';
 import { BOARD_NOT_LIVE, boardReadable } from './show-board';
-import { signUpLink, type SignUpLink } from './show-signup';
+import { signUpLink, signupIsOpen, type SignUpLink } from './show-signup';
 
 /**
  * What a show's main page offers, and to whom — `ShowHub`, rendered at
@@ -39,7 +39,7 @@ export type HubTile = {
 export type HubShow = {
   status: string;
   /** `self_entry.signup_open`: somebody not yet signed up may sign up online
-   *  today. Decided on the server; omitted, a published show counts as open. */
+   *  today. Decided on the server; read through `signupIsOpen`. */
   signup_open?: boolean;
   /** The last day to sign up online, `YYYY-MM-DD` (migration 159). */
   entry_deadline?: string | null;
@@ -175,8 +175,7 @@ export function buildShowHub(showId: string, show: HubShow, viewer: HubViewer): 
     );
   } else if (signedUp && show.status === 'ACTIVE') {
     // Under way: the class doors stay open (`backend/self_entry.py`) unless the
-    // office's last day for class changes has passed, or they are always its. Details and stalls
-    // are the office's from here on, so My Registration goes.
+    // office's last day for class changes has passed, or they are always its.
     mine.push(
       show.self_entry_closes === 'show_start' || classesShut
         ? {
@@ -192,6 +191,16 @@ export function buildShowHub(showId: string, show: HubShow, viewer: HubViewer): 
             description: 'Enter or scratch a class that hasn’t started.',
           },
     );
+    // While the show still takes sign-ups, a horse forgotten at sign-up can be
+    // added. Stalls already booked are the office's now.
+    if (signupIsOpen(show)) {
+      mine.push({
+        href: `/shows/${showId}/register`,
+        icon: '🗂️',
+        title: 'My Registration',
+        description: 'Your details and the horses you are bringing.',
+      });
+    }
   }
 
   // Not gated on registration being open — the bill outlives it, and "you
@@ -262,7 +271,7 @@ function backTo(status: string): { href: string; label: string } {
  *     their banner offers its own way back in ("Register again", "Complete
  *     sign-up"), which would put the same destination twice, one above the
  *     other; and not for somebody the office entered once the show is under
- *     way — they are in, and the rest is the office's.
+ *     way, whose banner says what is still to do.
  */
 function wayIn(
   showId: string,
@@ -271,7 +280,7 @@ function wayIn(
 ): SignUpLink | null {
   const link = signUpLink(showId, show.status, show.signup_open);
   if (!link) return null;
-  const signupOpen = show.status === 'PUBLISHED' && show.signup_open !== false;
+  const signupOpen = signupIsOpen(show);
 
   if (me.exhibitor) {
     if (me.signedUp) return null;

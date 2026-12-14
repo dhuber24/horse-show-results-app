@@ -329,13 +329,12 @@ async def merge_summary(exhibitor_id: UUID, db: AsyncSession) -> dict:
     shows = await db.execute(
         select(func.count()).select_from(ShowEntry).where(ShowEntry.exhibitor_id == exhibitor_id)
     )
+    # Once each: a horse typed in at the desk is both owned and on their profile.
+    linked = select(ExhibitorHorse.horse_id).where(ExhibitorHorse.exhibitor_id == exhibitor_id)
     horses = await db.execute(
         select(func.count())
-        .select_from(ExhibitorHorse)
-        .where(ExhibitorHorse.exhibitor_id == exhibitor_id)
-    )
-    owned = await db.execute(
-        select(func.count()).select_from(Horse).where(Horse.owner_exhibitor_id == exhibitor_id)
+        .select_from(Horse)
+        .where(or_(Horse.owner_exhibitor_id == exhibitor_id, Horse.id.in_(linked)))
     )
     memberships = await db.execute(
         select(func.count())
@@ -356,7 +355,7 @@ async def merge_summary(exhibitor_id: UUID, db: AsyncSession) -> dict:
     return {
         "shows": int(shows.scalar_one()),
         "class_entries": int(entries.scalar_one()),
-        "horses": int(horses.scalar_one()) + int(owned.scalar_one()),
+        "horses": int(horses.scalar_one()),
         "memberships": int(memberships.scalar_one()),
         "signatures": int(signatures.scalar_one()),
         "payments_cents": int(payments.scalar_one() or 0),

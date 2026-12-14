@@ -102,11 +102,11 @@ class VenueOut(BaseModel):
 
 # ── Shows ──────────────────────────────────────────────────────────────────────
 
-# Sign-up closes when the show opens whatever the date says (`self_entry.py`), so
-# a later day would print a deadline the app never keeps. Checked here on create,
-# and against the stored dates on an update in `routers/shows.update_show`.
-SIGNUP_DEADLINE_AFTER_START = (
-    "The last day to sign up online can be no later than the show's first day."
+# Sign-up may run to the end of the show (`self_entry.signup_open`). A day after
+# that would never close anything. Checked here on create, and against the stored
+# dates on an update in `routers/shows.update_show`.
+SIGNUP_DEADLINE_AFTER_END = (
+    "The last day to sign up online can be no later than the show's last day."
 )
 # An `on_date` answer to how late exhibitors change their own classes (migration
 # 206) needs its day, and the day cannot be after the show is over.
@@ -156,8 +156,8 @@ class ShowCreate(BaseModel):
     def validate_date_range(self):
         if self.end_date < self.start_date:
             raise ValueError("The end date must be on or after the start date.")
-        if self.entry_deadline and self.entry_deadline > self.start_date:
-            raise ValueError(SIGNUP_DEADLINE_AFTER_START)
+        if self.entry_deadline and self.entry_deadline > self.end_date:
+            raise ValueError(SIGNUP_DEADLINE_AFTER_END)
         if self.self_entry_closes == "on_date":
             if self.self_entry_closes_on is None:
                 raise ValueError(CLASS_CHANGES_DATE_MISSING)
@@ -662,6 +662,11 @@ class UserInviteCreateResult(UserInviteOut):
     SMTP email delivery is configured."""
     accept_url: str
     token: str
+
+class UserInviteAddedOut(BaseModel):
+    """A show manager or secretary invited to a show who already had an account:
+    they work it now, and there is no link to send."""
+    added_name: str
 
 class UserInviteByTokenOut(BaseModel):
     first_name: Optional[str] = None
@@ -2101,11 +2106,6 @@ class ShowCompanyOut(BaseModel):
     grants: list[GrantOut] = []
     # The one covering today, if any.
     active_grant_id: Optional[UUID] = None
-    # Migration 180: see `company_verification.py`.
-    verified_at: Optional[datetime] = None
-    verified_how: Optional[str] = None
-    verification_removed_at: Optional[datetime] = None
-    verification_requested_at: Optional[datetime] = None
     id: UUID
     name: str
     notes: Optional[str] = None
@@ -2486,7 +2486,6 @@ class PendingCompanyRequestsOut(BaseModel):
     join_requests: int
     upgrade_requests: int
     trainer_pro_requests: int = 0
-    verification_requests: int = 0
 
 
 class MyFeaturesOut(BaseModel):
@@ -3254,7 +3253,7 @@ class ExhibitorMergeRequest(BaseModel):
 
     `choices` answers each field the two records fill in differently
     (`exhibitor_merge.merge_conflicts`, by its `key`): `kept` for this record's
-    answer, `other` for the other's. The desk requires one for every conflict.
+    answer, `other` for the other's. Merging at a desk requires one for every conflict.
     """
     remove_exhibitor_id: UUID
     choices: dict[str, Literal["kept", "other"]] = Field(default_factory=dict)
@@ -3748,6 +3747,9 @@ class VerificationExhibitorOut(BaseModel):
     horses: list[VerificationHorseOut] = Field(default_factory=list)
     waivers: list[WaiverCheckOut] = Field(default_factory=list)
     emergency_contact: EmergencyContactOut = Field(default_factory=EmergencyContactOut)
+    # False where they never registered for this show, so the rows above are left
+    # out rather than missing (`exhibitor_reach.py`).
+    details_shared: bool = True
     outstanding: int = 0
 
 
@@ -6088,6 +6090,10 @@ class ShowDeskExhibitorOut(BaseModel):
     waivers: list[WaiverCheckOut] = Field(default_factory=list)
     emergency_contact: EmergencyContactOut = Field(default_factory=EmergencyContactOut)
     contact: ExhibitorContactOut = Field(default_factory=ExhibitorContactOut)
+    # False for an account on the roster that never registered for this show:
+    # everything about them reads as blank here, and the screen says why
+    # (`exhibitor_reach.hidden_at_show`).
+    details_shared: bool = True
     paperwork_outstanding: int = 0
     # From `build_account`, never re-derived: the running total the desk reads
     # out has to match the bill the exhibitor sees on My Shows.
@@ -6171,6 +6177,8 @@ class ShowDeskOut(BaseModel):
     show_id: UUID
     show_name: str
     show_status: str
+    # Whether somebody not signed up yet still can, online (`self_entry.signup_open`).
+    signup_open: bool = False
     show_type_code: Optional[str] = None
     # The show's saddle-club high point setup (migration 193).
     club_points: Optional[dict] = None

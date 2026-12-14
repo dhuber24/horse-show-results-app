@@ -10,12 +10,14 @@ import { MY_COMPANY_TABS, type MyCompany, type MyCompanyTab, type ShowDefaults }
 
 /**
  * My Organization — the caller's show company, run by its own managers and
- * secretaries, in four tabs (migration 217): its details; its staff, crew and
+ * secretaries, in five tabs (migration 217): its details; its staff, crew and
  * invites (migration 169), each person opening to the company's card on them;
- * its show settings — what a new show starts with, the self-cancel cut-off
- * and its own Stripe account for exhibitors' payments (migration 172); and its
- * subscription — the plan and GaitDesk's invoices. A GaitDesk admin manages
- * every company, issues invoices and records Pro+ years, from Show Companies.
+ * its show settings — what a new show starts with, and the self-cancel cut-off;
+ * its payment settings — its own Stripe account for exhibitors' payments
+ * (migration 172); and its subscription — the plan and GaitDesk's invoices.
+ * Somebody may have several, each run on its own, and creates and deletes them
+ * here. A GaitDesk admin manages every company, issues invoices and
+ * records Pro+ years, from Show Companies.
  */
 export default async function MyCompanyPage({
   searchParams,
@@ -76,7 +78,7 @@ export default async function MyCompanyPage({
 
   // Which company, then which tab. An explicit `?tab=` wins; a link from an
   // invoice or Pro+ payment opens Subscription, and one back from Stripe's
-  // account setup opens Show Settings, where online payments live. Otherwise
+  // account setup opens Payment Settings, where that account is. Otherwise
   // Subscription when the company can't go on without it — on Free, frozen,
   // or held back by an unpaid show — and Details when all is well.
   const company =
@@ -94,7 +96,7 @@ export default async function MyCompanyPage({
     : invoice || proPlus
       ? 'subscription'
       : stripe
-        ? 'settings'
+        ? 'payments'
         : needsSubscription
           ? 'subscription'
           : 'details';
@@ -105,8 +107,8 @@ export default async function MyCompanyPage({
         <Breadcrumbs crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'My Organization' }]} />
         <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>My Organization</h1>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-          Your organization&apos;s details, the people who work your shows, the settings every new show starts with, and
-          your GaitDesk plan and invoices.
+          Your organization&apos;s details, the people who work your shows, the settings every new show starts with, how
+          exhibitors pay you online, and your GaitDesk plan and invoices.
         </p>
       </div>
       {loadFailed ? (
@@ -115,6 +117,8 @@ export default async function MyCompanyPage({
         </p>
       ) : (
         <MyCompanyTabs
+          // One made or deleted starts the tabs over, on what this page has just read.
+          key={companies.map((c) => c.id).join()}
           initialCompanies={companies}
           extras={extras}
           plans={mine.plans}

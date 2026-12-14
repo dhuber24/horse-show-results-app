@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { errorMessage } from '@/lib/api-error';
-import { formatDay } from '@/lib/show-companies';
+import DeleteOrganization from './DeleteOrganization';
 import type { CompanyDetails, MyCompany } from './types';
 import { Badge, Field, Message, TextBox, panelClass, panelStyle, primaryButton, shortDate } from './ui';
 
@@ -39,79 +39,6 @@ function toForm(company: MyCompany): Form {
     form[key] = (d[key] as string | null) ?? '';
   }
   return form;
-}
-
-/** GaitDesk's check on who the company is (migration 180), and the way to ask. */
-function Verification({ company, onChange }: { company: MyCompany; onChange: (next: MyCompany) => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  if (company.verified) {
-    return (
-      <p className="text-sm" style={{ color: 'var(--text-deep)' }}>
-        <Badge>Verified</Badge>{' '}
-        GaitDesk has verified {company.name}, so your office can find and add anybody with a GaitDesk account.
-      </p>
-    );
-  }
-
-  const ask = async () => {
-    setBusy(true);
-    setError(null);
-    const res = await fetch(`/api/my-company/${company.id}/verification-request`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-    }).catch(() => null);
-    const body = res ? await res.json().catch(() => null) : null;
-    setBusy(false);
-    if (!res?.ok) {
-      setError(errorMessage(body, 'Your request could not be sent.'));
-      return;
-    }
-    onChange(body as MyCompany);
-  };
-
-  return (
-    <div className="rounded border p-3 space-y-2" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--bg-subtle)' }}>
-      <h3 className="text-sm font-semibold" style={{ color: 'var(--foreground)' }}>
-        GaitDesk hasn&apos;t verified {company.name} yet
-      </h3>
-      <div className="text-sm space-y-1" style={{ color: 'var(--text-deep)' }}>
-        <p>Until it does, your office can put on your shows only:</p>
-        <ul className="list-disc pl-5 space-y-0.5">
-          <li>people who signed up for one of your shows, and</li>
-          <li>people your staff typed in by hand.</li>
-        </ul>
-        <p>Once you&apos;re verified, you can find and add anybody with a GaitDesk account.</p>
-      </div>
-      <p className="text-xs" style={{ color: 'var(--muted)' }}>
-        Putting somebody on a show lets your office read their phone, home address and emergency contact, so
-        GaitDesk checks who an organization is first. Your first payment to GaitDesk verifies you on its own.
-      </p>
-      {company.verification_requested_at ? (
-        <p className="text-sm" style={{ color: 'var(--muted)' }}>
-          You asked on {formatDay(company.verification_requested_at.slice(0, 10))}. GaitDesk will email your organization
-          when it is verified.
-        </p>
-      ) : (
-        <button
-          type="button"
-          disabled={busy}
-          title={busy ? 'Working…' : undefined}
-          onClick={ask}
-          className="px-3 py-1.5 rounded text-sm font-medium disabled:opacity-50"
-          style={primaryButton}
-        >
-          Ask GaitDesk to verify {company.name}
-        </button>
-      )}
-      {error && (
-        <p role="alert" className="text-sm" style={{ color: 'var(--error)' }}>
-          {error}
-        </p>
-      )}
-    </div>
-  );
 }
 
 function AddressFields({
@@ -153,9 +80,18 @@ function AddressFields({
  * reach the office, and where post and bills go. All of it is the company's
  * to keep and none of it is checked. The name may not be one another
  * organization goes by, and GaitDesk's admins are told when it changes; a
- * person's own company renamed here stops following their profile.
+ * person's own company renamed here stops following their profile. The
+ * organization is deleted from the foot of it.
  */
-export default function DetailsTab({ company, onChange }: { company: MyCompany; onChange: (next: MyCompany) => void }) {
+export default function DetailsTab({
+  company,
+  onChange,
+  onDeleted,
+}: {
+  company: MyCompany;
+  onChange: (next: MyCompany) => void;
+  onDeleted: (next: MyCompany[]) => void;
+}) {
   const [form, setForm] = useState<Form>(() => toForm(company));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -189,23 +125,6 @@ export default function DetailsTab({ company, onChange }: { company: MyCompany; 
 
   return (
     <div className="space-y-4">
-      <section className={panelClass} style={panelStyle}>
-        <div className="flex items-start justify-between gap-3 flex-wrap">
-          <div>
-            <h2 className="text-lg font-semibold flex items-center gap-2 flex-wrap" style={{ color: 'var(--foreground)' }}>
-              {company.name}
-              {company.personal && <Badge>Your own organization</Badge>}
-            </h2>
-          </div>
-          {company.details?.updated_at && (
-            <span className="text-xs" style={{ color: 'var(--muted)' }}>
-              Updated {shortDate(company.details.updated_at)}
-            </span>
-          )}
-        </div>
-        <Verification company={company} onChange={onChange} />
-      </section>
-
       <form
         className={panelClass}
         style={panelStyle}
@@ -214,6 +133,17 @@ export default function DetailsTab({ company, onChange }: { company: MyCompany; 
           if (dirty) void save();
         }}
       >
+        <div className="flex items-start justify-between gap-3 flex-wrap">
+          <h2 className="text-lg font-semibold flex items-center gap-2 flex-wrap" style={{ color: 'var(--foreground)' }}>
+            {company.name}
+            {company.personal && <Badge>Your own organization</Badge>}
+          </h2>
+          {company.details?.updated_at && (
+            <span className="text-xs" style={{ color: 'var(--muted)' }}>
+              Updated {shortDate(company.details.updated_at)}
+            </span>
+          )}
+        </div>
         <Field
           label="Organization name"
           hint={
@@ -340,6 +270,8 @@ export default function DetailsTab({ company, onChange }: { company: MyCompany; 
           <Message message={message} />
         </div>
       </form>
+
+      <DeleteOrganization company={company} onDeleted={onDeleted} />
     </div>
   );
 }

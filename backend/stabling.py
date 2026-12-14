@@ -305,6 +305,22 @@ def pass_shortfalls(fees: Iterable, booked: Mapping[UUID, int], periods_by_id: M
     return items
 
 
+def still_bookable(fees: Iterable, periods_by_id: Mapping, today: date) -> list:
+    """What somebody signing up at a running show can still book: no stall for a
+    period already over, and no Early Move-In Pass once the stall it moves in
+    early is open anyway."""
+    left = []
+    for fee in fees:
+        period = _period(periods_by_id, fee)
+        if is_early_move_in(fee):
+            # No period is the whole show's pass, and the show has started.
+            over = period is None or period.move_in_date <= today
+        else:
+            over = period is not None and period.move_out_date < today
+        if not over:
+            left.append(fee)
+    return left
+
 
 def pass_refusal(
     fees: Iterable,

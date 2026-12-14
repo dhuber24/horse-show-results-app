@@ -201,6 +201,14 @@ def test_an_own_company_other_people_were_added_to_stays():
     )
 
 
+def test_an_own_company_its_person_filled_in_stays():
+    """They named it or gave it an address, so it is an organization they mean
+    to keep beside the one they joined: a show manager may have several."""
+    assert not is_spare_personal_company(
+        PERSON, PERSON, paid_years=0, show_count=0, member_ids={PERSON}, filled_in=True
+    )
+
+
 def test_nobody_elses_company_and_no_organization_is_ever_spare():
     assert not is_spare_personal_company(SOMEBODY_ELSE, PERSON, paid_years=0, show_count=0, member_ids={PERSON})
     assert not is_spare_personal_company(None, PERSON, paid_years=0, show_count=0, member_ids={PERSON})

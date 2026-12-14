@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { errorMessage } from '@/lib/api-error';
-import { holdingText, type MergeCandidate, type MergeConflict } from '@/lib/exhibitor-merge';
+import { accountMergeNote, holdingText, type MergeCandidate, type MergeConflict } from '@/lib/exhibitor-merge';
 import { COLORS, exhibitorNumbers } from './types';
 import type { DeskExhibitor } from './types';
 
@@ -10,6 +10,11 @@ type Choice = 'kept' | 'other';
 
 /**
  * Joining another record of the same person onto the one the panel is open on.
+ *
+ * **Only a GaitDesk admin sees this.** Anybody can sign up as show staff, so an
+ * office that could merge, or be told that a record matches, would have a way to
+ * somebody's profile that they never gave it (`backend/exhibitor_reach.py`). The
+ * endpoints refuse anybody else; `DeskClient` doesn't draw this for them.
  *
  * The desk has grouped same-name records under one roster entry since it was
  * built, and its note ended "If they are the same person, remove the one that
@@ -21,10 +26,10 @@ type Choice = 'kept' | 'other';
  * each is being *suggested*. And it never picks between two different answers
  * on its own — two phone numbers, two back numbers at one show, two membership
  * numbers. Pressing Merge first asks the backend where the records disagree
- * (`merge-conflicts`) and the office picks the right answer to each; the merge
+ * (`merge-conflicts`) and the admin picks the right answer to each; the merge
  * is refused until every one is picked. A blank on this record is filled from
  * the other, and nothing this record already holds is replaced unless the
- * office chose the other answer.
+ * other answer was chosen.
  *
  * Only the matches are listed — never the record being viewed, which the
  * backend leaves out by id, and this screen again — and each merges into the
@@ -37,9 +42,10 @@ type Choice = 'kept' | 'other';
  * onto this record (`merge_exhibitors`), and where both records sign in the
  * backend refuses and says so.
  *
- * Candidates are not scoped to this show, which is the point. The record the
- * office typed in at the August show is not on this roster and never will be;
- * the account its owner opened in November is what has to find it.
+ * Candidates are not only this show's, which is the point. The record an office
+ * typed in at the August show is not on this roster, and no other show sees it;
+ * the same person typed in here again, or the account they registered with in
+ * November, is what has to find it.
  *
  * It looks as soon as somebody's panel opens and says nothing unless it finds
  * a match. One read per panel opened, not per desk load — the roster stays one
@@ -120,7 +126,7 @@ export default function MergeExhibitors({
     const body = await res.json().catch(() => null);
     if (!res.ok) {
       // Refused before anything is picked — two logins, say — rather than
-      // after the office has worked through the list.
+      // after the list has been worked through.
       setError(errorMessage(body, `Could not compare ${candidate.full_name}’s records.`));
       setConflicts([]);
       setRefused(true);
@@ -148,6 +154,8 @@ export default function MergeExhibitors({
       return;
     }
     closeConfirm();
+    // Gone already, so not offered again while the desk is read back.
+    setCandidates((prev) => prev?.filter((c) => c.exhibitor_id !== candidate.exhibitor_id) ?? null);
     await onMerged(exhibitorId);
     // There may be another match still, or none left. Look again either way;
     // with none, the whole control disappears.
@@ -174,8 +182,9 @@ export default function MergeExhibitors({
   }
 
   const viewingNumbers = exhibitorNumbers(exhibitor);
+  const viewingHasAccount = exhibitor.contact?.email_source === 'account';
   const viewingFacts = [
-    exhibitor.contact?.email_source === 'account' ? 'Has an account' : 'No account',
+    viewingHasAccount ? 'Has an account' : 'No account',
     'On this show',
     viewingNumbers.length > 0 ? `Back #${viewingNumbers.join(', #')}` : 'No back number',
     `${exhibitor.entries.length} class${exhibitor.entries.length === 1 ? '' : 'es'}`,
@@ -217,6 +226,10 @@ export default function MergeExhibitors({
           const here = onRoster.has(candidate.exhibitor_id);
           const number = onRoster.get(candidate.exhibitor_id);
           const allPicked = (conflicts ?? []).every((c) => choices[c.key]);
+          const accountNote = accountMergeNote([
+            { full_name: exhibitorName, has_account: viewingHasAccount },
+            candidate,
+          ]);
           return (
             <li
               key={candidate.exhibitor_id}
@@ -276,6 +289,12 @@ export default function MergeExhibitors({
                     Merging these records cannot be undone - please verify these records are in
                     fact the same person before proceeding
                   </div>
+
+                  {accountNote && (
+                    <p className="text-xs" style={{ color: COLORS.text }}>
+                      {accountNote}
+                    </p>
+                  )}
 
                   {conflicts === null && (
                     <p className="text-xs" style={{ color: COLORS.muted }}>

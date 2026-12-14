@@ -17,7 +17,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from uuid import UUID
 
-from company_verification import judge_contact_rule
 from database import get_db
 from dependencies import require_admin, require_admin_or_show_admin, safe_uuid
 from models import Association, Judge, User
@@ -62,14 +61,13 @@ def _identity_clause(first_name: str, last_name: str, email: str | None):
 @router.get("/", response_model=list[JudgeOut], dependencies=[Depends(require_admin_or_show_admin)])
 async def list_judges(
     include_inactive: bool = Query(False),
-    x_user_id: str = Header(...),
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
     """Every judge on the registry, for the office to pick from, with the contact
-    details the office holds for them. Whether a judge has a login, and the
-    address they sign in with, are an admin's. Until GaitDesk has verified the
-    company, the contact details are only of the judges it typed in (migration 180)."""
+    details on file for them: the registry is every office's to read, as the Trainer
+    Registry is everybody's. Whether a judge has a login, and the address they sign
+    in with, are an admin's."""
     query = (
         select(Judge)
         .options(selectinload(Judge.associations))
@@ -80,17 +78,7 @@ async def list_judges(
     judges = (await db.execute(query)).scalars().all()
     if x_user_role == "ADMIN":
         return judges
-    may_read_contact = await judge_contact_rule(db, x_user_id, x_user_role)
-    return [
-        JudgeOut.model_validate(j).model_copy(
-            update={
-                "user_id": None,
-                "user_email": None,
-                **({} if may_read_contact(j) else {"email": None, "phone": None}),
-            }
-        )
-        for j in judges
-    ]
+    return [JudgeOut.model_validate(j).model_copy(update={"user_id": None, "user_email": None}) for j in judges]
 
 
 @router.post("/", response_model=JudgeOut, status_code=201, dependencies=[Depends(require_admin_or_show_admin)])

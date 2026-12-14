@@ -9,14 +9,14 @@
  * material change to Show Management Organizations and Pro Trainers.
  */
 
-export const TERMS_EFFECTIVE = 'December 13, 2026';
+export const TERMS_EFFECTIVE = 'December 14, 2026';
 
 export const TERMS_MARKDOWN = `
 # Part A: Terms of Use (everyone)
 
 ## 1. About these terms
 
-These Terms of Service (the "Terms") are an agreement between you and Daniel J Huber ("GaitDesk", "we", "us"). They govern your use of gaitdesk.com, the GaitDesk web app and related services (together, the "Service"). They take effect on 12/13/2026.
+These Terms of Service (the "Terms") are an agreement between you and Daniel J Huber ("GaitDesk", "we", "us"). They govern your use of gaitdesk.com, the GaitDesk web app and related services (together, the "Service"). They take effect on 12/14/2026.
 
 **Who's who.** In these Terms:
 
@@ -80,7 +80,9 @@ We may remove content, or suspend an account, that breaks this section (see sect
 
 **A Show Management Organization controls its show records.** Entries, back numbers, results, judge's cards, bills and payments recorded for a show belong to that show's records, and its Show Management Organization decides how they are used. When you sign up for a show, the details you give are shared with that Show Management Organization and kept on that show's own copy, so a later change to your profile does not rewrite a past show.
 
-**Some information is public by design.** Show pages, class lists and published results are public. They show an exhibitor's name and back number, their horse with its owner, sire and dam, and the placing or score. A Trainer Registry listing is public. Everything else is visible only to you, the Show Management Organizations you enter, and GaitDesk staff who need it to support the Service.
+**A Show Management Organization sees your information only at the shows you register for.** You register by signing up in GaitDesk for a show it has published. Until then, its Show Staff cannot see your email, phone number, address, date of birth, emergency contact, parent or guardian, memberships or documents, and cannot add your account to that show. Once you have signed up, that show's office can see that information, and it keeps that access if you later cancel. Signing up for one show does not open your information at the organization's other shows. A horse's documents can also be seen once someone you approved to show that horse signs up. This does not cover information the organization's own staff typed in, such as a paper entry for someone without an account, or information that is public.
+
+**Some information is public by design.** Show pages, class lists and published results are public. They show an exhibitor's name and back number, their horse with its owner, sire and dam, and the placing or score. A Trainer Registry listing is public. A judge's name, contact details and association cards in GaitDesk's judge registry can be seen by the show managers and show secretaries of every Show Management Organization. Everything else is visible only to you, the Show Management Organizations whose shows you sign up for, and GaitDesk staff who need it to support the Service.
 
 **Documents and AI reading.** When you upload a document, such as a health certificate or registration papers, or a Show Management Organization uploads a show bill, GaitDesk may send it to a third-party AI service to read it and suggest values. A suggestion is never saved until a person checks it and saves it, and you are responsible for what you save. Document reading may be unavailable at any time; you can always enter the information by hand.
 

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { errorMessage } from '@/lib/api-error';
 import { type AssociationOption, type LookupOption } from './StaffAddHorseForm';
-import { COLORS } from './types';
+import { COLORS, type OnlineSignup } from './types';
 
 interface ExhibitorName {
   id: string;
@@ -27,42 +27,36 @@ interface EmailMatch {
 const normalizeName = (value: string) => value.trim().split(/\s+/).join(' ').toLowerCase();
 
 /**
- * Putting somebody on this show's roster — whether or not the app has heard of
- * them.
+ * Putting somebody on this show's roster, for whoever is standing at the counter.
  *
  * It used to offer only exhibitors with a linked user account, and told staff
  * that anybody else needed one before they could be entered: "an admin creates
  * one from Users." That is not something a secretary can do for a person
- * standing at the counter holding a paper entry blank, and it is not something
- * that person wants to stop and do either. So the second half of this form
- * creates the record itself — a name is enough — and the account stays their
- * business, later or never.
+ * holding a paper entry blank, and it is not something that person wants to
+ * stop and do either. So this form creates the record itself — a name is
+ * enough — and the account stays their business, later or never.
  *
- * Three things follow from that and are deliberate.
+ * **A show office picks nobody from a list.** Somebody with an account registers
+ * for the show themselves, which is what lets its office see their details
+ * (`backend/exhibitor_reach.py`). Anybody else is typed in here, and that record
+ * stays with this show. Only a GaitDesk admin adds people by name.
  *
- * The search now includes records **the office typed in** (`office_record`),
- * because the whole point of one is that it outlives the weekend: somebody
- * entered by hand in April is found by name in August rather than typed in
- * again. What stays excluded is an accountless record nobody claims — seed
- * data, or the leftover of a deleted account.
+ * **Nothing here says that another show has somebody like them.** A walk-up from
+ * the organization's last show is typed in again, horse and all. Only GaitDesk
+ * joins two records of one person.
  *
- * Every row says whether it has an account behind it, since the list can now
- * legitimately show the same name twice and staff have to be able to tell which
- * is which. (Two records of one person is what the panel's Merge control is
- * for; two people of one name is a real thing and neither screen guesses.)
- *
- * **A typed name finds somebody already on this show, too.** The search used to
+ * **A typed name finds somebody already on this show.** The search used to
  * leave the roster out, so looking up a person who was already entered read
  * "Nobody on file matches that name" directly above *+ Create “Dan Huber”* —
  * and the office made a second Dan Huber. Those rows now say *on this show* and
- * open that person's panel. With nothing typed the list is still only people
- * who could be added.
+ * open that person's panel. Each also says whether the office typed it in, since
+ * two records of one name are a real thing and no screen guesses which is which.
  *
  * **An email is checked before a record is made.** A name is no evidence two
  * records are one person, but an address is the person: the endpoint answers
- * an email already on file with the records it is on, and the form offers to
- * add (or open) that record instead. *This is somebody else* goes on and
- * creates, because a youth entered under a parent's address is ordinary.
+ * an email already on this show with the records it is on, and the form offers
+ * to open that record instead. *This is somebody else* goes on and creates,
+ * because a youth entered under a parent's address is ordinary.
  *
  * The horse is offered **after** the person exists, not as more boxes on the
  * same form. Most walk-ups already have theirs on file, the entry form is where
@@ -73,6 +67,7 @@ const normalizeName = (value: string) => value.trim().split(/\s+/).join(' ').toL
  */
 export default function AddExhibitorForm({
   showId,
+  signup,
   onRoster,
   associations,
   breeds,
@@ -82,6 +77,8 @@ export default function AddExhibitorForm({
   onCancel,
 }: {
   showId: string;
+  /** Whether somebody with an account can register for this show themselves. */
+  signup: OnlineSignup;
   /** Who is already at this show, and their back number — so the picker
    *  opens them rather than adding them again. */
   onRoster: Map<string, number | null>;
@@ -95,7 +92,8 @@ export default function AddExhibitorForm({
   onCancel: () => void;
 }) {
   const [people, setPeople] = useState<ExhibitorName[]>([]);
-  /** False until GaitDesk has verified this show's company (migration 180). */
+  /** Only a GaitDesk admin's list holds everybody; an office's holds whoever is
+   *  on this show already, for a typed name to find. */
   const [reachesEverybody, setReachesEverybody] = useState(true);
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
@@ -117,8 +115,8 @@ export default function AddExhibitorForm({
   const [onFile, setOnFile] = useState<{ email: string; matches: EmailMatch[] } | null>(null);
 
   useEffect(() => {
-    // One row per record: the owner pickers want one per person, but a desk
-    // looking at somebody who is on the app twice has to see both.
+    // One row per record: a desk looking at somebody who is on the app twice
+    // has to see both.
     fetch(`/api/shows/${showId}/desk/addable-exhibitors`)
       .then(async (r) => {
         const data = await r.json().catch(() => null);
@@ -135,9 +133,10 @@ export default function AddExhibitorForm({
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return people.filter((p) => !onRoster.has(p.id)).slice(0, 12);
+    // With nothing typed, only people who could be added: an admin's, then.
+    if (!q) return reachesEverybody ? people.filter((p) => !onRoster.has(p.id)).slice(0, 12) : [];
     return people.filter((p) => p.full_name.toLowerCase().includes(q)).slice(0, 12);
-  }, [people, onRoster, query]);
+  }, [people, reachesEverybody, onRoster, query]);
 
   // Somebody of exactly this name is listed above the create button, so the
   // button says the new record is a *different* person rather than inviting a
@@ -196,21 +195,22 @@ export default function AddExhibitorForm({
         acknowledge_email_on_file: somebodyElse,
       }),
     });
-    setSaving(null);
     const body = await res.json().catch(() => ({}));
-    if (res.status === 409 && body?.detail?.code === 'EMAIL_ON_FILE') {
-      setOnFile({
-        email: draft.email.trim(),
-        matches: Array.isArray(body.detail.matches) ? body.detail.matches : [],
-      });
-      return;
-    }
     if (!res.ok) {
+      setSaving(null);
+      if (res.status === 409 && body?.detail?.code === 'EMAIL_ON_FILE') {
+        setOnFile({
+          email: draft.email.trim(),
+          matches: Array.isArray(body.detail.matches) ? body.detail.matches : [],
+        });
+        return;
+      }
       setError(errorMessage(body, 'Could not create that exhibitor.'));
       return;
     }
     // On the roster with a back number already. The horse is the optional
     // extra, and closing here without one is a finished job.
+    setSaving(null);
     setCreated({ id: body.exhibitor_id, name: body.exhibitor_name });
   };
 
@@ -314,11 +314,7 @@ export default function AddExhibitorForm({
                 setDraft({ ...draft, email: e.target.value });
                 setOnFile(null);
               }}
-              /* The one optional field that does work later: if they open an
-                 account with this address, the desk can point at this record
-                 instead of leaving staff to find it among everyone of the
-                 same name. */
-              title="If they sign up later with this address, the desk will offer to join the two records."
+              title="Checked against everybody already on this show, so nobody is typed in twice."
               className="w-full border rounded px-2 py-1.5 text-sm mt-0.5"
               style={{ borderColor: COLORS.border, color: COLORS.text }}
             />
@@ -421,8 +417,8 @@ export default function AddExhibitorForm({
         )}
 
         <p className="text-xs" style={{ color: COLORS.muted }}>
-          This makes the show&rsquo;s own record of them — no login, and nothing is emailed. If
-          they open an account later, their entries can be joined to it.
+          This makes this show&rsquo;s own record of them — no login, and nothing is emailed. Your
+          other shows don&rsquo;t see it.
         </p>
       </div>
     );
@@ -475,14 +471,28 @@ export default function AddExhibitorForm({
       </button>
 
       {!reachesEverybody && (
-        <p className="text-xs" style={{ color: COLORS.muted }}>
-          GaitDesk hasn&apos;t verified this show&apos;s organization yet, so this lists people who signed up to one of its
-          shows and people typed in here. Anybody else, create them as a new exhibitor. You can ask to be verified on{' '}
-          <Link href="/admin/my-company?tab=details" className="underline" style={{ color: COLORS.accent }}>
-            My Organization
-          </Link>
-          .
-        </p>
+        <div className="text-xs space-y-1" style={{ color: COLORS.muted }}>
+          {signup === 'over' ? (
+            <p>The show is over, so online sign-up has closed. Create them here. What you type stays with this show.</p>
+          ) : (
+            <>
+              <p>
+                Anybody with a GaitDesk account registers for this show online themselves
+                {signup === 'draft' ? ', once you publish it.' : '.'}
+                {signup === 'closed' && (
+                  <>
+                    {' '}Online sign-up has closed:{' '}
+                    <Link href={`/admin/shows/${showId}/edit`} className="underline" style={{ color: COLORS.accent }}>
+                      move its last day
+                    </Link>{' '}
+                    to let them.
+                  </>
+                )}
+              </p>
+              <p>Create anybody else here. What you type stays with this show.</p>
+            </>
+          )}
+        </div>
       )}
 
       {error && (
@@ -491,13 +501,13 @@ export default function AddExhibitorForm({
         </p>
       )}
 
-      {!loading && matches.length === 0 && (
+      {!loading && matches.length === 0 && (reachesEverybody || query.trim()) && (
         <p className="text-sm" style={{ color: COLORS.muted }}>
-          {query.trim()
-            ? 'Nobody on file matches that name.'
-            : reachesEverybody
-              ? 'Everybody on file is already on this show’s roster.'
-              : 'Nobody to add from this list yet.'}
+          {!reachesEverybody
+            ? 'Nobody on this show matches that name.'
+            : query.trim()
+              ? 'Nobody on file matches that name.'
+              : 'Everybody on file is already on this show’s roster.'}
         </p>
       )}
 
@@ -513,8 +523,8 @@ export default function AddExhibitorForm({
               style={{ borderColor: COLORS.borderSoft, color: COLORS.text }}
             >
               {saving === person.id ? `Adding ${person.full_name}…` : person.full_name}
-              {/* The list can legitimately hold the same name twice now, so
-                  each row says which record it is. */}
+              {/* The list can legitimately hold the same name twice, so each
+                  row says which record it is. */}
               {person.office_record && (
                 <span className="ml-2 text-xs" style={{ color: COLORS.muted }}>
                   · added by the office

@@ -46,7 +46,13 @@ import { formatMoney, type PreviewData } from './types';
  *    a show whose Lodging step was skipped or left empty there is nothing to
  *    book, so the step is not offered at all and the horses step's own button
  *    is the sign-up.
- * 5. **Futurities.** Only at a show that runs one.
+ * 5. **Futurities.** Only at a show that runs one, and only before it starts:
+ *    after that a futurity entry is the office's to take.
+ *
+ * **A running show still opens here while it takes sign-ups**
+ * (`registration_open`), and the first sign-up books stalls like any other. Once
+ * signed up there, the stalls step shuts: what is booked is the office's to
+ * change, and `PUT /signup` refuses it with `BOOKINGS_CLOSED`.
  *
  * **Classes are not a step any more.** They are the page this wizard hands off
  * to once sign-up is done (`ClassEntryScreen`, `/shows/[id]/register/classes`),
@@ -97,6 +103,7 @@ export default function RegisterShowForm({
   const searchParams = useSearchParams();
   const { show, exhibitor, horses, bill, profile } = preview;
   const signedUp = preview.signup !== null;
+  const running = show.status === 'ACTIVE';
   // The show office makes every class entry and scratch (migration 185): the
   // class page still lists what they are entered in, so the hand-offs to it say
   // "see" rather than "enter".
@@ -114,7 +121,9 @@ export default function RegisterShowForm({
   const detailsDone = detailsMissing.length === 0;
   const horsesDone = horses.length > 0;
   const profileComplete = profile.complete;
-  const hasFuturities = futurities.length > 0;
+  const hasFuturities = !running && futurities.length > 0;
+  // What they booked is on the office's stall chart by now.
+  const stallsWithOffice = running && signedUp;
   // Whether there is a stalls step. The backend's answer where it sent one;
   // otherwise the fee catalogue's, and a catalogue that failed to load keeps
   // the step, which then says so — a show that sells stalls must never lose
@@ -225,6 +234,12 @@ export default function RegisterShowForm({
     backNumberSummary(preview),
   ].join(' · ');
 
+  const stallsLockReason = stallsWithOffice
+    ? `${stallsSummary}. The show office changes these now that the show is under way.`
+    : !detailsDone
+      ? 'Finish your details first'
+      : 'Add a horse first';
+
   // Why the steps after sign-up are shut, said the same way wherever it shows.
   const signupLockReason = hasLodging ? 'Sign up for stalls first' : 'Sign up on the horses step first';
 
@@ -262,8 +277,8 @@ export default function RegisterShowForm({
             key: 'stalls' as StepKey,
             label: 'Stalls',
             done: signedUp,
-            available: profileComplete,
-            lockedReason: 'Add a horse first',
+            available: profileComplete && !stallsWithOffice,
+            lockedReason: stallsLockReason,
           },
         ]
       : []),
@@ -336,7 +351,7 @@ export default function RegisterShowForm({
   // The horses step's Next. With a stalls step it simply moves on; without one
   // it is the sign-up, and after sign-up it carries on to whatever is left.
   const horsesNext = (() => {
-    if (hasLodging) return { label: 'Next', onNext: () => go('stalls') };
+    if (hasLodging && !stallsWithOffice) return { label: 'Next', onNext: () => go('stalls') };
     if (!signedUp) {
       return {
         label: signingUp ? 'Signing up…' : 'Sign up & continue',
@@ -382,9 +397,15 @@ export default function RegisterShowForm({
                 : classesOfficeOnly
                   ? 'Next: Sign up & continue, under your horses — that signs you up.'
                   : 'Next: Sign up & continue, under your horses — that opens class entry.'
-              : classesOfficeOnly
-                ? 'You’re signed up. The show office enters and scratches your classes — send them a message with the ones you want. Open any step here to change it up until the show starts.'
-                : 'You’re signed up. Enter your classes below, and open any step here to change it up until the show starts.'}
+              : `${
+                  classesOfficeOnly
+                    ? 'You’re signed up. The show office enters and scratches your classes — send them a message with the ones you want.'
+                    : 'You’re signed up. Enter your classes below.'
+                } ${
+                  running
+                    ? 'You can still change your details, memberships and horses here while online sign-up is open.'
+                    : 'Open any step here to change it up until the show starts.'
+                }`}
       </div>
 
       <div id="registration-details">
@@ -488,8 +509,8 @@ export default function RegisterShowForm({
             done={signedUp}
             isOpen={openStep === 'stalls'}
             onToggle={() => toggle('stalls')}
-            locked={!profileComplete}
-            lockedReason={!detailsDone ? 'Finish your details first' : 'Add a horse first'}
+            locked={!profileComplete || stallsWithOffice}
+            lockedReason={stallsLockReason}
             onBack={() => go('horses')}
           >
             {signupData ? (

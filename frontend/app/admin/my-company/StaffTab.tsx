@@ -37,9 +37,9 @@ const secondaryButton = {
 
 /**
  * What each role does in GaitDesk and which shows it works (`lib/role-guide`),
- * opened from the Staff tab's *Role helper*.
+ * opened from the Staff tab's *Show Role Details*.
  */
-function RoleHelper({ id }: { id: string }) {
+function RoleDetails({ id }: { id: string }) {
   return (
     <div
       id={id}
@@ -74,7 +74,7 @@ function RoleHelper({ id }: { id: string }) {
  * signs in to accept it, and whoever has none makes one. Nobody is added until
  * they open it, and the screen never says whether the address has an account.
  * One form for every role: a manager or secretary joins the staff, a scribe or
- * gate steward the crew, and the role helper says which does what.
+ * gate steward the crew, and *Show Role Details* says which does what.
  */
 function InviteBox({
   company,
@@ -86,22 +86,22 @@ function InviteBox({
   onInvite: (form: { email: string; role: string }) => Promise<boolean>;
 }) {
   const [opened, setOpened] = useState(false);
-  const [helping, setHelping] = useState(false);
+  const [showingRoles, setShowingRoles] = useState(false);
   const [email, setEmail] = useState('');
   const [role, setRole] = useState('');
   const idBase = `invite-${company.id}`;
-  const helperId = useId();
+  const detailsId = useId();
 
-  const helperToggle = (
+  const detailsToggle = (
     <button
       type="button"
-      onClick={() => setHelping((h) => !h)}
-      aria-expanded={helping}
-      aria-controls={helperId}
+      onClick={() => setShowingRoles((shown) => !shown)}
+      aria-expanded={showingRoles}
+      aria-controls={detailsId}
       className="px-3 py-1.5 rounded border text-sm font-medium"
       style={secondaryButton}
     >
-      {helping ? 'Hide role helper' : 'Role helper'}
+      {showingRoles ? 'Hide Role Details' : 'Show Role Details'}
     </button>
   );
 
@@ -124,7 +124,7 @@ function InviteBox({
           >
             Invite staff
           </button>
-          {helperToggle}
+          {detailsToggle}
         </div>
       ) : (
         <form
@@ -184,14 +184,14 @@ function InviteBox({
             </button>
           </div>
           <div className="flex items-center gap-3 flex-wrap">
-            {helperToggle}
+            {detailsToggle}
             <p className="text-xs" style={{ color: 'var(--muted)' }}>
               We email them a link. They sign in to accept it, or make a GaitDesk account if they don&apos;t have one.
             </p>
           </div>
         </form>
       )}
-      {helping && <RoleHelper id={helperId} />}
+      {showingRoles && <RoleDetails id={detailsId} />}
     </div>
   );
 }

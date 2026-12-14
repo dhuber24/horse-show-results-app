@@ -55,9 +55,25 @@ export function holdingText(summary: MergeSummary): string {
   return parts.length ? parts.join(' · ') : 'Nothing entered yet';
 }
 
-/** One question two records answer differently (`merge_conflicts`). The
- *  office picks `kept` (the record being viewed) or `other` for each before a
- *  desk merge goes through. */
+/**
+ * What a show office stops reading once a typed-in record is folded into an
+ * account, or null where the records are alike.
+ *
+ * A typed-in record is its show's office's to read. An account's details are read
+ * only at shows its owner registered for (`backend/exhibitor_reach.py`).
+ */
+export function accountMergeNote(records: { full_name: string; has_account: boolean }[]): string | null {
+  const account = records.find((r) => r.has_account);
+  if (!account || records.every((r) => r.has_account)) return null;
+  return (
+    `${account.full_name} has a GaitDesk account, so after this a show office can read their details only at ` +
+    'shows they registered for online. At any other show it keeps their name, back number, classes and bill.'
+  );
+}
+
+/** One question two records answer differently (`merge_conflicts`). The admin
+ *  picks `kept` (the record being viewed) or `other` for each before a merge at a
+ *  desk goes through. */
 export interface MergeConflict {
   key: string;
   label: string;

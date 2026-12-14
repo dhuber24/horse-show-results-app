@@ -1,0 +1,184 @@
+// Globals are imported rather than declared ambiently: see `safe-next.test.ts`.
+import { beforeEach, describe, expect, it } from '@jest/globals';
+import { fireEvent, render, screen } from '@testing-library/react';
+import ExhibitorPanel from './ExhibitorPanel';
+import type { Desk, DeskExhibitor } from './types';
+
+// The global `jest`, whose mocks are hoisted above the imports: see
+// `lib/show-companies.test.ts`.
+declare const jest: typeof import('@jest/globals').jest;
+
+const PAT: DeskExhibitor = {
+  exhibitor_id: 'ex-1',
+  exhibitor_name: 'Pat Lee',
+  show_entry_id: 'se-1',
+  back_number: 12,
+  back_numbers: [12],
+  preferred_back_number: null,
+  signed_up: true,
+  cancelled_at: null,
+  stall_request: null,
+  arrival_date: null,
+  departure_date: null,
+  entries: [],
+  side_pot_ids: [],
+  memberships: [],
+  horses: [],
+  waivers: [],
+  emergency_contact: { status: 'missing', name: null, phone: null },
+  contact: {
+    email: 'pat@example.com',
+    email_source: 'account',
+    office_email: null,
+    phone: '555-0100',
+    address: null,
+    city: null,
+    state: null,
+    zip: null,
+    guardian_name: null,
+    guardian_phone: null,
+    has_any: true,
+  },
+  details_shared: true,
+  paperwork_outstanding: 1,
+  billed_cents: 0,
+  net_paid_cents: 0,
+  balance_cents: 0,
+  bill: null,
+  payment_count: 0,
+};
+
+/** What the backend sends for somebody who never registered: nothing to read,
+ *  and nothing counted as outstanding. */
+const HIDDEN: DeskExhibitor = {
+  ...PAT,
+  signed_up: false,
+  details_shared: false,
+  paperwork_outstanding: 0,
+  contact: { ...PAT.contact, email: null, email_source: null, phone: null, has_any: false },
+};
+
+const desk = (exhibitor: DeskExhibitor, showStatus: string, signupOpen: boolean) =>
+  ({
+    show_id: 'show-1',
+    show_name: 'Spring Show',
+    show_status: showStatus,
+    signup_open: signupOpen,
+    show_type_code: 'OPEN',
+    requires_physical_document_check: false,
+    exhibitors: [exhibitor],
+    classes: [],
+    side_pots: [],
+    futurities: [],
+    totals: {},
+  }) as unknown as Desk;
+
+beforeEach(() => {
+  window.localStorage.clear();
+  // The bookings never answer: nothing here is about them.
+  global.fetch = jest.fn(() => new Promise(() => {})) as unknown as typeof fetch;
+});
+
+const draw = (exhibitor: DeskExhibitor, showStatus = 'PUBLISHED', signupOpen = true) =>
+  render(
+    <ExhibitorPanel
+      showId="show-1"
+      desk={desk(exhibitor, showStatus, signupOpen)}
+      exhibitor={exhibitor}
+      associations={[]}
+      breeds={[]}
+      colors={[]}
+      patterns={[]}
+      onChanged={async () => {}}
+      onRemoved={() => {}}
+    />,
+  );
+
+const sections = () => screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent ?? '');
+
+describe('somebody who registered', () => {
+  it('shows how to reach them and takes an emergency contact', () => {
+    draw(PAT);
+    expect(screen.queryByText(/details are hidden/)).toBeNull();
+    expect(sections().join(' ')).toMatch(/Contact/);
+    expect(screen.getByLabelText('Emergency contact name')).toBeTruthy();
+  });
+});
+
+describe('somebody on the roster who never registered', () => {
+  it.each(['PUBLISHED', 'ACTIVE'])('says why their details are hidden, and what opens them: %s', (showStatus) => {
+    draw(HIDDEN, showStatus);
+    expect(screen.getByText(/Pat Lee’s details are hidden/)).toBeTruthy();
+    expect(screen.getByText(/haven’t registered for this show/)).toBeTruthy();
+    expect(screen.getByText(/once they register online for this show/)).toBeTruthy();
+    expect(screen.queryByRole('link', { name: 'move its last day' })).toBeNull();
+  });
+
+  it.each(['PUBLISHED', 'ACTIVE'])('shows the office how to let them once sign-up has closed: %s', (showStatus) => {
+    draw(HIDDEN, showStatus, false);
+    expect(screen.getByText(/once they register online for this show/)).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'move its last day' }).getAttribute('href')).toBe(
+      '/admin/shows/show-1/edit',
+    );
+  });
+
+  it('does not send them to register for a show that is over', () => {
+    draw(HIDDEN, 'COMPLETED', false);
+    expect(screen.getByText(/can’t register for it now/)).toBeTruthy();
+    expect(screen.queryByText(/once they register online/)).toBeNull();
+  });
+
+  it('asks for nothing the backend would refuse to save', () => {
+    draw(HIDDEN);
+    expect(screen.queryByLabelText('Emergency contact name')).toBeNull();
+    expect(screen.queryByRole('button', { name: /contact details/i })).toBeNull();
+    expect(sections().join(' ')).not.toMatch(/Contact|Paperwork/);
+    // Nothing to check is not the same as everything checked.
+    expect(screen.queryByText(/good standing/)).toBeNull();
+  });
+
+  it('keeps their back number and their bill', () => {
+    draw(HIDDEN);
+    expect((screen.getByLabelText('Back #') as HTMLInputElement).value).toBe('12');
+    expect(screen.getByRole('link', { name: /View exhibitor’s bill/ })).toBeTruthy();
+  });
+
+  it('keeps a release to chase', () => {
+    draw({
+      ...HIDDEN,
+      paperwork_outstanding: 1,
+      waivers: [
+        {
+          waiver_id: 'w-1',
+          title: 'Liability release',
+          is_required: true,
+          futurity_id: null,
+          status: 'unsigned',
+          signed_name: null,
+          signed_at: null,
+          on_paper: false,
+          signed_by_guardian: false,
+          guardian_relationship: null,
+          recorded_by_name: null,
+        },
+      ],
+    });
+    expect(screen.getByText(/Liability release/)).toBeTruthy();
+    expect(screen.queryByLabelText('Emergency contact name')).toBeNull();
+  });
+});
+
+it.each([
+  ['a typed-in walk-up', { ...PAT, signed_up: false, contact: { ...PAT.contact!, email_source: 'office' } }, 'you would have to type them in again'],
+  ['somebody who registered', PAT, 'they would have to sign up again'],
+] as [string, DeskExhibitor, string][])('says what removing %s costs', (_who, exhibitor, cost) => {
+  draw(exhibitor);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove from this show' }));
+  expect(screen.getByText(/^Remove Pat Lee from this show\?/).textContent).toContain(`It cannot be undone — ${cost}.`);
+});
+
+it('does not say an account was typed in', () => {
+  draw(HIDDEN);
+  fireEvent.click(screen.getByRole('button', { name: 'Remove from this show' }));
+  expect(screen.getByText(/^Remove Pat Lee from this show\?/).textContent).toContain('It cannot be undone.');
+});

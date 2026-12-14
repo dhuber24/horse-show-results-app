@@ -28,11 +28,16 @@ the entry would delete the score with it.
 **Two of the cut-offs are the show office's to answer, for every show**
 (migration 159), on setup Step 1 and before the show can be published:
 
-* **The last day to sign up online** (`shows.entry_deadline`, inclusive). After
-  it, somebody not yet signed up is signed up by the office at the desk. It
-  closes *new* sign-ups only -- a sign-up is the one thing it names, and
+* **The last day to sign up online** (`shows.entry_deadline`, inclusive), any day
+  up to the show's last. **The show starting does not close it** (the owner's
+  call, 2026-12-14): a walk-up with an account signs up at a running show like
+  anybody else, which is what lets its office see their details
+  (`exhibitor_reach.py`). It closes after its day, or once the show is marked
+  Completed. After it, somebody not yet signed up asks the office, which moves
+  the day or types them in as somebody new. It closes *new* sign-ups only:
   somebody already signed up keeps their registration to amend until the show
-  starts, as before. Unanswered, sign-up stays open until the show starts.
+  starts, and while it runs for as long as sign-up is open
+  (`registration_open`). Unanswered, sign-up stays open until the show starts.
 * **How late classes may be entered and scratched** (`shows.self_entry_closes`):
   until each class starts (`class_start`, the rules above, while the show runs
   too), through a day the office names (`on_date` with
@@ -59,9 +64,9 @@ from class_numbers import class_label
 
 # The show statuses in which an exhibitor may enter and scratch their own
 # classes, at a show whose classes stay open until each one starts. Signing up
-# for the show, stalls, horses and back numbers stay PUBLISHED-only: by the time
-# a show is running the stall chart is drawn and the numbers are on backs, and
-# somebody not yet signed up is sent to the office.
+# may be open in either too (`signup_open`). Stalls already booked, back numbers
+# and futurity entries are PUBLISHED-only: by the time a show is running the
+# stall chart is drawn and the numbers are on backs.
 SELF_ENTRY_STATUSES = frozenset({"PUBLISHED", "ACTIVE"})
 
 # The answers to "how late may exhibitors enter and scratch their own classes"
@@ -112,23 +117,40 @@ def signup_open(
     **Inclusive of the deadline day** -- "entries close the 15th" takes an entry
     on the 15th, the same reading the self-cancel cut-off gives its deadline.
     Measured against today, like that cut-off, in the server's calendar.
+
+    A running show takes sign-ups through the day its office named. One that
+    never named a day takes none once it starts.
     """
-    if status != "PUBLISHED":
+    if status not in SELF_ENTRY_STATUSES:
         return False
     if entry_deadline is None:
-        return True
+        return status == "PUBLISHED"
     return (as_of or date.today()) <= entry_deadline
+
+
+def registration_open(
+    status: Optional[str], entry_deadline: Optional[date], as_of: Optional[date] = None
+) -> bool:
+    """Whether an exhibitor may change their details, memberships and horses for
+    this show: until it starts, and while it runs for as long as somebody may
+    still sign up, so that a horse forgotten at sign-up can still be added.
+
+    Not their stalls, shavings and camping once they are signed up at a running
+    show (`bookings_closed_refusal`).
+    """
+    return status == "PUBLISHED" or signup_open(status, entry_deadline, as_of)
 
 
 def registration_window(show, as_of: Optional[date] = None) -> dict:
     """What the screens print about the two cut-offs, and whether each is open.
 
-    `signup_open` and `class_entry_open` are the only fields that decide
-    anything; the rest is so a screen can say when and why without recomputing
-    the rule and drifting from it.
+    `signup_open`, `registration_open` and `class_entry_open` are the only fields
+    that decide anything; the rest is so a screen can say when and why without
+    recomputing the rule and drifting from it.
     """
     return {
         "signup_open": signup_open(show.status, show.entry_deadline, as_of),
+        "registration_open": registration_open(show.status, show.entry_deadline, as_of),
         "signup_deadline": show.entry_deadline,
         "class_entry_open": class_entry_open(
             show.status, show.self_entry_closes, show.self_entry_closes_on, as_of
@@ -153,6 +175,31 @@ def registration_answered(
     return closes != ON_DATE or closes_on is not None
 
 
+def bookings_closed_refusal() -> dict:
+    """The 409 for somebody already signed up changing what they booked at a
+    running show. The first sign-up books what it likes; after that the stall
+    chart is drawn and the nights may be slept in, so a change is the office's."""
+    return {
+        "code": "BOOKINGS_CLOSED",
+        "message": (
+            "You're signed up. The show is under way, so the show office changes "
+            "stalls, shavings and camping now."
+        ),
+    }
+
+
+def registration_closed_refusal() -> dict:
+    """The 403 for changing a registration at a running show whose sign-up has
+    closed (`registration_open`)."""
+    return {
+        "code": "REGISTRATION_CLOSED",
+        "message": (
+            "The show is under way and online sign-up has closed, so the show "
+            "office changes registrations now."
+        ),
+    }
+
+
 def signup_closed_refusal(show) -> dict:
     """The 403 for a new sign-up after the deadline."""
     # "After", because the deadline day itself was still open.
@@ -164,7 +211,7 @@ def signup_closed_refusal(show) -> dict:
     )
     return {
         "code": "SIGNUP_CLOSED",
-        "message": f"{closed} The show office can still sign you up, so send them a message.",
+        "message": f"{closed} Message the show office to ask whether they're still taking entries.",
     }
 
 

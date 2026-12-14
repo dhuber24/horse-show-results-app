@@ -422,7 +422,6 @@ export default function EditShowForm({
             entryDeadline={form.entry_deadline}
             selfEntryCloses={form.self_entry_closes}
             selfEntryClosesOn={form.self_entry_closes_on}
-            startDate={form.start_date}
             endDate={form.end_date}
             onSelfEntryClosesOn={(value) => setForm((prev) => ({ ...prev, self_entry_closes_on: value }))}
             onEntryDeadline={(value) => setForm((prev) => ({ ...prev, entry_deadline: value }))}

@@ -12,6 +12,7 @@ rules that keep that safe are small enough to pin without a database:
   admin approves (migration 149), because membership carries paid features.
 """
 import asyncio
+from datetime import date
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -181,3 +182,110 @@ def test_the_admin_email_says_when_the_person_asked_first():
     _, body = _mail(asked_at_signup=True)
     assert "asked to join when they signed up" in body
 
+
+
+# ── Creating and deleting an organization (2026-12-13) ────────────────────────
+
+TODAY = date(2026, 12, 13)
+
+
+class _NewCompany:
+    """A session that only keeps what it is given."""
+
+    def __init__(self):
+        self.added = []
+
+    def add(self, row):
+        self.added.append(row)
+
+    async def commit(self):
+        pass
+
+
+@pytest.mark.parametrize("role", ["SHOW_MANAGER", "SHOW_SECRETARY"])
+def test_a_manager_or_secretary_creates_another_organization(monkeypatch, role):
+    """Whatever their others owe: the settle-up rule holds back the next show
+    of the one that owes, not a new organization."""
+    async def free(*_args, **_kwargs):
+        return None
+
+    async def out(_db, company_id, _caller):
+        return company_id
+
+    monkeypatch.setattr(my_company, "_assert_name_free", free)
+    monkeypatch.setattr(my_company, "_full_out", out)
+    db = _NewCompany()
+    made = asyncio.run(
+        my_company.create_my_company(
+            my_company.CompanyCreate(name=" Ridge Riders "), x_user_id=str(ME), x_user_role=role, db=db
+        )
+    )
+    company, member = db.added
+    assert (company.id, company.name, company.created_by_user_id) == (made, "Ridge Riders", ME)
+    assert (member.company_id, member.user_id) == (made, ME)
+
+
+@pytest.mark.parametrize("role", ["ADMIN", "EXHIBITOR", "SCRIBE"])
+def test_nobody_else_creates_or_deletes_an_organization(role):
+    for call in (
+        my_company.create_my_company(
+            my_company.CompanyCreate(name="Ridge Riders"), x_user_id=str(ME), x_user_role=role, db=None
+        ),
+        my_company.delete_my_company(uuid4(), x_user_id=str(ME), x_user_role=role, db=None),
+    ):
+        with pytest.raises(HTTPException) as refused:
+            asyncio.run(call)
+        assert refused.value.status_code == 403
+
+
+def _delete_refusal(*, owner=None, shows=(), unpaid=0, in_another=True, years=(), paying=None):
+    company = _company({ME}, owner=owner)
+    company.subscriptions = list(years)
+    company.pro_plus_payment_pending_at = paying
+    return my_company.delete_refusal(
+        company, ME, show_names=list(shows), unpaid_invoices=unpaid, in_another=in_another, today=TODAY
+    )
+
+
+def _year(ends_on, *, paid=True, price_cents=149_900):
+    return SimpleNamespace(
+        ends_on=ends_on, price_cents=price_cents, payment_received_on=date(2025, 1, 1) if paid else None
+    )
+
+
+def test_an_organization_with_no_shows_and_nothing_owed_can_be_deleted():
+    assert _delete_refusal() is None
+    assert _delete_refusal(years=[_year(date(2026, 1, 1))]) is None
+
+
+def test_somebody_may_delete_their_only_organization_unless_it_is_their_own():
+    """Deleting a club they made leaves them their own, made again; deleting
+    their own would only make it again."""
+    assert _delete_refusal(in_another=False) is None
+    message = _delete_refusal(owner=ME, in_another=False)
+    assert message and "only organization" in message
+    assert _delete_refusal(owner=ME) is None
+
+
+def test_a_colleagues_own_organization_is_theirs_to_delete():
+    message = _delete_refusal(owner=COLLEAGUE)
+    assert message and "only they can delete it" in message
+
+
+def test_an_organization_with_a_show_is_never_deleted():
+    """A show is billed through its organization, so deleting it would leave
+    the show on nobody's bill -- a finished one above all."""
+    assert "a show: Spring Fling." in _delete_refusal(shows=["Spring Fling"])
+    message = _delete_refusal(shows=["A", "B", "C", "D", "E"])
+    assert "5 shows: A, B, C and 2 more." in message
+
+
+def test_money_owed_or_paid_ahead_keeps_an_organization():
+    assert "an invoice to pay" in _delete_refusal(unpaid=1)
+    assert "2 invoices to pay" in _delete_refusal(unpaid=2)
+    assert "on its way" in _delete_refusal(paying=object())
+    # A year still running is money paid ahead, its last day included.
+    assert "Pro+ year" in _delete_refusal(years=[_year(TODAY)])
+    # And one that has ended unpaid is money owed, unless it was complimentary.
+    assert "Pro+ year" in _delete_refusal(years=[_year(date(2026, 1, 1), paid=False)])
+    assert _delete_refusal(years=[_year(date(2026, 1, 1), paid=False, price_cents=0)]) is None

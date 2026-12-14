@@ -11,6 +11,7 @@ import {
 import SearchPicker, { type PickerOption } from './SearchPicker';
 import {
   COLORS,
+  detailsHidden,
   exhibitorNumbers,
   futurityEnrollment,
   futurityForClass,
@@ -202,10 +203,19 @@ export default function AddEntryForm({
     return { exhibitors, horseIds, ownHorseIds };
   }, [desk.exhibitors, cls, exhibitorId]);
 
+  // Somebody with an account who never registered for this show cannot be entered
+  // in another class (`backend/exhibitor_reach.py`), so they are not offered.
+  const unregistered = useMemo(
+    () => (exhibitor ? [] : desk.exhibitors.filter(detailsHidden)),
+    [exhibitor, desk.exhibitors],
+  );
+
   const selectableExhibitors = useMemo(() => {
     if (exhibitor) return [];
     const allowRepeat = cls ? ridesSeveralHorses(cls) : false;
-    return desk.exhibitors.filter((e) => allowRepeat || !takenInClass.exhibitors.has(e.exhibitor_id));
+    return desk.exhibitors.filter(
+      (e) => !detailsHidden(e) && (allowRepeat || !takenInClass.exhibitors.has(e.exhibitor_id)),
+    );
   }, [exhibitor, desk.exhibitors, cls, takenInClass]);
 
   const selectableHorses = useMemo(() => {
@@ -545,9 +555,11 @@ export default function AddEntryForm({
             value={pickedExhibitorId}
             onChange={setPickedExhibitorId}
             placeholder={
-              selectableExhibitors.length === 0
-                ? 'Everyone on the roster is already in'
-                : 'Exhibitor — type a name or back #…'
+              selectableExhibitors.length > 0
+                ? 'Exhibitor — type a name or back #…'
+                : unregistered.length > 0
+                  ? 'Nobody else can be entered'
+                  : 'Everyone on the roster is already in'
             }
             disabled={selectableExhibitors.length === 0}
             ariaLabel="Exhibitor"
@@ -555,6 +567,14 @@ export default function AddEntryForm({
           />
           {horsePicker}
         </div>
+      )}
+      {unregistered.length > 0 && (
+        <p className="text-xs" style={{ color: COLORS.muted }}>
+          {unregistered.length === 1
+            ? `${unregistered[0].exhibitor_name} isn’t listed because they haven’t`
+            : `${unregistered.length} people on the roster aren’t listed because they haven’t`}{' '}
+          registered for this show themselves.
+        </p>
       )}
 
       {/* The pinned exhibitor's horse, and every class it can still enter. */}

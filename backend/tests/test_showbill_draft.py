@@ -358,11 +358,15 @@ def test_fees_are_kept_and_an_early_rate_the_app_refuses_is_left_off():
 
 # ── The show row ──────────────────────────────────────────────────────────────
 
-def test_an_entry_deadline_after_the_show_starts_is_blank():
+@pytest.mark.parametrize(
+    "printed, kept",
+    [("2027-08-15", date(2027, 8, 15)), ("2027-08-22", date(2027, 8, 22)), ("2027-08-23", None)],
+)
+def test_an_entry_deadline_is_kept_through_the_shows_last_day(printed, kept):
     read = raw_read()
-    read["show"]["entry_deadline"] = "2027-08-25"
+    read["show"]["entry_deadline"] = printed
     draft, _x = build(read)
-    assert draft.show["entry_deadline"] is None
+    assert draft.show["entry_deadline"] == kept
 
 
 # ── The notes ─────────────────────────────────────────────────────────────────

@@ -358,8 +358,8 @@ export type MyShow = {
  * a card of zeroes reading as a $0.00 registration, and `shows` is also what
  * the profile's Show History tab renders as shows the exhibitor competed in.
  *
- * Only ever a PUBLISHED show: registration closes with that status, so a
- * bookmark on anything else points at a form that would turn them away.
+ * Only ever a show whose online sign-up is still open: a bookmark on anything
+ * else points at a form that would turn them away.
  */
 export type StartedRegistration = {
   show_id: string;

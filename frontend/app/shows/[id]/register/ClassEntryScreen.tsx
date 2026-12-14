@@ -7,6 +7,7 @@ import BackNumberRequest from './BackNumberRequest';
 import AddClassEntry from './AddClassEntry';
 import ShowBillBreakdown from '@/components/ShowBillBreakdown';
 import { classEntryText, formatDeadline } from '@/lib/registration-window';
+import { signupIsOpen } from '@/lib/show-signup';
 import SignupClosedNotice from '../_components/SignupClosedNotice';
 import { formatMoney, healthWarnings, type HorseNumber, type PreviewData } from './types';
 import type { BillClassLine } from '@/lib/my-shows';
@@ -30,10 +31,10 @@ import { stallCheckText } from '@/lib/stall-periods';
  * memberships, horses, stalls where the show sells them, futurities) ends at
  * sign-up and hands off here, and My Shows has a button of its own for it.
  *
- * It is also what a running show's "My classes" opens: only the class doors stay
- * open once a show is ACTIVE (`backend/self_entry.py`) — entering a class that
- * has not started and scratching from one that has not finished — and this page
- * is exactly those doors. Where the show office answered that class changes
+ * It is also what a running show's "My classes" opens: entering a class that has
+ * not started and scratching from one that has not finished stay open once a show
+ * is ACTIVE (`backend/self_entry.py`), and this page is exactly those doors. Where
+ * the show office answered that class changes
  * stop when the show starts (migration 159), the doors are shut from its first
  * day and the page is the list of what they are entered in.
  *
@@ -172,9 +173,8 @@ export default function ClassEntryScreen({
   const router = useRouter();
   const { show, exhibitor, classes, horses, existing_entries, bill } = preview;
   const signedUp = preview.signup !== null;
-  // The show is running. Only the class doors stay open (`backend/self_entry.py`)
-  // — entering a class that has not started and scratching from one that has
-  // not finished.
+  // The show is running: a class that has not started can be entered, and one that
+  // has not finished scratched (`backend/self_entry.py`).
   const live = show.status === 'ACTIVE';
   // The show's own answer to how late classes change online (migration 159).
   // False at a running show whose office said class changes stop when it
@@ -192,7 +192,10 @@ export default function ClassEntryScreen({
     : '';
   const officeOnlyText =
     'At this show the show office enters and scratches every class. Send them a message to add or drop one.';
-  const signupOpen = preview.registration?.signup_open !== false;
+  const signupOpen = signupIsOpen({ status: show.status, signup_open: preview.registration?.signup_open });
+  // Their details and horses can still be changed, at a running show for as long
+  // as it takes sign-ups.
+  const registrationOpen = preview.registration?.registration_open ?? !live;
   const registrationHref = `/shows/${showId}/register`;
 
   const scratchLocks = useMemo(
@@ -326,7 +329,9 @@ export default function ClassEntryScreen({
               ? 'The show is under way, and the show office makes every class change now. Ask at the office to enter or scratch a class.'
               : signedUp
                 ? 'The show is under way. You can enter or scratch a class until it starts. Once a class has started, only the show office can change it.'
-                : 'The show is under way and online sign-up has closed.'
+                : signupOpen
+                  ? 'The show is under way and still taking sign-ups. Class entry opens once you’ve signed up.'
+                  : 'The show is under way and online sign-up has closed.'
             : signedUp
               ? `Pick a class and a horse — each entry saves as you add it. ${classEntryText(classEntryCloses, classEntryClosesOn)} Fees shown here are what the office will collect at the show.`
               : signupOpen
@@ -432,7 +437,7 @@ export default function ClassEntryScreen({
                 className="rounded-lg border p-3 text-sm"
                 style={{ backgroundColor: 'var(--warning-bg)', borderColor: 'var(--warning-border)', color: 'var(--warning)' }}
               >
-                {live ? (
+                {!registrationOpen ? (
                   'No horses on this registration — the show office can add one at the desk.'
                 ) : (
                   <>
@@ -677,26 +682,9 @@ export default function ClassEntryScreen({
             </div>
           )}
         </section>
-      ) : live ? (
-        // Not signed up: the class door needs a sign-up behind it
-        // (`SHOW_SIGNUP_REQUIRED`), and sign-up closed with the show's opening.
-        // The office still often takes a late entry at the counter.
-        <div
-          className="mt-4 rounded-lg border p-4 text-sm"
-          style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)', color: 'var(--foreground)' }}
-        >
-          Ask the show office whether they are still taking entries.{' '}
-          <Link
-            href={`/shows/${showId}/contact?about=entering`}
-            className="font-medium hover:underline"
-            style={{ color: 'var(--accent)' }}
-          >
-            Message the show office →
-          </Link>
-        </div>
       ) : !signupOpen ? (
-        // Past the last day to sign up online (migration 159): the wizard would
-        // turn them away, so the office is the way in.
+        // Past the last day to sign up online (migration 159), the show running
+        // or not: the wizard would turn them away, so the office is the way in.
         <SignupClosedNotice showId={showId} deadline={preview.registration?.signup_deadline ?? null} />
       ) : (
         // A destination, not a locked box: the registration wizard opens on
@@ -734,9 +722,9 @@ export default function ClassEntryScreen({
       )}
 
       <div className="flex flex-wrap gap-x-4 gap-y-1 mt-4 text-sm font-medium">
-        {/* Details, horses, stalls and futurities stay editable until the show
-            starts, and they live on the registration wizard. */}
-        {!live && signedUp && (
+        {/* Details, horses, stalls and futurities live on the registration wizard,
+            for as long as any of it is still theirs to change. */}
+        {registrationOpen && signedUp && (
           <Link href={registrationHref} className="hover:underline" style={{ color: 'var(--accent)' }}>
             My registration →
           </Link>

@@ -64,6 +64,7 @@ from backnumbers import ShowBackNumbers, back_numbers_for_show
 from cancellations import is_on_roster
 from database import get_db
 from dependencies import require_admin_or_show_admin, safe_uuid
+from exhibitor_reach import assert_details_shared, hidden_at_show
 from models import (
     Class,
     Entry,
@@ -153,12 +154,18 @@ class _Roster:
         # changed something on their registration (migration 145). What the
         # desk reads their details and memberships through -- see `view`.
         self.copies: dict = {}
+        # Whose details this office may not read: an account it put on the
+        # roster that never registered (`exhibitor_reach.py`).
+        self.hidden: frozenset[UUID] = frozenset()
 
     def view(self, exhibitor_id: UUID) -> ShowExhibitorView:
         """The exhibitor as this show holds them: their registration's own
-        details and memberships where they changed any, the profile otherwise."""
+        details and memberships where they changed any, the profile otherwise,
+        and nothing of either where they never registered."""
         return ShowExhibitorView(
-            self.exhibitors[exhibitor_id], self.copies.get(exhibitor_id)
+            self.exhibitors[exhibitor_id],
+            self.copies.get(exhibitor_id),
+            hidden=exhibitor_id in self.hidden,
         )
 
     def horse_ids(self) -> list[UUID]:
@@ -166,7 +173,7 @@ class _Roster:
         return list({hid for by_horse in self.horses.values() for hid in by_horse})
 
 
-async def _load_roster(show_id: UUID, db: AsyncSession) -> _Roster:
+async def _load_roster(show_id: UUID, db: AsyncSession, role: str) -> _Roster:
     roster = _Roster()
 
     show_entry_result = await db.execute(
@@ -215,6 +222,7 @@ async def _load_roster(show_id: UUID, db: AsyncSession) -> _Roster:
 
     roster.copies = await load_copies_for_show(show_id, db, roster.exhibitors.keys())
     roster.numbers = await back_numbers_for_show(show_id, db)
+    roster.hidden = await hidden_at_show(db, show_id, role)
     return roster
 
 
@@ -442,15 +450,20 @@ def desk_inspections(show) -> dict:
     }
 
 
-async def build_verification_checklist(show_id: UUID, db: AsyncSession) -> dict:
-    """The paperwork sweep for this show, by exhibitor.
+async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: str) -> dict:
+    """The paperwork sweep for this show, by exhibitor, as `role` may read it.
 
     Split out from the route so the desk screen can fold the same checks into
     its per-exhibitor panel without a second implementation of what "verified",
     "stale", and "nothing on file" mean. Access is the caller's to assert.
+
+    Somebody on the roster who never registered keeps their row, with their
+    name, number and horses' names, and nothing to check: `details_shared` is
+    False, and none of what is not shown counts as outstanding
+    (`exhibitor_reach.py`).
     """
     show = await _get_show_or_404(show_id, db)
-    roster = await _load_roster(show_id, db)
+    roster = await _load_roster(show_id, db, role)
     health = await health_by_horse(roster.horse_ids(), show, db)
 
     # Does this show want the paper produced at the counter (migration 138)?
@@ -538,6 +551,7 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession) -> dict:
         # corrected on their registration here is not on their profile, and the
         # desk has to read the one they gave the show (migration 145).
         view = roster.view(exhibitor_id)
+        shared = not view.hidden
         memberships = []
         for reg in sorted(
             asked_of(view.registrations or [], asked_people_ids)
@@ -563,7 +577,7 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession) -> dict:
             roster.horses.get(exhibitor_id, {}).values(), key=lambda h: h.name or ""
         ):
             age_check = None
-            if inspections["horse_age"]:
+            if inspections["horse_age"] and shared:
                 age_key = _verification_key("horse_age", horse.id)
                 age_check = record(age_key, _build_check(
                     "horse_age",
@@ -574,7 +588,7 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession) -> dict:
             horse_regs = []
             for reg in sorted(
                 asked_of(horse.registrations or [], asked_association_ids)
-                if inspections["registration_papers"] else [],
+                if inspections["registration_papers"] and shared else [],
                 key=lambda r: (r.association.code if r.association else ""),
             ):
                 key = _verification_key(
@@ -588,7 +602,7 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession) -> dict:
             # say, and whether anyone has looked at the paper. They are computed
             # apart because they can disagree in both directions.
             health_out = []
-            for check in health.get(horse.id, []):
+            for check in health.get(horse.id, []) if shared else []:
                 key = _verification_key(
                     "horse_health_document", horse.id, document_type=check["code"]
                 )
@@ -639,7 +653,7 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession) -> dict:
                 if c["inspection"]["status"] != "verified"
             )
         outstanding += sum(1 for w in waiver_checks if w["is_required"] and w["status"] != "signed")
-        if emergency_contact["status"] == "missing":
+        if shared and emergency_contact["status"] == "missing":
             outstanding += 1
 
         exhibitors_out.append({
@@ -652,6 +666,7 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession) -> dict:
             "horses": horses_out,
             "waivers": waiver_checks,
             "emergency_contact": emergency_contact,
+            "details_shared": shared,
             # Reference, not a check — deliberately assembled after
             # `outstanding` is counted so it cannot creep into the tally.
             "contact": _build_contact(view),
@@ -673,7 +688,8 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession) -> dict:
             if w["is_required"] and w["status"] != "signed"
         ),
         "contacts_missing": sum(
-            1 for e in exhibitors_out if e["emergency_contact"]["status"] == "missing"
+            1 for e in exhibitors_out
+            if e["details_shared"] and e["emergency_contact"]["status"] == "missing"
         ),
     }
     for status in distinct_status.values():
@@ -714,7 +730,7 @@ async def get_verification_checklist(
 ):
     """The paperwork sweep for this show, by exhibitor."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    return await build_verification_checklist(show_id, db)
+    return await build_verification_checklist(show_id, db, x_user_role)
 
 
 @router.get(
@@ -738,7 +754,10 @@ async def get_health_flags(
     """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     show = await _get_show_or_404(show_id, db)
-    roster = await _load_roster(show_id, db)
+    roster = await _load_roster(show_id, db, x_user_role)
+    # A horse is on the list for a rider whose details the office may read.
+    for exhibitor_id in roster.hidden:
+        roster.horses.pop(exhibitor_id, None)
 
     horse_ids = roster.horse_ids()
     health = await health_by_horse(horse_ids, show, db)
@@ -868,7 +887,7 @@ def _assert_subject_shape(body: ShowVerificationCreate) -> None:
 
 
 async def _current_value_for(
-    show: Show, body: ShowVerificationCreate, db: AsyncSession
+    show: Show, body: ShowVerificationCreate, db: AsyncSession, role: str
 ) -> str:
     """Read what is on file for the subject being signed off.
 
@@ -927,6 +946,7 @@ async def _current_value_for(
     if body.horse_id is not None:
         raise HTTPException(422, "horse_id does not apply to this verification")
     await _assert_exhibitor_on_roster(show_id, body.exhibitor_id, db)
+    await assert_details_shared(db, show_id, body.exhibitor_id, role)
 
     # The membership the exhibitor gave this show, which is the profile's until
     # they changed their memberships on the registration (migration 145) -- the
@@ -982,7 +1002,7 @@ async def record_verification(
     """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     show = await _get_show_or_404(show_id, db)
-    current_value = await _current_value_for(show, body, db)
+    current_value = await _current_value_for(show, body, db, x_user_role)
 
     actor = await db.get(User, safe_uuid(x_user_id))
     # The unused subject columns are NULL for this kind, and `== None` is what
@@ -1089,6 +1109,7 @@ async def set_emergency_contact(
     """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     exhibitor = await _assert_exhibitor_on_roster(show_id, exhibitor_id, db)
+    await assert_details_shared(db, show_id, exhibitor_id, x_user_role)
 
     name = (body.name or "").strip() or None
     phone = (body.phone or "").strip() or None
@@ -1157,6 +1178,7 @@ async def set_contact(
     """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     await _assert_exhibitor_on_roster(show_id, exhibitor_id, db)
+    await assert_details_shared(db, show_id, exhibitor_id, x_user_role)
     # Re-read with the account: the reply names the address they sign in with,
     # and `user` is a lazy relationship -- reading it off the `db.get` row above
     # is a lazy load in an async request.
@@ -1227,7 +1249,14 @@ async def create_horse_for_show_exhibitor(
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     await _assert_exhibitor_on_roster(show_id, exhibitor_id, db)
 
-    await assert_registrations_available(body.registrations, db)
+    await assert_registrations_available(
+        body.registrations,
+        db,
+        if_same_horse=(
+            "ask its owner to register for this show with it, or add it here without that "
+            "number. If you think two records are the same exhibitor, contact GaitDesk"
+        ),
+    )
     horse = await build_horse_with_registrations(
         body,
         owner_exhibitor_id=exhibitor_id,

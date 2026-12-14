@@ -52,7 +52,7 @@ from models import (
 )
 from exhibitor_profile import missing_blocking, profile_checklist
 from placings import is_placed, place_key
-from self_entry import signup_open
+from self_entry import SELF_ENTRY_STATUSES, signup_open
 from routers.futurities import load_billable_futurities
 from registration_profile import (
     ShowExhibitorView,
@@ -150,8 +150,8 @@ async def _started_registrations(exhibitor: Exhibitor, db: AsyncSession) -> list
     closed the tab had nothing anywhere telling them which show it was.
 
     Two filters, and both are about the bookmark still pointing at something.
-    **Sign-up still open**, which is PUBLISHED and on or before the show's last
-    day to sign up online (migration 159) -- a draft on a show whose sign-up has
+    **Sign-up still open**, which is on or before the show's last day to sign up
+    online (migration 159), a running show included -- a draft on a show whose sign-up has
     closed points at a screen that turns them away, and the exhibitor's route in
     is the show office now. **No `show_entries` row**,
     because any such row already puts the show in the list above with a record
@@ -177,7 +177,7 @@ async def _started_registrations(exhibitor: Exhibitor, db: AsyncSession) -> list
         .join(Show, Show.id == ShowRegistrationDraft.show_id)
         .where(
             ShowRegistrationDraft.exhibitor_id == exhibitor.id,
-            Show.status == "PUBLISHED",
+            Show.status.in_(SELF_ENTRY_STATUSES),
             ~exists().where(
                 ShowEntry.show_id == ShowRegistrationDraft.show_id,
                 ShowEntry.exhibitor_id == exhibitor.id,
@@ -202,9 +202,9 @@ async def _started_registrations(exhibitor: Exhibitor, db: AsyncSession) -> list
         show = draft.show
         # Past the show's last day to sign up online (migration 159) the form
         # turns them away, so the bookmark points at nothing -- the same reason
-        # the query keeps to PUBLISHED. In Python rather than the query because
-        # the deadline counts the day itself, and `signup_open` is the one place
-        # that is written down.
+        # the query leaves out a finished show. In Python rather than the query
+        # because the deadline counts the day itself, and `signup_open` is the one
+        # place that is written down.
         if show is None or not signup_open(show.status, show.entry_deadline):
             continue
         copy = copies.get(show.id)
@@ -477,10 +477,10 @@ async def my_standing_at_show(
 
     What the show page needs to stop telling someone who has already signed up
     to sign up. Deliberately **not** status-scoped, unlike everything under
-    `/shows/{id}/register`: those endpoints 403 once a show leaves PUBLISHED
-    because they are about *changing* a registration, and this is about
+    `/shows/{id}/register`: those endpoints 403 once the show's registration has
+    closed because they are about *changing* a registration, and this is about
     reporting one. "You are entered in 6 classes" is still the right thing to
-    say on a show that has started.
+    say on a show that has finished.
 
     Always answers with a shape rather than 404-ing. A staff member or a
     signed-in visitor opening a show page is not an error, they simply have no

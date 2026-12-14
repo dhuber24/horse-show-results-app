@@ -93,10 +93,10 @@ export default async function RegisterShowPage({
   // backend that is down still reads as down rather than as "no record".
   const needsExhibitorRecord = !data && status === 403 && (await lacksExhibitorRecord(id));
 
-  // Once the show is running only the class doors are open
-  // (`backend/self_entry.py`), and those are the class page. Details, stalls
-  // and futurities are the office's from here on.
-  if (data?.show.status === 'ACTIVE') redirect(classesHref);
+  // A running show is still this screen's while it takes sign-ups. After that
+  // only the class doors are open (`backend/self_entry.py`), and those are the
+  // class page.
+  if (data?.show.status === 'ACTIVE' && !data.registration?.registration_open) redirect(classesHref);
 
   return (
     <main className="max-w-2xl mx-auto p-4 md:p-6">

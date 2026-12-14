@@ -16,9 +16,9 @@ The decisions, settled once here so the two doors cannot disagree:
   the desk, and not cancelled (`at_show`). That puts them on the desk, where the
   release and an emergency contact are asked of everybody who rides whichever
   class they ride, and it means naming a team never reaches anybody the show did
-  not already have -- the reach rule of `company_verification.py` holds without
+  not already have -- the reach rule of `exhibitor_reach.py` holds without
   a new door. A rider only coming for the team class signs up, or the office
-  adds them, first. Not `cancellations.is_on_roster`: that leaves out the
+  types them in, first. Not `cancellations.is_on_roster`: that leaves out the
   office's own additions, which is exactly how the second rider of a tandem
   team who shows nothing else usually arrives.
 * **A teammate's horse is one of theirs at this show**, or none: blank means
@@ -355,7 +355,7 @@ async def replace_team(
                     409,
                     "TEAMMATE_NOT_AT_SHOW",
                     f"{name} is not on this show's roster. Every rider on a team signs "
-                    "up first, or the show office adds them at the desk.",
+                    "up first, or the show office types them in if they have no account.",
                 )
             if teammate.exhibitor_id in riding:
                 raise already_riding(class_, name, riding[teammate.exhibitor_id])

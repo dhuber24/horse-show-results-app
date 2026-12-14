@@ -11,6 +11,7 @@ import type { ClubPointsSetup, RiderClubs } from '@/lib/clubs';
 import type { VerificationCheck } from './CheckRow';
 import type { Bill, BillFuturityLine } from '@/lib/my-shows';
 import { formatMoney } from '@/lib/financials';
+import { signupIsOpen } from '@/lib/show-signup';
 import {
   numbersEachHorse,
   sameHorseNumber,
@@ -270,6 +271,12 @@ export interface DeskExhibitor {
    *  SHOW_MANAGER / SHOW_SECRETARY, and no scribe or gate steward screen
    *  reads this payload. */
   contact: ExhibitorContact;
+  /** False for somebody with an account who is on this roster without having
+   *  registered for this show, even if they registered for the organization's
+   *  others. Everything above reads as not given, and the panel says why
+   *  (`backend/exhibitor_reach.py`). Read it
+   *  through `detailsHidden`, for a payload from before it. */
+  details_shared?: boolean;
   paperwork_outstanding: number;
   billed_cents: number;
   net_paid_cents: number;
@@ -301,6 +308,9 @@ export interface Desk {
   show_id: string;
   show_name: string;
   show_status: string;
+  /** Somebody not signed up yet still can, online (`self_entry.signup_open`).
+   *  Read through `onlineSignup`. */
+  signup_open?: boolean;
   show_type_code: string | null;
   /** Saddle-club high point setup (migration 193). */
   club_points?: ClubPointsSetup | null;
@@ -660,6 +670,27 @@ export function healthAlerts(exhibitor: DeskExhibitor): HealthAlert[] {
  */
 export function paperworkToDo(exhibitor: DeskExhibitor, physicalCheck: boolean): number {
   return exhibitor.paperwork_outstanding + (physicalCheck ? 0 : healthAlerts(exhibitor).length);
+}
+
+/** Whether the office may not read this person's details yet. */
+export function detailsHidden(exhibitor: DeskExhibitor): boolean {
+  return exhibitor.details_shared === false;
+}
+
+/**
+ * Whether somebody with an account can register for this show themselves, which is
+ * what opens their details to its office.
+ *
+ * `closed` is its last day to sign up gone by, and the office can move that to any
+ * day up to the show's last, the show under way or not (`backend/self_entry.py`).
+ * `draft` is a show exhibitors can't see yet, and `over` a finished one.
+ */
+export type OnlineSignup = 'open' | 'closed' | 'draft' | 'over';
+
+export function onlineSignup(desk: Desk): OnlineSignup {
+  if (desk.show_status === 'COMPLETED') return 'over';
+  if (desk.show_status === 'DRAFT') return 'draft';
+  return signupIsOpen({ status: desk.show_status, signup_open: desk.signup_open }) ? 'open' : 'closed';
 }
 
 /** Required waivers this exhibitor has not signed by either route. */

@@ -1,21 +1,21 @@
 'use client';
 
 import { useId, useState, type ReactNode } from 'react';
-import { backNumberLabel } from '@/components/BackNumberQuestion';
-import SelfCancelPolicy from '@/components/SelfCancelPolicy';
+import BackNumberQuestion from '@/components/BackNumberQuestion';
+import {
+  SELF_CANCEL_DAYS_RULE,
+  SelfCancelChoice,
+  selfCancelDays,
+  selfCancelDraft,
+  type SelfCancelDraft,
+} from '@/components/SelfCancelPolicy';
+import SelfEntryQuestion from '@/components/SelfEntryQuestion';
 import { errorMessage } from '@/lib/api-error';
-import { OnlinePaymentsPanel, type OnlinePayments } from './CompanyBilling';
 import type { MyCompany, SelfEntryDefault, ShowDefaults } from './types';
 import { Field, Message, inputClass, inputStyle, panelClass, panelStyle, primaryButton, shortDate } from './ui';
 
-const BACK_NUMBERS: ShowDefaults['back_number_per'][] = ['exhibitor', 'horse', 'pair'];
-
-const SELF_ENTRY: { value: SelfEntryDefault | null; label: string }[] = [
-  { value: null, label: 'Ask each time' },
-  { value: 'class_start', label: 'Until each class starts' },
-  { value: 'office_only', label: 'Never — the show office does it' },
-  { value: 'on_date', label: 'Until a number of days before the show' },
-];
+/** The answer that leaves a question to each show's own setup. */
+const NO_DEFAULT = 'No default - Configure in each show setup';
 
 /** The form keeps numbers as strings, so a box can be cleared mid-edit. */
 type Form = Omit<
@@ -200,19 +200,51 @@ function DaysBox({
  * onto a show when it is created and never read again, so a show's setup can
  * change anything here for itself and a change here touches no show that
  * already exists. A show read off its bill keeps what the bill says.
+ *
+ * **One thing on the form is not a default**: how late exhibitors cancel
+ * themselves (migration 157) is the company's own policy, read live at every
+ * show it runs. It sits among the registration questions because that is where
+ * the office looks for it, says so beside it, and saves through its own door.
  */
-function ShowDefaultsForm({ company, initial }: { company: MyCompany; initial: ShowDefaults }) {
+function ShowDefaultsForm({
+  company,
+  initial,
+  onChange,
+}: {
+  company: MyCompany;
+  initial: ShowDefaults;
+  onChange: (next: MyCompany) => void;
+}) {
   const group = useId();
   const [saved, setSaved] = useState(initial);
   const [form, setForm] = useState<Form>(() => toForm(initial));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const dirty = JSON.stringify(form) !== JSON.stringify(toForm(saved));
+  const savedCancel = company.self_cancel_days_before ?? 0;
+  const [cancel, setCancel] = useState<SelfCancelDraft>(() => selfCancelDraft(savedCancel));
+  const cancelDays = selfCancelDays(cancel);
+  const defaultsDirty = JSON.stringify(form) !== JSON.stringify(toForm(saved));
+  const cancelDirty = cancelDays !== savedCancel;
+  const dirty = defaultsDirty || cancelDirty;
   const set = <K extends keyof Form>(key: K, value: Form[K]) => {
     setForm((prev) => ({ ...prev, [key]: value }));
     setMessage(null);
   };
   const anyHealthDocument = form.requires_coggins || form.requires_health_certificate || form.requires_vaccination;
+
+  /** Write one of the two, answering with what the server kept, or null with
+   *  the refusal on the form. */
+  const put = async (path: string, body: unknown): Promise<unknown> => {
+    const res = await fetch(`/api/my-company/${company.id}/${path}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).catch(() => null);
+    const json = res ? await res.json().catch(() => null) : null;
+    if (res?.ok && json) return json;
+    setMessage({ ok: false, text: errorMessage(json, 'Your settings could not be saved. Try again.') });
+    return null;
+  };
 
   const save = async () => {
     const result = toBody(form);
@@ -220,22 +252,44 @@ function ShowDefaultsForm({ company, initial }: { company: MyCompany; initial: S
       setMessage({ ok: false, text: result.problem });
       return;
     }
-    setSaving(true);
-    setMessage(null);
-    const res = await fetch(`/api/my-company/${company.id}/show-defaults`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(result.body),
-    }).catch(() => null);
-    const body = res ? await res.json().catch(() => null) : null;
-    setSaving(false);
-    if (!res?.ok) {
-      setMessage({ ok: false, text: errorMessage(body, 'Your settings could not be saved. Try again.') });
+    if (cancelDays === null) {
+      setMessage({ ok: false, text: `Exhibitor cancellations: ${SELF_CANCEL_DAYS_RULE}` });
       return;
     }
-    setSaved(body as ShowDefaults);
-    setForm(toForm(body as ShowDefaults));
-    setMessage({ ok: true, text: 'Saved. Your next new show starts with these.' });
+    setSaving(true);
+    setMessage(null);
+    // Only what changed is written: the cut-off reaches every show at once, so
+    // saving a stalling rule must not send it. Whatever one write kept is no
+    // longer dirty, so pressing Save after a refusal sends only the rest.
+    if (defaultsDirty) {
+      const kept = (await put('show-defaults', result.body)) as ShowDefaults | null;
+      if (!kept) {
+        setSaving(false);
+        return;
+      }
+      setSaved(kept);
+      setForm(toForm(kept));
+    }
+    if (cancelDirty) {
+      const kept = (await put('settings', { self_cancel_days_before: cancelDays })) as MyCompany | null;
+      if (!kept) {
+        setSaving(false);
+        return;
+      }
+      onChange(kept);
+      setCancel(selfCancelDraft(kept.self_cancel_days_before ?? 0));
+    }
+    setSaving(false);
+    setMessage({
+      ok: true,
+      text: [
+        'Saved.',
+        defaultsDirty && 'Your next new show starts with these.',
+        cancelDirty && 'The cancellation cut-off applies to every show you run from now on.',
+      ]
+        .filter(Boolean)
+        .join(' '),
+    });
   };
 
   return (
@@ -253,7 +307,7 @@ function ShowDefaultsForm({ company, initial }: { company: MyCompany; initial: S
         </h2>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
           Use these settings to preset rules and requirements for ALL shows you run. Anything set here can be changed
-          in each show&apos;s setup.
+          in each show&apos;s setup, except how late exhibitors can cancel.
         </p>
         {saved.saved && saved.updated_at && (
           <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
@@ -263,14 +317,14 @@ function ShowDefaultsForm({ company, initial }: { company: MyCompany; initial: S
         )}
       </div>
 
-      <Group title="Sign-up and class entries" hint="Step 1 of a new show fills these in for you to check.">
+      <Group title="Exhibitor Registration Settings">
         <div className="space-y-2">
           <p className="text-sm font-medium" style={{ color: 'var(--foreground)' }}>
             Last day to sign up online
           </p>
           <label className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-deep)' }}>
             <input type="radio" name={`${group}-deadline`} checked={form.entry_deadline_ask} onChange={() => set('entry_deadline_ask', true)} />
-            Ask each time
+            {NO_DEFAULT}
           </label>
           <label className="flex items-center gap-2 text-sm flex-wrap" style={{ color: 'var(--text-deep)' }}>
             <input type="radio" name={`${group}-deadline`} checked={!form.entry_deadline_ask} onChange={() => set('entry_deadline_ask', false)} />
@@ -286,52 +340,60 @@ function ShowDefaultsForm({ company, initial }: { company: MyCompany; initial: S
             />
             days before the show&apos;s first day
           </label>
+          <p className="text-xs" style={{ color: 'var(--muted)' }}>
+            To keep sign-up open while a show is running, pick a later day in that show&apos;s setup.
+          </p>
+        </div>
+
+        {/* The question a show's setup asks, in its words, but for the day: a
+            default counts back from a show's first day. */}
+        <SelfEntryQuestion
+          value={form.self_entry_closes}
+          onChange={(value) => set('self_entry_closes', value as SelfEntryDefault)}
+          noDefault={{ label: NO_DEFAULT, onChoose: () => set('self_entry_closes', null) }}
+          legendClassName="text-sm font-medium mb-2"
+        >
+          <span className="flex items-center gap-2 text-sm flex-wrap" style={{ color: 'var(--text-deep)' }}>
+            <DaysBox
+              value={form.self_entry_days_before}
+              onChange={(v) => set('self_entry_days_before', v)}
+              label="Days before the show that exhibitors' own class changes close"
+              min={0}
+              max={365}
+            />
+            days before the show&apos;s first day
+          </span>
+        </SelfEntryQuestion>
+
+        <div className="space-y-2">
+          <div>
+            <p className="text-sm font-medium" style={{ color: 'var(--foreground)' }}>
+              Exhibitor cancellations
+            </p>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+              How late an exhibitor can cancel their own registration. After that, the show office cancels from the
+              desk. This applies to every show you run as soon as you save, including shows already set up.
+            </p>
+          </div>
+          <SelfCancelChoice
+            draft={cancel}
+            onChange={(draft) => {
+              setCancel(draft);
+              setMessage(null);
+            }}
+          />
         </div>
 
         <div className="space-y-2">
-          <p className="text-sm font-medium" style={{ color: 'var(--foreground)' }}>
-            Exhibitors enter and scratch their own classes
-          </p>
-          {SELF_ENTRY.map((option) => (
-            <label key={option.value ?? 'ask'} className="flex items-center gap-2 text-sm flex-wrap" style={{ color: 'var(--text-deep)' }}>
-              <input
-                type="radio"
-                name={`${group}-self-entry`}
-                checked={form.self_entry_closes === option.value}
-                onChange={() => set('self_entry_closes', option.value)}
-              />
-              {option.value === 'on_date' ? (
-                <>
-                  Until
-                  <DaysBox
-                    value={form.self_entry_days_before}
-                    onChange={(v) => {
-                      set('self_entry_days_before', v);
-                      set('self_entry_closes', 'on_date');
-                    }}
-                    label="Days before the show that exhibitors' own class changes close"
-                    min={0}
-                    max={365}
-                  />
-                  days before the show&apos;s first day
-                </>
-              ) : (
-                option.label
-              )}
-            </label>
-          ))}
-        </div>
-
-        <div className="space-y-2">
-          <p className="text-sm font-medium" style={{ color: 'var(--foreground)' }}>
-            Back numbers
-          </p>
-          {BACK_NUMBERS.map((value) => (
-            <label key={value} className="flex items-center gap-2 text-sm" style={{ color: 'var(--text-deep)' }}>
-              <input type="radio" name={`${group}-back-numbers`} checked={form.back_number_per === value} onChange={() => set('back_number_per', value)} />
-              {backNumberLabel(value)}
-            </label>
-          ))}
+          <div>
+            <p className="text-sm font-medium" style={{ color: 'var(--foreground)' }}>
+              Back Numbers
+            </p>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+              Who a back number belongs to: the exhibitor, the horse, or each exhibitor on each horse.
+            </p>
+          </div>
+          <BackNumberQuestion value={form.back_number_per} onChange={(value) => set('back_number_per', value)} />
         </div>
       </Group>
 
@@ -482,6 +544,7 @@ function ShowDefaultsForm({ company, initial }: { company: MyCompany; initial: S
             type="button"
             onClick={() => {
               setForm(toForm(saved));
+              setCancel(selfCancelDraft(savedCancel));
               setMessage(null);
             }}
             className="text-sm hover:underline"
@@ -497,61 +560,25 @@ function ShowDefaultsForm({ company, initial }: { company: MyCompany; initial: S
 }
 
 /**
- * Show Settings: what every new show starts with, and the two policies that
- * hold at every show the company runs, read live -- how late exhibitors may
- * cancel themselves (migration 157) and online payments from exhibitors,
- * with who pays the card fee (migration 172).
+ * Show Settings: what every new show starts with, and how late exhibitors may
+ * cancel themselves (migration 157). Online payments, the other policy read
+ * live at every show, are on Payment Settings.
  */
 export default function ShowSettingsTab({
   company,
   defaults,
-  online,
-  stripeReturn,
   onChange,
 }: {
   company: MyCompany;
   defaults: ShowDefaults | null;
-  online: OnlinePayments | null;
-  stripeReturn: string | null;
   onChange: (next: MyCompany) => void;
 }) {
-  // The company's own policy, written outright.
-  const savePolicy = async (daysBefore: number): Promise<string | null> => {
-    const res = await fetch(`/api/my-company/${company.id}/settings`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ self_cancel_days_before: daysBefore }),
-    }).catch(() => null);
-    const body = await res?.json().catch(() => null);
-    if (!res?.ok) return errorMessage(body, 'The cancellation policy could not be saved.');
-    onChange(body as MyCompany);
-    return null;
-  };
-
-  return (
-    <div className="space-y-4">
-      {defaults ? (
-        <ShowDefaultsForm company={company} initial={defaults} />
-      ) : (
-        <p className="text-sm rounded border p-3" style={{ borderColor: 'var(--error-border)', backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}>
-          Your show settings could not be loaded. Refresh in a moment.
-        </p>
-      )}
-
-      <section className={panelClass} style={panelStyle}>
-        <div>
-          <h2 className="text-lg font-semibold" style={{ color: 'var(--foreground)' }}>
-            At every show you run
-          </h2>
-          <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-            These are {company.name}&apos;s policies rather than a show&apos;s, so a change reaches every show at once —
-            those already set up included.
-          </p>
-        </div>
-        <SelfCancelPolicy value={company.self_cancel_days_before ?? 0} onSave={savePolicy} />
-      </section>
-
-      {online && <OnlinePaymentsPanel companyId={company.id} initial={online} stripeReturn={stripeReturn} />}
-    </div>
-  );
+  if (!defaults) {
+    return (
+      <p className="text-sm rounded border p-3" style={{ borderColor: 'var(--error-border)', backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}>
+        Your show settings could not be loaded. Refresh in a moment.
+      </p>
+    );
+  }
+  return <ShowDefaultsForm company={company} initial={defaults} onChange={onChange} />;
 }

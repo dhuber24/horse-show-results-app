@@ -198,17 +198,14 @@ def test_only_a_change_of_capitals_skips_the_name_check():
     assert my_company._needs_a_free_name("Minnesota Paint Club", "North Star Paint Club")
 
 
-def test_the_admins_hear_of_a_rename_and_whether_it_was_verified():
+def test_the_admins_hear_of_a_rename():
     from show_companies import company_renamed_email
 
     subject, body = company_renamed_email(
-        "Minnesota Paint Club", "North Star Paint Club", uuid4(), "Pat Lee", "pat@example.com", verified=True
+        "Minnesota Paint Club", "North Star Paint Club", uuid4(), "Pat Lee", "pat@example.com"
     )
     assert subject == "Minnesota Paint Club is now North Star Paint Club"
     assert "Pat Lee (pat@example.com) renamed Minnesota Paint Club to North Star Paint Club" in body
-    assert "has verified" in body
-    _subject, unverified = company_renamed_email("A", "B", uuid4(), "Pat Lee", "pat@example.com", verified=False)
-    assert "hasn't verified" in unverified
 
 
 def test_invoices_go_to_the_billing_email_or_else_the_main_contact():

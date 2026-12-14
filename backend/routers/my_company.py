@@ -44,14 +44,19 @@ people half is handed to the company itself:
   * **Its own details and its own card on each person** (migration 217): who
     to ask for, its addresses, and a phone, address, emergency contact and
     notes for each of its staff and crew -- all typed by the company. Never a
-    person's own profile: the company adds people by email without asking
-    them, so that would hand their phone to anybody who knew their email.
-    What a person said about themselves professionally (their association
-    certifications) shows only once GaitDesk has verified the company.
+    person's own profile: Step 1 of a show still adds an account by email
+    without asking (`show_company_staff.add_company_staff`), so that would
+    hand their phone to anybody who knew their email. Their association
+    certifications do show: which associations they are certified with and
+    the number each gave them, which is what a club hires them on.
   * **Its own name**, on the same form. Tidied and refused blank the way the
     admin's rename is, and never one an organization already goes by -- it
     is what people type to ask to join. GaitDesk's admins are emailed each
-    rename, so a verified company stays one they know.
+    rename, so a company stays one they know.
+  * **More than one organization, made and deleted here** (the owner's call,
+    2026-12-13). A show manager or secretary creates another, with its own
+    name, staff, settings and plan, and deletes one that has no shows and
+    nothing left to pay (`delete_refusal`).
 
 Removing and declining run through the same functions as the admin's buttons
 (`show_companies.remove_company_member` and `decline_join_request`), with one
@@ -60,8 +65,8 @@ rule more on this door: a company's own staff cannot leave it empty.
 import os
 import secrets
 from datetime import date, datetime, timedelta, timezone
-from typing import Literal, Optional
-from uuid import UUID
+from typing import Literal, Optional, Sequence
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
@@ -76,6 +81,7 @@ from dependencies import require_admin_or_show_admin, safe_uuid
 from models import (
     Class,
     ClassCardPhoto,
+    GaitDeskInvoice,
     Result,
     ResultAudit,
     Show,
@@ -93,7 +99,7 @@ from models import (
 )
 from company_invites import INVITE_TTL_DAYS, invite_email, is_staff_invite
 from mailer import send_email
-from routers.show_companies import _assert_name_free, _load, _require_name
+from routers.show_companies import _assert_name_free, _load, _require_name, close_company
 from subscription_prices import PriceBook, load_prices
 from show_companies import (
     FEATURES,
@@ -112,7 +118,6 @@ from show_companies import (
     admin_emails,
     company_renamed_email,
     email_admins,
-    verification_request_email,
     keep_pro_plus,
     loaded_effective_plan,
     loaded_pro_plus_lapse,
@@ -234,9 +239,6 @@ class MyCompanyOut(BaseModel):
     plan: Optional[MyPlanOut] = None
     crew: list[CrewMemberOut] = Field(default_factory=list)
     invites: list[CompanyInviteOut] = Field(default_factory=list)
-    # Migration 180: see `company_verification.py`.
-    verified: bool = False
-    verification_requested_at: Optional[datetime] = None
     # Migration 217: the Details tab.
     details: Optional["CompanyDetailsOut"] = None
 
@@ -382,9 +384,8 @@ class PersonOut(BaseModel):
     added_by_name: Optional[str] = None
     on_gaitdesk_since: Optional[datetime] = None
     is_me: bool = False
-    # What they said about themselves on their profile, shown only once
-    # GaitDesk has verified the company (None until then; [] is "none").
-    certifications: Optional[list[PersonCertificationOut]] = None
+    # What they said about themselves on their profile.
+    certifications: list[PersonCertificationOut] = Field(default_factory=list)
     aqha_workshop_completed_on: Optional[date] = None
     card: PersonCardOut = Field(default_factory=PersonCardOut)
     shows: list[ShowWorkedOut] = Field(default_factory=list)
@@ -393,7 +394,7 @@ class PersonOut(BaseModel):
 class ShowDefaultsBody(BaseModel):
     """What a new show of the company's starts with (migration 217)."""
     back_number_per: Literal["exhibitor", "horse", "pair"] = "exhibitor"
-    # None: Step 1 asks each time.
+    # None: no default, so Step 1 asks.
     self_entry_closes: Optional[Literal["class_start", "office_only", "on_date"]] = None
     self_entry_days_before: Optional[int] = Field(default=None, ge=0, le=365)
     entry_deadline_days_before: Optional[int] = Field(default=None, ge=0, le=365)
@@ -445,6 +446,12 @@ MyCompanyOut.model_rebuild()
 
 class StaffAdd(BaseModel):
     email: str = Field(min_length=3, max_length=320)
+
+
+class CompanyCreate(BaseModel):
+    """Another organization of the caller's. Everything else about it is
+    filled in on its own tabs."""
+    name: str = Field(max_length=200)
 
 
 class PlanChoice(BaseModel):
@@ -543,8 +550,6 @@ def _out(company: ShowCompany, caller: UUID, prices: PriceBook, invites: list | 
         id=company.id,
         name=company.name,
         personal=company.owner_user_id == caller,
-        verified=company.verified_at is not None,
-        verification_requested_at=company.verification_requested_at,
         details=_details_out(company),
         members=[
             StaffMemberOut(
@@ -675,6 +680,129 @@ async def list_my_companies(
     return [_out(c, caller, prices, await _pending_invites(db, c.id)) for c in companies]
 
 
+# ── Creating and deleting an organization ──────────────────────────────────────
+
+
+@router.post("", response_model=MyCompanyOut, status_code=201)
+async def create_my_company(
+    body: CompanyCreate,
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Another organization, with the caller its first member: its own staff,
+    settings, plan and invoices. It starts on GaitDesk Free, whatever
+    their others are on, since each is billed for itself.
+
+    What another of theirs owes doesn't stop it (the owner's call, 2026-12-13):
+    the settle-up rule (migration 173) holds back that organization's next
+    show, not this one's."""
+    caller = _caller(x_user_id, x_user_role)
+    name = _require_name(body.name)
+    await _assert_name_free(db, name)
+    company_id = uuid4()
+    db.add(ShowCompany(id=company_id, name=name, created_by_user_id=caller))
+    db.add(ShowCompanyMember(company_id=company_id, user_id=caller, added_by_user_id=caller))
+    await _commit(db, f"There is already a show management organization called {name}.")
+    return await _full_out(db, company_id, caller)
+
+
+def delete_refusal(
+    company: ShowCompany,
+    caller: UUID,
+    *,
+    show_names: Sequence[str],
+    unpaid_invoices: int,
+    in_another: bool,
+    today: date,
+) -> Optional[str]:
+    """Why the caller may not delete this organization, or None.
+
+    A show is billed through its organization (`usage_statement`) and its
+    exhibitors' online payments go to the organization's Stripe account, so one
+    with a show is never deleted from here: the show would be on nobody's bill.
+    A GaitDesk admin closes one that has run shows."""
+    if company.owner_user_id is not None and company.owner_user_id != caller:
+        return f"{company.name} is somebody's own organization, so only they can delete it."
+    if show_names:
+        listed = ", ".join(show_names[:3]) + (f" and {len(show_names) - 3} more" if len(show_names) > 3 else "")
+        return (
+            f"{company.name} has {'a show' if len(show_names) == 1 else f'{len(show_names)} shows'}: {listed}. "
+            "Delete a show you don't need, or move it to another of your organizations in its setup, first. "
+            "To close an organization that has run shows, message GaitDesk."
+        )
+    if unpaid_invoices:
+        return (
+            f"{company.name} has {'an invoice' if unpaid_invoices == 1 else f'{unpaid_invoices} invoices'} "
+            "to pay. Pay it on the Subscription tab first."
+        )
+    if company.pro_plus_payment_pending_at is not None:
+        return f"{company.name} has a Pro+ payment on its way. Message GaitDesk to close it."
+    year = next(
+        (
+            t
+            for t in company.subscriptions
+            if t.ends_on >= today or (t.payment_received_on is None and t.price_cents > 0)
+        ),
+        None,
+    )
+    if year is not None:
+        return f"{company.name} has a GaitDesk Pro+ year. Message GaitDesk to close it."
+    if company.owner_user_id == caller and not in_another:
+        return (
+            "This is the only organization you are in, and you need at least one to run shows. "
+            "Create another first, or change this one's name."
+        )
+    return None
+
+
+@router.delete("/{company_id}", response_model=list[MyCompanyOut])
+async def delete_my_company(
+    company_id: UUID,
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Delete an organization that has no shows and nothing left to pay. Its
+    staff and crew lists, settings, invites and points templates go with it;
+    nobody's account does, and a manager or secretary it leaves in none gets
+    one of their own back. Answers with every organization the caller is still
+    in."""
+    caller = _caller(x_user_id, x_user_role)
+    company = await _my_company(company_id, caller, db)
+    show_names = (
+        await db.execute(select(Show.name).where(Show.company_id == company_id).order_by(Show.start_date.desc()))
+    ).scalars().all()
+    unpaid = await db.scalar(
+        select(func.count())
+        .select_from(GaitDeskInvoice)
+        .where(
+            GaitDeskInvoice.company_id == company_id,
+            GaitDeskInvoice.voided_at.is_(None),
+            GaitDeskInvoice.paid_on.is_(None),
+            GaitDeskInvoice.amount_cents > 0,
+        )
+    )
+    others = await db.scalar(
+        select(func.count())
+        .select_from(ShowCompanyMember)
+        .where(ShowCompanyMember.user_id == caller, ShowCompanyMember.company_id != company_id)
+    )
+    refusal = delete_refusal(
+        company,
+        caller,
+        show_names=show_names,
+        unpaid_invoices=unpaid or 0,
+        in_another=bool(others),
+        today=utc_today(),
+    )
+    if refusal:
+        raise HTTPException(409, refusal)
+    await close_company(db, company)
+    await db.commit()
+    return await list_my_companies(x_user_id=x_user_id, x_user_role=x_user_role, db=db)
+
+
 @router.put("/{company_id}/settings", response_model=MyCompanyOut)
 async def update_settings(
     company_id: UUID,
@@ -733,9 +861,7 @@ async def update_details(
         # Written before the commit, which expires what was loaded.
         me = next(m.user for m in company.members if m.user_id == caller)
         renamed_by = me.email
-        subject, mail = company_renamed_email(
-            old_name, new_name, company_id, me.full_name, renamed_by, verified=company.verified_at is not None
-        )
+        subject, mail = company_renamed_email(old_name, new_name, company_id, me.full_name, renamed_by)
     await _commit(db, f"There is already a show management organization called {new_name}.")
     if new_name is not None:
         background.add_task(email_admins, await admin_emails(db), subject, mail, renamed_by)
@@ -875,28 +1001,24 @@ async def _person_out(db: AsyncSession, company: ShowCompany, user_id: UUID, cal
             updated_by_name=await _name_of(db, card_row.updated_by_user_id),
         )
 
-    # What they said about themselves, only for a company GaitDesk has
-    # verified (migration 180): it could add them by email without asking.
-    certifications = None
-    workshop = None
-    if company.verified_at is not None:
-        certs = (
-            await db.execute(
-                select(ShowSecretaryCertification)
-                .options(selectinload(ShowSecretaryCertification.association))
-                .where(ShowSecretaryCertification.user_id == user_id)
-            )
-        ).scalars().all()
-        certifications = [
-            PersonCertificationOut(
-                association_code=c.association.code,
-                association_name=c.association.name,
-                secretary_id_number=c.secretary_id_number,
-            )
-            for c in sorted(certs, key=lambda c: c.association.name)
-            if c.association is not None
-        ]
-        workshop = user.aqha_management_workshop_completed_at
+    # What they said about themselves professionally, never their contact
+    # details: those are the company's own card, above.
+    certs = (
+        await db.execute(
+            select(ShowSecretaryCertification)
+            .options(selectinload(ShowSecretaryCertification.association))
+            .where(ShowSecretaryCertification.user_id == user_id)
+        )
+    ).scalars().all()
+    certifications = [
+        PersonCertificationOut(
+            association_code=c.association.code,
+            association_name=c.association.name,
+            secretary_id_number=c.secretary_id_number,
+        )
+        for c in sorted((c for c in certs if c.association is not None), key=lambda c: c.association.name)
+    ]
+    workshop = user.aqha_management_workshop_completed_at
 
     joined = row.created_at.date() if kind == "staff" and row.created_at else None
     return PersonOut(
@@ -925,8 +1047,7 @@ async def get_person(
     db: AsyncSession = Depends(get_db),
 ):
     """One of the company's staff or crew: the company's own card on them,
-    the shows of its they worked, and -- for a verified company -- the
-    certifications on their profile."""
+    the shows of its they worked, and the certifications on their profile."""
     caller = _caller(x_user_id, x_user_role)
     company = await _my_company(company_id, caller, db)
     return await _person_out(db, company, user_id, caller)
@@ -1015,28 +1136,6 @@ async def update_show_defaults(
     row.updated_at = datetime.now(timezone.utc)
     await _commit(db, "Those settings were saved by somebody else at the same moment. Try again.")
     return await _defaults_out(db, await db.get(ShowCompanyShowDefaults, company_id))
-
-
-@router.post("/{company_id}/verification-request", response_model=MyCompanyOut)
-async def ask_to_be_verified(
-    company_id: UUID,
-    background: BackgroundTasks,
-    x_user_id: str = Header(...),
-    x_user_role: str = Header(...),
-    db: AsyncSession = Depends(get_db),
-):
-    """Ask GaitDesk to verify the company (migration 180), which is what lets its
-    office reach somebody who has no link to it yet. Asking twice sends one email."""
-    caller = _caller(x_user_id, x_user_role)
-    company = await _my_company(company_id, caller, db)
-    if company.verified_at is None and company.verification_requested_at is None:
-        me = next(m.user for m in company.members if m.user_id == caller)
-        asked_by = me.email
-        subject, mail = verification_request_email(company.name, company.id, me.full_name, asked_by)
-        company.verification_requested_at = datetime.now(timezone.utc)
-        await db.commit()
-        background.add_task(email_admins, await admin_emails(db), subject, mail, asked_by)
-    return await _full_out(db, company_id, caller)
 
 
 @router.delete("/{company_id}/members/{user_id}", response_model=list[MyCompanyOut])

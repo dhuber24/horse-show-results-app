@@ -4,7 +4,7 @@ import { canActAsExhibitor } from '@/lib/exhibitor-access';
 import { fetchShow, fetchMyShowStanding } from '@/lib/api';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
 import type { MyShowStanding } from '@/lib/my-shows';
-import { ENTERING_TOPIC } from '@/lib/show-signup';
+import { ENTERING_TOPIC, signupIsOpen } from '@/lib/show-signup';
 import { signupClosedText } from '@/lib/registration-window';
 import { showHubBack } from '../_components/showHubBack';
 import ContactShowForm from './ContactShowForm';
@@ -19,8 +19,7 @@ import ContactShowForm from './ContactShowForm';
  * from the signed-out view, so signing in took the contact form away.
  *
  * It is also where a show sends somebody who wants to enter once online sign-up
- * has closed — the show is under way, or its last day to sign up online has
- * passed (migration 159) — with `?about=entering`, from `lib/show-signup.ts`.
+ * has closed (migration 159), with `?about=entering`, from `lib/show-signup.ts`.
  * The office may still take a late entry at the counter. The page says so and
  * fills the subject in, so the message arrives already framed.
  */
@@ -60,11 +59,12 @@ export default async function ContactShowPage({
       ? (fetchMyShowStanding(id, headers || undefined) as Promise<MyShowStanding | null>)
       : Promise.resolve(null),
   ]);
-  // Somebody asking to enter once online sign-up has closed: the show is under
-  // way, or published and past its last day to sign up online (migration 159).
+  // Somebody asking to enter once online sign-up has closed, the show under way
+  // or still to come (migration 159).
   const lateEntry =
     about === ENTERING_TOPIC &&
-    (show.status === 'ACTIVE' || (show.status === 'PUBLISHED' && show.signup_open === false));
+    (show.status === 'ACTIVE' || show.status === 'PUBLISHED') &&
+    !signupIsOpen(show);
 
   return (
     <main className="max-w-2xl mx-auto p-4 md:p-6">
@@ -87,7 +87,7 @@ export default async function ContactShowPage({
         >
           {show.status === 'ACTIVE' ? (
             <>
-              <strong>This show is already under way</strong>, so online sign-up has closed.
+              <strong>This show is under way</strong> and online sign-up has closed.
             </>
           ) : (
             <strong>{signupClosedText(show.entry_deadline)}</strong>

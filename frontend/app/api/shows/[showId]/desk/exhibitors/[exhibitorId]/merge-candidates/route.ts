@@ -2,9 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthHeaders, API_URL, safeFetchBackend } from '@/lib/backend-fetch';
 
 /**
- * Other records that might be this same person.
+ * Other records that might be this same person. The backend answers a GaitDesk
+ * admin only.
  *
- * Read when staff open the merge control rather than with the desk payload:
+ * Read when an admin opens somebody's panel rather than with the desk payload:
  * it is a query per candidate, and the desk is one read by design.
  */
 export async function GET(

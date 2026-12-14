@@ -42,7 +42,7 @@ from exhibitor_merge import (
 )
 from stripe_gateway import configured as stripe_configured, end_with_its_owner
 from subscription_prices import load_prices
-from company_verification import caller_is_verified, caller_may_reach_exhibitor, colleagues_of
+from exhibitor_reach import caller_may_reach_exhibitor, colleagues_of
 from show_companies import (
     FEATURES,
     REQUESTABLE,
@@ -169,8 +169,8 @@ async def list_users_by_role(
     show's manager or secretary. An office account may only ask for those two
     roles: anybody can sign up as one, and asking for `EXHIBITOR` used to hand
     them the name and login of everybody who competes. An admin may ask for any.
-    Until GaitDesk has verified them, they pick from their own company's people
-    (migration 180): every other office account's login is no business of a stranger's."""
+    An office picks from its own organizations' people: every other office account's
+    login is no business of a stranger's. Anybody else is invited by email."""
     from dependencies import INTERNAL_API_KEY
     if not INTERNAL_API_KEY or x_api_key != INTERNAL_API_KEY:
         raise HTTPException(401, "Unauthorized")
@@ -181,7 +181,7 @@ async def list_users_by_role(
     if x_user_role != "ADMIN" and role not in SHOW_OFFICE_ROLES:
         raise HTTPException(403, "Insufficient permissions")
     query = select(User).where(User.role == role, User.is_approved.is_(True)).order_by(User.full_name)
-    if not await caller_is_verified(db, x_user_id, x_user_role):
+    if x_user_role != "ADMIN":
         query = query.where(User.id.in_(await colleagues_of(db, x_user_id)))
     result = await db.execute(query)
     return result.scalars().all()
@@ -857,14 +857,18 @@ def _digits_only(value: Optional[str]) -> str:
 
 
 async def assert_registrations_available(
-    registrations: list[HorseRegistrationCreate], db: AsyncSession
+    registrations: list[HorseRegistrationCreate],
+    db: AsyncSession,
+    *,
+    if_same_horse: str = "contact your show secretary",
 ) -> None:
     """Every registration number is free and each association appears once.
 
     Checked up front, before anything is inserted, so a number that is already
     on file for a different horse never leaves a half-created horse behind.
     Shared by the exhibitor's own add-a-horse wizard and the show office's
-    on-behalf-of path (`routers/show_office.py`).
+    on-behalf-of path (`routers/show_office.py`), which says what each can do about
+    a horse that is already here in `if_same_horse`.
     """
     seen_association_ids: set[UUID] = set()
     for reg in registrations:
@@ -890,7 +894,7 @@ async def assert_registrations_available(
             raise HTTPException(
                 409,
                 f"Registration {number} is already on file for horse '{other.name}'{suffix}. "
-                f"If this is the same horse, contact your show secretary.",
+                f"If this is the same horse, {if_same_horse}.",
             )
 
 
@@ -1438,14 +1442,15 @@ class ExhibitorBasic(BaseModel):
         from_attributes = True
 
 
-def picker_exhibitors(*, accounts_only: bool = False):
-    """A SELECT of the records a name picker may offer: see `list_exhibitor_names`."""
-    qualifies = (
-        Exhibitor.user_id.is_not(None)
-        if accounts_only
-        else or_(Exhibitor.user_id.is_not(None), Exhibitor.created_by_user_id.is_not(None))
+def picker_exhibitors():
+    """A SELECT of everybody a GaitDesk admin can add at a desk by name: a person with
+    an account, or one a show office typed in (`created_by_user_id`, migration 140). A
+    record with neither is seed data or the leftover of a deleted account."""
+    return (
+        select(Exhibitor)
+        .where(or_(Exhibitor.user_id.is_not(None), Exhibitor.created_by_user_id.is_not(None)))
+        .order_by(Exhibitor.full_name)
     )
-    return select(Exhibitor).where(qualifies).order_by(Exhibitor.full_name)
 
 
 def _exhibitor_basic(exhibitor) -> ExhibitorBasic:
@@ -1459,45 +1464,21 @@ def _exhibitor_basic(exhibitor) -> ExhibitorBasic:
 
 @exhibitors_router.get("/names", response_model=list[ExhibitorBasic])
 async def list_exhibitor_names(
-    dedupe: bool = Query(
-        True,
-        description=(
-            "Collapse records sharing a name, keeping the account-linked one. Right for "
-            "an owner picker; wrong for the registration desk, which has to be able to "
-            "see both records of somebody who is on the app twice and merge them."
-        ),
-    ),
-    accounts_only: bool = Query(
-        False,
-        description=(
-            "Only records with a login. For a picker whose action needs the person to "
-            "press something -- a horse transfer has to be accepted, and an approver "
-            "with no account can never accept it, so offering one is offering a "
-            "refusal. Owning a horse needs no account, so an owner picker leaves this off."
-        ),
-    ),
     user_id: str = Depends(require_authenticated),
     db: AsyncSession = Depends(get_db),
 ):
-    """Minimal name+id list for owner-selection dropdowns.
+    """Everybody with an account, by name, for the pickers on somebody's own horse: who
+    to transfer it to, and who rides it.
 
-    Two kinds of record qualify, and the second is why this is not simply
-    `user_id IS NOT NULL` any more. A person with an **account** is somebody the
-    app knows about because they told it. A person a member of staff **typed in
-    at a registration desk** (`created_by_user_id`, migration 140) is somebody
-    the app knows about because a show does — they have entries, a back number
-    and a bill, and leaving them out of every picker would mean the office
-    typing the same walk-up in again at the next show.
-
-    What stays excluded is a record with neither: an accountless row nobody
-    claims responsibility for is seed data or the leftover of a deleted account,
-    and offering it as a horse's owner is how a horse ends up on a profile
-    nobody can reach. Use the 'Enter owner information' mode for owners who have
-    no record at all.
+    Never somebody a show office typed in. Any signed-in account can read this list,
+    and a typed-in record is seen only at the show it was typed in at
+    (`exhibitor_reach.py`). They couldn't answer a transfer either, which its receiver
+    has to accept.
     """
-    result = await db.execute(picker_exhibitors(accounts_only=accounts_only))
-    rows = list(result.scalars().all())
-    return [_exhibitor_basic(row) for row in (_dedup_exhibitors(rows) if dedupe else rows)]
+    result = await db.execute(
+        select(Exhibitor).where(Exhibitor.user_id.is_not(None)).order_by(Exhibitor.full_name)
+    )
+    return [_exhibitor_basic(row) for row in _dedup_exhibitors(list(result.scalars().all()))]
 
 
 @exhibitors_router.get(
@@ -1944,7 +1925,7 @@ async def get_exhibitor_my_horses(
     """All horses on this exhibitor's profile: created by them OR linked via
     exhibitor_horses. Their own, or the office's, which reads it to enter them in
     a class at the desk (`AddEntryForm`), if it may reach them at all
-    (`company_verification.py`)."""
+    (`exhibitor_reach.py`)."""
     if not await caller_may_reach_exhibitor(db, user_id, x_user_role, exhibitor_id):
         await _check_exhibitor_access(exhibitor_id, user_id, x_user_role, db)
     from_creator = select(Horse.id).where(Horse.created_by_exhibitor_id == exhibitor_id)
@@ -2222,12 +2203,14 @@ async def link_exhibitor(exhibitor_id: UUID, body: ExhibitorLink, db: AsyncSessi
 
 # ── Merging two records of one person ─────────────────────────────────────────
 #
-# The desk has its own pair of these (`routers/show_desk.py`), scoped to the
-# show its staff are working and refusing two records that both hold accounts.
-# These are the admin's, and the difference is reach rather than behaviour: the
-# merge itself is `exhibitor_merge.merge_exhibitors` either way, because what a
-# merge leaves behind must not depend on who pressed it -- the same rule that
-# makes the exhibitor's cancellation and the office's one implementation.
+# **Only a GaitDesk admin merges, from here or from a show's desk** (the owner's
+# call, 2026-12-14): anybody can sign up as show staff, so an office that could
+# merge, or be told that a record matches, would have a way to somebody's profile
+# that they never gave it. `tests/test_exhibitor_reach.py` fails on a merge door
+# without the admin check. The desk's pair (`routers/show_desk.py`) differs by
+# refusing two records that both hold accounts; the merge itself is
+# `exhibitor_merge.merge_exhibitors` either way, because what a merge leaves
+# behind must not depend on where it was pressed.
 
 
 @exhibitors_router.get(
@@ -2275,12 +2258,11 @@ async def merge_exhibitor(
 ):
     """Fold one exhibitor record into another. The one in the path stays.
 
-    Admin-only, and with none of the desk's guard rails: any two records,
-    including two that each hold a login. That last case is the reason this
-    exists separately — somebody who made a second account is a real thing, the
-    merge moves every entry onto one record, and the account left holding
-    nothing is then an ordinary account to close from Users. A registration desk
-    has no business deciding which of somebody's two logins is the real one.
+    With none of the desk's guard rails: any two records, including two that
+    each hold a login. That last case is the reason this exists separately —
+    somebody who made a second account is a real thing, the merge moves every
+    entry onto one record, and the account left holding nothing is then an
+    ordinary account to close from Users.
 
     Which record survives is the caller's call. The login is not: an account on
     the record being removed moves across, because a merge that left somebody

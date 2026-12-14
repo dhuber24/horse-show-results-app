@@ -22,10 +22,8 @@ import RegistryList from './RegistryList';
  * is how the duplicate above gets made in the first place.
  */
 export default async function AdminExhibitorsPage() {
-  // The admin layout admits secretaries and managers, and `POST
-  // /exhibitors/{id}/merge` is ADMIN-only — so without this a secretary who
-  // reached the URL would get a working list and a 403 on the one button.
-  // Their own merge is the desk's, scoped to the show they are working.
+  // The admin layout admits secretaries and managers, and everything here is
+  // ADMIN-only. No show office merges records (`backend/exhibitor_reach.py`).
   const session = await auth();
   if ((session?.user as { role?: string } | undefined)?.role !== 'ADMIN') redirect('/admin');
 

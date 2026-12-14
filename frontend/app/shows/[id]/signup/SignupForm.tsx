@@ -41,7 +41,7 @@ export default function SignupForm({ showId, data }: { showId: string; data: Sig
           hasLodging ? (
             <>
               You&apos;re signed up for this show. Change your stall, shavings, or camping numbers
-              here any time while registration is open.
+              here until the show starts.
             </>
           ) : (
             <>You&apos;re signed up for this show.</>

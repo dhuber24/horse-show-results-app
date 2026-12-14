@@ -18,11 +18,13 @@ import WaiverRow from './WaiverRow';
 import {
   alsoReleasedIfRemoved,
   COLORS,
+  detailsHidden,
   futurityEnrollment,
   futurityForClass,
   healthAlerts,
   nextFreeBackNumber,
   numbersHorses,
+  onlineSignup,
   paperworkToDo,
   unenrolledFuturityHorses,
 } from './types';
@@ -463,6 +465,7 @@ export default function ExhibitorPanel({
   // on its heading overrides that for this exhibitor until the answer changes.
   // An exhibitor with no horse entered stays open, because "+ Add a horse" lives
   // in it and that is what the class picker sends staff looking for.
+  const hidden = detailsHidden(exhibitor);
   const toDo = paperworkToDo(exhibitor, desk.requires_physical_document_check);
   // Classes starts folded for every exhibitor, at the show office's request,
   // and is not remembered across them: the panel is rebuilt for each person
@@ -928,7 +931,7 @@ export default function ExhibitorPanel({
               the health warnings below, each a jump to its row, and the
               Paperwork section's own "N to sort out" badge — so a count here
               was the same news a third time. */}
-          {toDo === 0 && (
+          {toDo === 0 && !hidden && (
             <span style={{ color: 'var(--success)' }}>✓ Paperwork in good standing</span>
           )}
           {/* The panel's only money figures. Paid is here because billed and
@@ -958,20 +961,49 @@ export default function ExhibitorPanel({
               moment the person is *not* at the counter. Same jump the
               paperwork count makes: open the section wherever it was folded to
               and scroll to it. */}
-          <button
-            type="button"
-            onClick={() => jumpTo('contact', CONTACT_SECTION_ID)}
-            className="hover:underline text-left"
-            style={{ color: COLORS.accent }}
-            title={
-              exhibitor.contact?.has_any
-                ? `Email, telephone and address for ${exhibitor.exhibitor_name}`
-                : `No contact details on ${exhibitor.exhibitor_name}’s profile`
-            }
-          >
-            Contact →
-          </button>
+          {!hidden && (
+            <button
+              type="button"
+              onClick={() => jumpTo('contact', CONTACT_SECTION_ID)}
+              className="hover:underline text-left"
+              style={{ color: COLORS.accent }}
+              title={
+                exhibitor.contact?.has_any
+                  ? `Email, telephone and address for ${exhibitor.exhibitor_name}`
+                  : `No contact details on ${exhibitor.exhibitor_name}’s profile`
+              }
+            >
+              Contact →
+            </button>
+          )}
         </div>
+
+        {hidden && (
+          <div
+            className="mt-3 rounded border px-3 py-2 text-sm space-y-1"
+            style={{ borderColor: 'var(--warning-border)', backgroundColor: 'var(--warning-bg)', color: 'var(--warning-strong)' }}
+          >
+            <p className="font-semibold">{exhibitor.exhibitor_name}&rsquo;s details are hidden</p>
+            <p>
+              They have a GaitDesk account and haven&rsquo;t registered for this show, so your office can&rsquo;t see
+              their contact details, emergency contact, memberships or horse papers here, or enter them in another
+              class.{' '}
+              {onlineSignup(desk) === 'over'
+                ? 'The show is over, so they can’t register for it now.'
+                : 'All of it opens once they register online for this show.'}
+              {onlineSignup(desk) === 'closed' && (
+                <>
+                  {' '}Online sign-up has closed:{' '}
+                  <Link href={`/admin/shows/${showId}/edit`} className="underline">
+                    move its last day
+                  </Link>{' '}
+                  to let them.
+                </>
+              )}
+            </p>
+            <p>Their back number, the classes they are already in and their bill stay here for you to manage.</p>
+          </div>
+        )}
 
         {/* What they asked for on the grounds, quoted verbatim. Read while the
             stall chart is being drawn, which is why it is a field of its own
@@ -1098,15 +1130,17 @@ export default function ExhibitorPanel({
         {/* Entering comes first and what they are already in follows it: the
             desk is usually here to add a class, and with the form at the foot
             of a long entry list it was a scroll away every time. */}
-        <div className="mb-4">
-          <AddEntryForm
-            showId={showId}
-            desk={desk}
-            exhibitor={exhibitor}
-            onAdded={onChanged}
-            key={`${exhibitor.exhibitor_id}-${horseListVersion}`}
-          />
-        </div>
+        {!hidden && (
+          <div className="mb-4">
+            <AddEntryForm
+              showId={showId}
+              desk={desk}
+              exhibitor={exhibitor}
+              onAdded={onChanged}
+              key={`${exhibitor.exhibitor_id}-${horseListVersion}`}
+            />
+          </div>
+        )}
 
         {exhibitor.entries.length === 0 ? (
           <p className="text-sm mb-3" style={{ color: COLORS.muted }}>
@@ -1425,6 +1459,9 @@ export default function ExhibitorPanel({
 
       </Section>
 
+      {/* Hidden details leave only the releases to chase, and no section at a
+          show that has none. */}
+      {(!hidden || exhibitor.waivers?.length > 0) && (
       <Section
         id={PAPERWORK_SECTION_ID}
         title="Paperwork"
@@ -1448,6 +1485,8 @@ export default function ExhibitorPanel({
           </span>
         }
       >
+        {!hidden && (
+        <>
         {/* Dropped entirely at a show whose office does not check cards
             (Paperwork setup, migration 160) — the backend builds no rows. */}
         {checksMemberships && (
@@ -1824,9 +1863,12 @@ export default function ExhibitorPanel({
           )}
         </div>
 
+        </>
+        )}
+
         {exhibitor.waivers && exhibitor.waivers.length > 0 && (
           <>
-            <p className="text-xs font-semibold uppercase tracking-wide mt-4 mb-1" style={{ color: COLORS.accent }}>
+            <p className={`text-xs font-semibold uppercase tracking-wide mb-1 ${hidden ? '' : 'mt-4'}`} style={{ color: COLORS.accent }}>
               Entry blank &amp; releases
             </p>
             {exhibitor.waivers.map((waiver) => (
@@ -1842,6 +1884,7 @@ export default function ExhibitorPanel({
           </>
         )}
       </Section>
+      )}
 
       {/* What they booked (migration 197), as the office sets it to match its
           stall chart. No section at all at a show that sells none of it.
@@ -1890,6 +1933,7 @@ export default function ExhibitorPanel({
           open when the person is *not* there — a lapsed Coggins to chase, a
           balance to ask about. Foldable like the rest, and remembered, so an
           office that never needs it folds it once. */}
+      {!hidden && (
       <Section
         id={CONTACT_SECTION_ID}
         title="Contact"
@@ -1924,6 +1968,7 @@ export default function ExhibitorPanel({
           </>
         )}
       </Section>
+      )}
 
       {/* The office's half of the rule: an exhibitor may cancel their own
           registration while registration is open, and once the show is running
@@ -2010,7 +2055,13 @@ export default function ExhibitorPanel({
                         exhibitor.entries.length === 1 ? 'entry' : 'entries'
                       }, stalls, shavings and camping, and any side pot or futurity entries.`
                     : 'This deletes their registration, along with any stalls, shavings or camping they booked.'}{' '}
-                It cannot be undone{exhibitor.signed_up ? ' — they would have to sign up again' : ''}.
+                It cannot be undone
+                {exhibitor.signed_up
+                  ? ' — they would have to sign up again'
+                  : !hidden && exhibitor.contact?.email_source !== 'account'
+                    ? ' — you would have to type them in again'
+                    : ''}
+                .
               </p>
               <div className="flex items-center gap-3">
                 <button

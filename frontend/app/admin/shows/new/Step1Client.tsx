@@ -202,8 +202,8 @@ export default function Step1Client({
     // Asked of every show (migration 159). Required here, where every show
     // starts, and again to publish — for a show created some other way.
     if (!form.entry_deadline) return 'Choose the last day exhibitors can sign up online.';
-    if (form.entry_deadline > form.start_date)
-      return 'The last day to sign up online can be no later than the show’s first day.';
+    if (form.entry_deadline > form.end_date)
+      return 'The last day to sign up online can be no later than the show’s last day.';
     if (!form.self_entry_closes) return 'Choose until when exhibitors can enter and scratch their own classes.';
     if (form.self_entry_closes === 'on_date') {
       if (!form.self_entry_closes_on)
@@ -468,7 +468,6 @@ export default function Step1Client({
             selfEntryClosesOn={form.self_entry_closes_on}
             endDate={form.end_date}
             onSelfEntryClosesOn={(value) => handleField('self_entry_closes_on', value)}
-            startDate={form.start_date}
             onEntryDeadline={(value) => handleField('entry_deadline', value)}
             onSelfEntryCloses={(value) => {
               setTouched((prev) => ({ ...prev, self_entry: true }));
@@ -549,7 +548,7 @@ export default function Step1Client({
             </select>
             {secretaries.length === 0 && (
               <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
-                No SHOW_SECRETARY accounts found. Switch to &quot;Create new&quot; to add one.
+                There are no show secretaries to pick from. Switch to &quot;Create new&quot; to make an account for one.
               </p>
             )}
           </Field>
@@ -602,6 +601,13 @@ export default function Step1Client({
               Leave all four fields blank to skip creating a secretary now.
             </p>
           </div>
+        )}
+
+        {callerRole !== 'ADMIN' && secretaryUserId !== 'SELF' && (
+          <p className="text-xs" style={{ color: COLORS.muted }}>
+            For a show secretary from outside your organizations who already has a GaitDesk account, create the show
+            first, then invite them by email on the Basics &amp; Staff step.
+          </p>
         )}
       </FoldingSection>
 

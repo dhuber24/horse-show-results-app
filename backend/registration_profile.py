@@ -88,6 +88,20 @@ def owns_horses(copy) -> bool:
     return copy is not None and copy.horses_saved_at is not None
 
 
+#: What else on the exhibitor's own row says something about them that the show may
+#: not read until they register for it. `user` is here for the address they sign in
+#: with.
+_PRIVATE_FIELDS = frozenset(DETAIL_FIELDS) | {
+    "email",
+    "user",
+    "apha_member_number",
+    "apha_member_expiry",
+    "amateur_card_number",
+    "amateur_card_expiry",
+    "amateur_novice_codes",
+}
+
+
 class ShowExhibitorView:
     """An exhibitor as one show sees them.
 
@@ -97,15 +111,25 @@ class ShowExhibitorView:
     `email` -- falls through to the row. Read-only on purpose: nothing written
     to this reaches either record, so a caller cannot write the profile by
     accident through it.
+
+    `hidden` is an account on the roster that never registered for this show
+    (`exhibitor_reach.hidden_at_show`): every detail and membership reads as not
+    given, whatever the profile or an older copy holds.
     """
 
-    __slots__ = ("_exhibitor", "_copy")
+    __slots__ = ("_exhibitor", "_copy", "hidden")
 
-    def __init__(self, exhibitor, copy=None):
+    def __init__(self, exhibitor, copy=None, *, hidden=False):
         object.__setattr__(self, "_exhibitor", exhibitor)
         object.__setattr__(self, "_copy", copy)
+        object.__setattr__(self, "hidden", hidden)
 
     def __getattr__(self, name):
+        if object.__getattribute__(self, "hidden"):
+            if name in _PRIVATE_FIELDS:
+                return None
+            if name in ("registrations", "competition_cards", "documents"):
+                return []
         copy = object.__getattribute__(self, "_copy")
         if name in DETAIL_FIELDS and owns_details(copy):
             return getattr(copy, name)
@@ -122,20 +146,22 @@ class ShowExhibitorView:
         return object.__getattribute__(self, "_exhibitor")
 
 
-def exhibitor_views(exhibitors: Iterable, copies: dict) -> dict:
-    """`{exhibitor_id: view}` for the exhibitors who have a copy at this show.
+def exhibitor_views(exhibitors: Iterable, copies: dict, hidden: Iterable = ()) -> dict:
+    """`{exhibitor_id: view}` for the exhibitors who have a copy at this show, or
+    whose details it may not read (`exhibitor_reach.hidden_at_show`).
 
     What an association rule check over many entries passes in its context as
-    `exhibitor_views` -- see `DefaultRules.exhibitor_of`. Exhibitors with no copy
-    are left out, because their answer is the row the entry already carries.
+    `exhibitor_views` -- see `DefaultRules.exhibitor_of`. Everybody else is left
+    out, because their answer is the row the entry already carries.
     """
+    hidden = frozenset(hidden)
     out = {}
     for exhibitor in exhibitors:
         if exhibitor is None:
             continue
         copy = copies.get(exhibitor.id)
-        if copy is not None:
-            out[exhibitor.id] = ShowExhibitorView(exhibitor, copy)
+        if copy is not None or exhibitor.id in hidden:
+            out[exhibitor.id] = ShowExhibitorView(exhibitor, copy, hidden=exhibitor.id in hidden)
     return out
 
 

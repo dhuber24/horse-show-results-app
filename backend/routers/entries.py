@@ -11,7 +11,7 @@ from backnumbers import (
     resolve_back_number,
     sort_key,
 )
-from company_verification import assert_may_enter
+from exhibitor_reach import assert_may_enter, hidden_at_show
 from database import get_db
 from dependencies import require_admin_or_show_admin
 from models import (
@@ -27,7 +27,7 @@ from models import (
 from horse_eligibility import effective_relationship
 from horse_rider_rules import EntryRules, discipline_names, rides_several_horses
 from horse_rider_rules import refusal as horse_rider_refusal
-from registration_profile import ShowExhibitorView, load_copy, relationship_for
+from registration_profile import exhibitor_views, load_copy, relationship_for
 from futurity_enrollment import release_scratched_enrollments
 from side_pot_membership import (
     assert_pots_joinable,
@@ -122,16 +122,18 @@ def _aqha_class_code(show: Show, class_: Class) -> str | None:
 
 
 async def _association_validation_context(
-    show: Show, class_: Class, db: AsyncSession, exhibitor=None
+    show: Show, class_: Class, db: AsyncSession, role: str, exhibitor=None
 ):
     context = {}
     if exhibitor is not None:
         # The exhibitor's date of birth and memberships as this show holds them,
         # which is not the profile once they changed either on their
         # registration here (migration 145) -- see `DefaultRules.exhibitor_of`.
-        copy = await load_copy(show.id, exhibitor.id, db)
-        if copy is not None:
-            context["exhibitor_views"] = {exhibitor.id: ShowExhibitorView(exhibitor, copy)}
+        context["exhibitor_views"] = exhibitor_views(
+            [exhibitor],
+            {exhibitor.id: await load_copy(show.id, exhibitor.id, db)},
+            await hidden_at_show(db, show.id, role),
+        )
     if show.show_type and show.show_type.code == "AQHA":
         aqha_code = _aqha_class_code(show, class_)
         context["aqha_show_type_id"] = show.show_type_id
@@ -223,10 +225,9 @@ async def create_entry(
         raise HTTPException(400, "This class is closed and is not accepting entries")
     horse = await _get_horse_or_404(body.horse_id, db)
     exhibitor = await _get_exhibitor_or_404(body.exhibitor_id, db)
-    # Not a flag, unlike the rest of an entry's checks: this is who the office may
-    # read, and until GaitDesk has verified the company an entry is a way to read
-    # somebody it has no link to (migration 180).
-    await assert_may_enter(db, show_id, body.exhibitor_id, body.horse_id, x_user_id, x_user_role)
+    # Not a flag, unlike the rest of an entry's checks: an office enters somebody
+    # who registered for this show, or whom it typed in here (`exhibitor_reach.py`).
+    await assert_may_enter(db, show_id, body.exhibitor_id, body.horse_id, x_user_role)
 
     # The APHA division checks that used to sit here are in `rules/apha.py` now,
     # and run below through `rules.validate_entry` like every other association
@@ -356,7 +357,7 @@ async def create_entry(
         entry,
         show,
         class_,
-        await _association_validation_context(show, class_, db, exhibitor),
+        await _association_validation_context(show, class_, db, x_user_role, exhibitor),
     )
     _raise_for_validation_errors(issues)
 
@@ -416,7 +417,7 @@ async def update_entry(
         entry,
         show,
         class_,
-        await _association_validation_context(show, class_, db, entry.exhibitor),
+        await _association_validation_context(show, class_, db, x_user_role, entry.exhibitor),
     )
     _raise_for_validation_errors(issues)
     await db.commit()
@@ -439,7 +440,7 @@ async def replace_entry_team(
     The whole team but the rider who entered it, in order, every time. Open
     whatever the class's state: the office corrects a team after the ring as it
     corrects anything else. Every teammate must already be on the show's roster,
-    so this reaches nobody new and asks `company_verification` nothing -- see
+    so this reaches nobody new and asks `exhibitor_reach` nothing -- see
     `backend/teams.py` for that and the other rules, which the exhibitor's door
     shares.
     """

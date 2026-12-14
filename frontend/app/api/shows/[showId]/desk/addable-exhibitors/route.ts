@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthHeaders, API_URL, safeFetchBackend } from '@/lib/backend-fetch';
 
 /**
- * Who the desk can offer to add to this show: anybody a picker may offer, or until
- * GaitDesk has verified the show's company, only who it can reach (migration 180).
+ * Who the desk's add form finds by name: whoever is on this show already
+ * (`backend/exhibitor_reach.py`). A GaitDesk admin gets everybody.
  */
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ showId: string }> }) {
   const { showId } = await params;

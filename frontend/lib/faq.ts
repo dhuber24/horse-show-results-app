@@ -277,7 +277,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'back-number',
         q: 'How do I get a back number?',
         a: [
-          'On your class registration page you can ask for a number. If nobody else at the show has it, it\'s yours straight away. You can ask while the show is open for sign-up; after that, numbers are printed and the office handles any change.',
+          'On your class registration page you can ask for a number. If nobody else at the show has it, it\'s yours straight away. You can ask until the show starts; after that, the office handles any change. If you sign up once a show is running, you get the lowest free number.',
           'Some shows number each horse rather than each rider. There, each of your horses wears its own number.',
         ],
       },
@@ -286,14 +286,14 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Can I add or scratch classes after I sign up?',
         a: [
           'Yes — choose Add/Drop Classes on the show\'s page. Once the show is running you can usually still enter or scratch a class until it starts. After that, and once its results are posted, only the show office can change it.',
-          'Some shows stop class changes when the show starts, and some have the show office make every class entry and scratch. There, ask the show office.',
+          'Some shows stop class changes on a date they pick, and some have the show office make every class entry and scratch. There, ask the show office.',
         ],
       },
       {
         id: 'missed-deadline',
         q: 'I missed the online sign-up deadline. Can I still enter?',
         a: [
-          'Each show sets the last day to sign up online. After it, the show\'s sign-up button becomes a message to the show office — ask them whether they are still taking entries at the desk.',
+          'Each show sets the last day to sign up online, and some keep it open while the show is running. After it, the show\'s sign-up button becomes a message to the show office — ask them whether they are still taking entries.',
         ],
       },
       {
@@ -314,7 +314,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'cancel-registration',
         q: 'How do I cancel my registration?',
         a: [
-          'Use Cancel my registration at the foot of the My Registration page. You can cancel yourself while the show is open for sign-up, up to the cut-off its show management organization set — some allow it until the show starts, others close it some days before. After that, message the show office and they\'ll do it for you.',
+          'Use Cancel my registration at the foot of the My Registration page. You can cancel yourself up to the cut-off its show management organization set — some allow it until the show starts, others close it some days before. After that, message the show office and they\'ll do it for you.',
           'Cancelling takes off your classes, stalls, futurity entries and side pot buy-ins. Any payment you\'ve already made stays on record for the office to refund.',
         ],
       },
@@ -490,8 +490,8 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         a: [
           'Once you publish it — a draft is hidden from the public. Publishing needs a venue, at least one class, and answers to two questions:',
           [
-            'The last day exhibitors can sign up online.',
-            'Until when exhibitors can enter and scratch their own classes — until each class starts, until the show starts, or never (the show office makes every class change).',
+            'The last day exhibitors can sign up online. It can be any day up to the show\'s last, so they can still sign up while the show is running. Marking the show Completed closes sign-up.',
+            'Until when exhibitors can enter and scratch their own classes — until each class starts, until a date you pick, or never (the show office makes every class change).',
           ],
         ],
       },
@@ -515,6 +515,22 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Can we enter somebody who doesn\'t have an account?',
         a: [
           'Yes. At the registration desk a walk-up needs only a first and last name. You can take their contact details, add their horses, enter their classes and record their payments without them ever creating an account.',
+          'What you type in stays with that show. If they come to another of your shows, type them in again there.',
+        ],
+      },
+      {
+        id: 'find-exhibitor',
+        q: 'Why can\'t we find or add an exhibitor who has an account?',
+        a: [
+          'They register for the show themselves. That puts them on its registration desk and lets your office see their details for that show. You can\'t add them, even if they registered for another of your shows.',
+          'If the last day to sign up online has passed, you can move it to any day up to the show\'s last, even while the show is running. Then they can register.',
+        ],
+      },
+      {
+        id: 'two-records-one-person',
+        q: 'The same exhibitor is on our desk twice. Can we merge them?',
+        a: [
+          'Only GaitDesk can merge exhibitor records, to protect exhibitors\' personal details. If one of the two has nothing on it, remove it from your show. Otherwise [contact us](/contact?topic=running_shows) with the show and both back numbers.',
         ],
       },
       {
@@ -538,7 +554,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'number-horses',
         q: 'Can we give back numbers to horses instead of riders?',
         a: [
-          'Yes. Each show numbers either its exhibitors or its horses. Exhibitors can ask for a number while the show is open for sign-up; the desk can renumber anybody, and auto-assign fills in the rest.',
+          'Yes. Each show numbers either its exhibitors or its horses. Exhibitors can ask for a number until the show starts; the desk can renumber anybody, and auto-assign fills in the rest.',
         ],
       },
       {
@@ -553,7 +569,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Does GaitDesk process payments?',
         a: [
           'GaitDesk builds each exhibitor\'s bill from your fees and records the payments your office collects. Financials shows what has been billed, collected and is still owing, and its reports print or export to CSV.',
-          'With GaitDesk Pro, exhibitors can also pay their balance online, by card or bank, from What I Owe. Choose Connect a Stripe account on the Show Settings tab of My Organization. The money goes straight to your organization\'s own Stripe account, never through GaitDesk, and Stripe charges you its processing fee. You can pass a credit card fee on to exhibitors where surcharges are allowed: you set it there, as a percentage of the balance plus a dollar amount, and exhibitors see it before they pay. Payments made online show on each exhibitor\'s account alongside the ones you record.',
+          'With GaitDesk Pro, exhibitors can also pay their balance online, by card or bank, from What I Owe. Choose Connect a Stripe account on the Payment Settings tab of My Organization. The money goes straight to your organization\'s own Stripe account, never through GaitDesk, and Stripe charges you its processing fee. You can pass a credit card fee on to exhibitors where surcharges are allowed: you set it there, as a percentage of the balance plus a dollar amount, and exhibitors see it before they pay. Payments made online show on each exhibitor\'s account alongside the ones you record.',
         ],
       },
       {
@@ -561,7 +577,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Can every new show start with our usual settings?',
         a: [
           'Yes. On the Show Settings tab of My Organization, set what each new show starts with: the sign-up deadline and class-change window as days before the show, back numbers, which health papers you require, what the desk checks, your stalling rules and your standing notes for exhibitors. Step 1 of a new show fills these in for you, and you can change any of them for that show.',
-          'They are copied when a show is created, so changing them later does not touch a show you have already set up. A show set up from its show bill keeps what the bill says. Your cancellation cut-off and online payment settings are different: they apply to every show you run, straight away.',
+          'They are copied when a show is created, so changing them later does not touch a show you have already set up. A show set up from its show bill keeps what the bill says. Your cancellation cut-off and your Payment Settings are different: they apply to every show you run, straight away.',
         ],
       },
       {
@@ -573,10 +589,18 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         ],
       },
       {
+        id: 'several-organizations',
+        q: 'Can I run more than one organization?',
+        a: [
+          'Yes. Show managers and show secretaries can both have several. On My Organization, press + New organization and give it a name. Each organization has its own staff, show settings, payment settings, plan and invoices, and you switch between them at the top of the page. When more than one of them can set up shows, Step 1 of a new show asks which one it is for.',
+          'To delete one, use Delete this organization at the bottom of its Details tab. It can\'t have any shows or anything left to pay GaitDesk. To close an organization that has run shows, message GaitDesk.',
+        ],
+      },
+      {
         id: 'company-invite',
         q: 'How do we add somebody to our staff or crew?',
         a: [
-          'On the Staff tab of My Organization, open Staff and press Invite staff. Type their email address, choose their role — show manager, show secretary, scribe or gate steward — and press Send invite. Not sure which? Press Role helper for what each one does. GaitDesk emails them a link that works for 14 days. If they already have a GaitDesk account under that address, they sign in to accept it; if not, they make one from the link. Nobody joins until they open it, and only the account under that address can accept it. If the email doesn\'t arrive, press Send again.',
+          'On the Staff tab of My Organization, open Staff and press Invite staff. Type their email address, choose their role — show manager, show secretary, scribe or gate steward — and press Send invite. Not sure which? Press Show Role Details for what each one does. GaitDesk emails them a link that works for 14 days. If they already have a GaitDesk account under that address, they sign in to accept it; if not, they make one from the link. Nobody joins until they open it, and only the account under that address can accept it. If the email doesn\'t arrive, press Send again.',
           'Somebody who already enters shows as an exhibitor keeps everything they have: accepting makes their account a show office or crew account, and they still sign up for other shows with their horses and entries as before.',
         ],
       },
@@ -735,6 +759,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'I\'m a judge. What does GaitDesk hold about me?',
         a: [
           'Your record in GaitDesk\'s judge registry: your name, contact details and association cards. Shows that hire you choose that record, so a correction made once reaches every show you work. If something on it is wrong, tell the show office that hired you.',
+          'Every show office on GaitDesk can read the registry. The public sees only your name, on the shows you judge.',
         ],
       },
     ],
@@ -786,7 +811,15 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'What information about me is public?',
         a: [
           'If you enter a show, its public schedule and results show your name and back number, and your horse with its owner, sire and dam.',
-          'Your contact details, date of birth and bill are not shown publicly. The office of each show you sign up for sees what it needs to run your entries.',
+          'Your contact details, date of birth and bill are not shown publicly.',
+        ],
+      },
+      {
+        id: 'who-sees-my-details',
+        q: 'When can a show see my contact details?',
+        a: [
+          'Only once you register for it. Until then, its office can\'t see your email, phone, address, date of birth, emergency contact, memberships or documents, and can\'t add your account to the show.',
+          'Registering for one show doesn\'t open your details at the same organization\'s other shows. The full rule is in the [Terms](/terms).',
         ],
       },
     ],

@@ -3,10 +3,12 @@
  * exhibitor may do online, and until when (migration 159), and the sentences
  * that state the answers.
  *
- *   1. **The last day to sign up online** — `shows.entry_deadline`, inclusive.
- *      After it, somebody not yet signed up is signed up by the office at the
- *      desk. It closes new sign-ups only: somebody already signed up keeps their
- *      registration to amend until the show starts.
+ *   1. **The last day to sign up online** — `shows.entry_deadline`, inclusive,
+ *      any day up to the show's last. The show starting does not close it. After
+ *      it, somebody not yet signed up asks the office, which moves the day or
+ *      types them in. It closes new sign-ups only: somebody already signed up
+ *      keeps their registration to amend until the show starts, and while it
+ *      runs for as long as sign-up is open (`registration_open`).
  *   2. **How late exhibitors enter and scratch their own classes** —
  *      `shows.self_entry_closes`: until each class starts, never — the show
  *      office makes every class change (migration 185) — or through a day the
@@ -18,8 +20,8 @@
  *
  * Asked on setup Step 1 and on the new-show form, and required to publish. The
  * rules are `backend/self_entry.py`; this file only words them, so a screen
- * never decides for itself whether a door is open — it reads `signup_open` /
- * `class_entry_open` off the payload.
+ * never decides for itself whether a door is open — it reads `signup_open`,
+ * `registration_open` and `class_entry_open` off the payload.
  */
 
 export type SelfEntryCloses = 'class_start' | 'show_start' | 'office_only' | 'on_date';
@@ -50,6 +52,11 @@ export const SELF_ENTRY_OPTIONS: { value: SelfEntryCloses; label: string; hint: 
 export type RegistrationWindow = {
   /** Somebody not yet signed up may sign up online today. */
   signup_open: boolean;
+  /** Details, memberships and horses can still be changed: until the show
+   *  starts, and while it runs for as long as sign-up is open. Stalls already
+   *  booked are the office's once it runs. Optional for a frontend deployed
+   *  ahead of the backend that sends it. */
+  registration_open?: boolean;
   /** The last day to sign up online, `YYYY-MM-DD`; null when not answered. */
   signup_deadline: string | null;
   /** The class doors are open at all; each class's own state still applies. */

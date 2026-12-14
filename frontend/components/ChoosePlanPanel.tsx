@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import PlanAgreementDialog from '@/components/PlanAgreementDialog';
 import BuyProPlus from '@/components/payments/BuyProPlus';
 import { errorMessage } from '@/lib/api-error';
 import { PRO_PLUS, formatDay, formatRate, type CompanyRef, type PlanInfo, type PlanKey } from '@/lib/show-companies';
@@ -11,8 +12,8 @@ import { PRO_PLUS, formatDay, formatRate, type CompanyRef, type PlanInfo, type P
  *
  * Where a company on Free meets the wall -- the New Show page -- and where it
  * changes plan later, on My Organization. Choosing is **agreeing to the price**,
- * so the box must be ticked; nothing is charged now, and each show is
- * invoiced after it runs. The plans and their prices come from the backend
+ * so a pop-up asks them to accept it first (`PlanAgreementDialog`); nothing is
+ * charged now, and each show is invoiced after it runs. The plans and their prices come from the backend
  * (`show_companies.PLANS`); nothing here spells one.
  *
  * Pro+ is paid for up front (migration 173): with online payment set up the
@@ -46,13 +47,16 @@ export default function ChoosePlanPanel({
 }) {
   const router = useRouter();
   const [companyId, setCompanyId] = useState(() => companies.find((c) => !c.personal)?.id ?? companies[0]?.id ?? '');
-  const [agree, setAgree] = useState(false);
+  // The plan waiting on the agreement pop-up.
+  const [choosing, setChoosing] = useState<PlanKey | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asked, setAsked] = useState(proPlusRequested);
 
   const choosable = plans.filter((p) => p.self_serve);
   const proPlus = plans.find((p) => p.key === PRO_PLUS);
+  const agreeingTo = choosable.find((p) => p.key === choosing);
+  const company = companies.find((c) => c.id === companyId);
 
   if (companies.length === 0) {
     return (
@@ -68,7 +72,8 @@ export default function ChoosePlanPanel({
     const res = await fetch(`/api/my-company/${companyId}/plan`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ plan, agree }),
+      // Sent only from the pop-up's *I accept*.
+      body: JSON.stringify({ plan, agree: true }),
     }).catch(() => null);
     const body = res ? await res.json().catch(() => null) : null;
     setBusy(null);
@@ -76,7 +81,7 @@ export default function ChoosePlanPanel({
       setError(errorMessage(body, 'The plan could not be saved. Try again in a moment.'));
       return;
     }
-    setAgree(false);
+    setChoosing(null);
     if (onChosen) onChosen(body);
     else router.refresh();
   }
@@ -161,17 +166,12 @@ export default function ChoosePlanPanel({
               </ul>
               <button
                 type="button"
-                onClick={() => choose(plan.key)}
-                disabled={on || !agree || busy !== null}
-                title={
-                  on
-                    ? `You're on ${plan.label}`
-                    : !agree
-                      ? 'Tick the box below to agree to the price first'
-                      : busy !== null
-                        ? 'Saving…'
-                        : `Move to ${plan.label}`
-                }
+                onClick={() => {
+                  setError(null);
+                  setChoosing(plan.key);
+                }}
+                disabled={on || busy !== null}
+                title={on ? `You're on ${plan.label}` : busy !== null ? 'Saving…' : `Move to ${plan.label}`}
                 className="w-full rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
               >
@@ -181,14 +181,6 @@ export default function ChoosePlanPanel({
           );
         })}
       </div>
-
-      <label className="flex items-start gap-2 text-sm" style={{ color: 'var(--text-deep)' }}>
-        <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} className="mt-1" />
-        <span>
-          I agree that GaitDesk bills my organization, after each show, for every exhibitor registered to it at the
-          plan&apos;s price, and that each show is paid for before my organization sets up its next one.
-        </span>
-      </label>
 
       {proPlus && (
         <div
@@ -230,10 +222,24 @@ export default function ChoosePlanPanel({
         </div>
       )}
 
-      {error && (
+      {error && !agreeingTo && (
         <p role="alert" className="text-sm" style={{ color: 'var(--error)' }}>
           {error}
         </p>
+      )}
+
+      {agreeingTo && (
+        <PlanAgreementDialog
+          plan={agreeingTo}
+          organization={company && !company.personal ? company.name : null}
+          busy={busy !== null}
+          error={error}
+          onAccept={() => choose(agreeingTo.key)}
+          onCancel={() => {
+            setChoosing(null);
+            setError(null);
+          }}
+        />
       )}
     </section>
   );

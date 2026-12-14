@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { errorMessage } from '@/lib/api-error';
-import { holdingText, type MergeSummary as Summary } from '@/lib/exhibitor-merge';
+import { accountMergeNote, holdingText, type MergeSummary as Summary } from '@/lib/exhibitor-merge';
 
 interface Record_ {
   id: string;
@@ -23,11 +23,11 @@ interface Group {
 /**
  * Joining two records of one person, from the registry rather than from a desk.
  *
- * The desk has its own merge, scoped to the show its staff are working. This is
- * the one that reaches everything — including the case the desk deliberately
- * refuses, where both records carry a login. Somebody who made a second account
- * is a real thing; the merge puts every entry on one record, and the account
- * left holding nothing is then an ordinary account to close from Users.
+ * Only a GaitDesk admin joins records, here or at a show's desk, where the two can
+ * be compared answer by answer. This is the one that takes any two — including the
+ * case the desk refuses, where both records carry a login. Somebody who made a
+ * second account is a real thing; the merge puts every entry on one record, and
+ * the account left holding nothing is then an ordinary account to close from Users.
  *
  * Grouped by the reason to suspect a duplicate rather than listed flat, because
  * the two reasons are not equally good and a screen that ran them together
@@ -198,6 +198,7 @@ export default function DuplicatesManager() {
                   other {group.records.length === 2 ? 'record' : 'records'} move onto{' '}
                   <strong>{kept?.full_name}</strong>, which then holds all of it. The others are
                   removed. This cannot be undone in one press.
+                  {accountMergeNote(group.records) && <p className="mt-1.5">{accountMergeNote(group.records)}</p>}
                 </div>
                 <div className="flex items-center gap-2">
                   <button

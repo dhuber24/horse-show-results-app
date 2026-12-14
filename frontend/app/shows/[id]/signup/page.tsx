@@ -53,6 +53,33 @@ export default async function ShowSignupPage({ params }: { params: Promise<{ id:
           <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>{data.show.name}</h1>
           <SignupClosedNotice showId={id} deadline={data.registration.signup_deadline} />
         </div>
+      ) : data.signup && data.show.status === 'ACTIVE' ? (
+        /* Signed up at a running show: what they booked is on the office's stall
+           chart, and the save would refuse it (`BOOKINGS_CLOSED`). Their releases
+           are still signed here. */
+        <div className="mt-6">
+          <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>{data.show.name}</h1>
+          <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
+            You&rsquo;re signed up — {data.exhibitor.full_name}
+          </p>
+          <div
+            className="mt-4 mb-4 rounded-lg border p-3 text-sm"
+            style={{ backgroundColor: 'var(--background)', borderColor: 'var(--border)', color: 'var(--text-deep)' }}
+          >
+            {data.fee_options.length > 0 && (
+              <>
+                The show is under way, so the show office changes stalls, shavings and camping now.{' '}
+                <Link href={`/shows/${id}/contact`} className="font-medium hover:underline" style={{ color: 'var(--accent)' }}>
+                  Message the show office →
+                </Link>{' '}
+              </>
+            )}
+            <Link href={`/shows/${id}/register/classes`} className="font-medium hover:underline" style={{ color: 'var(--accent)' }}>
+              Go to my classes →
+            </Link>
+          </div>
+          <WaiverSignatures showId={id} exhibitorName={data.exhibitor.full_name} />
+        </div>
       ) : data.profile && !data.profile.complete ? (
         /* Step one, enforced on the direct URL as well as in the flow. `PUT
            /signup` refuses while the profile is short, so rendering the stall

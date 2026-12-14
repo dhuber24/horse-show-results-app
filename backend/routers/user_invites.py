@@ -6,7 +6,9 @@ steward, or show secretary -- and gets back an invite URL they can share. The
 invitee opens the URL, chooses a password, and lands with that role, assigned
 to the show that issued the invite. A secretary invited this way works that
 show from outside its company: their own company, as every show secretary has
-one (migration 143), and the show's `show_secretaries` row.
+one (migration 143), and the show's `show_secretaries` row. A show manager or
+secretary who already has an account gets no link: the invite puts them on the
+show (`_put_account_on_show`).
 
 SMTP email delivery is intentionally out of scope for this pass — the
 `accept_url` is returned in the create response so the issuer can paste it
@@ -44,9 +46,10 @@ from dependencies import (
     safe_uuid,
 )
 from models import Show, ShowCompanyCrew, ShowGateSteward, ShowScribe, ShowSecretary, User, UserInvite
-from show_access import works_show
+from show_access import SHOW_OFFICE_TABLES, works_show
 from schemas import (
     UserInviteAcceptBody,
+    UserInviteAddedOut,
     UserInviteByTokenOut,
     UserInviteCreate,
     UserInviteCreateResult,
@@ -95,9 +98,40 @@ async def _assert_show_access(
             raise HTTPException(403, message)
 
 
+async def _put_account_on_show(db: AsyncSession, show_id: UUID, role: str, account: User) -> dict:
+    """A show manager or secretary who already has an account, invited to one show:
+    on it at once, as a guest, under the role their account has.
+
+    The staff pickers list an office's own people and nobody else
+    (`people.list_users_by_role`), so the address is how it brings in anybody from
+    outside. It learns the name on the account and which of the two it is. Every
+    other account is sent to My Organization, where the person accepts for
+    themselves what joining does to it (`company_invites.py`).
+    """
+    if role not in SHOW_OFFICE_TABLES:
+        raise HTTPException(
+            409,
+            "That email already has a GaitDesk account. Look for them under Pick existing. If they "
+            "aren't listed, invite them from My Organization, and pick them here once they accept.",
+        )
+    table = SHOW_OFFICE_TABLES.get(account.role)
+    if table is None:
+        raise HTTPException(
+            409,
+            "That email has a GaitDesk account, but not a show manager's or secretary's. Invite them "
+            "from My Organization instead, where they can accept the role. They join your staff for "
+            "every show.",
+        )
+    if await works_show(db, show_id, account.id, account.role):
+        raise HTTPException(409, f"{account.full_name} already works this show.")
+    db.add(table(show_id=show_id, user_id=account.id))
+    await db.commit()
+    return {"added_name": account.full_name}
+
+
 @router.post(
     "/",
-    response_model=UserInviteCreateResult,
+    response_model=UserInviteCreateResult | UserInviteAddedOut,
     status_code=201,
     dependencies=[Depends(require_admin_or_show_admin)],
 )
@@ -131,15 +165,10 @@ async def create_invite(
     if existing.scalar_one_or_none():
         raise HTTPException(409, "A pending invite for this email and show already exists")
 
-    # Already a user with this email? Block — they don't need an invite.
-    existing_user = await db.execute(
-        select(User).where(User.email == email_norm)
-    )
-    if existing_user.scalar_one_or_none():
-        raise HTTPException(
-            409,
-            "A user with this email already exists. Assign them from the existing-user list instead.",
-        )
+    # Somebody with an account needs no link.
+    account = await _account_for(db, email_norm)
+    if account is not None:
+        return await _put_account_on_show(db, body.show_id, body.role, account)
 
     invite = UserInvite(
         token=_generate_token(),

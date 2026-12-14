@@ -24,6 +24,7 @@ from self_entry import (
     class_under_way,
     entry_refusal,
     registration_answered,
+    registration_open,
     registration_window,
     scratch_refusal,
     self_entry_statuses,
@@ -264,9 +265,26 @@ def test_an_unanswered_deadline_leaves_sign_up_open_until_the_show_starts():
     assert not signup_open("ACTIVE", None)
 
 
-@pytest.mark.parametrize("status", ["DRAFT", "ACTIVE", "COMPLETED"])
-def test_a_deadline_never_opens_sign_up_outside_published(status):
+def test_the_show_starting_does_not_close_sign_up_before_its_last_day():
+    """The owner's call, 2026-12-14: an office may take sign-ups until the show is over."""
+    assert signup_open("ACTIVE", DEADLINE, as_of=date(2026, 9, 30))
+    assert signup_open("ACTIVE", DEADLINE, as_of=DEADLINE)
+    assert not signup_open("ACTIVE", DEADLINE, as_of=date(2026, 10, 2))
+
+
+@pytest.mark.parametrize("status", ["DRAFT", "COMPLETED"])
+def test_a_deadline_never_opens_sign_up_at_a_show_that_is_not_on(status):
     assert not signup_open(status, DEADLINE, as_of=date(2026, 9, 1))
+
+
+def test_a_registration_is_open_to_change_until_the_show_starts_and_then_while_sign_up_is():
+    after, before = date(2026, 10, 2), date(2026, 9, 30)
+    assert registration_open("PUBLISHED", DEADLINE, as_of=after)
+    assert registration_open("ACTIVE", DEADLINE, as_of=before)
+    assert not registration_open("ACTIVE", DEADLINE, as_of=after)
+    assert not registration_open("ACTIVE", None)
+    assert not registration_open("COMPLETED", DEADLINE, as_of=before)
+    assert not registration_open("DRAFT", DEADLINE, as_of=before)
 
 
 def make_show(
@@ -284,12 +302,18 @@ def test_the_window_reports_both_answers_and_whether_each_is_open():
     window = registration_window(make_show(status="ACTIVE"), as_of=date(2026, 10, 3))
     assert window == {
         "signup_open": False,
+        "registration_open": False,
         "signup_deadline": DEADLINE,
         "class_entry_open": False,
         "class_entry_closes": SHOW_START,
         "class_entry_closes_on": None,
         "answered": True,
     }
+
+
+def test_a_running_shows_window_is_open_through_its_last_day_to_sign_up():
+    window = registration_window(make_show(status="ACTIVE"), as_of=DEADLINE)
+    assert window["signup_open"] and window["registration_open"]
 
 
 def test_the_window_reads_an_unanswered_show_as_class_start_and_says_so():

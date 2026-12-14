@@ -14,8 +14,8 @@ from fastapi import HTTPException
 
 import dependencies
 from dependencies import require_admin, require_admin_or_show_admin
-from routers import judges as judges_router
 from routers import people as people_router
+from routers import show_judges
 from routers.judges import list_judges
 from routers.people import (
     exhibitors_router,
@@ -24,6 +24,7 @@ from routers.people import (
     get_exhibitor_my_horses,
     get_exhibitor_owned_horses,
     list_exhibitor_competition_cards,
+    list_exhibitor_names,
     list_exhibitor_registrations,
     list_users_by_role,
     users_router,
@@ -142,7 +143,7 @@ def test_an_office_that_cannot_reach_somebody_cannot_read_their_horses(role, mon
     assert refused.value.status_code == 403
 
 
-def test_somebody_in_an_unverified_office_still_reads_their_own_horses(monkeypatch):
+def test_somebody_in_an_office_still_reads_their_own_horses(monkeypatch):
     _reaching(monkeypatch, False)
     assert _read(get_exhibitor_my_horses, OWNER, "SHOW_MANAGER") == []
 
@@ -151,14 +152,22 @@ def test_they_can_read_their_own_horse_list():
     assert _read(get_exhibitor_my_horses, OWNER, "EXHIBITOR") == []
 
 
+def test_the_names_anybody_can_list_are_people_with_accounts():
+    """Any signed-in account reads it, so somebody a show office typed in, who is seen
+    only at that show, is not on it."""
+    db = _Db(rows=[SimpleNamespace(id=uuid4(), full_name="Pat Lee", user_id=uuid4(), created_by_user_id=None)])
+    assert [person.full_name for person in asyncio.run(list_exhibitor_names(user_id=STRANGER, db=db))] == ["Pat Lee"]
+    assert str(db.query.whereclause) == "exhibitors.user_id IS NOT NULL"
+
+
 # ── The staff pickers ─────────────────────────────────────────────────────────
 
 
-def _verified_caller(monkeypatch, answer):
-    async def is_verified(*_args, **_kwargs):
-        return answer
+def _colleagues(monkeypatch, *people):
+    async def colleagues(*_args, **_kwargs):
+        return list(people)
 
-    monkeypatch.setattr(people_router, "caller_is_verified", is_verified)
+    monkeypatch.setattr(people_router, "colleagues_of", colleagues)
 
 
 def _by_role(role, caller, monkeypatch, rows=(), db=None):
@@ -186,27 +195,14 @@ def test_nobody_outside_the_office_can_list_staff(caller, monkeypatch):
 @pytest.mark.parametrize("caller", OFFICE)
 @pytest.mark.parametrize("role", OFFICE)
 def test_the_office_can_list_who_it_can_pick(caller, role, monkeypatch):
-    _verified_caller(monkeypatch, True)
+    _colleagues(monkeypatch, uuid4())
     person = SimpleNamespace(full_name="Sam Reed")
     assert _by_role(role, caller, monkeypatch, [person]) == [person]
 
 
-def test_a_verified_office_picks_from_every_office_account(monkeypatch):
-    _verified_caller(monkeypatch, True)
-    db = _Db()
-    _by_role("SHOW_SECRETARY", "SHOW_MANAGER", monkeypatch, db=db)
-    assert "users.id IN" not in str(db.query)
-
-
-def test_an_unverified_office_picks_only_from_its_own_people(monkeypatch):
+def test_an_office_picks_only_from_its_own_people(monkeypatch):
     """Every other office account's login is no business of a stranger's."""
-    _verified_caller(monkeypatch, False)
-    colleague = uuid4()
-
-    async def colleagues(*_args, **_kwargs):
-        return [colleague]
-
-    monkeypatch.setattr(people_router, "colleagues_of", colleagues)
+    _colleagues(monkeypatch, uuid4())
     db = _Db()
     _by_role("SHOW_SECRETARY", "SHOW_MANAGER", monkeypatch, db=db)
     assert "users.id IN" in str(db.query)
@@ -227,7 +223,6 @@ def test_a_picker_carries_who_somebody_is_and_nothing_about_their_account():
 
 def _judge():
     return SimpleNamespace(
-        created_by_user_id=None,
         id=uuid4(),
         first_name="Pat",
         last_name="Lane",
@@ -242,32 +237,45 @@ def _judge():
 
 
 def _judges(role, judge):
-    return asyncio.run(
-        list_judges(include_inactive=False, x_user_id=STRANGER, x_user_role=role, db=_Db(rows=[judge]))
-    )
-
-
-def _contact_rule(monkeypatch, answer):
-    async def rule(*_args, **_kwargs):
-        return lambda _judge: answer
-
-    monkeypatch.setattr(judges_router, "judge_contact_rule", rule)
+    return asyncio.run(list_judges(include_inactive=False, x_user_role=role, db=_Db(rows=[judge])))
 
 
 @pytest.mark.parametrize("role", OFFICE)
-def test_the_office_reads_a_judges_contact_details_but_not_their_login(role, monkeypatch):
-    _contact_rule(monkeypatch, True)
+def test_any_office_reads_a_judges_contact_details_but_not_their_login(role):
+    """The registry is every office's to read, whoever typed the judge in."""
     answer = _judges(role, _judge())[0]
     assert answer.email == "pat@example.com" and answer.phone == "555-0100"
     assert answer.user_id is None and answer.user_email is None
 
 
+def _on_the_panel():
+    return SimpleNamespace(
+        id=uuid4(), show_id=uuid4(), judge_id=uuid4(), judge=_judge(), sort_order=0, created_at=None
+    )
+
+
 @pytest.mark.parametrize("role", OFFICE)
-def test_an_unverified_office_gets_a_judges_name_and_not_their_contact_details(role, monkeypatch):
-    _contact_rule(monkeypatch, False)
-    answer = _judges(role, _judge())[0]
-    assert answer.first_name == "Pat"
-    assert answer.email is None and answer.phone is None
+def test_the_office_reads_the_contact_details_of_a_judge_on_its_show(role, monkeypatch):
+    async def nothing(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(show_judges, "_assert_show_access", nothing)
+    monkeypatch.setattr(show_judges, "_get_show_or_404", nothing)
+    db = _Db(rows=[_on_the_panel()])
+    answer = asyncio.run(
+        show_judges.list_show_judges(uuid4(), x_api_key=KEY, x_user_id=STRANGER, x_user_role=role, db=db)
+    )
+    assert answer[0]["email"] == "pat@example.com" and answer[0]["phone"] == "555-0100"
+    assert "user_email" not in answer[0]
+
+
+def test_the_public_gets_a_judges_name_and_nothing_to_reach_them_by(monkeypatch):
+    async def nothing(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr(show_judges, "_get_show_or_404", nothing)
+    answer = asyncio.run(show_judges.list_show_judges_public(uuid4(), db=_Db(rows=[_on_the_panel()])))
+    assert set(answer[0]) == {"id", "judge_id", "first_name", "last_name", "sort_order"}
 
 
 def test_an_admin_reads_a_judges_login():

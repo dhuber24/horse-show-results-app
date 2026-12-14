@@ -1,14 +1,15 @@
 'use client';
 
-import { useId } from 'react';
-import { SELF_ENTRY_OPTIONS, type SelfEntryCloses } from '@/lib/registration-window';
+import SelfEntryQuestion from '@/components/SelfEntryQuestion';
+import { formatDeadline, type SelfEntryCloses } from '@/lib/registration-window';
 
 /**
  * The two registration questions every show answers (migration 159): the last
  * day to sign up online, and how late exhibitors enter and scratch their own
  * classes — until each class starts, never, or through a date the office picks
  * here (migration 206; the date box appears once that answer is chosen). See
- * `lib/registration-window.ts`.
+ * `lib/registration-window.ts`. The second is `SelfEntryQuestion`, which the
+ * organization's Show Settings draws too.
  *
  * Controlled, with no save of its own: it sits inside the new-show form and the
  * Step 1 form, and each saves it with the rest of the show. Required to publish
@@ -19,7 +20,6 @@ export default function RegistrationQuestions({
   entryDeadline,
   selfEntryCloses,
   selfEntryClosesOn,
-  startDate,
   endDate,
   onEntryDeadline,
   onSelfEntryCloses,
@@ -31,9 +31,7 @@ export default function RegistrationQuestions({
   selfEntryCloses: SelfEntryCloses | '';
   /** The last day of an `on_date` answer, `YYYY-MM-DD`, or ''. */
   selfEntryClosesOn: string;
-  /** The show's first day, `YYYY-MM-DD` or ''. The deadline may not pass it. */
-  startDate: string;
-  /** The show's last day, `YYYY-MM-DD` or ''. The class-changes date may not pass it. */
+  /** The show's last day, `YYYY-MM-DD` or ''. Neither date may pass it. */
   endDate: string;
   onEntryDeadline: (value: string) => void;
   onSelfEntryCloses: (value: SelfEntryCloses) => void;
@@ -42,15 +40,16 @@ export default function RegistrationQuestions({
    *  new-show form, which refuses to create the show without them). */
   unansweredNote?: string | null;
 }) {
-  // One radio group per form: the name must not collide with another on the page.
-  const group = useId();
-  // Sign-up closes when the show opens whatever the date says, so a later day
-  // is a deadline the app would never keep. The backend refuses it too.
-  const afterStart = Boolean(entryDeadline && startDate && entryDeadline > startDate);
+  // A day after the show is over would never close anything, for either
+  // question. The backend refuses it too.
+  const signupAfterEnd = Boolean(entryDeadline && endDate && entryDeadline > endDate);
   const onDate = selfEntryCloses === 'on_date';
-  // A day after the show is over would never close anything. The backend
-  // refuses it too.
   const closesAfterEnd = Boolean(onDate && selfEntryClosesOn && endDate && selfEntryClosesOn > endDate);
+  // Allowed, and easy not to notice: the last people to sign up can't enter
+  // themselves in anything.
+  const classesCloseFirst = Boolean(
+    onDate && selfEntryClosesOn && entryDeadline && !signupAfterEnd && selfEntryClosesOn < entryDeadline,
+  );
   const unanswered = !entryDeadline || !selfEntryCloses || (onDate && !selfEntryClosesOn);
 
   return (
@@ -66,69 +65,44 @@ export default function RegistrationQuestions({
         <input
           type="date"
           value={entryDeadline}
-          max={startDate || undefined}
+          max={endDate || undefined}
           onChange={(e) => onEntryDeadline(e.target.value)}
-          aria-invalid={afterStart || undefined}
+          aria-invalid={signupAfterEnd || undefined}
           className="w-full sm:w-56 border rounded px-3 py-2"
-          style={{ borderColor: afterStart ? 'var(--error)' : 'var(--border)' }}
+          style={{ borderColor: signupAfterEnd ? 'var(--error)' : 'var(--border)' }}
         />
-        <span className="block text-xs mt-1" style={{ color: afterStart ? 'var(--error)' : 'var(--muted)' }}>
-          {afterStart
-            ? 'This can be no later than the show’s first day.'
-            : 'Exhibitors can sign up through the end of this day.'}
+        <span className="block text-xs mt-1" style={{ color: signupAfterEnd ? 'var(--error)' : 'var(--muted)' }}>
+          {signupAfterEnd
+            ? 'This can be no later than the show’s last day.'
+            : 'Any day up to the show’s last. Exhibitors can sign up through the end of it, even while the show is In Progress. Marking the show Completed closes sign-up.'}
         </span>
       </label>
 
-      <fieldset className="space-y-1.5">
-        <legend className="text-sm mb-1" style={{ color: 'var(--foreground)' }}>
-          Until when can exhibitors enter and scratch their own classes? *
-        </legend>
-        {SELF_ENTRY_OPTIONS.map((option) => (
-          <div key={option.value} className="space-y-1.5">
-            <label className="flex items-start gap-2">
-              <input
-                type="radio"
-                name={group}
-                value={option.value}
-                checked={selfEntryCloses === option.value}
-                onChange={() => onSelfEntryCloses(option.value)}
-                className="mt-1"
-              />
-              <span className="text-sm" style={{ color: 'var(--foreground)' }}>
-                {option.label}
-                <span className="block text-xs" style={{ color: 'var(--muted)' }}>
-                  {option.hint}
-                </span>
-              </span>
-            </label>
-            {option.value === 'on_date' && onDate && (
-              // Outside the radio's label, so clicking the box does not re-pick it.
-              <div className="ml-6">
-                <input
-                  type="date"
-                  value={selfEntryClosesOn}
-                  max={endDate || undefined}
-                  onChange={(e) => onSelfEntryClosesOn(e.target.value)}
-                  aria-label="Last day exhibitors can enter and scratch their own classes"
-                  aria-invalid={closesAfterEnd || !selfEntryClosesOn || undefined}
-                  className="w-full sm:w-56 border rounded px-3 py-2"
-                  style={{ borderColor: closesAfterEnd ? 'var(--error)' : 'var(--border)' }}
-                />
-                <span
-                  className="block text-xs mt-1"
-                  style={{ color: closesAfterEnd ? 'var(--error)' : 'var(--muted)' }}
-                >
-                  {closesAfterEnd
-                    ? 'This can be no later than the show’s last day.'
-                    : !selfEntryClosesOn
-                      ? 'Pick the last day.'
-                      : 'Exhibitors can make class changes through the end of this day.'}
-                </span>
-              </div>
-            )}
-          </div>
-        ))}
-      </fieldset>
+      <SelfEntryQuestion value={selfEntryCloses} onChange={onSelfEntryCloses} required>
+        <input
+          type="date"
+          value={selfEntryClosesOn}
+          max={endDate || undefined}
+          onChange={(e) => onSelfEntryClosesOn(e.target.value)}
+          aria-label="Last day exhibitors can enter and scratch their own classes"
+          aria-invalid={closesAfterEnd || !selfEntryClosesOn || undefined}
+          className="w-full sm:w-56 border rounded px-3 py-2"
+          style={{ borderColor: closesAfterEnd ? 'var(--error)' : 'var(--border)' }}
+        />
+        <span className="block text-xs mt-1" style={{ color: closesAfterEnd ? 'var(--error)' : 'var(--muted)' }}>
+          {closesAfterEnd
+            ? 'This can be no later than the show’s last day.'
+            : !selfEntryClosesOn
+              ? 'Pick the last day.'
+              : 'Exhibitors can make class changes through the end of this day.'}
+        </span>
+        {classesCloseFirst && !closesAfterEnd && (
+          <span className="block text-xs mt-1" style={{ color: 'var(--warning)' }}>
+            Sign-up stays open through {formatDeadline(entryDeadline)}. Anybody who signs up after this day needs your
+            office to enter their classes.
+          </span>
+        )}
+      </SelfEntryQuestion>
 
       {unanswered && unansweredNote && (
         <p className="text-xs" style={{ color: 'var(--warning)' }}>

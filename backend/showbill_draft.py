@@ -295,8 +295,8 @@ def draft_from_read(
 
     # --- The show row ---
     entry_deadline = _as_date(show_x.get("entry_deadline"))
-    # After the show starts is not allowed: left blank for the office to set.
-    if entry_deadline and entry_deadline > start_date:
+    # After the show is over is not allowed: left blank for the office to set.
+    if entry_deadline and entry_deadline > end_date:
         entry_deadline = None
     cvi_days = show_x.get("health_certificate_valid_days") or 30
     show = {

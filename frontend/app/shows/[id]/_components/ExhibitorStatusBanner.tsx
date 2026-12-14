@@ -31,25 +31,26 @@ export default function ExhibitorStatusBanner({
   showId,
   showStatus,
   standing,
-  signupOpen = true,
+  signupOpen,
   classesOfficeOnly = false,
 }: {
   showId: string;
   showStatus: string;
   standing: MyShowStanding | null;
-  /** `signup_open` off the show payload: somebody not yet signed up may still
-   *  sign up online. Only read while the show is published. */
-  signupOpen?: boolean;
+  /** Somebody not yet signed up may still sign up online, the show under way or
+   *  not (`signupIsOpen`). */
+  signupOpen: boolean;
   /** The show office makes every class entry and scratch
    *  (`self_entry_closes = 'office_only'`, migration 185), so the classes link
    *  only shows what they are entered in. */
   classesOfficeOnly?: boolean;
 }) {
-  const registrationOpen = showStatus === 'PUBLISHED';
   // A new sign-up — including signing up again after cancelling, and finishing
   // one the office started — closes on the show's last day to sign up online.
-  // Somebody already signed up keeps `registrationOpen` to amend theirs.
-  const canSignUp = registrationOpen && signupOpen;
+  // Somebody already signed up has until the show starts to change a stall or ask
+  // for a back number.
+  const beforeTheShow = showStatus === 'PUBLISHED';
+  const running = showStatus === 'ACTIVE';
   const entryCount = standing?.entry_count ?? 0;
   // Whether the show sells stalls, shavings or camping. Unknown keeps the
   // wording that mentions them.
@@ -74,7 +75,7 @@ export default function ExhibitorStatusBanner({
             : 'Your classes have been released.'}{' '}
           Anything you had already paid stays on your account for the show office to refund.
         </p>
-        {canSignUp && (
+        {signupOpen && (
           <div className="mt-2">
             {/* Signing up again is the same call on the same row, so a back
                 number and any payment history survive it. */}
@@ -118,7 +119,7 @@ export default function ExhibitorStatusBanner({
               without saying where is worse than saying nothing. */}
           {/* Not at a show that numbers horses or pairs (migrations 161,
               178): there the number comes with each horse entered. */}
-          {standing.back_number == null && !numbersEachHorse(standing.back_number_per) && registrationOpen && (
+          {standing.back_number == null && !numbersEachHorse(standing.back_number_per) && beforeTheShow && (
             <>
               {' '}
               <Link
@@ -142,7 +143,14 @@ export default function ExhibitorStatusBanner({
           </p>
         )}
         <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-sm font-medium">
-          {registrationOpen && (
+          {/* A running show's classes have a tile of their own below. Releases
+              have nowhere else. */}
+          {running && unsigned > 0 && (
+            <Link href={`/shows/${showId}/signup`} className="hover:underline" style={{ color: 'var(--accent)' }}>
+              Sign releases →
+            </Link>
+          )}
+          {beforeTheShow && (
             <>
               <Link href={classesHref} className="hover:underline" style={{ color: 'var(--accent)' }}>
                 {classesOfficeOnly
@@ -187,7 +195,7 @@ export default function ExhibitorStatusBanner({
             ? 'You haven’t completed sign-up, so the office has no stall, shavings or camping numbers for you.'
             : 'You haven’t completed sign-up for this show yet.'}
         </p>
-        {canSignUp && (
+        {signupOpen && (
           <div className="mt-2">
             <Link
               href={`/shows/${showId}/register`}

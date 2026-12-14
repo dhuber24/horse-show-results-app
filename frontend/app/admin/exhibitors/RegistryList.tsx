@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { errorMessage } from '@/lib/api-error';
-import { holdingText, type MergeSummary } from '@/lib/exhibitor-merge';
+import { accountMergeNote, holdingText, type MergeSummary } from '@/lib/exhibitor-merge';
 
 interface RegistryRow {
   id: string;
@@ -355,6 +355,9 @@ export default function RegistryList() {
             <strong>{(keepId === pairFrom.id ? pairFrom : pairWith).full_name}</strong>, and the
             other record is removed. Nothing here has checked that these are the same person.
             This cannot be undone in one press.
+            {accountMergeNote([pairFrom, pairWith]) && (
+              <p className="mt-1.5">{accountMergeNote([pairFrom, pairWith])}</p>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">

@@ -20,7 +20,7 @@ These are the rules this part of the app keeps and the reasons behind them. One 
 | The payment form (card or bank, quote, pay) | `frontend/components/payments/StripePaymentForm.tsx`, `frontend/lib/payments.ts` |
 | A bank account waiting on its microdeposit | `stripe_gateway.on_its_way` / `payer_status`, `routers.payments.payment_result`, `frontend/components/payments/BankVerificationNote.tsx` |
 | Stripe's webhook, forwarded untouched | `frontend/app/api/stripe/webhook/route.ts`, `.../webhook/connect/route.ts` |
-| Invoices (Subscription tab) and online payments (Show Settings tab) on My Organization | `frontend/app/admin/my-company/CompanyBilling.tsx` |
+| Invoices (Subscription tab) and online payments (Payment Settings tab) on My Organization | `frontend/app/admin/my-company/CompanyBilling.tsx` |
 | Issuing and managing invoices (admin) | `frontend/app/admin/companies/[id]/UsageStatement.tsx`, `CompanyInvoices.tsx` |
 | An exhibitor paying their balance | `frontend/app/shows/[id]/my-bill/PayOnline.tsx` |
 | Subscribing to Pro | `frontend/app/profile/registry/RegistryManager.tsx` (`SubscribeActions`) |

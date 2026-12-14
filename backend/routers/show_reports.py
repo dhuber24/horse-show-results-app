@@ -30,6 +30,7 @@ from data_export import build_data_export
 from database import get_db
 from dependencies import require_admin_or_show_admin
 from high_point import _shown
+from exhibitor_reach import hidden_at_show
 from registration_profile import ShowExhibitorView, exhibitor_views, load_copies_for_show
 from teams import horse_label, is_team_class, rider_label, teammates_of
 from judging import effective_score, is_overridden
@@ -96,8 +97,9 @@ def judge_name(judge: Optional[Judge]) -> Optional[str]:
     return f"{judge.first_name or ''} {judge.last_name or ''}".strip() or None
 
 
-async def _load_record(show_id: UUID, db: AsyncSession) -> dict:
-    """The whole show, in a fixed number of queries.
+async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
+    """The whole show, in a fixed number of queries, as `role` may read it: the
+    details of somebody who never registered are left out (`exhibitor_reach.py`).
 
     Everything the reports need, shaped once. A per-report query would be easier
     to write and would let two reports disagree about the same class, which is
@@ -193,7 +195,9 @@ async def _load_record(show_id: UUID, db: AsyncSession) -> dict:
     # The membership each exhibitor gave this show, where they changed it on
     # their registration (migration 145).
     views = exhibitor_views(
-        (e.exhibitor for e in entry_rows), await load_copies_for_show(show_id, db)
+        (e.exhibitor for e in entry_rows),
+        await load_copies_for_show(show_id, db),
+        await hidden_at_show(db, show_id, role),
     )
 
     def member(exhibitor) -> tuple[Optional[str], Optional[object]]:
@@ -396,7 +400,7 @@ async def _load_record(show_id: UUID, db: AsyncSession) -> dict:
     }
 
 
-async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession) -> dict:
+async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, role: str) -> dict:
     """What the Data Export carries beyond the association reports.
 
     Added to an already-loaded record rather than folded into `_load_record`,
@@ -490,6 +494,7 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession) -> 
     exhibitors: dict = {}
     if exhibitor_ids:
         copies = await load_copies_for_show(show_id, db, exhibitor_ids)
+        hidden = await hidden_at_show(db, show_id, role)
         # A login's address is the authority where there is one;
         # `exhibitors.email` is what the office was given at the counter.
         login_emails = dict((await db.execute(
@@ -516,7 +521,7 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession) -> 
             .options(selectinload(Exhibitor.registrations))
             .where(Exhibitor.id.in_(exhibitor_ids))
         )).scalars().all():
-            view = ShowExhibitorView(row, copies.get(row.id))
+            view = ShowExhibitorView(row, copies.get(row.id), hidden=row.id in hidden)
             memberships = {
                 reg.association_id: {"number": reg.member_number, "expires_at": reg.expires_at}
                 for reg in view.registrations
@@ -534,8 +539,8 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession) -> 
                 "state": view.state,
                 "zip": view.zip,
                 "phone": view.phone,
-                "email": login_emails.get(row.id) or view.email,
-                "competition_cards": cards.get(row.id, []),
+                "email": None if view.hidden else login_emails.get(row.id) or view.email,
+                "competition_cards": [] if view.hidden else cards.get(row.id, []),
                 "memberships": memberships,
             }
 
@@ -654,7 +659,7 @@ async def get_retention_archive(
     judge hands to the office, and nothing the app can generate is that document.
     """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    record = await _load_record(show_id, db)
+    record = await _load_record(show_id, db, x_user_role)
 
     unposted = [c for c in record["classes"] if not c["results_published_at"]]
     caveats = [
@@ -715,8 +720,8 @@ async def get_data_export(
     association reports beside it are not.
     """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    record = await _load_record(show_id, db)
-    record["export"] = await _load_export_extras(show_id, record, db)
+    record = await _load_record(show_id, db, x_user_role)
+    record["export"] = await _load_export_extras(show_id, record, db, x_user_role)
     return {
         "show_id": record["show_id"],
         "show_name": record["show_name"],
@@ -736,7 +741,7 @@ async def get_show_report(
 ):
     """Run one report."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    record = await _load_record(show_id, db)
+    record = await _load_record(show_id, db, x_user_role)
 
     report = build_report(slug, record)
     if report is None:

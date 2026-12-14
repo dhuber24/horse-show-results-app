@@ -1,10 +1,13 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
+import { useRouter } from 'next/navigation';
 import type { GaitDeskInvoice, SettleUp } from '@/lib/payments';
 import type { PlanInfo } from '@/lib/show-companies';
 import type { OnlinePayments } from './CompanyBilling';
 import DetailsTab from './DetailsTab';
+import NewOrganization from './NewOrganization';
+import PaymentSettingsTab from './PaymentSettingsTab';
 import ShowSettingsTab from './ShowSettingsTab';
 import StaffTab from './StaffTab';
 import SubscriptionTab from './SubscriptionTab';
@@ -70,11 +73,12 @@ function TabButton({
 }
 
 /**
- * My Organization, in four tabs (migration 217): the company's **details**, its
+ * My Organization, in five tabs (migration 217): the company's **details**, its
  * **staff** and crew, its **show settings** -- what every new show starts with,
- * and the policies that hold at all of them -- and its **subscription** to
- * GaitDesk, with the invoices. Somebody in more than one company picks which
- * one first.
+ * and how late exhibitors cancel -- its **payment settings**, the Stripe account
+ * exhibitors pay online, and its **subscription** to GaitDesk, with the
+ * invoices. Somebody in more than one company picks which one first, and makes
+ * another there.
  *
  * The tab and company ride in the address (`?tab=&company=`), so a refresh or
  * a shared link lands on the same screen; the page picks the first tab.
@@ -100,16 +104,24 @@ export default function MyCompanyTabs({
   stripeCompanyId: string | null;
   openInvoiceId: string | null;
 }) {
+  const router = useRouter();
   const [companies, setCompanies] = useState<MyCompany[]>(initialCompanies);
   const [selectedId, setSelectedId] = useState<string | null>(initialCompanyId ?? initialCompanies[0]?.id ?? null);
   const [tab, setTab] = useState<MyCompanyTab>(initialTab);
 
+  // The page reads what each company's tabs need, so it is what loads a new one,
+  // and it starts these tabs over (its `key`). One load: a new address is enough.
+  const onCreated = (made: MyCompany) => router.push(`/admin/my-company?tab=details&company=${made.id}`);
+
   const company = companies.find((c) => c.id === selectedId) ?? companies[0];
   if (!company) {
     return (
-      <p className="text-sm" style={{ color: 'var(--muted)' }}>
-        You are not in a show management organization yet. Message GaitDesk and they will set one up.
-      </p>
+      <div className="space-y-3">
+        <p className="text-sm" style={{ color: 'var(--muted)' }}>
+          You are not in a show management organization yet. Create one to get started.
+        </p>
+        <NewOrganization onCreated={onCreated} />
+      </div>
     );
   }
   const extra = extras[company.id] ?? { invoices: [], online: null, settleUp: null, defaults: null };
@@ -133,6 +145,13 @@ export default function MyCompanyTabs({
     setCompanies(next);
     if (!next.some((c) => c.id === selectedId)) setSelectedId(next[0]?.id ?? null);
   };
+  const onDeleted = (next: MyCompany[]) => {
+    onRemoved(next);
+    // The address may name the one just deleted. Read again: somebody left in
+    // none has been given their own back, which nothing here has loaded.
+    window.history.replaceState(null, '', '?tab=details');
+    router.refresh();
+  };
 
   const owed = extra.invoices.filter((i) => i.status === 'open' || i.status === 'overdue');
   const subscriptionAlert =
@@ -143,6 +162,7 @@ export default function MyCompanyTabs({
     { key: 'details', label: `${company.name} Details` },
     { key: 'staff', label: `${company.name} Staff`, badge: count(company.join_requests.length) },
     { key: 'settings', label: 'Show Settings' },
+    { key: 'payments', label: 'Payment Settings' },
     {
       key: 'subscription',
       label: 'Subscription',
@@ -153,18 +173,18 @@ export default function MyCompanyTabs({
 
   let panel: ReactNode;
   if (tab === 'details') {
-    panel = <DetailsTab key={company.id} company={company} onChange={onChange} />;
+    panel = <DetailsTab key={company.id} company={company} onChange={onChange} onDeleted={onDeleted} />;
   } else if (tab === 'staff') {
     panel = <StaffTab key={company.id} company={company} onChange={onChange} onRemoved={onRemoved} />;
   } else if (tab === 'settings') {
+    panel = <ShowSettingsTab key={company.id} company={company} defaults={extra.defaults} onChange={onChange} />;
+  } else if (tab === 'payments') {
     panel = (
-      <ShowSettingsTab
+      <PaymentSettingsTab
         key={company.id}
-        company={company}
-        defaults={extra.defaults}
+        companyId={company.id}
         online={extra.online}
         stripeReturn={stripeReturn && (!stripeCompanyId || stripeCompanyId === company.id) ? stripeReturn : null}
-        onChange={onChange}
       />
     );
   } else {
@@ -185,26 +205,25 @@ export default function MyCompanyTabs({
 
   return (
     <div className="space-y-4">
-      {companies.length > 1 && (
-        <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Which organization">
-          {companies.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => pickCompany(c.id)}
-              aria-pressed={c.id === company.id}
-              className="text-sm px-3 py-1 rounded-full border"
-              style={
-                c.id === company.id
-                  ? { backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)', borderColor: 'var(--accent)' }
-                  : { borderColor: 'var(--border)', color: 'var(--text-deep)', backgroundColor: 'var(--surface)' }
-              }
-            >
-              {c.name}
-            </button>
-          ))}
-        </div>
-      )}
+      <div className="flex items-center gap-2 flex-wrap" role="group" aria-label="Which organization">
+        {companies.length > 1 && companies.map((c) => (
+          <button
+            key={c.id}
+            type="button"
+            onClick={() => pickCompany(c.id)}
+            aria-pressed={c.id === company.id}
+            className="text-sm px-3 py-1 rounded-full border"
+            style={
+              c.id === company.id
+                ? { backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)', borderColor: 'var(--accent)' }
+                : { borderColor: 'var(--border)', color: 'var(--text-deep)', backgroundColor: 'var(--surface)' }
+            }
+          >
+            {c.name}
+          </button>
+        ))}
+        <NewOrganization onCreated={onCreated} />
+      </div>
 
       <div className="flex border-b overflow-x-auto" role="tablist" aria-label={`${company.name} sections`} style={{ borderColor: 'var(--border)' }}>
         {tabs.map((t) => (

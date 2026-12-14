@@ -549,9 +549,10 @@ function byRoleThenName(a: { role: string; full_name: string }, b: { role: strin
  * `show_scribes`, `show_gate_stewards`); adding somebody goes to the one their
  * account's role names. Scribes and gate stewards are picked from the company's
  * crew on My Organization (migration 169) -- an admin picks from everybody. Anybody
- * new is invited by email with the role the office chooses: a scribe or gate
- * steward also joins the crew when they accept, a secretary works this show
- * only (`routers/user_invites.py`).
+ * not listed is invited by email with the role the office chooses: a scribe or
+ * gate steward also joins the crew when they accept, a secretary works this show
+ * only. A manager or secretary who already has an account gets no link: the
+ * invite puts them on the show (`routers/user_invites.py`).
  */
 function GuestStaff({
   showId,
@@ -596,6 +597,7 @@ function GuestStaff({
     initialPendingInvites.filter((i) => ['SCRIBE', 'GATE_STEWARD', 'SHOW_SECRETARY'].includes(i.role)),
   );
   const [lastInvite, setLastInvite] = useState<{ name: string; url: string } | null>(null);
+  const [added, setAdded] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const people: OutsidePerson[] = [
@@ -668,12 +670,14 @@ function GuestStaff({
     }
   }
 
-  /** Somebody with no account, by email, in the role chosen: the backend
-   *  issues a token, and the link works until email delivery is configured. */
+  /** Somebody by email, in the role chosen. With no account, the backend issues
+   *  a link to share until email delivery is configured; a manager or secretary
+   *  who has one is on the show already, and it answers with their name. */
   async function sendInvite(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setAdded(null);
     try {
       const res = await fetch('/api/user-invites', {
         method: 'POST',
@@ -689,6 +693,12 @@ function GuestStaff({
       const json = await res.json().catch(() => null);
       if (!res.ok) {
         setError(errorMessage(json, 'The invite could not be sent.'));
+        return;
+      }
+      if (json?.added_name) {
+        await onChanged();
+        close();
+        setAdded(json.added_name);
         return;
       }
       setPendingInvites((prev) => [
@@ -734,7 +744,7 @@ function GuestStaff({
   const inputClass = 'border rounded px-3 py-2 text-sm w-full';
   const modes: { key: 'pick' | 'invite'; label: string }[] = [
     { key: 'pick', label: 'Pick existing' },
-    { key: 'invite', label: 'Invite someone new' },
+    { key: 'invite', label: 'Invite by email' },
   ];
 
   return (
@@ -775,6 +785,12 @@ function GuestStaff({
             </button>
           </div>
         </div>
+      )}
+
+      {added && (
+        <p className="text-sm" role="status" style={{ color: 'var(--success-strong)' }}>
+          {added} already has a GaitDesk account and works this show now. There&apos;s no link to send.
+        </p>
       )}
 
       {people.length === 0 ? (
@@ -859,28 +875,35 @@ function GuestStaff({
 
           {mode === 'pick' && (
             pool.length > 0 ? (
-              <div className="flex items-center gap-2 flex-wrap">
-                <select value={selected} onChange={(e) => setSelected(e.target.value)}
-                  aria-label="Person to add" className="border rounded px-3 py-2 text-sm flex-1 min-w-0" style={inputStyle}>
-                  <option value="" disabled>Choose someone…</option>
-                  {pool.map((u) => (
-                    <option key={u.id} value={u.id}>{u.full_name} ({u.email}) · {ROLE_LABELS[u.role] ?? u.role}</option>
-                  ))}
-                </select>
-                <button type="button" onClick={add} disabled={busy || !selected}
-                  title={!selected ? 'Choose somebody first' : undefined}
-                  className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50" style={primaryButton}>
-                  {busy ? 'Adding…' : 'Add'}
-                </button>
-                <button type="button" onClick={close}
-                  className="text-sm hover:underline" style={{ color: 'var(--muted)' }}>
-                  Cancel
-                </button>
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <select value={selected} onChange={(e) => setSelected(e.target.value)}
+                    aria-label="Person to add" className="border rounded px-3 py-2 text-sm flex-1 min-w-0" style={inputStyle}>
+                    <option value="" disabled>Choose someone…</option>
+                    {pool.map((u) => (
+                      <option key={u.id} value={u.id}>{u.full_name} ({u.email}) · {ROLE_LABELS[u.role] ?? u.role}</option>
+                    ))}
+                  </select>
+                  <button type="button" onClick={add} disabled={busy || !selected}
+                    title={!selected ? 'Choose somebody first' : undefined}
+                    className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50" style={primaryButton}>
+                    {busy ? 'Adding…' : 'Add'}
+                  </button>
+                  <button type="button" onClick={close}
+                    className="text-sm hover:underline" style={{ color: 'var(--muted)' }}>
+                    Cancel
+                  </button>
+                </div>
+                {!isAdmin && (
+                  <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                    Only people from your own organizations are listed. Use Invite by email for anyone else.
+                  </p>
+                )}
               </div>
             ) : (
               <div className="space-y-1">
                 <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                  Everybody you can pick from already works this show. Use Invite someone new for anyone else.
+                  Everybody you can pick from already works this show. Use Invite by email for anyone else.
                 </p>
                 <button type="button" onClick={close}
                   className="text-xs hover:underline" style={{ color: 'var(--muted)' }}>
@@ -893,7 +916,8 @@ function GuestStaff({
           {mode === 'invite' && (
             <form onSubmit={sendInvite} className="space-y-3">
               <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                We&apos;ll make an invite link. They open it, pick a password, and land ready to work this show.
+                We&apos;ll make an invite link. They open it, pick a password, and land ready to work this show. A show
+                manager or secretary who already has a GaitDesk account needs no link: they&apos;re added right away.
               </p>
               <select value={inviteForm.role} aria-label="Role"
                 onChange={(e) => setInviteForm((f) => ({ ...f, role: e.target.value as InviteRole }))}

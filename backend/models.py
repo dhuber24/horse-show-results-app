@@ -162,9 +162,8 @@ class Show(Base):
     start_date = Column(Date, nullable=False)
     end_date = Column(Date, nullable=False)
     # The day entries close (migration 123) -- since migration 159 the last day
-    # an exhibitor may sign up online, after which the office signs them up at
-    # the desk (`self_entry.signup_open`). It still does not fire the
-    # `post_entry` fee.
+    # an exhibitor may sign up online, after which they ask the office
+    # (`self_entry.signup_open`). It still does not fire the `post_entry` fee.
     entry_deadline = Column(Date, nullable=True)
     # How late an exhibitor may enter and scratch their own classes (migration
     # 159): `class_start`, `on_date` (through `self_entry_closes_on`, migration
@@ -1749,17 +1748,6 @@ class ShowCompany(Base):
     # Migration 173: the first show end date that must be paid for before the
     # company sets up another show (`gaitdesk_invoices.settle_up_block`).
     settle_shows_from = Column(Date, nullable=False, server_default=text("CURRENT_DATE"), default=date.today)
-    # Migration 180: whether the company has shown who it is. Until it has, it
-    # reaches only people who signed up to its shows or whom it typed in
-    # (`company_verification.py`). Written by `show_companies.verify_company`.
-    verified_at = Column(TIMESTAMP(timezone=True), nullable=True)
-    # 'admin' or 'paid', or 'existing' for a company already at work at release.
-    verified_how = Column(Text, nullable=True)
-    verified_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
-    # An admin took it away, which a later payment does not undo.
-    verification_removed_at = Column(TIMESTAMP(timezone=True), nullable=True)
-    # The company asked, from My Organization.
-    verification_requested_at = Column(TIMESTAMP(timezone=True), nullable=True)
     # Migration 217: the company's own details, from My Organization's Details tab.
     # Who to ask for -- the owner, club president or office manager, who need
     # not have an account -- and the office's own phone, email and website.
@@ -1789,10 +1777,6 @@ class ShowCompany(Base):
 
     __table_args__ = (
         CheckConstraint("plan IN ('free', 'basic', 'pro')", name="ck_show_companies_plan"),
-        CheckConstraint(
-            "verified_how IS NULL OR verified_how IN ('existing', 'admin', 'paid')",
-            name="ck_show_companies_verified_how",
-        ),
         CheckConstraint(
             "card_fee_percent_bp >= 0 AND card_fee_fixed_cents >= 0",
             name="ck_show_companies_card_fee",
@@ -1992,7 +1976,7 @@ class ShowCompanyShowDefaults(Base):
 
     company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), primary_key=True)
     back_number_per = Column(Text, nullable=False, server_default="exhibitor", default="exhibitor")
-    # NULL: Step 1 asks each time, as it always has. An `on_date` answer keeps
+    # NULL: no default, so Step 1 asks, as it always has. An `on_date` answer keeps
     # a number of days before the first day, since the date is one show's.
     self_entry_closes = Column(Text, nullable=True)
     self_entry_days_before = Column(Integer, nullable=True)
@@ -3040,8 +3024,8 @@ class Judge(Base):
     email = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)
     is_active = Column(Boolean, nullable=False, server_default="true")
-    # Who typed this judge in (migration 180), so a company GaitDesk hasn't
-    # verified reads back the contact details it typed and nobody else's.
+    # Who typed this judge in (migration 180). A record only: every show office
+    # reads every judge's details (`routers/judges.py`).
     created_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 

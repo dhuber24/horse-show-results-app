@@ -3,6 +3,7 @@ import { fetchShow, fetchShowFeesPublic, fetchShowMaps, fetchShowStallPeriodsPub
 import { MAP_KINDS, mapFileHref } from '@/lib/show-maps';
 import { unitLabel } from '@/lib/fee-units';
 import { classEntryText, signupClosedText, signupDeadlineText } from '@/lib/registration-window';
+import { signupIsOpen } from '@/lib/show-signup';
 import ShowHubHeader from '../_components/ShowHubHeader';
 import { showHubBack } from '../_components/showHubBack';
 import BackToShow from '../_components/BackToShow';
@@ -49,7 +50,9 @@ function statusText(show: { status: string; signup_open?: boolean }): string {
       ? 'Online sign-up closed — entries through the show office'
       : 'Open for registration';
   }
-  if (show.status === 'ACTIVE') return 'In progress';
+  if (show.status === 'ACTIVE') {
+    return signupIsOpen(show) ? 'In progress — still taking sign-ups' : 'In progress';
+  }
   if (show.status === 'COMPLETED') return 'Completed';
   return show.status;
 }
@@ -148,7 +151,7 @@ export default async function ShowDetailsPage({ params }: { params: Promise<{ id
             details card before that page became the show menu. Past the last
             day the sentence says so, rather than inviting a sign-up by a date
             that has gone. */}
-        {show.status === 'PUBLISHED' && show.entry_deadline && (
+        {(show.status === 'PUBLISHED' || show.status === 'ACTIVE') && show.entry_deadline && (
           <Row label="Online entries">
             {show.signup_open === false
               ? signupClosedText(show.entry_deadline)

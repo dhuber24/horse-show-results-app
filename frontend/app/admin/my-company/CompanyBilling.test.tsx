@@ -46,6 +46,19 @@ const PERCENT = { name: /fee percentage/i };
 const DOLLARS = { name: /fee dollar amount/i };
 const SAVE = { name: /^save$/i };
 
+describe('setting up Stripe', () => {
+  it('offers to connect an account until there is one', () => {
+    drawPanel({ ...READY, connected: false, charges_enabled: false, details_submitted: false });
+    expect(screen.getByRole('button', { name: 'Connect a Stripe account' })).toBeTruthy();
+  });
+
+  it('says the account is connected once it is, with nothing left to press', () => {
+    drawPanel(READY);
+    expect(screen.getByText(/Your Stripe account is connected\./)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /stripe/i })).toBeNull();
+  });
+});
+
 describe('the card fee a show company sets', () => {
   it('shows the fee on file and what it adds to a balance', () => {
     drawPanel({ ...READY, pass_card_fees: true });

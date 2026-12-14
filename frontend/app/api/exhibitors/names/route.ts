@@ -1,29 +1,16 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { NextResponse } from 'next/server';
 import { getAuthHeaders, API_URL, safeFetchBackend } from '@/lib/backend-fetch';
 
 /**
- * Name + id for the owner pickers, and for the desk's add-somebody search.
- *
- * `?dedupe=false` is the desk's: an owner picker wants one row per person, but
- * a desk looking at somebody who is on the app twice has to see both records
- * to merge them.
- *
- * `?accounts_only=true` is for a picker whose action needs the person to press
- * something — a horse transfer has to be accepted, and an approver with no
- * account can never accept it. Owning a horse needs no account, so the owner
- * pickers leave it off.
+ * Name + id of everybody with an account, for the pickers on somebody's own
+ * horse: who to transfer it to, and who rides it. Nobody a show office typed in:
+ * they are seen only at the show they were typed in at.
  */
-export async function GET(request: NextRequest) {
+export async function GET() {
   const headers = await getAuthHeaders();
   if (!headers) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const params = new URLSearchParams();
-  if (request.nextUrl.searchParams.get('dedupe') === 'false') params.set('dedupe', 'false');
-  if (request.nextUrl.searchParams.get('accounts_only') === 'true') {
-    params.set('accounts_only', 'true');
-  }
-  const query = params.size ? `?${params}` : '';
-  const { json, status } = await safeFetchBackend(`${API_URL}/exhibitors/names${query}`, {
+  const { json, status } = await safeFetchBackend(`${API_URL}/exhibitors/names`, {
     headers,
     cache: 'no-store',
   });

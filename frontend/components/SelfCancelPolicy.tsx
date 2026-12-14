@@ -12,8 +12,9 @@ import { useId, useState } from 'react';
  * number — 0 is "until the show starts" — so there is no second field that
  * could disagree with it.
  *
- * Rendered on My Organization (the company's own managers and secretaries) and on
- * the company's admin page (a GaitDesk admin); both save through `onSave`.
+ * My Organization asks it among its Show Settings (`SelfCancelChoice`, saved
+ * with the rest of that form); the company's admin page has it on its own
+ * (`SelfCancelPolicy`).
  */
 
 /** The column's CHECK: further out than this is not taking online
@@ -29,6 +30,79 @@ export function selfCancelPolicyText(daysBefore: number): string {
     : 'Exhibitors can cancel their own registration until the show starts.';
 }
 
+/** The choice as it is being made: the box is a string, so it can be cleared
+ *  while somebody types a new number. */
+export type SelfCancelDraft = { mode: 'start' | 'days'; days: string };
+
+export function selfCancelDraft(daysBefore: number): SelfCancelDraft {
+  return { mode: daysBefore > 0 ? 'days' : 'start', days: String(daysBefore > 0 ? daysBefore : 14) };
+}
+
+/** The number to store, or null while the box holds none that could be. */
+export function selfCancelDays(draft: SelfCancelDraft): number | null {
+  if (draft.mode === 'start') return 0;
+  const days = Number(draft.days);
+  return draft.days.trim() !== '' && Number.isInteger(days) && days >= 1 && days <= MAX_SELF_CANCEL_DAYS_BEFORE
+    ? days
+    : null;
+}
+
+/** What a box that can't be stored is told. */
+export const SELF_CANCEL_DAYS_RULE = `A whole number of days from 1 to ${MAX_SELF_CANCEL_DAYS_BEFORE}.`;
+
+/** The two answers, with no save of their own: My Organization saves them with
+ *  its Show Settings, and the admin page through `SelfCancelPolicy`. */
+export function SelfCancelChoice({
+  draft,
+  onChange,
+}: {
+  draft: SelfCancelDraft;
+  onChange: (draft: SelfCancelDraft) => void;
+}) {
+  const group = useId();
+  const invalid = selfCancelDays(draft) === null;
+  const radioLabel = 'flex items-center gap-2 text-sm';
+  return (
+    <fieldset className="space-y-1.5">
+      <legend className="sr-only">When exhibitors can cancel their own registration</legend>
+      <label className={radioLabel} style={{ color: 'var(--foreground)' }}>
+        <input
+          type="radio"
+          name={group}
+          checked={draft.mode === 'start'}
+          onChange={() => onChange({ ...draft, mode: 'start' })}
+        />
+        Until the show starts
+      </label>
+      <label className={`${radioLabel} flex-wrap`} style={{ color: 'var(--foreground)' }}>
+        <input
+          type="radio"
+          name={group}
+          checked={draft.mode === 'days'}
+          onChange={() => onChange({ ...draft, mode: 'days' })}
+        />
+        Until
+        <input
+          type="number"
+          min={1}
+          max={MAX_SELF_CANCEL_DAYS_BEFORE}
+          value={draft.days}
+          onChange={(e) => onChange({ mode: 'days', days: e.target.value })}
+          aria-label="Days before the show that exhibitors stop cancelling their own registration"
+          aria-invalid={invalid || undefined}
+          className="w-16 border rounded px-2 py-1 text-sm text-center"
+          style={{
+            borderColor: invalid ? 'var(--error)' : 'var(--border)',
+            backgroundColor: 'var(--background)',
+          }}
+        />
+        days before the show&apos;s first day
+      </label>
+    </fieldset>
+  );
+}
+
+/** The choice with its own Save button, for the organization's admin page. */
 export default function SelfCancelPolicy({
   value,
   onSave,
@@ -38,24 +112,17 @@ export default function SelfCancelPolicy({
   /** Save the new cut-off. Resolves to an error to show, or null. */
   onSave: (daysBefore: number) => Promise<string | null>;
 }) {
-  // One radio group per company: My Organization can list several on one page.
-  const group = useId();
-  const [mode, setMode] = useState<'start' | 'days'>(value > 0 ? 'days' : 'start');
-  // A string, so the box can be cleared while somebody types a new number.
-  const [days, setDays] = useState(String(value > 0 ? value : 14));
+  const [draft, setDraft] = useState(() => selfCancelDraft(value));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
-  const parsed = Number(days);
-  const daysValid =
-    days.trim() !== '' && Number.isInteger(parsed) && parsed >= 1 && parsed <= MAX_SELF_CANCEL_DAYS_BEFORE;
-  const next = mode === 'start' ? 0 : parsed;
-  const dirty = mode === 'start' ? value !== 0 : !daysValid || parsed !== value;
-  const invalid = mode === 'days' && !daysValid;
+  const next = selfCancelDays(draft);
+  const invalid = next === null;
+  const dirty = next !== value;
 
   const save = async () => {
-    if (invalid || !dirty) return;
+    if (next === null || !dirty) return;
     setSaving(true);
     setError(null);
     setSaved(false);
@@ -64,8 +131,6 @@ export default function SelfCancelPolicy({
     if (problem) setError(problem);
     else setSaved(true);
   };
-
-  const radioLabel = 'flex items-center gap-2 text-sm';
 
   return (
     <div className="space-y-2">
@@ -76,64 +141,19 @@ export default function SelfCancelPolicy({
         How late an exhibitor can cancel their own registration, at every show this organization runs.
         After that, the show office cancels from the desk.
       </p>
-      <fieldset className="space-y-1.5">
-        <legend className="sr-only">When exhibitors can cancel their own registration</legend>
-        <label className={radioLabel} style={{ color: 'var(--foreground)' }}>
-          <input
-            type="radio"
-            name={group}
-            checked={mode === 'start'}
-            onChange={() => {
-              setMode('start');
-              setSaved(false);
-            }}
-          />
-          Until the show starts
-        </label>
-        <label className={`${radioLabel} flex-wrap`} style={{ color: 'var(--foreground)' }}>
-          <input
-            type="radio"
-            name={group}
-            checked={mode === 'days'}
-            onChange={() => {
-              setMode('days');
-              setSaved(false);
-            }}
-          />
-          Until
-          <input
-            type="number"
-            min={1}
-            max={MAX_SELF_CANCEL_DAYS_BEFORE}
-            value={days}
-            onChange={(e) => {
-              setDays(e.target.value);
-              setMode('days');
-              setSaved(false);
-            }}
-            aria-label="Days before the show"
-            aria-invalid={invalid || undefined}
-            className="w-16 border rounded px-2 py-1 text-sm text-center"
-            style={{
-              borderColor: invalid ? 'var(--error)' : 'var(--border)',
-              backgroundColor: 'var(--background)',
-            }}
-          />
-          days before the show&apos;s first day
-        </label>
-      </fieldset>
+      <SelfCancelChoice
+        draft={draft}
+        onChange={(changed) => {
+          setDraft(changed);
+          setSaved(false);
+        }}
+      />
       <div className="flex items-center gap-3 flex-wrap">
         <button
           type="button"
           onClick={save}
           disabled={saving || invalid || !dirty}
-          title={
-            invalid
-              ? `A whole number of days from 1 to ${MAX_SELF_CANCEL_DAYS_BEFORE}`
-              : !dirty
-                ? 'Nothing has changed'
-                : undefined
-          }
+          title={invalid ? SELF_CANCEL_DAYS_RULE : !dirty ? 'Nothing has changed' : undefined}
           className="px-3 py-1.5 rounded text-sm font-medium disabled:opacity-50"
           style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
         >
@@ -141,7 +161,7 @@ export default function SelfCancelPolicy({
         </button>
         {invalid && (
           <span className="text-xs" style={{ color: 'var(--error)' }}>
-            A whole number of days from 1 to {MAX_SELF_CANCEL_DAYS_BEFORE}.
+            {SELF_CANCEL_DAYS_RULE}
           </span>
         )}
         {saved && !dirty && (

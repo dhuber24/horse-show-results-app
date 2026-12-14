@@ -27,12 +27,12 @@ const STATUS_OPTIONS: { value: ShowStatus; label: string; warning: string }[] = 
   {
     value: 'ACTIVE',
     label: 'In Progress',
-    warning: 'Activating the show opens scoring for scribes.',
+    warning: 'Activating the show opens scoring for scribes. Online sign-up stays open through the last day you set for it.',
   },
   {
     value: 'COMPLETED',
     label: 'Completed',
-    warning: 'Marking the show Completed closes scoring. Results remain visible.',
+    warning: 'Marking the show Completed closes scoring and online sign-up. Results remain visible.',
   },
 ];
 

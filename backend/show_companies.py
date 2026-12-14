@@ -700,14 +700,24 @@ def is_spare_personal_company(
     paid_years: int,
     show_count: int,
     member_ids: set[UUID],
+    filled_in: bool = False,
 ) -> bool:
     """Whether somebody's own company can go now that they work for an
-    organization: it is theirs, nobody else is in it, it has no Pro+ year, and
-    it runs no show. A Pro+ year is something paid for, and a show is something
-    to invoice -- the usage statement lists a company's own shows, so deleting
-    the company would leave the show on nobody's (migration 170, which retired
-    the feature switches that used to mark a company as paid for)."""
-    return owner_user_id == user_id and paid_years == 0 and show_count == 0 and member_ids <= {user_id}
+    organization: it is theirs, nobody else is in it, it has no Pro+ year, it
+    runs no show, and they never filled it in. Saving its details on My
+    Organization (`filled_in`), its name included, says it is an organization
+    they mean to keep: somebody may have several. A Pro+ year is
+    something paid for, and a show is something to invoice -- the usage
+    statement lists a company's own shows, so deleting the company would leave
+    the show on nobody's (migration 170, which retired the feature switches
+    that used to mark a company as paid for)."""
+    return (
+        owner_user_id == user_id
+        and paid_years == 0
+        and show_count == 0
+        and member_ids <= {user_id}
+        and not filled_in
+    )
 
 
 async def retire_spare_personal_company(user_id: UUID, joined_company_id: UUID, db: AsyncSession) -> bool:
@@ -737,7 +747,14 @@ async def retire_spare_personal_company(user_id: UUID, joined_company_id: UUID, 
             await db.execute(select(ShowCompanyMember.user_id).where(ShowCompanyMember.company_id == own.id))
         ).scalars().all()
     )
-    if not is_spare_personal_company(own.owner_user_id, user_id, paid_years or 0, show_count or 0, member_ids):
+    if not is_spare_personal_company(
+        own.owner_user_id,
+        user_id,
+        paid_years or 0,
+        show_count or 0,
+        member_ids,
+        filled_in=own.details_updated_at is not None,
+    ):
         return False
     # The shows they ran on their own stay theirs: they move to no company, and
     # the owner keeps them through a row each (migration 156). Which company
@@ -1707,85 +1724,19 @@ def _log_plan(company: ShowCompany, plan: str, changed_by: UUID | None, db: Asyn
     )
 
 
-# ── Whether a company has shown who it is (migration 180) ──────────────────
-#
-# Who it reaches until it has is `company_verification.py`, which reads this.
-
-VERIFIED_BY_ADMIN = "admin"
-VERIFIED_BY_PAYMENT = "paid"
-
-
-def verify_company(company: ShowCompany, how: str, by: UUID | None = None) -> bool:
-    """Mark the company verified. False when that changes nothing: it already was,
-    or this is a payment and a GaitDesk admin has taken verification away, which a
-    later payment does not undo. An admin verifying it again does."""
-    if company.verified_at is not None:
-        return False
-    if how == VERIFIED_BY_PAYMENT and company.verification_removed_at is not None:
-        return False
-    company.verified_at = datetime.now(timezone.utc)
-    company.verified_how = how
-    company.verified_by_user_id = by
-    company.verification_removed_at = None
-    company.verification_requested_at = None
-    return True
-
-
-def remove_verification(company: ShowCompany) -> None:
-    """Take verification away. People it has already put on a roster stay there."""
-    company.verified_at = None
-    company.verified_how = None
-    company.verified_by_user_id = None
-    company.verification_removed_at = datetime.now(timezone.utc)
-    company.verification_requested_at = None
-
-
-def verified_email(company_name: str) -> tuple[str, str]:
-    """What a company's show managers are sent when GaitDesk verifies it."""
-    body = (
-        f"GaitDesk has verified {company_name}.\n\n"
-        "Your show office can now add anybody with a GaitDesk record to a show, not only "
-        "people who signed up to one of your shows or whom you typed in.\n\n"
-        f"Your organization, any time: {public_app_url()}/admin/my-company\n"
-    )
-    return f"{company_name} is verified on GaitDesk", body
-
-
-def verification_request_email(
-    company_name: str, company_id: UUID, asked_by_name: str, asked_by_email: str
-) -> tuple[str, str]:
-    """What GaitDesk's admins are sent when a company asks to be verified."""
-    body = (
-        f"{asked_by_name} ({asked_by_email}) asks GaitDesk to verify {company_name}.\n\n"
-        "Until it is verified, its office reaches only people who signed up to one of its "
-        "shows or whom it typed in itself. Verifying it lets it reach anybody with a "
-        "GaitDesk record, so check who they are first.\n\n"
-        f"Verify it on Manage Subscriptions: {public_app_url()}/admin/subscriptions?company={company_id}\n"
-    )
-    return f"{company_name} asks to be verified", body
-
-
 def company_renamed_email(
     old_name: str,
     new_name: str,
     company_id: UUID,
     renamed_by_name: str,
     renamed_by_email: str,
-    *,
-    verified: bool,
 ) -> tuple[str, str]:
     """What GaitDesk's admins are sent when a company renames itself on My
-    Organization. The name has already changed; this is so somebody can see that a
-    verified company is still the one GaitDesk checked."""
-    check = (
-        "GaitDesk has verified this organization, so check the new name still fits who it is.\n\n"
-        if verified
-        else "GaitDesk hasn't verified this organization.\n\n"
-    )
+    Organization. The name has already changed; this is so they know who they
+    are billing."""
     body = (
         f"{renamed_by_name} ({renamed_by_email}) renamed {old_name} to {new_name} on My Organization.\n\n"
-        + check
-        + f"See it on Manage Subscriptions: {public_app_url()}/admin/subscriptions?company={company_id}\n"
+        f"See it on Manage Subscriptions: {public_app_url()}/admin/subscriptions?company={company_id}\n"
     )
     return f"{old_name} is now {new_name}", body
 
@@ -1832,9 +1783,6 @@ def record_pro_plus(
         recorded_by_user_id=recorded_by,
     )
     company.subscriptions.append(term)
-    # Money that has arrived: not a year on credit, nor a complimentary one.
-    if price_cents > 0 and payment_received_on is not None:
-        verify_company(company, VERIFIED_BY_PAYMENT)
     if not company.renews_pro_plus:
         company.renews_pro_plus = True
         _log_plan(company, PRO_PLUS, recorded_by, db)
@@ -1966,12 +1914,21 @@ async def show_setup_blocked(db: AsyncSession, user_id: UUID, role: str) -> str 
     """What the New Show page says instead of Step 1 while the caller's company
     owes for a finished show -- never the enforcement, which is
     `show_setup_company_for`. None when nothing holds it back, including when
-    the company is on Free (that wall is `can_set_up_shows`)."""
+    the company is on Free (that wall is `can_set_up_shows`), and when another
+    of theirs could run the show: what one owes is not the others' to wait for,
+    and Step 1 asks which."""
     try:
         company_id = await _show_setup_company(db, user_id, role)
     except HTTPException:
         return None
-    return await settle_up_block(db, company_id)
+    block = await settle_up_block(db, company_id)
+    if block is None:
+        return None
+    able, _default = await show_setup_companies(db, user_id, role)
+    for other, _name, _personal in able:
+        if other != company_id and await settle_up_block(db, other) is None:
+            return None
+    return block
 
 
 async def _member_companies(db: AsyncSession, user_id: UUID) -> list:

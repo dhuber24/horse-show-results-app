@@ -91,10 +91,9 @@ function ShowRow({ show }: { show: ShowWorked }) {
  * their **account** (the email they sign in with, what role, since when, and
  * who added them here); the **contact details the company keeps** on them,
  * which the office types and every one of its staff reads -- never their own
- * profile, since a company adds people by email without asking them; and the
- * **shows of this company's they worked**. What they said on their profile
- * about their association certifications shows only once GaitDesk has
- * verified the company.
+ * profile, since a show's Step 1 adds an account by email without asking it; and
+ * the **shows of this company's they worked**. The one thing read from their
+ * profile is their association certifications.
  */
 export default function PersonPanel({
   company,
@@ -391,12 +390,7 @@ export default function PersonPanel({
             </Section>
 
             <Section title="Certifications">
-              {person.certifications === null ? (
-                <p className="text-sm" style={{ color: 'var(--muted)' }}>
-                  The association certifications on their profile show here once GaitDesk verifies {company.name} —
-                  see the Details tab.
-                </p>
-              ) : person.certifications.length === 0 && !person.aqha_workshop_completed_on ? (
+              {person.certifications.length === 0 && !person.aqha_workshop_completed_on ? (
                 <p className="text-sm" style={{ color: 'var(--muted)' }}>None on their profile.</p>
               ) : (
                 <dl className="space-y-1.5">

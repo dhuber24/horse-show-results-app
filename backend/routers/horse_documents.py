@@ -6,7 +6,7 @@ from typing import Optional
 from datetime import date, timedelta
 from uuid import UUID
 
-from company_verification import caller_may_read_horse_documents
+from exhibitor_reach import caller_may_read_horse_documents
 from database import get_db
 from dependencies import require_authenticated, safe_uuid
 from models import Horse, HorseDocument, Exhibitor
@@ -456,15 +456,12 @@ def _detect_mime(data: bytes) -> str | None:
 router = APIRouter(prefix="/horses", tags=["HorseDocuments"])
 
 
-# Show staff verify health paperwork at the in-gate and at the entry desk, so
-# they can read any horse's documents. Scoping this to "horses entered in a show
-# you staff" was considered and rejected: the secretary most needs the Coggins
-# while *creating* the entry, before any row linking horse to show exists — the
-# scoped rule would hide the document at exactly the moment it is needed.
-#
-# That reach is a verified company's (migration 180). Anybody can sign up as show
-# staff, so until GaitDesk has verified them they read the paperwork of the horses
-# of people they can reach, which still covers entering somebody at the desk.
+# Show staff verify health paperwork at the in-gate and at the entry desk, so they
+# read the documents of the horses of anybody they may reach (`exhibitor_reach.py`):
+# somebody registered for a show they work. Scoping this to "horses
+# entered in a show you staff" was considered and rejected: the secretary most needs
+# the Coggins while *creating* the entry, before any row linking horse to show
+# exists. Registering comes first, so this rule still covers that moment.
 _DOCUMENT_VIEWER_ROLES = {'ADMIN', 'SHOW_SECRETARY', 'SHOW_MANAGER'}
 
 

@@ -549,8 +549,8 @@ export function OnlinePaymentsPanel({
     body = (
       <div className="space-y-3 text-sm" style={{ color: 'var(--text-deep)' }}>
         <p style={{ color: 'var(--success-strong)' }}>
-          Exhibitors at your shows can pay their balance online. Payments are recorded on each exhibitor&apos;s account
-          automatically.
+          Your Stripe account is connected. Exhibitors at your shows can pay their balance online, and payments are
+          recorded on each exhibitor&apos;s account automatically.
         </p>
         <fieldset className="space-y-2">
           <legend className="font-medium" style={{ color: 'var(--foreground)' }}>Card processing fee</legend>

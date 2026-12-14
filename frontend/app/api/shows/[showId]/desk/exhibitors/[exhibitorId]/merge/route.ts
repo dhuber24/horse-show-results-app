@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthHeaders, API_URL, safeFetchBackend } from '@/lib/backend-fetch';
 
 /**
- * Fold another exhibitor record into this one. The one in the path stays.
+ * Fold another exhibitor record into this one. The one in the path stays. The
+ * backend takes it from a GaitDesk admin only.
  *
  * Not `DELETE .../desk/exhibitors/{id}`, which removes a registration and
  * everything it booked. This moves the entries, back number, horses, paperwork

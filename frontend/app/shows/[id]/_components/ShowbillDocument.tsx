@@ -440,7 +440,7 @@ export default function ShowbillDocument({
           {(show.entry_deadline || show.self_entry_closes) && (
             <Fact label="Online entries">
               {show.entry_deadline && (
-                <>{signupDeadlineText(show.entry_deadline)} After that, the show office signs exhibitors up. </>
+                <>{signupDeadlineText(show.entry_deadline)} After that, ask the show office whether they&rsquo;re still taking entries. </>
               )}
               {show.self_entry_closes && classEntryText(show.self_entry_closes, show.self_entry_closes_on)}
             </Fact>
