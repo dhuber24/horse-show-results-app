@@ -24,7 +24,7 @@ its price. An invoice is a GaitDesk admin choosing lines off it, **net 30**:
     173, `settle_up_block`). A Basic or Pro show whose last day has passed,
     which costs something and is not on a paid invoice -- or one with a bank
     payment on its way -- stops the company setting up another show. The
-    company settles it on My Organization (`issue_settle_up_invoice`, then pays
+    company settles it on My Organizations (`issue_settle_up_invoice`, then pays
     by card or bank); a check is marked paid by a GaitDesk admin. Either
     lifts it. Shows that ended before `show_companies.settle_shows_from`
     never block: they were run before the rule.
@@ -217,7 +217,7 @@ def _dollars(cents: int) -> str:
 
 
 def invoice_pay_url(invoice: GaitDeskInvoice) -> str:
-    """The link that opens this invoice's payment on My Organization. Signing in
+    """The link that opens this invoice's payment on My Organizations. Signing in
     first brings the reader back to it (`/login?next=`)."""
     return f"{public_app_url()}/admin/my-company?invoice={invoice.id}"
 
@@ -266,7 +266,7 @@ def invoice_email(
         body += [
             f"Pay by check, with invoice {label} written on it -- reply to this email",
             "for where to send it. GaitDesk marks it paid when it arrives. The invoice",
-            "is on My Organization:",
+            "is on My Organizations:",
             invoice_pay_url(invoice),
         ]
     if invoice.note:
@@ -414,7 +414,7 @@ def settle_up_message(company_name: str, shows: Sequence) -> str:
     total = sum(line.amount_cents for line in shows)
     return (
         f"{company_name} has {'a show' if len(shows) == 1 else f'{len(shows)} shows'} to pay for before "
-        f"setting up the next one: {names} ({_dollars(total)}). Settle up on My Organization -- pay by card "
+        f"setting up the next one: {names} ({_dollars(total)}). Settle up on My Organizations -- pay by card "
         "or bank transfer and you can carry on straight away, or pay by check and GaitDesk unlocks your "
         "account when it arrives."
     )
@@ -431,7 +431,7 @@ def company_money(
     grant_notice_days: int,
 ) -> dict:
     """One company's line on Manage Subscriptions, read off its invoices and its
-    usage statement -- the figures its own page and My Organization show. `usage` is
+    usage statement -- the figures its own page and My Organizations show. `usage` is
     None for a company with no show. `invoices` need the fields `invoice_status`
     and `open_amount_cents` read."""
     statuses = [(invoice_status(i, today), i) for i in invoices]

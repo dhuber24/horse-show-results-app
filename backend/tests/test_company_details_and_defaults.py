@@ -1,4 +1,4 @@
-"""My Organization's tabs (migration 217): the company's details, its card on each
+"""My Organizations' tabs (migration 217): the company's details, its card on each
 of its people, and what every new show of its starts with.
 
 Pinned without a database:

@@ -73,7 +73,7 @@ function TabButton({
 }
 
 /**
- * My Organization, in five tabs (migration 217): the company's **details**, its
+ * My Organizations, in five tabs (migration 217): the company's **details**, its
  * **staff** and crew, its **show settings** -- what every new show starts with,
  * and how late exhibitors cancel -- its **payment settings**, the Stripe account
  * exhibitors pay online, and its **subscription** to GaitDesk, with the

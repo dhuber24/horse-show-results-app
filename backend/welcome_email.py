@@ -107,8 +107,8 @@ ROLE_WELCOMES: dict[str, RoleWelcome] = {
             "Your scribes enter placings at the ring, and results go public "
             "when a class is posted -- on the show's results pages and on any "
             "board you put up in the arena.",
-            "You belong to a show management organization. At My Organization Staff "
-            "you can ask for colleagues to be added; a GaitDesk administrator "
+            "You belong to a show management organization. On the Staff tab of My "
+            "Organizations you can ask for colleagues to be added; a GaitDesk administrator "
             "approves each one.",
         ),
         tips=(
@@ -260,7 +260,7 @@ def welcome_message(
     carries the password itself.
 
     `show_name` is the show an invite assigned them to; `company_name` the
-    company whose staff or crew an invite from My Organization put them on.
+    company whose staff or crew an invite from My Organizations put them on.
     """
     url = public_app_url()
     welcome = welcome_for(role)

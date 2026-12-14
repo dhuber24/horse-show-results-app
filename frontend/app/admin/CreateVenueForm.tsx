@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { errorMessage } from '@/lib/api-error';
 
 export default function CreateVenueForm() {
   const router = useRouter();
@@ -29,7 +30,7 @@ export default function CreateVenueForm() {
     if (res.ok) {
       router.push('/admin');
     } else {
-      setError('Failed to create venue.');
+      setError(errorMessage(await res.json().catch(() => null), 'Failed to create venue.'));
     }
   };
 

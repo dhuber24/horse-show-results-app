@@ -78,6 +78,7 @@ from models import (
 from schemas import DEFAULT_SIDE_POT_PAYOUT_SCHEDULE, ShowBillImportApply, default_d_percents
 from rules.disciplines import DISCIPLINE_KEYWORDS, classify_class_name, entered_by_qualification
 from company_show_defaults import apply_to_new_show, load_defaults
+from company_venues import keep_venue, refuse_same_address
 from show_companies import show_setup_company_for
 from class_numbers import number_in_order
 from stabling import EARLY_MOVE_IN_PREFIX, stalls_open_from
@@ -760,6 +761,10 @@ async def apply_import(
                 "Only a show manager or an admin can add a venue. Pick one from the list, "
                 "or leave the venue blank and add it later."
             )
+        else:
+            refusal = await refuse_same_address(db, body.venue)
+            if refusal:
+                problems.append(refusal)
 
     registry_ids = [j.judge_id for j in body.judges if j.judge_id is not None]
     if registry_ids:
@@ -855,6 +860,8 @@ async def apply_import(
     show.stalls_open_date, show.stalls_open_time = stalls_open_from(body.stall_periods)
     db.add(show)
     await db.flush()
+    # Migration 223: the venue, new or picked, goes on the company's own list.
+    await keep_venue(db, company_id, venue_id)
     # Ids given here rather than at the flush: a stall line's code is made
     # from its period's.
     period_ids = [uuid.uuid4() for _ in body.stall_periods]

@@ -10,7 +10,7 @@ Pinned without a database:
   their own role names, and no link is made;
 * somebody who works the show already is not added twice;
 * nobody else's account is changed or added from here. They accept for themselves,
-  from My Organization;
+  from My Organizations;
 * an address with no account still gets a link.
 """
 import asyncio
@@ -100,7 +100,7 @@ def test_nobody_elses_account_becomes_show_office(monkeypatch, role):
     with pytest.raises(HTTPException) as refused:
         _invite(monkeypatch, "SHOW_SECRETARY", _account(role))
     assert refused.value.status_code == 409
-    assert "My Organization" in refused.value.detail
+    assert "My Organizations" in refused.value.detail
 
 
 @pytest.mark.parametrize("invited", ["SCRIBE", "GATE_STEWARD"])
@@ -109,7 +109,7 @@ def test_a_scribe_with_an_account_comes_through_the_crew(monkeypatch, invited, r
     with pytest.raises(HTTPException) as refused:
         _invite(monkeypatch, invited, _account(role))
     assert refused.value.status_code == 409
-    assert "My Organization" in refused.value.detail
+    assert "My Organizations" in refused.value.detail
 
 
 def test_an_address_with_no_account_still_gets_a_link(monkeypatch):

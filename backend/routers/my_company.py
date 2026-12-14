@@ -1,4 +1,4 @@
-"""My Organization Staff: a show company's own managers and secretaries managing who
+"""My Organizations Staff: a show company's own managers and secretaries managing who
 works for it.
 
 The Show Companies screens are a GaitDesk admin's (`routers/show_companies.py`),
@@ -130,7 +130,7 @@ from show_companies import (
 
 router = APIRouter(
     prefix="/my-company",
-    tags=["My Organization Staff"],
+    tags=["My Organizations Staff"],
     dependencies=[Depends(require_admin_or_show_admin)],
 )
 
@@ -178,7 +178,7 @@ class CrewMemberOut(BaseModel):
 
 
 class CompanyInviteOut(BaseModel):
-    """An invite from My Organization still waiting to be accepted. No name since
+    """An invite from My Organizations still waiting to be accepted. No name since
     migration 218: whoever accepts types their own."""
     id: UUID
     email: str
@@ -202,7 +202,7 @@ class ProPlusYearOut(BaseModel):
 
 
 class MyPlanOut(BaseModel):
-    """The plan the company is on, as My Organization shows it (migration 169)."""
+    """The plan the company is on, as My Organizations shows it (migration 169)."""
     plan: str
     plan_label: str
     effective_plan: str
@@ -639,7 +639,7 @@ def _caller(x_user_id: str, x_user_role: str) -> UUID:
     """Show managers and secretaries only. A GaitDesk admin manages every
     company from Show Companies and belongs to none."""
     if x_user_role not in SHOW_OFFICE_ROLES:
-        raise HTTPException(403, "My Organization Staff is for show managers and secretaries.")
+        raise HTTPException(403, "My Organizations is for show managers and secretaries.")
     return safe_uuid(x_user_id)
 
 

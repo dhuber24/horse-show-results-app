@@ -286,6 +286,11 @@ class Show(Base):
     # admins and `User.is_tester` accounts -- its own office included. Hidden
     # from lists, not locked -- see `testing_visibility.py`.
     is_testing = Column(Boolean, nullable=False, server_default="false", default=False)
+    # Migration 222: this show's own answer to taking payments online. NULL
+    # follows the company's switch (`ShowCompany.accepts_online_payments`);
+    # read both through `show_companies.online_payments_on`. Its own route
+    # (`/shows/{id}/online-payments`), so not in `ShowOut` or `_serialize`.
+    online_payments = Column(Boolean, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     venue_rel = relationship("Venue", back_populates="shows")
@@ -1732,6 +1737,10 @@ class ShowCompany(Base):
     # can take a payment yet is Stripe's to say (`account.updated`).
     stripe_account_id = Column(Text, nullable=True)
     stripe_charges_enabled = Column(Boolean, nullable=False, server_default="false", default=False)
+    # Migration 222: the company's own on/off switch for that account. Off,
+    # exhibitors pay the show office, except at a show that says otherwise
+    # (`Show.online_payments`).
+    accepts_online_payments = Column(Boolean, nullable=False, server_default="true", default=True)
     # The company's choice: a credit card payer pays the processing fee on top
     # of their balance, or the company absorbs it.
     pass_card_fees = Column(Boolean, nullable=False, server_default="false", default=False)
@@ -1748,7 +1757,7 @@ class ShowCompany(Base):
     # Migration 173: the first show end date that must be paid for before the
     # company sets up another show (`gaitdesk_invoices.settle_up_block`).
     settle_shows_from = Column(Date, nullable=False, server_default=text("CURRENT_DATE"), default=date.today)
-    # Migration 217: the company's own details, from My Organization's Details tab.
+    # Migration 217: the company's own details, from My Organizations' Details tab.
     # Who to ask for -- the owner, club president or office manager, who need
     # not have an account -- and the office's own phone, email and website.
     contact_name = Column(Text, nullable=True)
@@ -1941,6 +1950,19 @@ class ShowCompanyCrew(Base):
     user = relationship("User", foreign_keys=[user_id])
 
 
+class ShowCompanyVenue(Base):
+    """A venue on a company's own list (migration 223), out of the `venues`
+    directory every company shares. It says the company uses the venue and
+    nothing else: not who may edit it, and no show reads it."""
+    __tablename__ = "show_company_venues"
+
+    company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), primary_key=True)
+    venue_id = Column(UUID(as_uuid=True), ForeignKey("venues.id", ondelete="CASCADE"), primary_key=True)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (Index("idx_show_company_venues_venue", "venue_id"),)
+
+
 class ShowCompanyPerson(Base):
     """The company's own card on one of its staff or crew (migration 217):
     what the company typed about them, never what they keep on their own
@@ -2071,7 +2093,7 @@ class ShowCompanyJoinRequest(Base):
 
     Since migration 149 it has two sources. `signup`: the person typed an
     existing organization's name when they signed up. `company`: somebody in
-    the company asked for them from My Organization Staff. `vouched_by` is the
+    the company asked for them from My Organizations Staff. `vouched_by` is the
     company member standing behind it -- always, on a `company` row, and on a
     `signup` row once the company approves it on its side."""
     __tablename__ = "show_company_join_requests"
@@ -4459,7 +4481,7 @@ class UserInvite(Base):
     show_id = Column(
         UUID(as_uuid=True), ForeignKey("shows.id", ondelete="SET NULL"), nullable=True
     )
-    # Migration 169: an invite from My Organization, into the company (a manager or
+    # Migration 169: an invite from My Organizations, into the company (a manager or
     # secretary) or onto its crew (a scribe or gate steward).
     company_id = Column(
         UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), nullable=True

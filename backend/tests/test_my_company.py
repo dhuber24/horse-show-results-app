@@ -1,4 +1,4 @@
-"""My Organization Staff: a company's own managers and secretaries manage its people.
+"""My Organizations Staff: a company's own managers and secretaries manage its people.
 
 The Show Companies screens stay a GaitDesk admin's, because features and notes
 stand for a payment. What moved to the company is who works for it, and the

@@ -5,7 +5,7 @@ import { errorMessage } from '@/lib/api-error';
 import { joinedLanding } from './landing';
 
 /**
- * Accept an invite from My Organization with the account signed in (migration 218).
+ * Accept an invite from My Organizations with the account signed in (migration 218).
  *
  * Opening the link is accepting it, so this joins on arrival — unless
  * accepting changes the account (an exhibitor taking a place on the staff),

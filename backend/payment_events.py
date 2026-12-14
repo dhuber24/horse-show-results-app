@@ -370,7 +370,7 @@ async def apply_account_update(account: dict, db: AsyncSession) -> bool:
     return True
 
 
-# ── A Pro+ year bought on My Organization (migration 173) ──────────────────────────
+# ── A Pro+ year bought on My Organizations (migration 173) ──────────────────────────
 
 
 async def _company_for_pro_plus(db: AsyncSession, company_id: Optional[UUID]) -> Optional[ShowCompany]:

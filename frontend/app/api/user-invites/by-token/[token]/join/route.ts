@@ -3,7 +3,7 @@ import { unstable_update } from '@/auth';
 import { API_URL, getAuthHeaders, safeFetchBackend } from '@/lib/backend-fetch';
 
 /**
- * Accept an invite from My Organization with the account signed in (migration 218).
+ * Accept an invite from My Organizations with the account signed in (migration 218).
  * Where accepting changed the account's role — an exhibitor taking a place on
  * the staff or crew — the session is updated, which reads the role again from
  * the backend (`auth.ts`), so the next page already treats them as staff.

@@ -2,7 +2,7 @@
 
 GaitDesk admin only: creating a company, any company's plan (Free included),
 recording a Pro+ payment, and the billing notes. A company's own staff pick
-Basic or Pro and manage their people from My Organization. See `show_companies.py`.
+Basic or Pro and manage their people from My Organizations. See `show_companies.py`.
 
 The one way in that is not an admin's is the sign-up form (migration 143): an
 independent gets a company of their own, and somebody who types an existing
@@ -10,7 +10,7 @@ organization's name leaves a **join request** here for an admin to answer.
 Approving one is adding the member, which clears the request.
 
 A company's own managers and secretaries manage their colleagues from **My
-Organization Staff** (`routers/my_company.py`), but **only an admin adds anybody**:
+Organizations Staff** (`routers/my_company.py`), but **only an admin adds anybody**:
 a company asking to add somebody, or approving a sign-up's request on its side,
 leaves a join request here with who vouched for it (migration 149), and adding
 the member answers it. Removing and leaving run through the same
@@ -363,7 +363,7 @@ async def update_company(
 
 async def _mail_plan(background: BackgroundTasks, db: AsyncSession, company: ShowCompany, term=None) -> None:
     """Tell the company's show managers the plan it is now on, after the
-    response. Best-effort, like every email here; the plan is on My Organization
+    response. Best-effort, like every email here; the plan is on My Organizations
     whether or not this arrives."""
     recipients = await company_manager_emails(db, company.id)
     if not recipients:
@@ -394,7 +394,7 @@ async def start_pro_plus_year(
     whichever it is. Mails the company's show managers.
 
     A year started still owed is invoiced at once (net 30), and the managers
-    are emailed the invoice with a link that opens its payment on My Organization
+    are emailed the invoice with a link that opens its payment on My Organizations
     -- Pro+ is paid for up front, so a year GaitDesk starts on credit is a
     bill, not a favour.
 
@@ -467,7 +467,7 @@ async def mark_pro_plus_paid(
         term.payment_method = body.payment_method.strip() or None
     if body.payment_reference is not None:
         term.payment_reference = body.payment_reference.strip() or None
-    # The year's own invoice is settled with it, so My Organization stops asking the
+    # The year's own invoice is settled with it, so My Organizations stops asking the
     # company to pay what GaitDesk has just recorded as paid.
     for invoice in await open_invoices_for_year(db, term.id):
         method = (term.payment_method or "").lower()
@@ -538,7 +538,7 @@ async def _in_other_company(db: AsyncSession, user_id: UUID, company_id: UUID) -
 async def close_company(db: AsyncSession, company: ShowCompany) -> None:
     """Delete a company, in the caller's transaction: one implementation behind
     both doors, a GaitDesk admin's and the company's own show office's (My
-    Organization, which refuses far more first -- `my_company.delete_refusal`).
+    Organizations, which refuses far more first -- `my_company.delete_refusal`).
 
     Takes its memberships and its plan with it -- every account that had a
     feature only through this company loses it on the next request.

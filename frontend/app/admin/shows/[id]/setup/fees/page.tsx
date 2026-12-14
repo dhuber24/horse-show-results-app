@@ -4,6 +4,7 @@ import { breedJudgeCount, isClassFeeEditorUnit, type PanelJudge } from '@/lib/fe
 import type { ScopeClass, ShowCharge } from '@/components/ShowChargesEditor';
 import FeesClient, { type FeeRow } from './FeesClient';
 import ClassPrices, { type ClassPriceRow } from './ClassPrices';
+import OnlinePaymentsCard, { type ShowOnlinePayments } from './OnlinePaymentsCard';
 import EarlierFees, { type ClubFee } from './EarlierFees';
 import StepLayout from '../_lib/StepLayout';
 import { fetchStepCounts } from '../_lib/fetchStepCounts';
@@ -34,7 +35,7 @@ export default async function SetupFeesPage({
 }) {
   const { id } = await params;
   const show = await fetchShow(id);
-  const [allFees, judges, classes, clubs, futurities, stepsInput] = await Promise.all([
+  const [allFees, judges, classes, clubs, futurities, onlinePayments, stepsInput] = await Promise.all([
     fetchAuthed<FeeRow[]>(`${API_URL}/shows/${id}/fees/`, []),
     fetchAuthed<PanelJudge[]>(`${API_URL}/shows/${id}/judges/`, []),
     // For the class-scope picker on an automatic charge. The Class Builder
@@ -44,6 +45,7 @@ export default async function SetupFeesPage({
     // this step shows the whole bill rather than the show's third of it.
     fetchAuthed<ClubFee[]>(`${API_URL}/shows/${id}/classes/sanctioning`, []),
     loadFuturities(id),
+    fetchAuthed<ShowOnlinePayments | null>(`${API_URL}/shows/${id}/online-payments`, null),
     fetchStepCounts(id),
   ]);
   // The show's own class fees, picked out by unit rather than by a list of
@@ -64,7 +66,7 @@ export default async function SetupFeesPage({
       showName={show.name}
       current="fees"
       title="Show Fees"
-      subtitle="What each class costs to enter, and the show's own fees on top — an office fee, an assessment — charged per class, exhibitor, horse or judge."
+      subtitle="What each class costs to enter, and the show's own fees on top — an office fee, an assessment — charged per class, exhibitor, horse or judge — and whether exhibitors can pay online."
       stepsInput={{ ...stepsInput, feesCount: charges.length > 0 || pricedClasses ? 1 : 0 }}
       skip={
         charges.length === 0 && !pricedClasses
@@ -89,6 +91,7 @@ export default async function SetupFeesPage({
           legacyFuturityFee={legacyFuturityFee}
           futurityCount={stepsInput.futurityCount}
         />
+        {onlinePayments && <OnlinePaymentsCard showId={id} initial={onlinePayments} />}
         {/* Below the Class Fees box, not above it. This step is for setting
             the show's own fees; the clubs' and the futurity's are reference,
             and opening on them put a screen of read-only figures between the

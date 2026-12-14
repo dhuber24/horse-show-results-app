@@ -9,7 +9,7 @@ import MyCompanyTabs, { type CompanyExtras } from './MyCompanyTabs';
 import { MY_COMPANY_TABS, type MyCompany, type MyCompanyTab, type ShowDefaults } from './types';
 
 /**
- * My Organization — the caller's show company, run by its own managers and
+ * My Organizations — the caller's show company, run by its own managers and
  * secretaries, in five tabs (migration 217): its details; its staff, crew and
  * invites (migration 169), each person opening to the company's card on them;
  * its show settings — what a new show starts with, and the self-cancel cut-off;
@@ -104,8 +104,8 @@ export default async function MyCompanyPage({
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
       <div>
-        <Breadcrumbs crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'My Organization' }]} />
-        <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>My Organization</h1>
+        <Breadcrumbs crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'My Organizations' }]} />
+        <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>My Organizations</h1>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
           Your organization&apos;s details, the people who work your shows, the settings every new show starts with, how
           exhibitors pay you online, and your GaitDesk plan and invoices.

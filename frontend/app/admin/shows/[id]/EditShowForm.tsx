@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 
 import { errorMessage } from '@/lib/api-error';
 import { useRegisterStepAutosave } from './setup/_lib/StepAutosave';
+import VenueOptions from '@/components/VenueOptions';
 import FoldingSection from '@/components/FoldingSection';
 import RegistrationQuestions from '@/components/RegistrationQuestions';
 import { formatDateRange } from '@/lib/my-shows';
@@ -76,9 +77,12 @@ export default function EditShowForm({
   showTypes,
   showCategories = [],
   officeNotes,
+  ownVenueIds = [],
 }: {
   show: Show;
   venues: Venue[];
+  /** The venues on the show's company's own list (migration 223), offered first. */
+  ownVenueIds?: string[];
   showTypes: ShowType[];
   showCategories?: ShowCategory[];
   /**
@@ -285,13 +289,7 @@ export default function EditShowForm({
           style={{ borderColor: COLORS.border }}
         >
           <option value="">Select a venue (optional)</option>
-          {venues.map((v) => (
-            <option key={v.id} value={v.id}>
-              {v.name}
-              {v.city ? `, ${v.city}` : ''}
-              {v.state ? `, ${v.state}` : ''}
-            </option>
-          ))}
+          <VenueOptions venues={venues} ownIds={ownVenueIds} />
         </select>
         <div className="grid sm:grid-cols-2 gap-3">
           <label className="block">

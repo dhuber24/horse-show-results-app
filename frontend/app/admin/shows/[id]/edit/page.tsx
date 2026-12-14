@@ -69,6 +69,12 @@ export default async function EditShowDetailsPage({
       ? fetchAuthed<VenueRing[]>(`${API_URL}/shows/${id}/rings/venue`, [])
       : Promise.resolve([] as VenueRing[]),
   ]);
+  // The company's own venues (migration 223), offered first. Somebody outside
+  // the company can't read its list, and gets the plain one.
+  const ownVenues =
+    companyStaff?.company && !isAdmin
+      ? await fetchAuthed<{ id: string }[]>(`${API_URL}/my-company/${companyStaff.company.id}/venues`, [])
+      : [];
 
   return (
     <StepLayout
@@ -83,6 +89,7 @@ export default async function EditShowDetailsPage({
         <EditShowForm
           show={show}
           venues={venues}
+          ownVenueIds={ownVenues.map((v) => v.id)}
           showTypes={showTypes}
           showCategories={showCategories}
           officeNotes={officeNotes ? officeNotes.office_notes : undefined}

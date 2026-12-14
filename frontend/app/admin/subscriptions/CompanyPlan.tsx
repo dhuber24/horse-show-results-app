@@ -121,7 +121,7 @@ export default function CompanyPlan({
             : company.plan === 'free'
               ? 'GaitDesk Free: the organization can staff itself but set up no show until it picks Basic or Pro. '
               : `${company.plan_label}, at ${formatRate(company.plan_rate_cents)} per exhibitor registered to each of its shows. `}
-          The organization picks Basic or Pro itself on My Organization. <TapOrClick word="Tap" /> a plan to move it here: the change reaches
+          The organization picks Basic or Pro itself on My Organizations. <TapOrClick word="Tap" /> a plan to move it here: the change reaches
           every account in it and every show it runs straight away, is logged for pricing, and emails its show
           managers. Pro+ opens a form to start a paid year.
         </p>

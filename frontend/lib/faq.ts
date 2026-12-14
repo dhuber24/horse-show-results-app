@@ -467,7 +467,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'manager-vs-secretary',
         q: 'What\'s the difference between a show manager and a show secretary?',
         a: [
-          'A show manager creates shows, runs them and assigns their staff. A show secretary runs the office for the shows they work: classes, entries, back numbers, results and the registration desk. Both can manage their organization\'s staff list on the Staff tab of My Organization.',
+          'A show manager creates shows, runs them and assigns their staff. A show secretary runs the office for the shows they work: classes, entries, back numbers, results and the registration desk. Both can manage their organization\'s staff list on the Staff tab of My Organizations.',
         ],
       },
       {
@@ -569,22 +569,23 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Does GaitDesk process payments?',
         a: [
           'GaitDesk builds each exhibitor\'s bill from your fees and records the payments your office collects. Financials shows what has been billed, collected and is still owing, and its reports print or export to CSV.',
-          'With GaitDesk Pro, exhibitors can also pay their balance online, by card or bank, from What I Owe. Choose Connect a Stripe account on the Payment Settings tab of My Organization. The money goes straight to your organization\'s own Stripe account, never through GaitDesk, and Stripe charges you its processing fee. You can pass a credit card fee on to exhibitors where surcharges are allowed: you set it there, as a percentage of the balance plus a dollar amount, and exhibitors see it before they pay. Payments made online show on each exhibitor\'s account alongside the ones you record.',
+          'With GaitDesk Pro, exhibitors can also pay their balance online, by card or bank, from What I Owe. Choose Connect a Stripe account on the Payment Settings tab of My Organizations. The money goes straight to your organization\'s own Stripe account, never through GaitDesk, and Stripe charges you its processing fee. You can pass a credit card fee on to exhibitors where surcharges are allowed: you set it there, as a percentage of the balance plus a dollar amount, and exhibitors see it before they pay. Payments made online show on each exhibitor\'s account alongside the ones you record.',
+          'Once Stripe is connected, Accept online payments on the same tab turns online payments on or off for all your shows. To set one show differently, use Online payments on the Fees step of its setup.',
         ],
       },
       {
         id: 'company-show-settings',
         q: 'Can every new show start with our usual settings?',
         a: [
-          'Yes. On the Show Settings tab of My Organization, set what each new show starts with: the sign-up deadline and class-change window as days before the show, back numbers, which health papers you require, what the desk checks, your stalling rules and your standing notes for exhibitors. Step 1 of a new show fills these in for you, and you can change any of them for that show.',
-          'They are copied when a show is created, so changing them later does not touch a show you have already set up. A show set up from its show bill keeps what the bill says. Your cancellation cut-off and your Payment Settings are different: they apply to every show you run, straight away.',
+          'Yes. On the Show Settings tab of My Organizations, set what each new show starts with: the sign-up deadline and class-change window as days before the show, back numbers, which health papers you require, what the desk checks, your stalling rules and your standing notes for exhibitors. Step 1 of a new show fills these in for you, and you can change any of them for that show.',
+          'They are copied when a show is created, so changing them later does not touch a show you have already set up. A show set up from its show bill keeps what the bill says. Your cancellation cut-off and your Payment Settings are different: they apply to every show you run, straight away, though a show can turn online payments on or off for itself on its Fees step.',
         ],
       },
       {
         id: 'company-name',
         q: 'Can we change our organization\'s name?',
         a: [
-          'Yes. On the Details tab of My Organization, change the organization name and press Save details. Your shows and anybody asking to join your staff see the new name straight away; invoices GaitDesk has already sent keep the old one. It can\'t be a name another club or organization on GaitDesk already goes by, because people type it to ask to join.',
+          'Yes. On the Details tab of My Organizations, change the organization name and press Save details. Your shows and anybody asking to join your staff see the new name straight away; invoices GaitDesk has already sent keep the old one. It can\'t be a name another club or organization on GaitDesk already goes by, because people type it to ask to join.',
           'If the organization is just you, it follows the name on your profile until you rename it here. After that it keeps the name you gave it.',
         ],
       },
@@ -592,7 +593,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'several-organizations',
         q: 'Can I run more than one organization?',
         a: [
-          'Yes. Show managers and show secretaries can both have several. On My Organization, press + New organization and give it a name. Each organization has its own staff, show settings, payment settings, plan and invoices, and you switch between them at the top of the page. When more than one of them can set up shows, Step 1 of a new show asks which one it is for.',
+          'Yes. Show managers and show secretaries can both have several. On My Organizations, press + New organization and give it a name. Each organization has its own staff, show settings, payment settings, plan and invoices, and you switch between them at the top of the page. When more than one of them can set up shows, Step 1 of a new show asks which one it is for.',
           'To delete one, use Delete this organization at the bottom of its Details tab. It can\'t have any shows or anything left to pay GaitDesk. To close an organization that has run shows, message GaitDesk.',
         ],
       },
@@ -600,7 +601,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'company-invite',
         q: 'How do we add somebody to our staff or crew?',
         a: [
-          'On the Staff tab of My Organization, open Staff and press Invite staff. Type their email address, choose their role — show manager, show secretary, scribe or gate steward — and press Send invite. Not sure which? Press Show Role Details for what each one does. GaitDesk emails them a link that works for 14 days. If they already have a GaitDesk account under that address, they sign in to accept it; if not, they make one from the link. Nobody joins until they open it, and only the account under that address can accept it. If the email doesn\'t arrive, press Send again.',
+          'On the Staff tab of My Organizations, open Staff and press Invite staff. Type their email address, choose their role — show manager, show secretary, scribe or gate steward — and press Send invite. Not sure which? Press Show Role Details for what each one does. GaitDesk emails them a link that works for 14 days. If they already have a GaitDesk account under that address, they sign in to accept it; if not, they make one from the link. Nobody joins until they open it, and only the account under that address can accept it. If the email doesn\'t arrive, press Send again.',
           'Somebody who already enters shows as an exhibitor keeps everything they have: accepting makes their account a show office or crew account, and they still sign up for other shows with their horses and entries as before.',
         ],
       },
@@ -608,7 +609,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'company-staff-details',
         q: 'Where do we keep our staff\'s phone numbers?',
         a: [
-          'On the Staff tab of My Organization, open Staff and press anybody\'s name. Their card shows their email, the phone, address and emergency contact your office keeps for them, your notes, and the shows of yours they have worked, with anything coming up. Your office types these in; GaitDesk never shows you what somebody keeps on their own profile, because an organization can add people by email without asking them.',
+          'On the Staff tab of My Organizations, open Staff and press anybody\'s name. Their card shows their email, the phone, address and emergency contact your office keeps for them, your notes, and the shows of yours they have worked, with anything coming up. Your office types these in; GaitDesk never shows you what somebody keeps on their own profile, because an organization can add people by email without asking them.',
         ],
       },
       {

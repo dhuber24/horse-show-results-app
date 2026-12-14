@@ -12,6 +12,8 @@ const READY: OnlinePayments = {
   plan_allows: true,
   connected: true,
   charges_enabled: true,
+  accepts_online_payments: true,
+  stripe_account_id: 'acct_1',
   details_submitted: true,
   pass_card_fees: false,
   card_fee_percent_bp: 290,
@@ -29,7 +31,8 @@ function mockFetch(): Put[] {
     puts.push({ url: String(url), body });
     const saved: OnlinePayments = {
       ...READY,
-      pass_card_fees: body.pass_card_fees,
+      accepts_online_payments: body.accepts_online_payments ?? READY.accepts_online_payments,
+      pass_card_fees: body.pass_card_fees ?? READY.pass_card_fees,
       card_fee_percent_bp: body.card_fee_percent_bp ?? READY.card_fee_percent_bp,
       card_fee_fixed_cents: body.card_fee_fixed_cents ?? READY.card_fee_fixed_cents,
     };
@@ -56,6 +59,48 @@ describe('setting up Stripe', () => {
     drawPanel(READY);
     expect(screen.getByText(/Your Stripe account is connected\./)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /stripe/i })).toBeNull();
+  });
+});
+
+describe('turning online payments on and off', () => {
+  const SWITCH = { name: 'Accept online payments' };
+
+  it('saves the switch alone, and says payments are off', async () => {
+    const puts = mockFetch();
+    const user = userEvent.setup();
+    drawPanel(READY);
+    expect(screen.getByRole('switch', SWITCH).getAttribute('aria-checked')).toBe('true');
+
+    // A fee half changed below it is neither saved with the switch nor lost.
+    await user.click(screen.getByRole('radio', PASS_ON));
+    await user.click(screen.getByRole('switch', SWITCH));
+
+    expect(puts).toEqual([
+      { url: '/api/my-company/co-1/online-payments/settings', body: { accepts_online_payments: false } },
+    ]);
+    expect(await screen.findByText(/online payments are off\. Your shows take no credit card/)).toBeTruthy();
+    expect(screen.getByRole('switch', SWITCH).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('radio', PASS_ON)).toHaveProperty('checked', true);
+  });
+
+  it('stays as it was when the save fails', async () => {
+    global.fetch = jest.fn(async () => ({ ok: false, json: async () => ({ detail: 'No.' }) })) as unknown as typeof fetch;
+    const user = userEvent.setup();
+    drawPanel(READY);
+    await user.click(screen.getByRole('switch', SWITCH));
+    expect(await screen.findByText('No.')).toBeTruthy();
+    expect(screen.getByRole('switch', SWITCH).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('links to Stripe to manage the connection, once there is one', () => {
+    const { unmount } = drawPanel(READY);
+    expect(screen.getByRole('link', { name: /manage your stripe connection/i }).getAttribute('href')).toBe(
+      'https://dashboard.stripe.com/',
+    );
+    unmount();
+    drawPanel({ ...READY, connected: false, charges_enabled: false, details_submitted: false });
+    expect(screen.queryByRole('link', { name: /manage your stripe/i })).toBeNull();
+    expect(screen.queryByRole('switch')).toBeNull();
   });
 });
 

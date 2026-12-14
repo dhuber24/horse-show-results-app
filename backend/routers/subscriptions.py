@@ -13,7 +13,7 @@ because nothing owned them:
     own plan (an upgrade, migration 188).
   * **The prices**: a dated history (`subscription_prices.py`). A price can't
     start in the past, and a raise on a show company's plan takes the 30 days'
-    notice the Terms promise, by email and on My Organization.
+    notice the Terms promise, by email and on My Organizations.
 
 And it is where an admin reaches a trainer's **card subscription**: read live
 from Stripe, because the trainer can change it on Stripe's own portal.
@@ -477,7 +477,7 @@ async def cancel_scheduled_price(
 ):
     """Cancel a price change before its day comes. One already in force stays:
     the history is what shows are priced from. Nobody is emailed that a raise was
-    called off; it reads off My Organization on the next visit."""
+    called off; it reads off My Organizations on the next visit."""
     row = await db.get(SubscriptionPrice, price_id)
     if row is None:
         raise HTTPException(404, "That price isn't on file.")

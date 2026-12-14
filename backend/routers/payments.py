@@ -15,6 +15,8 @@ GaitDesk, and only:
   * where Stripe is set up, the show's company has finished connecting its
     account, and the show's plan includes online payments (Pro or Pro+) --
     the plan of the *show's* company, since the show is what is billed;
+  * while it is switched on: the show's own answer, else the company's switch
+    (migration 222, `show_companies.online_payments_on`);
   * for the balance the office's own Financials screen shows
     (`show_financials._load_financials`, built by `billing.build_account`),
     so an exhibitor can never pay a figure the office does not recognise;
@@ -45,17 +47,20 @@ from billing import company_card_fee_cents, payment_quote
 from database import get_db
 from dependencies import require_api_key, require_authenticated, safe_uuid
 from mailer import public_app_url
-from models import Exhibitor, Show, ShowCompany, ShowEntry, User
+from models import Exhibitor, Show, ShowCompany, ShowCompanyMember, ShowEntry, User
 from payment_events import KIND_SHOW_PAYMENT, handle_event, record_show_payment, release_show_payment
 from routers.show_financials import _load_financials
+from routers.shows import _assert_show_access
 from schemas import (
     PaymentQuoteOut,
     PaymentResultOut,
     PaymentSetupOut,
     PaymentTokenIn,
+    ShowOnlinePaymentsIn,
+    ShowOnlinePaymentsOut,
     ShowPaymentAvailabilityOut,
 )
-from show_companies import ONLINE_PAYMENTS, show_features
+from show_companies import ONLINE_PAYMENTS, online_payments_on, show_features
 
 logger = logging.getLogger(__name__)
 
@@ -126,6 +131,83 @@ async def payments_config():
     return PaymentsConfigOut(configured=True, publishable_key=stripe_gateway.publishable_key())
 
 
+# ── The show's own answer (migration 222) ─────────────────────────────────────
+
+
+_CHOICES = {None: "organization", True: "on", False: "off"}
+
+
+def show_cannot_take_payments(company, features) -> Optional[str]:
+    """Why a show can take nothing online whatever its setup answers, in words
+    for its office, or None. The exhibitor's side is `unavailable_reason`."""
+    if not stripe_gateway.configured():
+        return "Online payment isn't available on GaitDesk yet."
+    if company is None:
+        return "Choose the organization that runs this show on Basics & Staff first. Payments go to its Stripe account."
+    if ONLINE_PAYMENTS not in features:
+        return f"Taking exhibitors' payments online is part of GaitDesk Pro, which {company.name} is not on."
+    if not company.stripe_account_id or not company.stripe_charges_enabled:
+        return f"{company.name} has not finished connecting a Stripe account."
+    return None
+
+
+async def _show_online_payments(show: Show, user_id: str, db: AsyncSession) -> ShowOnlinePaymentsOut:
+    company = await db.get(ShowCompany, show.company_id) if show.company_id else None
+    member = company is not None and (
+        await db.execute(
+            select(ShowCompanyMember.user_id).where(
+                ShowCompanyMember.company_id == company.id, ShowCompanyMember.user_id == safe_uuid(user_id)
+            )
+        )
+    ).scalar_one_or_none() is not None
+    return ShowOnlinePaymentsOut(
+        choice=_CHOICES[show.online_payments],
+        organization_id=company.id if company else None,
+        organization_name=company.name if company else None,
+        organization_on=bool(company and company.accepts_online_payments),
+        unavailable_reason=show_cannot_take_payments(company, await show_features(db, show.id)),
+        can_manage=member,
+    )
+
+
+@router.get("/shows/{show_id}/online-payments", response_model=ShowOnlinePaymentsOut)
+async def get_show_online_payments(
+    show_id: UUID,
+    x_api_key: str = Header(...),
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Whether this show takes payments online, for its office: its own answer
+    or its organization's. Its own route because the show payload is public."""
+    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
+    show = await db.get(Show, show_id)
+    if show is None:
+        raise HTTPException(404, "Show not found")
+    return await _show_online_payments(show, x_user_id, db)
+
+
+@router.put("/shows/{show_id}/online-payments", response_model=ShowOnlinePaymentsOut)
+async def set_show_online_payments(
+    show_id: UUID,
+    body: ShowOnlinePaymentsIn,
+    x_api_key: str = Header(...),
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Turn online payments on or off for this one show, or go back to
+    following its organization. A payment already made is recorded either way."""
+    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
+    show = await db.get(Show, show_id)
+    if show is None:
+        raise HTTPException(404, "Show not found")
+    show.online_payments = {"organization": None, "on": True, "off": False}[body.choice]
+    await db.commit()
+    logger.info("Show %s online payments: %s by user=%s", show.id, body.choice, x_user_id)
+    return await _show_online_payments(show, x_user_id, db)
+
+
 # ── An exhibitor paying a show company ────────────────────────────────────────
 
 
@@ -170,7 +252,7 @@ async def _catch_up(db: AsyncSession, show_entry: ShowEntry, company) -> None:
     """A bank payment held on the exhibitor's account: ask Stripe where it
     stands before the balance is read. The webhook says the same thing, but a
     delivery that never arrives must not leave an exhibitor unable to pay
-    online for good -- as My Organization asks Stripe about a company's account."""
+    online for good -- as My Organizations asks Stripe about a company's account."""
     try:
         intent = await stripe_gateway.run(
             stripe_gateway.retrieve_payment, show_entry.online_payment_intent_id, company.stripe_account_id
@@ -218,8 +300,12 @@ def unavailable_reason(ctx: _Context) -> Optional[str]:
         return NOT_AT_THIS_SHOW
     if ONLINE_PAYMENTS not in ctx.features:
         return NOT_AT_THIS_SHOW
+    # Before the switch: somebody whose bank payment is on its way must not be
+    # told to pay the show office because payments were turned off since.
     if ctx.bank_payment_pending:
         return BANK_PAYMENT_ON_ITS_WAY
+    if not online_payments_on(ctx.show, company):
+        return NOT_AT_THIS_SHOW
     if ctx.account is None or ctx.balance_cents <= 0:
         return NOTHING_TO_PAY
     return None

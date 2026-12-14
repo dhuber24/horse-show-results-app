@@ -3,7 +3,7 @@ import { planFor, type MyFeatures } from '@/lib/show-companies';
 
 /**
  * The way out of a locked Pro feature (migration 170): **Upgrade to GaitDesk
- * Pro**, to the plan chooser on My Organization. A company picks Pro itself and is
+ * Pro**, to the plan chooser on My Organizations. A company picks Pro itself and is
  * billed after each show, so there is nothing to ask GaitDesk for -- the
  * Request upgrade button this replaced is gone with the per-feature switches.
  *
@@ -28,7 +28,7 @@ export default function UpgradeToProLink({
   return (
     <Link
       href="/admin/my-company?tab=subscription"
-      title={`Choose ${plan} on My Organization — nothing is charged until after the show`}
+      title={`Choose ${plan} on My Organizations — nothing is charged until after the show`}
       className={`inline-flex items-center justify-center gap-2 w-full sm:w-auto rounded-lg text-sm font-semibold ${compact ? 'px-4 py-2' : 'px-5 py-3'}`}
       style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
     >

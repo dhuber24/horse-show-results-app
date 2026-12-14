@@ -1,4 +1,4 @@
-"""Invites from My Organization (migration 169; one box since 218).
+"""Invites from My Organizations (migration 169; one box since 218).
 
 The company types an email address and a role and presses Invite; GaitDesk
 emails a link (the user's design, 2026-12-04, after the stalling-group invite

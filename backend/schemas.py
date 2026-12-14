@@ -79,6 +79,26 @@ class VenueCreate(BaseModel):
     state: Optional[str] = Field(default=None, max_length=50)
     zip: Optional[str] = Field(default=None, max_length=20)
 
+class FullVenueCreate(BaseModel):
+    """A venue an office adds to the shared directory, after searching it: from
+    the Venues page, or a show bill import's confirm page. Its full address is
+    required: that is how the next office finds it, and how a venue already
+    there is known (`company_venues.same_address`)."""
+    name: str = Field(min_length=1, max_length=200)
+    address: str = Field(min_length=1, max_length=300)
+    city: str = Field(min_length=1, max_length=100)
+    state: str = Field(min_length=1, max_length=50)
+    zip: str = Field(min_length=1, max_length=20)
+
+    @model_validator(mode="after")
+    def _full_address(self):
+        for key in ("name", "address", "city", "state", "zip"):
+            setattr(self, key, getattr(self, key).strip())
+        if not all((self.name, self.address, self.city, self.state, self.zip)):
+            raise ValueError("A new venue needs its name and full address: street, city, state and ZIP.")
+        return self
+
+
 class VenueUpdate(BaseModel):
     name: Optional[str] = Field(default=None, max_length=200)
     address: Optional[str] = Field(default=None, max_length=300)
@@ -640,13 +660,13 @@ class UserInviteCreate(BaseModel):
 class UserInviteOut(BaseModel):
     id: UUID
     email: str
-    # Migration 218: an invite from My Organization carries no name until it is
+    # Migration 218: an invite from My Organizations carries no name until it is
     # accepted, when it takes the one the account has.
     first_name: Optional[str] = None
     last_name: Optional[str] = None
     role: str
     show_id: Optional[UUID]
-    # Migration 169: an invite from My Organization, into the company or its crew.
+    # Migration 169: an invite from My Organizations, into the company or its crew.
     company_id: Optional[UUID] = None
     status: str
     expires_at: datetime
@@ -678,7 +698,7 @@ class UserInviteByTokenOut(BaseModel):
     company_name: Optional[str] = None
     expires_at: datetime
     status: str
-    # Migration 218: what the page an invite from My Organization links to needs to
+    # Migration 218: what the page an invite from My Organizations links to needs to
     # send the person the right way (`company_invites.py`). `has_account` says
     # whether the invited address has an account -- to whoever holds the link,
     # as a stalling-group invite does. The rest is about whoever is signed in,
@@ -697,13 +717,13 @@ class UserInviteAcceptBody(AcceptsTerms):
     # Migration 220: the person makes their own account here, so they tick
     # the Terms box like every sign-up form (`terms_acceptance.py`).
     password: str = Field(min_length=8, max_length=200)
-    # Migration 218: an invite from My Organization has no name, so the person
+    # Migration 218: an invite from My Organizations has no name, so the person
     # types theirs. A show's invite has the office's and sends none.
     first_name: Optional[str] = Field(default=None, max_length=100)
     last_name: Optional[str] = Field(default=None, max_length=100)
 
 class UserInviteJoinOut(BaseModel):
-    """An invite from My Organization, accepted by the account it was sent to."""
+    """An invite from My Organizations, accepted by the account it was sent to."""
     company_id: UUID
     company_name: str
     kind: Literal["staff", "crew"]
@@ -1968,28 +1988,9 @@ class ShowBillJudgeChoice(BaseModel):
         return self
 
 
-class ShowBillNewVenue(BaseModel):
-    """A venue added from the confirm page, after searching the directory for
-    it. Its full address is required: a venue is shared by every show held
-    there, and its address is how the next show finds it."""
-    name: str = Field(min_length=1, max_length=200)
-    address: str = Field(min_length=1, max_length=300)
-    city: str = Field(min_length=1, max_length=100)
-    state: str = Field(min_length=1, max_length=50)
-    zip: str = Field(min_length=1, max_length=20)
-
-    @model_validator(mode="after")
-    def _full_address(self):
-        for key in ("name", "address", "city", "state", "zip"):
-            setattr(self, key, getattr(self, key).strip())
-        if not all((self.name, self.address, self.city, self.state, self.zip)):
-            raise ValueError("A new venue needs its name and full address: street, city, state and ZIP.")
-        return self
-
-
 class ShowBillVenueChoice(BaseModel):
     venue_id: Optional[UUID] = None
-    new: Optional[ShowBillNewVenue] = None
+    new: Optional[FullVenueCreate] = None
 
     @model_validator(mode="after")
     def _one(self):
@@ -2077,7 +2078,7 @@ class ShowCompanyFeatureOut(BaseModel):
 class ShowCompanyJoinRequestOut(BaseModel):
     """Somebody waiting to be added (migration 143): they typed this
     organization's name at sign-up, or (migration 149) somebody in the company
-    asked for them from My Organization Staff."""
+    asked for them from My Organizations Staff."""
     user_id: UUID
     full_name: str
     email: str
@@ -2166,7 +2167,7 @@ class PlanInfoOut(BaseModel):
     sets_up_shows: bool = True
     self_serve: bool = False
     # Migration 179: a price change on the way -- choosing a plan is agreeing to
-    # its price, and the Terms promise notice of a raise on My Organization.
+    # its price, and the Terms promise notice of a raise on My Organizations.
     upcoming_cents: Optional[int] = None
     upcoming_on: Optional[date] = None
 
@@ -2406,7 +2407,7 @@ class SettleUpOut(BaseModel):
 
 
 class ProPlusOfferOut(BaseModel):
-    """Buying a Pro+ year on My Organization (migration 173)."""
+    """Buying a Pro+ year on My Organizations (migration 173)."""
     price_cents: int
     starts_on: date
     ends_on: date
@@ -2418,13 +2419,18 @@ class ProPlusOfferOut(BaseModel):
 
 
 class OnlinePaymentsOut(BaseModel):
-    """A show company's own Stripe account, as My Organization shows it."""
+    """A show company's own Stripe account, as My Organizations shows it."""
     # Stripe is set up for GaitDesk at all.
     configured: bool
     # The company's plan includes online payments (GaitDesk Pro or Pro+).
     plan_allows: bool
     connected: bool
     charges_enabled: bool
+    # Migration 222: the company's switch. Off, no show takes a payment online
+    # unless its own setup says so.
+    accepts_online_payments: bool
+    # Which account it is, for a manager whose organizations each have one.
+    stripe_account_id: Optional[str] = None
     details_submitted: bool
     # Stripe is waiting on the company for more details, rather than checking
     # what it has -- read from Stripe while the account is not yet enabled.
@@ -2441,13 +2447,35 @@ class OnlinePaymentsOut(BaseModel):
 
 
 class OnlinePaymentsSettingsIn(BaseModel):
-    pass_card_fees: bool
+    """Anything left out is kept, so the on/off switch saves by itself without
+    also saving a fee half typed beneath it."""
+    # Migration 222: take exhibitors' payments online at all.
+    accepts_online_payments: Optional[bool] = None
+    pass_card_fees: Optional[bool] = None
     # Migration 219: the company's fee. Left out, the one on file is kept.
     # Bounded in `company_billing.card_fee_refusal`, which says what is wrong.
     # No acknowledgement is asked for: the Terms (section 8) make the company
     # responsible for the fee it collects (the owner's call, 2026-12-04).
     card_fee_percent_bp: Optional[int] = None
     card_fee_fixed_cents: Optional[int] = None
+
+
+class ShowOnlinePaymentsIn(BaseModel):
+    """One show's answer to taking payments online (migration 222):
+    `organization` follows its company's switch, `on` and `off` override it."""
+    choice: Literal["organization", "on", "off"]
+
+
+class ShowOnlinePaymentsOut(ShowOnlinePaymentsIn):
+    organization_id: Optional[UUID] = None
+    organization_name: Optional[str] = None
+    # What `organization` comes to today.
+    organization_on: bool = False
+    # Why the show can take no payment online whatever it answers -- no Stripe
+    # account yet, say -- or None.
+    unavailable_reason: Optional[str] = None
+    # The caller works for the organization, so can open its Payment Settings.
+    can_manage: bool = False
 
 
 class ShowPaymentAvailabilityOut(BaseModel):
@@ -2511,7 +2539,7 @@ class MyFeaturesOut(BaseModel):
     # Migration 173: set while the company a new show would run under owes for
     # a finished show -- the New Show page says so instead of Step 1.
     settle_up_message: Optional[str] = None
-    # Migration 173: online payment is set up, so Pro+ is bought on My Organization
+    # Migration 173: online payment is set up, so Pro+ is bought on My Organizations
     # rather than asked for.
     can_pay_online: bool = False
     # Migration 175: why the caller can't set up a show, when it is their

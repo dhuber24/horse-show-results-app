@@ -1,6 +1,6 @@
 /**
  * What each role a show company invites does in GaitDesk — the Staff tab's
- * *Show Role Details* (My Organization). Written from what each role can reach, not what
+ * *Show Role Details* (My Organizations). Written from what each role can reach, not what
  * it might be called at another show: keep it in step with
  * docs/design/accounts.md's Roles when a role gains or loses a screen.
  */
@@ -19,14 +19,14 @@ export const ROLE_GUIDE: RoleGuide[] = [
     name: 'Show Manager',
     works: 'Every show the organization runs.',
     does:
-      'Sets up the organization’s shows and runs them: dates, classes, fees and who works each show. Can do anything in the show office, from the registration desk to results, and runs the organization here on My Organization — its details, staff, show settings and plan. Can create more organizations, and delete one that isn’t needed.',
+      'Sets up the organization’s shows and runs them: dates, classes, fees and who works each show. Can do anything in the show office, from the registration desk to results, and runs the organization here on My Organizations — its details, staff, show settings and plan. Can create more organizations, and delete one that isn’t needed.',
   },
   {
     role: 'SHOW_SECRETARY',
     name: 'Show Secretary',
     works: 'Every show the organization runs.',
     does:
-      'Runs the show office: entries, the registration desk, back numbers, payments and results. Can set up shows too, and has the same My Organization access as a show manager. Only a show secretary can be named as a show’s secretary or hold an AQHA show secretary certification.',
+      'Runs the show office: entries, the registration desk, back numbers, payments and results. Can set up shows too, and has the same My Organizations access as a show manager. Only a show secretary can be named as a show’s secretary or hold an AQHA show secretary certification.',
   },
   {
     role: 'SCRIBE',

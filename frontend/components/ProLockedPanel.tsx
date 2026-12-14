@@ -14,7 +14,7 @@ import UpgradeToProLink from './UpgradeToProLink';
  * and the link that lead here stay where they are, because a feature nobody
  * can see is one nobody asks to buy (the show bill import's rule). This says
  * what the screen does, whose plan it is missing from, and -- for somebody who
- * works for the show's company -- links to the plan chooser on My Organization,
+ * works for the show's company -- links to the plan chooser on My Organizations,
  * since the company picks Pro itself. A guest secretary from outside the
  * company gets no link: it is not their company's plan to change.
  *

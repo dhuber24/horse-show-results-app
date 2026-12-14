@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import BankVerificationNote from '@/components/payments/BankVerificationNote';
 import StripePaymentForm from '@/components/payments/StripePaymentForm';
+import ToggleSwitch from '@/components/ToggleSwitch';
 import { errorMessage } from '@/lib/api-error';
 import {
   INVOICE_STATUS_LABEL,
@@ -23,6 +24,10 @@ export interface OnlinePayments {
   plan_allows: boolean;
   connected: boolean;
   charges_enabled: boolean;
+  /** Migration 222: the organization's on/off switch. Off, no show takes a
+   *  payment online unless its own setup says so. */
+  accepts_online_payments: boolean;
+  stripe_account_id?: string | null;
   details_submitted: boolean;
   /** Stripe is waiting on the company for more details, not checking them. */
   details_due?: boolean;
@@ -433,6 +438,31 @@ function hundredths(text: string): number | null {
 /** The balances the settings screen works the fee out on, as examples. */
 const EXAMPLE_BALANCES_CENTS = [10_000, 50_000];
 
+/** Where an organization runs its own Stripe account. It owns the account, with
+ *  the full Stripe Dashboard, so it signs in there itself: Stripe makes no
+ *  sign-in link for GaitDesk to hand out, as it does for Express accounts. */
+const STRIPE_DASHBOARD_URL = 'https://dashboard.stripe.com/';
+
+function ManageStripe({ accountId }: { accountId?: string | null }) {
+  return (
+    <div>
+      <a
+        href={STRIPE_DASHBOARD_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="font-medium underline"
+        style={{ color: 'var(--accent)' }}
+      >
+        Manage your Stripe connection ↗
+      </a>
+      <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
+        Opens Stripe in a new tab. Sign in there to change the bank account you are paid to, your business details or
+        who can use the account.{accountId && ` Your organization's account is ${accountId}.`}
+      </p>
+    </div>
+  );
+}
+
 export function OnlinePaymentsPanel({
   companyId,
   initial,
@@ -486,6 +516,27 @@ export function OnlinePaymentsPanel({
   const rateChanged = feeValid && (feeBp !== state.card_fee_percent_bp || feeCents !== state.card_fee_fixed_cents);
   const changed = passFees !== state.pass_card_fees || (passFees && (rateChanged || !feeValid));
   const saveBlocked = passFees && !feeValid ? 'Enter the fee as numbers, such as 2.9 and 0.30' : null;
+
+  // The switch saves on the press, and only itself: a fee being typed below it
+  // is neither saved with it nor lost.
+  const toggleOnline = async () => {
+    const next = !state.accepts_online_payments;
+    setBusy(true);
+    setMessage(null);
+    const res = await fetch(`${base}/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accepts_online_payments: next }),
+    }).catch(() => null);
+    const json = res ? await res.json().catch(() => null) : null;
+    setBusy(false);
+    if (!res?.ok) {
+      setMessage({ ok: false, text: errorMessage(json, 'Could not save. Try again.') });
+      return;
+    }
+    setState(json as OnlinePayments);
+    setMessage({ ok: true, text: next ? 'Online payments are on.' : 'Online payments are off.' });
+  };
 
   const save = async () => {
     setBusy(true);
@@ -543,15 +594,40 @@ export function OnlinePaymentsPanel({
         <button type="button" onClick={connect} disabled={busy} title={busy ? 'Opening Stripe…' : undefined} className={primaryButton} style={primaryStyle}>
           {busy ? 'Opening Stripe…' : state.connected ? 'Continue setting up Stripe' : 'Connect a Stripe account'}
         </button>
+        {state.connected && state.details_submitted && <ManageStripe accountId={state.stripe_account_id} />}
       </div>
     );
   } else {
     body = (
       <div className="space-y-3 text-sm" style={{ color: 'var(--text-deep)' }}>
-        <p style={{ color: 'var(--success-strong)' }}>
-          Your Stripe account is connected. Exhibitors at your shows can pay their balance online, and payments are
-          recorded on each exhibitor&apos;s account automatically.
-        </p>
+        <div className="space-y-1">
+          <div className="flex items-center gap-3 flex-wrap">
+            <span className="font-medium" style={{ color: 'var(--foreground)' }}>Accept online payments</span>
+            <ToggleSwitch
+              on={state.accepts_online_payments}
+              onToggle={toggleOnline}
+              label={state.accepts_online_payments ? 'On' : 'Off'}
+              ariaLabel="Accept online payments"
+              disabled={busy}
+              title={busy ? 'Saving, please wait…' : undefined}
+            />
+          </div>
+          <p className="text-xs" style={{ color: 'var(--muted)' }}>
+            Applies to all of your shows immediately, and can also be switched on/off in each show&apos;s setup.
+          </p>
+        </div>
+        <ManageStripe accountId={state.stripe_account_id} />
+        {state.accepts_online_payments ? (
+          <p style={{ color: 'var(--success-strong)' }}>
+            Your Stripe account is connected. Exhibitors at your shows can pay their balance online, and payments are
+            recorded on each exhibitor&apos;s account automatically.
+          </p>
+        ) : (
+          <p style={{ color: 'var(--warning-strong)' }}>
+            Your Stripe account is connected, but online payments are off. Your shows take no credit card or bank
+            payments through GaitDesk, and exhibitors pay the show office, except at a show whose setup turns them on.
+          </p>
+        )}
         <fieldset className="space-y-2">
           <legend className="font-medium" style={{ color: 'var(--foreground)' }}>Card processing fee</legend>
           <label className="flex items-start gap-2">

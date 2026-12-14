@@ -1,7 +1,13 @@
+import { redirect } from 'next/navigation';
+import { auth } from '@/auth';
 import CreateVenueForm from '../../CreateVenueForm';
 import Breadcrumbs from '@/components/Breadcrumbs';
 
-export default function NewVenuePage() {
+/** A GaitDesk admin's. A show manager creates a venue on the Venues page, where
+ *  it also goes on their organization's list. */
+export default async function NewVenuePage() {
+  const session = await auth();
+  if ((session?.user as { role?: string } | undefined)?.role !== 'ADMIN') redirect('/admin/venues');
   return (
     <main className="max-w-3xl mx-auto p-6">
       <div className="mb-6">

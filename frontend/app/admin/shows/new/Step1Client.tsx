@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import VenueOptions from '@/components/VenueOptions';
 import FoldingSection from '@/components/FoldingSection';
 import RegistrationQuestions from '@/components/RegistrationQuestions';
 import { errorMessage } from '@/lib/api-error';
@@ -95,6 +96,7 @@ export default function Step1Client({
   companies = [],
   defaultCompanyId = null,
   companyDefaults = {},
+  companyVenues = {},
 }: {
   callerRole: string;
   callerUserId: string | null;
@@ -109,6 +111,8 @@ export default function Step1Client({
   /** Each company's Show Settings (migration 217), which prefill the sign-up
    *  questions until the office answers them itself. */
   companyDefaults?: Record<string, ShowDefaults>;
+  /** The venue ids on each company's own list (migration 223), offered first. */
+  companyVenues?: Record<string, string[]>;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -430,13 +434,7 @@ export default function Step1Client({
             style={{ borderColor: COLORS.border }}
           >
             <option value="">No venue selected</option>
-            {venues.map((v) => (
-              <option key={v.id} value={v.id}>
-                {v.name}
-                {v.city ? `, ${v.city}` : ''}
-                {v.state ? `, ${v.state}` : ''}
-              </option>
-            ))}
+            <VenueOptions venues={venues} ownIds={companyVenues[companyId || defaultCompanyId || companies[0]?.id || '']} />
           </select>
         </Field>
 
@@ -477,7 +475,7 @@ export default function Step1Client({
           />
           {prefilled && (
             <p className="text-xs mt-2" style={{ color: COLORS.muted }}>
-              Filled in from your organization&apos;s Show Settings on My Organization — change anything for this show.
+              Filled in from your organization&apos;s Show Settings on My Organizations — change anything for this show.
             </p>
           )}
         </div>

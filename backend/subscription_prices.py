@@ -7,7 +7,7 @@ history and changing a price never rewrites one already in force:
   * **A show is priced on its first day** (`usage_statement`), so a show that
     started before a change keeps the old price. Section 6 of the Terms promises
     that. Raising a show company's price takes 30 days' notice, by email and on
-    My Organization (`RAISE_NOTICE_DAYS`, `change_refusal`).
+    My Organizations (`RAISE_NOTICE_DAYS`, `change_refusal`).
   * **A Pro+ year keeps the price it was started at** (`price_cents` on its row).
   * **A trainer's card subscription keeps the price it started at**, because
     Stripe holds the price on the subscription. A change reaches new subscribers

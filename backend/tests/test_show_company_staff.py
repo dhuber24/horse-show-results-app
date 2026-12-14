@@ -107,7 +107,7 @@ def test_the_companys_own_staff_manage_it():
 
 
 def test_a_guest_on_the_show_does_not():
-    """Working one show is not working for the club: the My Organization Staff rule."""
+    """Working one show is not working for the club: the My Organizations Staff rule."""
     assert not may_manage("SHOW_SECRETARY", GUEST, {ME, COLLEAGUE})
 
 

@@ -9,7 +9,7 @@ import type { CancellationWindow } from './types';
  * Getting back out of a show.
  *
  * An exhibitor may call off their own registration while registration is open,
- * up to the cut-off the show company chose on My Organization (migration 157) — 0
+ * up to the cut-off the show company chose on My Organizations (migration 157) — 0
  * days is until the show starts. Past it, and always once the show is running,
  * it is the show office's to do, from the desk (`cancellations.may_self_cancel`).
  * Money already paid is not the leaver's to decide either way, which is why it

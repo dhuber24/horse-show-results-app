@@ -5,21 +5,21 @@ A show is run by a show company, and everyone in the company works it
 company's own staff list, and **a change made there changes the company** --
 who works for it, on every show it runs -- rather than a copy of it kept for
 one show. That is the third door onto company membership, beside a GaitDesk
-admin's Show Companies screens and a member's My Organization Staff, and it runs
+admin's Show Companies screens and a member's My Organizations Staff, and it runs
 through the same `show_companies` functions as both:
 
   * **Adding somebody takes effect at once** (migration 169), from a member
-    as from an admin -- exactly what My Organization Staff does. Until then each
+    as from an admin -- exactly what My Organizations Staff does. Until then each
     addition was a request a GaitDesk admin approved (migration 149), because
     membership carried paid features bought once for the whole company; now a
     show is billed for itself, and who works for the company is the company's
     call.
   * **Only from inside the company.** Somebody working the show as a guest -- a
     per-show row, not a member -- sees the company's staff and changes nothing
-    about it, the rule My Organization Staff is built on.
+    about it, the rule My Organizations Staff is built on.
   * **Removing somebody takes them off every show the company runs**, including
     any per-show row on one of them (`release_company_shows`), and nobody
-    removes themselves here: leaving the company is My Organization Staff's, since
+    removes themselves here: leaving the company is My Organizations Staff's, since
     from this screen it would also take them off the show they are setting up.
 
 Which company runs the show is chosen here too. A new show gets its creator's
@@ -296,7 +296,7 @@ async def set_show_company(
         raise HTTPException(
             403,
             f"{target.name} is on GaitDesk Free, which doesn't run shows. Choose GaitDesk Basic or Pro "
-            "for it on My Organization first -- nothing is charged until after the show.",
+            "for it on My Organizations first -- nothing is charged until after the show.",
         )
     # Moving a show onto a company that owes for a finished one would be the
     # way round the settle-up rule (migration 173).
@@ -339,7 +339,7 @@ async def add_company_staff(
     ).scalar_one_or_none()
     if user is None or user.role not in SHOW_OFFICE_ROLES:
         # The same answer for no account and a non-office one, as on My
-        # Organization Staff: this screen does not tell anybody who uses the app.
+        # Organizations Staff: this screen does not tell anybody who uses the app.
         raise HTTPException(
             404,
             f"No show manager or secretary account uses {email}. Ask them to sign up as a "
@@ -361,14 +361,14 @@ async def remove_company_staff(
     db: AsyncSession = Depends(get_db),
 ):
     """Take somebody out of the show's company -- and so off every show it
-    runs. Nobody removes themselves here; that is My Organization Staff's."""
+    runs. Nobody removes themselves here; that is My Organizations Staff's."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     caller = safe_uuid(x_user_id)
     company = await _managed_company(db, show_id, x_user_role, caller)
     if user_id == caller:
         raise HTTPException(
             409,
-            f"Leave {company.name} from My Organization Staff. From here it would also take you "
+            f"Leave {company.name} from the Staff tab of My Organizations. From here it would also take you "
             "off the show you are setting up.",
         )
     await remove_company_member(

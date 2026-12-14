@@ -72,7 +72,7 @@ is sold to the **show company** — the club or firm that runs the shows — as
 part of **GaitDesk Pro and Pro+** (migrations 168–170, `backend/show_companies.py`),
 and reaches every account in the company. It is not sold on its own: the
 per-feature switch it started with was retired in migration 170, and a company
-gets it by moving to Pro, which it does itself on My Organization. An `ADMIN` always
+gets it by moving to Pro, which it does itself on My Organizations. An `ADMIN` always
 has it.
 
 - **Every door but `/availability` is gated**, by
@@ -90,7 +90,7 @@ has it.
   that list shows a read still running or waiting to be created, above the shows):
   a one-row strip with the same pitch for everybody, and on its right an
   **Upload show bill** button for a company on the plan, or for one that is
-  not an **Upgrade** link (to the plan chooser on My Organization) beside a lock line naming whose company it
+  not an **Upgrade** link (to the plan chooser on My Organizations) beside a lock line naming whose company it
   is (*"You must upgrade to GaitDesk Pro to enable this feature"* is the
   line's hover and screen-reader text). The plan's name is `plan` on the feature in
   `show_companies.FEATURES`, reaching the page through `GET /users/me/features`
@@ -98,7 +98,7 @@ has it.
   subscription and renaming it is one edit.
 - **The locked door leads to the plan** (migration 170). On the strip
   (*Upgrade*) and on both show-bill pages' upgrade message (**Upgrade to GaitDesk
-  Pro**), one link (`UpgradeToProLink`) goes to the plan chooser on My Organization,
+  Pro**), one link (`UpgradeToProLink`) goes to the plan chooser on My Organizations,
   where the company picks Pro and is billed after each show. It replaced a
   *Request upgrade* button (migration 144) that asked GaitDesk to turn the
   feature on, from before companies chose their own plan.

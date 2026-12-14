@@ -8,7 +8,7 @@ import CompaniesManager from './CompaniesManager';
  * Show companies — the business a plan is sold to (migrations 142, 168).
  *
  * A company's plan reaches every account in it, and is changed at Manage Subscriptions. Each company's page
- * issues its invoices (migration 172); the company pays them on My Organization.
+ * issues its invoices (migration 172); the company pays them on My Organizations.
  */
 export default async function AdminCompaniesPage() {
   const headers = await getAuthHeaders();

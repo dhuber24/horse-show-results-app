@@ -1,11 +1,14 @@
+from types import SimpleNamespace
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException, Header
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from uuid import UUID
 
+from company_venues import kept_by_others, refuse_same_address, same_address
 from database import get_db
 from dependencies import INTERNAL_API_KEY, safe_uuid
-from models import Venue
+from models import Show, Venue
 from schemas import VenueCreate, VenueUpdate, VenueOut
 
 router = APIRouter(prefix="/venues", tags=["Venues"])
@@ -29,6 +32,9 @@ async def create_venue(
         raise HTTPException(401, "Unauthorized")
     if x_user_role not in ("ADMIN", "SHOW_MANAGER"):
         raise HTTPException(403, "Admin or Show Manager access required")
+    refusal = await refuse_same_address(db, body)
+    if refusal:
+        raise HTTPException(409, refusal)
     venue = Venue(**body.model_dump(), created_by_user_id=safe_uuid(x_user_id))
     db.add(venue)
     await db.commit()
@@ -64,7 +70,15 @@ async def update_venue(
         pass
     else:
         raise HTTPException(403, "Not authorized to edit this venue")
-    for k, v in body.model_dump(exclude_unset=True).items():
+    updates = body.model_dump(exclude_unset=True)
+    # Moving it to an address another venue has is refused, as creating one there
+    # is. The same address typed better is not a move, so it always saves.
+    moved = SimpleNamespace(**{k: updates.get(k, getattr(venue, k)) for k in ("address", "city", "state", "zip")})
+    if not same_address(venue, moved):
+        refusal = await refuse_same_address(db, moved, venue_id)
+        if refusal:
+            raise HTTPException(409, refusal)
+    for k, v in updates.items():
         setattr(venue, k, v)
     await db.commit()
     await db.refresh(venue)
@@ -90,5 +104,15 @@ async def delete_venue(
         pass
     else:
         raise HTTPException(403, "Not authorized to delete this venue")
+    if (await db.execute(select(Show.id).where(Show.venue_id == venue_id).limit(1))).first():
+        raise HTTPException(409, "A show is held at this venue, so it can't be deleted.")
+    # Migration 223: the directory is shared, so deleting a venue would take it
+    # off every other company's list too.
+    if x_user_role != "ADMIN" and await kept_by_others(db, venue_id, safe_uuid(x_user_id)):
+        raise HTTPException(
+            409,
+            "Another organization has this venue on its list, so it can't be deleted. "
+            "You can still remove it from your own list.",
+        )
     await db.delete(venue)
     await db.commit()

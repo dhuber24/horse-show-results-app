@@ -21,7 +21,8 @@ paid, and an invoice for them on request, to pay here or by check.
 payments`: connect its own Stripe account (one it owns -- full Stripe Dashboard, signs
 in to and is paid out from), and choose whether credit card payers pay a
 processing fee -- a percentage plus a dollar amount the company sets
-(migration 219) -- or the company absorbs it. A GaitDesk Pro feature
+(migration 219) -- or the company absorbs it. The company switches the whole
+thing on or off (migration 222), and a show's setup may answer differently. A GaitDesk Pro feature
 (`online_payments`). GaitDesk takes nothing from these payments; it invoices
 the company separately, after the show.
 
@@ -115,7 +116,7 @@ admin_router = APIRouter(
 
 company_router = APIRouter(
     prefix="/my-company",
-    tags=["My Organization Billing"],
+    tags=["My Organizations Billing"],
     dependencies=[Depends(require_admin_or_show_admin)],
 )
 
@@ -443,6 +444,8 @@ def _online_payments_out(company) -> OnlinePaymentsOut:
         plan_allows=ONLINE_PAYMENTS in company_features(company),
         connected=bool(company.stripe_account_id),
         charges_enabled=bool(company.stripe_charges_enabled),
+        accepts_online_payments=bool(company.accepts_online_payments),
+        stripe_account_id=company.stripe_account_id,
         details_submitted=bool(company.stripe_account_id) and bool(company.stripe_charges_enabled),
         pass_card_fees=bool(company.pass_card_fees),
         card_fee_percent_bp=company.card_fee_percent_bp,
@@ -466,7 +469,8 @@ def card_fee_refusal(company, body: OnlinePaymentsSettingsIn) -> Optional[str]:
         return f"The percentage must be between 0% and {COMPANY_CARD_FEE_MAX_BP // 100}%."
     if not 0 <= fixed_cents <= COMPANY_CARD_FEE_MAX_FIXED_CENTS:
         return f"The dollar amount must be between $0 and ${COMPANY_CARD_FEE_MAX_FIXED_CENTS // 100}."
-    if not body.pass_card_fees:
+    passing = company.pass_card_fees if body.pass_card_fees is None else body.pass_card_fees
+    if not passing:
         return None
     if percent_bp == 0 and fixed_cents == 0:
         return "Enter a percentage or a dollar amount for the fee, or let your organization absorb it."
@@ -529,7 +533,7 @@ async def connect_stripe(
             await db.commit()
             logger.info("Stripe account %s created for company %s", company.stripe_account_id, company.id)
         # Stripe sends the manager to `refresh` when this link has expired or
-        # was already opened; My Organization then makes a new one and carries on.
+        # was already opened; My Organizations then makes a new one and carries on.
         # The company is named because a manager may work for several.
         url = await stripe_gateway.run(
             stripe_gateway.create_onboarding_link,
@@ -550,7 +554,14 @@ async def online_payment_settings(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """Who pays the card processing fee on an exhibitor's online payment --
+    """Two settings, each saved on its own; one left out is kept.
+
+    `accepts_online_payments` (migration 222): the company's on/off switch,
+    read live at every show that does not answer for itself
+    (`show_companies.online_payments_on`). Off offers no payment through
+    Stripe, card or bank. One already made is still recorded when it settles.
+
+    And who pays the card processing fee on an exhibitor's online payment --
     the credit card payer, on top of their balance, or the company -- and,
     when the payer does, what it is: a percentage of the balance plus a
     dollar amount, as the company sets them (migration 219). Debit cards and
@@ -565,15 +576,18 @@ async def online_payment_settings(
     refusal = card_fee_refusal(company, body)
     if refusal:
         raise HTTPException(422, refusal)
-    company.pass_card_fees = body.pass_card_fees
+    if body.accepts_online_payments is not None:
+        company.accepts_online_payments = body.accepts_online_payments
+    if body.pass_card_fees is not None:
+        company.pass_card_fees = body.pass_card_fees
     if body.card_fee_percent_bp is not None:
         company.card_fee_percent_bp = body.card_fee_percent_bp
     if body.card_fee_fixed_cents is not None:
         company.card_fee_fixed_cents = body.card_fee_fixed_cents
     await db.commit()
     logger.info(
-        "Company %s card fee passed on: %s at %d bp + %d cents by user=%s",
-        company.id, company.pass_card_fees, company.card_fee_percent_bp, company.card_fee_fixed_cents, caller,
+        "Company %s online payments on: %s; card fee passed on: %s at %d bp + %d cents by user=%s",
+        company.id, company.accepts_online_payments, company.pass_card_fees, company.card_fee_percent_bp, company.card_fee_fixed_cents, caller,
     )
     return _online_payments_out(company)
 

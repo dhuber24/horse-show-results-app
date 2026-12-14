@@ -12,7 +12,7 @@ import { useId, useState } from 'react';
  * number — 0 is "until the show starts" — so there is no second field that
  * could disagree with it.
  *
- * My Organization asks it among its Show Settings (`SelfCancelChoice`, saved
+ * My Organizations asks it among its Show Settings (`SelfCancelChoice`, saved
  * with the rest of that form); the company's admin page has it on its own
  * (`SelfCancelPolicy`).
  */
@@ -50,7 +50,7 @@ export function selfCancelDays(draft: SelfCancelDraft): number | null {
 /** What a box that can't be stored is told. */
 export const SELF_CANCEL_DAYS_RULE = `A whole number of days from 1 to ${MAX_SELF_CANCEL_DAYS_BEFORE}.`;
 
-/** The two answers, with no save of their own: My Organization saves them with
+/** The two answers, with no save of their own: My Organizations saves them with
  *  its Show Settings, and the admin page through `SelfCancelPolicy`. */
 export function SelfCancelChoice({
   draft,

@@ -74,6 +74,7 @@ from self_entry import ON_DATE, class_entry_open, signup_open
 from show_access import SHOW_OFFICE_TABLES, show_office_users, worked_show_ids, works_show
 from testing_visibility import sees_testing_shows, without_testing_shows
 from company_show_defaults import apply_to_new_show, load_defaults
+from company_venues import keep_venue
 from show_companies import (
     ALL_FEATURE_ROLES,
     ASSOCIATION_EXPORT,
@@ -374,6 +375,8 @@ async def create_show(
     # Migration 204: a show at a venue starts with the venue's rings.
     if show.venue_id is not None:
         await adopt_venue_rings(show.id, show.venue_id, db)
+    # Migration 223: and puts the venue on its company's own list.
+    await keep_venue(db, company_id, show.venue_id)
     await db.commit()
 
     # The creator reaches the show through the company when it has one; a
@@ -785,6 +788,7 @@ async def update_show(
     if venue_changed:
         await db.flush()
         await apply_venue_change(show_id, show.venue_id, db)
+        await keep_venue(db, show.company_id, show.venue_id)
     await db.commit()
     show = await _get_show_with_type(db, show_id)
     return _serialize(show)

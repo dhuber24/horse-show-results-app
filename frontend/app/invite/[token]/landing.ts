@@ -1,5 +1,5 @@
 /**
- * Where somebody goes once they have accepted an invite from My Organization
+ * Where somebody goes once they have accepted an invite from My Organizations
  * (migration 218): staff to the shows they now work, with a note naming the
  * company they joined; crew to their own home, where the shows they are
  * assigned to will appear.

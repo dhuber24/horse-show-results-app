@@ -42,7 +42,15 @@ from billing import (
 )
 from gaitdesk_invoices import Invoiced, InvoiceRef, InvoiceRefused, invoice_lines
 from routers.company_billing import card_fee_refusal
-from routers.payments import NOT_AT_THIS_SHOW, NOTHING_TO_PAY, _Context, _setup, unavailable_reason
+from routers.payments import (
+    BANK_PAYMENT_ON_ITS_WAY,
+    NOT_AT_THIS_SHOW,
+    NOTHING_TO_PAY,
+    _Context,
+    _setup,
+    show_cannot_take_payments,
+    unavailable_reason,
+)
 from schemas import OnlinePaymentsSettingsIn
 from show_companies import ONLINE_PAYMENTS
 
@@ -150,6 +158,18 @@ def test_a_company_passes_its_fee_on_or_changes_it_without_acknowledging_anythin
     ) is None
     # Left out, the rate on file is kept.
     assert card_fee_refusal(_company(passing=True), _settings(pass_card_fees=True)) is None
+
+
+def test_the_switch_saves_without_a_word_about_the_fee():
+    body = _settings(accepts_online_payments=False)
+    assert body.pass_card_fees is None
+    assert card_fee_refusal(_company(passing=True), body) is None
+
+
+def test_a_fee_already_passed_on_cannot_be_emptied_by_leaving_the_choice_out():
+    body = _settings(card_fee_percent_bp=0, card_fee_fixed_cents=0)
+    assert card_fee_refusal(_company(passing=True), body)
+    assert card_fee_refusal(_company(passing=False), body) is None
 
 
 def test_absorbing_the_fee_is_always_allowed():
@@ -391,13 +411,17 @@ def stripe_keys(monkeypatch):
     monkeypatch.setenv("STRIPE_PUBLISHABLE_KEY", "pk_test_placeholder")
 
 
-def _ctx(*, connected=True, charges=True, features=(ONLINE_PAYMENTS,), balance=12_500):
+def _ctx(
+    *, connected=True, charges=True, features=(ONLINE_PAYMENTS,), balance=12_500,
+    company_on=True, show_answer=None, show_entry=None,
+):
     company = SimpleNamespace(
         name="Minnesota Paint Club", stripe_account_id="acct_1" if connected else None,
         stripe_charges_enabled=charges, pass_card_fees=True, card_fee_percent_bp=350, card_fee_fixed_cents=100,
+        accepts_online_payments=company_on,
     )
     account = {"balance_cents": balance} if balance is not None else None
-    return _Context(SimpleNamespace(id=uuid4()), SimpleNamespace(), company, account, set(features))
+    return _Context(SimpleNamespace(id=uuid4()), SimpleNamespace(online_payments=show_answer), company, account, set(features), show_entry)
 
 
 def test_an_exhibitor_pays_online_where_everything_is_in_place(stripe_keys):
@@ -422,6 +446,41 @@ def test_nothing_is_offered_without_stripe(monkeypatch):
 )
 def test_a_show_whose_company_cannot_take_payments_says_so(stripe_keys, ctx_kwargs):
     assert unavailable_reason(_ctx(**ctx_kwargs)) == NOT_AT_THIS_SHOW
+
+
+@pytest.mark.parametrize(
+    "company_on, show_answer, taken",
+    [
+        (True, None, True),
+        (False, None, False),  # off for the organization is off at every show
+        (False, True, True),  # unless the show's own setup turns it on
+        (True, False, False),  # or off, where the organization has it on
+    ],
+)
+def test_a_show_follows_its_organizations_switch_or_its_own_answer(stripe_keys, company_on, show_answer, taken):
+    reason = unavailable_reason(_ctx(company_on=company_on, show_answer=show_answer))
+    assert reason == (None if taken else NOT_AT_THIS_SHOW)
+
+
+def test_a_show_turned_on_still_needs_a_finished_stripe_account(stripe_keys):
+    assert unavailable_reason(_ctx(charges=False, show_answer=True)) == NOT_AT_THIS_SHOW
+
+
+def test_turning_payments_off_does_not_send_a_bank_payer_to_pay_twice(stripe_keys):
+    """Their money is on its way: told to pay the show office, they would pay again."""
+    ctx = _ctx(company_on=False, show_entry=_show_entry("pi_bank"))
+    assert unavailable_reason(ctx) == BANK_PAYMENT_ON_ITS_WAY
+
+
+def test_the_show_office_is_told_what_stops_online_payments(stripe_keys):
+    def reason(features=(ONLINE_PAYMENTS,), **kw):
+        return show_cannot_take_payments(_ctx(**kw).company, set(features))
+
+    assert reason() is None
+    assert reason(company_on=False) is None  # a choice, not an obstacle
+    assert "Stripe" in reason(charges=False)
+    assert "GaitDesk Pro" in reason(features=())
+    assert "Basics & Staff" in show_cannot_take_payments(None, set())
 
 
 @pytest.mark.parametrize("balance", [0, -2_000, None], ids=["settled", "in credit", "no account"])
@@ -508,7 +567,7 @@ def test_these_shows_never_hold_a_company_back(line):
 def test_the_block_says_what_is_owed_and_how_to_settle_it():
     message = settle_up_message("Minnesota Paint Club", [_line("Summer Classic", date(2026, 7, 12), 16_000)])
     assert "Summer Classic" in message and "$160.00" in message
-    assert "My Organization" in message and "check" in message
+    assert "My Organizations" in message and "check" in message
 
 
 def test_creating_a_show_is_refused_while_the_company_owes(monkeypatch):

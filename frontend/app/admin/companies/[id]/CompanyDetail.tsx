@@ -194,7 +194,7 @@ export default function CompanyDetail({
             </h2>
             <p className="text-xs mt-1" style={{ color: 'var(--text-deep)' }}>
               They typed this organization&apos;s name when they signed up, or somebody in the organization asked for
-              them before organizations added people themselves. The organization can approve them on My Organization too.
+              them before organizations added people themselves. The organization can approve them on My Organizations too.
             </p>
           </div>
           <ul className="divide-y" style={{ borderColor: 'var(--warning-border)' }}>
@@ -319,7 +319,7 @@ export default function CompanyDetail({
                       )}
                     </p>
                     <p style={{ color: 'var(--muted)' }}>
-                      The organization can choose {feature.plan} itself on My Organization; moving it there answers the
+                      The organization can choose {feature.plan} itself on My Organizations; moving it there answers the
                       request.{' '}
                       <button
                         onClick={() => dismissUpgrade(feature.key)}
@@ -485,7 +485,7 @@ export default function CompanyDetail({
       </section>
 
       {/* The company's own policy, which its managers and secretaries set on
-          My Organization. Here too so a GaitDesk admin can set it up for a club, or
+          My Organizations. Here too so a GaitDesk admin can set it up for a club, or
           answer "why can't my exhibitors cancel?" without asking. */}
       <section className="p-5 rounded-lg border" style={sectionStyle}>
         <SelfCancelPolicy

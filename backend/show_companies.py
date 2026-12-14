@@ -44,7 +44,7 @@ are charged per exhibitor registered to a show, which GaitDesk invoices off the
 usage statement (`billing.platform_usage`). **A company has a feature through
 its plan and no other way** (migration 170): the per-feature switches of
 migrations 142 and 168 are retired, since every paid feature is in Pro and
-Pro+, and a company moves itself to Pro from My Organization.
+Pro+, and a company moves itself to Pro from My Organizations.
 
 **A feature is read off the caller or off the show** -- whichever the screen
 belongs to. The show bill import is used before the show exists, so it asks
@@ -141,7 +141,7 @@ FEATURES: dict[str, Feature] = {
     ),
     ASSOCIATION_EXPORT: Feature(
         key=ASSOCIATION_EXPORT,
-        label="Association results export",
+        label="Export Show Results",
         description=(
             "Export the show's results in the file format a breed association asks for, "
             "such as APHA's results CSV."
@@ -171,7 +171,7 @@ FEATURES: dict[str, Feature] = {
         ),
         plan=PRO_LABEL,
     ),
-    # Migration 172: the company connects its own Stripe account on My Organization,
+    # Migration 172: the company connects its own Stripe account on My Organizations,
     # and exhibitors pay their balance from What I Owe. Gated where the company
     # connects (`company_billing.connect_stripe`) and where an exhibitor pays
     # (`payments.unavailable_reason`, on the show's plan).
@@ -220,11 +220,11 @@ class Plan:
     # held. What a plan costs is `subscription_prices` (migration 179), not here.
     rank: int
     features: frozenset[str]
-    # One line each, for the plan's card on the admin screens and My Organization.
+    # One line each, for the plan's card on the admin screens and My Organizations.
     includes: tuple[str, ...]
     # Migration 169. Free sets up no show; every other plan does.
     sets_up_shows: bool = True
-    # A company may move itself onto it from My Organization. Pro+ is billed for
+    # A company may move itself onto it from My Organizations. Pro+ is billed for
     # up front, so a GaitDesk admin starts it (paid or not, migration 171).
     self_serve: bool = False
 
@@ -267,7 +267,7 @@ PLANS: dict[str, Plan] = {
             "Everything in GaitDesk Basic",
             "Financial reports",
             "AI automated show setup",
-            "Association results export",
+            "Export Show Results",
             "Data export of every placing and entry, in the columns you pick",
             "Live Boards for exhibitors and spectators (monitors not included)",
             "Online payments from exhibitors, to your own Stripe account",
@@ -548,7 +548,7 @@ SHOW_OFFICE_ROLES = frozenset({"SHOW_MANAGER", "SHOW_SECRETARY"})
 
 FEATURE_NOT_ENABLED = (
     "{label} needs the {plan} subscription, and your show management organization isn't on it yet. "
-    "Choose GaitDesk Pro on My Organization -- nothing is charged until after the show."
+    "Choose GaitDesk Pro on My Organizations -- nothing is charged until after the show."
 )
 
 
@@ -705,7 +705,7 @@ def is_spare_personal_company(
     """Whether somebody's own company can go now that they work for an
     organization: it is theirs, nobody else is in it, it has no Pro+ year, it
     runs no show, and they never filled it in. Saving its details on My
-    Organization (`filled_in`), its name included, says it is an organization
+    Organizations (`filled_in`), its name included, says it is an organization
     they mean to keep: somebody may have several. A Pro+ year is
     something paid for, and a show is something to invoice -- the usage
     statement lists a company's own shows, so deleting the company would leave
@@ -778,7 +778,7 @@ def member_removal_refusal(
     * **Nobody leaves their own company** -- it goes by itself once they join
       the company they work for, and removing them would only make it again.
     * **A company's own staff cannot leave it empty** (`caller_user_id` set, the
-      My Organization Staff door): the last person out would take the company's
+      My Organizations Staff door): the last person out would take the company's
       paid features and its join requests with them, with nobody left who
       could answer either. A GaitDesk admin passes no caller and may.
     """
@@ -799,7 +799,7 @@ async def add_company_member(company: ShowCompany, user: User, added_by: UUID, d
     """Put an account in a company, in the caller's transaction.
 
     One implementation behind both doors -- a GaitDesk admin's Show Companies
-    screen and a member's My Organization Staff -- because who may press the button
+    screen and a member's My Organizations Staff -- because who may press the button
     differs and what the press does must not. The company must be loaded with
     its members and join requests.
     """
@@ -823,7 +823,7 @@ async def remove_company_member(
     caller_user_id: UUID | None = None,
 ) -> None:
     """Take an account out of a company, in the caller's transaction. Pass
-    `caller_user_id` from the My Organization Staff door, which may not empty the
+    `caller_user_id` from the My Organizations Staff door, which may not empty the
     company. Nobody who creates shows is left in no company (migration 143)."""
     member = next((m for m in company.members if m.user_id == user_id), None)
     if member is None:
@@ -1133,6 +1133,16 @@ def effective_label(effective: str, lapse: date | None, grant=None, plan: str | 
     return plan_label(effective)
 
 
+def online_payments_on(show: Show, company: ShowCompany) -> bool:
+    """Whether a show takes payments online, as far as anybody's choice goes
+    (migration 222): the show's own answer, else its company's switch. Whether
+    it *can* -- a finished Stripe account, a plan that includes it -- is asked
+    beside this."""
+    if show.online_payments is not None:
+        return bool(show.online_payments)
+    return bool(company.accepts_online_payments)
+
+
 async def show_company_ids(db: AsyncSession, show_id: UUID) -> list[UUID]:
     """The companies whose plan a show is on.
 
@@ -1239,7 +1249,7 @@ def upgrade_request_email(
     body = (
         f"{requester_name} ({requester_email}, {role}) asked for {entry.plan} for {whom}, "
         f"to use: {entry.label}.\n\n"
-        f"The organization can choose {entry.plan} itself on My Organization. To move it yourself, use Manage "
+        f"The organization can choose {entry.plan} itself on My Organizations. To move it yourself, use Manage "
         "Subscriptions -- that answers the request:\n"
         f"{public_app_url()}/admin/subscriptions?company={company_id}\n"
     )
@@ -1402,7 +1412,7 @@ def require_feature(feature: str):
 
 SHOW_FEATURE_NOT_ENABLED = (
     "{label} needs the {plan} subscription, and this show's organization isn't on it yet. "
-    "Its office can choose GaitDesk Pro on My Organization -- nothing is charged until after the show."
+    "Its office can choose GaitDesk Pro on My Organizations -- nothing is charged until after the show."
 )
 
 
@@ -1440,7 +1450,7 @@ def require_show_feature(feature: str):
 
 FROZEN_SHOW = (
     "{name}'s GaitDesk Pro+ year ended on {ended}, so this show is frozen until the organization renews "
-    "Pro+ or chooses GaitDesk Basic or Pro on My Organization. Nothing is lost -- its entries and results "
+    "Pro+ or chooses GaitDesk Basic or Pro on My Organizations. Nothing is lost -- its entries and results "
     "are kept, and exhibitors can still sign up."
 )
 
@@ -1606,7 +1616,7 @@ def _after_grant(company_name: str, ends_on: date, follows: str, prices: PriceBo
         )
     return (
         f"After {_day(ends_on)}, {company_name} goes back to {plan_label(FREE)} and can't set up a new show until "
-        f"it chooses GaitDesk Basic or Pro on My Organization. A show already set up that starts after then is billed "
+        f"it chooses GaitDesk Basic or Pro on My Organizations. A show already set up that starts after then is billed "
         f"{_dollars(prices.rate(BASIC, after))} per exhibitor, or the price of the plan you choose."
     )
 
@@ -1624,7 +1634,7 @@ def _after_upgrade(company_name: str, grant, prices: PriceBook) -> str:
     label = plan_label(grant.plan)
     return (
         f"After {_day(grant.ends_on)}, {label}'s features turn off and {company_name} has what "
-        f"{plan_label(BASIC)} includes, unless you choose {label} on My Organization, at "
+        f"{plan_label(BASIC)} includes, unless you choose {label} on My Organizations, at "
         f"{_dollars(prices.rate(grant.plan, after))} per exhibitor."
     )
 
@@ -1646,7 +1656,7 @@ def _upgrade_email(company_name: str, grant, follows: str, prices: PriceBook) ->
         )
     elif not sets_up_shows(follows):
         lines.append(
-            f"It applies once you choose {plan_label(BASIC)} on My Organization: you'll have everything {label} "
+            f"It applies once you choose {plan_label(BASIC)} on My Organizations: you'll have everything {label} "
             f"includes, and your shows are billed at {basic}, after each show."
         )
     else:
@@ -1732,10 +1742,10 @@ def company_renamed_email(
     renamed_by_email: str,
 ) -> tuple[str, str]:
     """What GaitDesk's admins are sent when a company renames itself on My
-    Organization. The name has already changed; this is so they know who they
+    Organizations. The name has already changed; this is so they know who they
     are billing."""
     body = (
-        f"{renamed_by_name} ({renamed_by_email}) renamed {old_name} to {new_name} on My Organization.\n\n"
+        f"{renamed_by_name} ({renamed_by_email}) renamed {old_name} to {new_name} on My Organizations.\n\n"
         f"See it on Manage Subscriptions: {public_app_url()}/admin/subscriptions?company={company_id}\n"
     )
     return f"{old_name} is now {new_name}", body
@@ -1794,13 +1804,13 @@ def record_pro_plus(
 
 SHOW_SETUP_LOCKED = (
     "{name} is on GaitDesk Free, which doesn't set up shows. Choose GaitDesk Basic or Pro on "
-    "My Organization to set one up -- nothing is charged until after the show."
+    "My Organizations to set one up -- nothing is charged until after the show."
 )
 
 
 PRO_PLUS_LAPSED = (
     "{name}'s GaitDesk Pro+ year ended on {ended}. Renew it, or choose GaitDesk Basic or Pro, on "
-    "My Organization to set up a show."
+    "My Organizations to set up a show."
 )
 
 
@@ -2044,7 +2054,7 @@ def plan_confirmation_email(
                 f"It renews as {entry.label} for {_dollars(prices.annual(ends + timedelta(days=1)))}, and we'll email you a month "
                 f"before it ends. Until the renewal is paid, from the day after {ends:%B %-d, %Y} "
                 f"{company_name} can't set up a show, and its shows still running or still to come are "
-                "frozen. Choose GaitDesk Basic or Pro on My Organization any time to follow it with one of those "
+                "frozen. Choose GaitDesk Basic or Pro on My Organizations any time to follow it with one of those "
                 "instead."
             )
             if renews
@@ -2058,11 +2068,11 @@ def plan_confirmation_email(
         lines += [
             f"Each show is billed {_dollars(rate)} per exhibitor registered to it, after the "
             "show -- nothing is charged until then. You can set up shows now; once a show has finished, "
-            "it is paid for before the next one is set up. Settle up on My Organization by card or bank "
+            "it is paid for before the next one is set up. Settle up on My Organizations by card or bank "
             "transfer, or by check.",
         ]
     else:
-        lines += ["Choose GaitDesk Basic or Pro on My Organization when you're ready to set up a show."]
+        lines += ["Choose GaitDesk Basic or Pro on My Organizations when you're ready to set up a show."]
     lines += ["", "What it includes:"] + [f"  - {line}" for line in entry.includes]
     lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription"]
     return f"{company_name} is on {entry.label}", "\n".join(lines) + "\n"
@@ -2083,7 +2093,7 @@ def price_notice_email(
         f"The price of {label} goes from {_dollars(old_cents)} to {_dollars(new_cents)} {per} on "
         f"{_day(effective_on)}.\n\n"
         f"{keeps}\n\n"
-        f"{company_name} can change plans on My Organization at any time: "
+        f"{company_name} can change plans on My Organizations at any time: "
         f"{public_app_url()}/admin/my-company?tab=subscription\n"
     )
     return f"The price of {label} changes on {_day(effective_on)}", body
@@ -2116,7 +2126,7 @@ def renewal_reminder_email(
         consequence = (
             f"{company_name} can't set up a show, and its shows still running or still to come are frozen -- "
             "nobody in its office, at its gate or scribing can work them -- until you renew, or choose "
-            "GaitDesk Basic or Pro on My Organization. Exhibitors can still sign up."
+            "GaitDesk Basic or Pro on My Organizations. Exhibitors can still sign up."
         )
     body = (
         f"{company_name}'s {pro_plus.label} year ends on {ends_on:%B %-d, %Y}.\n\n"
@@ -2135,7 +2145,7 @@ async def send_renewal_reminders(db: AsyncSession, today: date | None = None) ->
     Each is **claimed before it is sent**: the row is marked in an UPDATE that
     only succeeds while it is unmarked, so two workers running the check at
     once send it once between them. Nothing is claimed without SMTP -- the
-    renewal banner on My Organization tells the company either way, and a reminder
+    renewal banner on My Organizations tells the company either way, and a reminder
     claimed with nowhere to send it would never go. Returns how many went."""
     from mailer import smtp_configured
 

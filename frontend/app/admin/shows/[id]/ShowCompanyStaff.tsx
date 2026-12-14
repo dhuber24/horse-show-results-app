@@ -82,7 +82,7 @@ function PersonLine({ name, email, role, badge }: { name: string; email: string;
  * Setup Step 1's staff, drawn from the company that runs the show (migration
  * 156). Everybody in the company works the show, so this list *is* the
  * company's: adding or removing somebody here changes who works for the
- * company, on every show it runs — the same list as My Organization Staff, through
+ * company, on every show it runs — the same list as My Organizations Staff, through
  * the same rules. Adding is a request a GaitDesk admin approves (migration
  * 149), unless an admin is the one adding.
  *
@@ -293,7 +293,7 @@ export default function ShowCompanyStaff({
               <p className="text-sm" style={{ color: 'var(--muted)' }}>
                 Everyone at {company.name} works this show, and every other show it runs. Adding or
                 removing someone here changes {company.name}&apos;s own staff, the same list
-                as <Link href="/admin/my-company?tab=staff" className="underline">My Organization Staff</Link>.
+                as the Staff tab of <Link href="/admin/my-company?tab=staff" className="underline">My Organizations</Link>.
               </p>
             </div>
 
@@ -388,7 +388,7 @@ export default function ShowCompanyStaff({
                 <ul className="divide-y rounded border" style={listStyle}>
                   {company.members.map((member) => {
                     const blocked = member.is_me
-                      ? `To leave ${company.name}, use My Organization Staff. From here it would also take you off this show.`
+                      ? `To leave ${company.name}, use the Staff tab of My Organizations. From here it would also take you off this show.`
                       : member.is_owner
                         ? 'This is their own organization, named after them. They cannot be removed from it.'
                         : null;
@@ -548,7 +548,7 @@ function byRoleThenName(a: { role: string; full_name: string }, b: { role: strin
  * Each role keeps its own per-show table (`show_managers`, `show_secretaries`,
  * `show_scribes`, `show_gate_stewards`); adding somebody goes to the one their
  * account's role names. Scribes and gate stewards are picked from the company's
- * crew on My Organization (migration 169) -- an admin picks from everybody. Anybody
+ * crew on My Organizations (migration 169) -- an admin picks from everybody. Anybody
  * not listed is invited by email with the role the office chooses: a scribe or
  * gate steward also joins the crew when they accept, a secretary works this show
  * only. A manager or secretary who already has an account gets no link: the

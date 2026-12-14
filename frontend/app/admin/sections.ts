@@ -12,8 +12,8 @@ export type AdminSection = {
 
 export const MY_COMPANY_TILE: AdminSection = {
   href: '/admin/my-company',
-  title: 'My Organization',
-  description: 'Your organization\'s details, your staff and crew, the settings every new show starts with, and your plan and invoices.',
+  title: 'My Organizations',
+  description: 'Your organization\'s details, your staff and crew, the settings every new show starts with, online payments, and your plan and invoices.',
   icon: 'S',
 };
 
@@ -60,7 +60,7 @@ const showSecretaryTiles: AdminSection[] = [
 
 const showManagerTiles: AdminSection[] = [
   { href: '/admin/shows', title: 'My Shows', description: 'Create and manage the shows you run.', icon: 'T' },
-  { href: '/admin/venues', title: 'Venues', description: 'Add and update venues where your shows are held.', icon: 'V' },
+  { href: '/admin/venues', title: 'Venues', description: 'The places your organization holds shows: pick from the venues in GaitDesk, or create a new one.', icon: 'V' },
   { href: '/admin/circuits', title: 'Season Circuits', description: 'Add your shows together for a season high point.', icon: 'O' },
   POINT_SYSTEMS_TILE,
   MY_COMPANY_TILE,

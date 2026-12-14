@@ -15,7 +15,7 @@ SMTP email delivery is intentionally out of scope for this pass — the
 into their preferred channel (text, DM, etc.). Wiring `aiosmtplib` here
 when SMTP credentials become available is a one-function change.
 
-**Invites from My Organization** (migration 169, by email alone since 218) are made
+**Invites from My Organizations** (migration 169, by email alone since 218) are made
 and emailed in `routers/my_company.py` and accepted here, by the rules in
 `company_invites.py`: the page the link opens reads the invite with whoever is
 signed in (`GET /by-token/{token}`); somebody with no account makes one and is
@@ -105,21 +105,21 @@ async def _put_account_on_show(db: AsyncSession, show_id: UUID, role: str, accou
     The staff pickers list an office's own people and nobody else
     (`people.list_users_by_role`), so the address is how it brings in anybody from
     outside. It learns the name on the account and which of the two it is. Every
-    other account is sent to My Organization, where the person accepts for
+    other account is sent to My Organizations, where the person accepts for
     themselves what joining does to it (`company_invites.py`).
     """
     if role not in SHOW_OFFICE_TABLES:
         raise HTTPException(
             409,
             "That email already has a GaitDesk account. Look for them under Pick existing. If they "
-            "aren't listed, invite them from My Organization, and pick them here once they accept.",
+            "aren't listed, invite them from My Organizations, and pick them here once they accept.",
         )
     table = SHOW_OFFICE_TABLES.get(account.role)
     if table is None:
         raise HTTPException(
             409,
             "That email has a GaitDesk account, but not a show manager's or secretary's. Invite them "
-            "from My Organization instead, where they can accept the role. They join your staff for "
+            "from My Organizations instead, where they can accept the role. They join your staff for "
             "every show.",
         )
     if await works_show(db, show_id, account.id, account.role):
@@ -251,7 +251,7 @@ async def get_invite_by_token(
 ):
     """Public-ish: requires only the internal API key, not a user session.
     The accept page calls this to render the invitee's details before they
-    set their password -- and, for an invite from My Organization (migration 218),
+    set their password -- and, for an invite from My Organizations (migration 218),
     to send them the right way: to sign in, to make an account, or to join
     with the account they are signed in to (`X-User-Id`, when they are)."""
     invite_q = await db.execute(
@@ -296,7 +296,7 @@ async def _account_for(db: AsyncSession, email: str) -> Optional[User]:
 
 
 async def _company_invite_state(db: AsyncSession, invite: UserInvite, caller: Optional[UUID]) -> dict:
-    """What the invite page needs about an invite from My Organization and whoever
+    """What the invite page needs about an invite from My Organizations and whoever
     has opened it."""
     company = await _load_company(db, invite.company_id)
     staff = is_staff_invite(invite.role)
@@ -357,14 +357,14 @@ async def accept_invite(
         raise HTTPException(410, "Invite has expired")
 
     # If a user with this email exists, block — they already have an account.
-    # (One from My Organization then joins with it: `POST /by-token/{token}/join`.)
+    # (One from My Organizations then joins with it: `POST /by-token/{token}/join`.)
     if await _account_for(db, invite.email) is not None:
         raise HTTPException(
             409,
             "An account already exists for this email. Log in with your existing password.",
         )
 
-    # An invite from My Organization carries no name (migration 218): the person
+    # An invite from My Organizations carries no name (migration 218): the person
     # types their own, which wins over one an older invite carried. One from a
     # show's staff page has the office's, and its form asks for none.
     first_name = (body.first_name or "").strip() or invite.first_name
@@ -413,7 +413,7 @@ async def accept_invite(
             )
 
     if invite.company_id is not None and invite.show_id is None:
-        # An invite from My Organization (migration 169): a manager or secretary
+        # An invite from My Organizations (migration 169): a manager or secretary
         # joins the company -- which is the company every show manager and
         # secretary must be in -- and a scribe or gate steward its crew.
         if invite.role in SHOW_OFFICE_ROLES:
@@ -452,7 +452,7 @@ async def join_with_my_account(
     x_user_id: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """Accept an invite from My Organization with the account already signed in
+    """Accept an invite from My Organizations with the account already signed in
     (migration 218) -- only the account under the invited address, since staff
     see every exhibitor's phone and address. A show manager or secretary joins
     the staff, a scribe or gate steward the crew; an exhibitor takes the role

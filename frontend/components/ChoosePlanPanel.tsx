@@ -11,7 +11,7 @@ import { PRO_PLUS, formatDay, formatRate, type CompanyRef, type PlanInfo, type P
  * Pick GaitDesk Basic or Pro for a company (migration 169), or ask about Pro+.
  *
  * Where a company on Free meets the wall -- the New Show page -- and where it
- * changes plan later, on My Organization. Choosing is **agreeing to the price**,
+ * changes plan later, on My Organizations. Choosing is **agreeing to the price**,
  * so a pop-up asks them to accept it first (`PlanAgreementDialog`); nothing is
  * charged now, and each show is invoiced after it runs. The plans and their prices come from the backend
  * (`show_companies.PLANS`); nothing here spells one.

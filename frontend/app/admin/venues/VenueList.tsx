@@ -11,16 +11,11 @@ interface Venue {
   city: string | null;
   state: string | null;
   zip?: string | null;
-  created_by_user_id?: string | null;
 }
 
-interface VenueListProps {
-  initialVenues: Venue[];
-  currentUserId?: string;
-  role?: string;
-}
-
-export default function VenueList({ initialVenues, currentUserId, role }: VenueListProps) {
+/** The whole directory, for a GaitDesk admin. A show manager's page is
+ *  `OrganizationVenues`. */
+export default function VenueList({ initialVenues }: { initialVenues: Venue[] }) {
   const [venues, setVenues] = useState<Venue[]>(initialVenues);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
@@ -46,13 +41,7 @@ export default function VenueList({ initialVenues, currentUserId, role }: VenueL
 
   return (
     <ul className="space-y-3">
-      {venues.map(venue => {
-        const isAdmin = role === 'ADMIN';
-        const isCreator =
-          role === 'SHOW_MANAGER' && !!currentUserId && venue.created_by_user_id === currentUserId;
-        const canDelete = isAdmin || isCreator;
-        const canEdit = isAdmin || isCreator;
-        return (
+      {venues.map(venue => (
         <li
           key={venue.id}
           className="flex items-center justify-between p-4 rounded-lg border"
@@ -89,37 +78,24 @@ export default function VenueList({ initialVenues, currentUserId, role }: VenueL
               </>
             ) : (
               <>
-                {canEdit ? (
-                  <Link
-                    href={`/admin/venues/${venue.id}`}
-                    className="text-sm font-medium hover:underline"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    Edit →
-                  </Link>
-                ) : (
-                  <Link
-                    href={`/admin/venues/${venue.id}`}
-                    className="text-sm font-medium hover:underline"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    View →
-                  </Link>
-                )}
-                {canDelete && (
-                  <button
-                    onClick={() => { setConfirmDeleteId(venue.id); setDeleteError(null); }}
-                    className="text-sm text-red-600 hover:text-red-800"
-                  >
-                    Delete
-                  </button>
-                )}
+                <Link
+                  href={`/admin/venues/${venue.id}`}
+                  className="text-sm font-medium hover:underline"
+                  style={{ color: 'var(--accent)' }}
+                >
+                  Edit →
+                </Link>
+                <button
+                  onClick={() => { setConfirmDeleteId(venue.id); setDeleteError(null); }}
+                  className="text-sm text-red-600 hover:text-red-800"
+                >
+                  Delete
+                </button>
               </>
             )}
           </div>
         </li>
-        );
-      })}
+      ))}
     </ul>
   );
 }

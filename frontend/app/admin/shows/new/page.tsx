@@ -12,21 +12,20 @@ import { buildSteps } from '../_wizard/steps';
 import type { ShowDefaults } from '@/app/admin/my-company/types';
 import Step1Client, { type ExistingSecretary } from './Step1Client';
 
-/** What each company the show could run under starts a new show with
- *  (migration 217), to prefill Step 1. A company that can't be read just
- *  prefills nothing. */
-async function fetchShowDefaults(companyIds: string[]): Promise<Record<string, ShowDefaults>> {
+/** One thing each company the show could run under keeps, by company id. A
+ *  company that can't be read is left out. */
+async function fetchPerCompany<T>(companyIds: string[], path: string): Promise<Record<string, T>> {
   const headers = await getAuthHeaders();
   if (!headers || companyIds.length === 0) return {};
-  const pairs = await Promise.all(
+  const byCompany: Record<string, T> = {};
+  await Promise.all(
     companyIds.map(async (id) => {
-      const res = await fetch(`${API_URL}/my-company/${id}/show-defaults`, { headers, cache: 'no-store' }).catch(() => null);
-      if (!res?.ok) return null;
-      const body = (await res.json().catch(() => null)) as ShowDefaults | null;
-      return body ? ([id, body] as const) : null;
+      const res = await fetch(`${API_URL}/my-company/${id}/${path}`, { headers, cache: 'no-store' }).catch(() => null);
+      const body = res?.ok ? ((await res.json().catch(() => null)) as T | null) : null;
+      if (body) byCompany[id] = body;
     }),
   );
-  return Object.fromEntries(pairs.filter((p): p is readonly [string, ShowDefaults] => p !== null));
+  return byCompany;
 }
 
 async function fetchSecretaries(): Promise<ExistingSecretary[]> {
@@ -118,7 +117,7 @@ export default async function NewShowPage() {
   }
 
   // A finished show to pay for (migration 173): the next one waits until it is
-  // settled — online on My Organization, or by check that GaitDesk marks paid.
+  // settled — online on My Organizations, or by check that GaitDesk marks paid.
   // `POST /shows` refuses it either way; this only says so up front.
   if (role !== 'ADMIN' && myFeatures.settle_up_message) {
     return (
@@ -148,14 +147,14 @@ export default async function NewShowPage() {
             className="inline-block text-sm font-medium px-4 py-2 rounded"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
           >
-            Settle up on My Organization
+            Settle up on My Organizations
           </Link>
         </div>
       </main>
     );
   }
 
-  // An ADMIN belongs to no company and reads nobody's My Organization.
+  // An ADMIN belongs to no company and reads nobody's My Organizations.
   const setupCompanyIds = [
     ...new Set(
       [...(myFeatures.show_setup_companies ?? []).map((c) => c.id), myFeatures.default_show_company_id].filter(
@@ -163,7 +162,16 @@ export default async function NewShowPage() {
       ),
     ),
   ];
-  const companyDefaults = role === 'ADMIN' ? {} : await fetchShowDefaults(setupCompanyIds);
+  // What each starts a new show with (migration 217), to prefill Step 1, and the
+  // venues on its own list (migration 223), offered first.
+  const [companyDefaults, companyVenues] = await Promise.all(
+    role === 'ADMIN'
+      ? [{}, {}]
+      : [
+          fetchPerCompany<ShowDefaults>(setupCompanyIds, 'show-defaults'),
+          fetchPerCompany<{ id: string }[]>(setupCompanyIds, 'venues'),
+        ],
+  );
 
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
@@ -202,6 +210,7 @@ export default async function NewShowPage() {
         companies={myFeatures.show_setup_companies ?? []}
         defaultCompanyId={myFeatures.default_show_company_id ?? null}
         companyDefaults={companyDefaults}
+        companyVenues={Object.fromEntries(Object.entries(companyVenues).map(([id, list]) => [id, list.map((v) => v.id)]))}
       />
     </main>
   );

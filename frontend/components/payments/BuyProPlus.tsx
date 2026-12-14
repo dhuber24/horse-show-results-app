@@ -21,7 +21,7 @@ function day(value: string): string {
 }
 
 /**
- * Buy a year of GaitDesk Pro+ on My Organization (migration 173). Pro+ is paid for
+ * Buy a year of GaitDesk Pro+ on My Organizations (migration 173). Pro+ is paid for
  * up front: by bank transfer for the price, or by credit card with the
  * processing fee added, and the year starts once the payment succeeds. The
  * year it buys — from today, or from the day after the current one ends — and
