@@ -549,9 +549,9 @@ async def close_company(db: AsyncSession, company: ShowCompany) -> None:
     again.
 
     **Its points systems go with it** (migration 148), and the delete is refused
-    while one of them still scores a show or a circuit. Left behind with no
-    company, a system would read as a GaitDesk standard one (migration 151) and
-    appear in every other company's list under GaitDesk's name."""
+    while one of them still scores a show or a circuit. A library system with
+    no company is refused by `ck_point_systems_has_owner` (migration 224), so
+    leaving them behind is not an option either."""
     systems = (
         await db.execute(select(PointSystem).where(PointSystem.company_id == company.id))
     ).scalars().all()

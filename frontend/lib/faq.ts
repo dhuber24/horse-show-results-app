@@ -631,7 +631,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'high-point-circuits',
         q: 'Can we run high point and season circuits?',
         a: [
-          'Yes. Choose a points chart for the show — a GaitDesk standard chart, one of your organization\'s own, or a custom one — and the show\'s public Leaderboard keeps the standings. A season circuit adds the standings up across several shows.',
+          'Yes. Give the show a points chart — build one from scratch, or start from one of your organization\'s templates on Points Systems — and the show\'s public Leaderboard keeps the standings. GaitDesk doesn\'t supply association charts: enter the points each place earns from the rules your show follows. A season circuit adds the standings up across several shows.',
         ],
       },
       {

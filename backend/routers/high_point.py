@@ -5,9 +5,8 @@ Three things, one computation (`backend/high_point.py`):
   * **Points systems** belong to a show company (migration 148): its managers
     and secretaries enter the charts their shows score by, and only the
     company's own people see or choose them. A GaitDesk admin sees and manages
-    every one. A system no company owns is a **GaitDesk standard** system --
-    the associations' own charts (migration 151) -- which every company may
-    choose and only an admin may change. The chart
+    every one. GaitDesk ships none of its own (migration 224): every chart is
+    a show organizer's, kept by their organization or by one show. The chart
     still rides on the public leaderboards, because a leaderboard has to be
     able to say what its points mean -- what is scoped is who may pick it.
   * **A show's high point** uses the system its office picks. No pick, no
@@ -80,7 +79,7 @@ class AwardIn(BaseModel):
 class PointSystemIn(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     # The show company that owns it. A caller in exactly one company may leave
-    # it out; an admin leaving it out makes a system only admins can use.
+    # it out; an admin always names one (migration 224: no chart is nobody's).
     company_id: Optional[UUID] = None
     association_id: Optional[UUID] = None
     notes: Optional[str] = Field(default=None, max_length=2000)
@@ -178,11 +177,14 @@ async def _caller(x_user_id: str, x_user_role: str, db: AsyncSession) -> Caller:
 def owning_company(caller: Caller, requested: Optional[UUID]) -> Optional[UUID]:
     """Which company a points system is saved under.
 
-    An admin may put it under any company, or under none -- a system only
-    admins can use. Anybody else only under a company they work for; somebody
-    in exactly one company, which is nearly everybody, need not say which.
+    An admin may put it under any company, but must name one: GaitDesk keeps
+    no charts of its own (migration 224). Anybody else only under a company
+    they work for; somebody in exactly one company, which is nearly everybody,
+    need not say which.
     """
     if caller.is_admin:
+        if requested is None:
+            raise HTTPException(422, "Choose the show management organization that keeps this points system.")
         return requested
     if not caller.member_of:
         raise HTTPException(
@@ -213,7 +215,7 @@ def template_company(show_companies: list[UUID], caller: Caller) -> Optional[UUI
     the host's. None when there is no one company to say -- an admin at a show
     no company runs, or somebody in several companies none of which runs the
     show -- and the chart is kept as the show's own only (never under no
-    company: that is a GaitDesk standard chart, in every company's list). Never
+    company: every library chart is an organization's, migration 224). Never
     a company the caller does not work for, admins aside, so nothing lands in a
     company's list that its people did not make.
     """
@@ -240,8 +242,6 @@ def _system_payload(system: PointSystem, show_count: int = 0, circuit_count: int
         "company_name": system.company.name if system.company else None,
         # Set: this is that show's own chart (migration 153), not a library one.
         "show_id": str(system.show_id) if system.show_id else None,
-        # No company and no show: a GaitDesk standard system every company may use.
-        "standard": system.company_id is None and system.show_id is None,
         "association_id": str(system.association_id) if system.association_id else None,
         "association_code": system.association.code if system.association else None,
         "notes": system.notes,
@@ -303,7 +303,7 @@ async def _name_taken(
 ) -> bool:
     """Names are unique within their owner (migrations 148, 153): two clubs may
     each keep an "APHA Open Show Points" of their own, and a show's copy of a
-    standard chart may keep the standard chart's name."""
+    template may keep the template's name."""
     query = select(PointSystem.id).where(
         func.lower(func.btrim(PointSystem.name)) == name.strip().lower(),
         PointSystem.company_id.is_(None) if company_id is None else PointSystem.company_id == company_id,
@@ -337,15 +337,12 @@ async def _usable_system_or_404(system_id: UUID, caller: Caller, db: AsyncSessio
 
 
 async def _editable_system_or_404(system_id: UUID, caller: Caller, db: AsyncSession) -> PointSystem:
-    """A system the caller may change. Another company's is a 404; a standard
-    one they can see is a 403 that says what to do instead."""
+    """A system the caller may change. Another company's is a 404, and every
+    system a caller may use is one they may change: it is their own
+    organization's (migration 224)."""
     system = await _usable_system_or_404(system_id, caller, db)
     if not caller.may_edit(system):
-        raise HTTPException(
-            403,
-            f"{system.name} is a GaitDesk standard points system, which only GaitDesk changes. "
-            "Use it as a template to make one of your own.",
-        )
+        raise HTTPException(404, "Points system not found")
     return system
 
 
@@ -385,16 +382,13 @@ async def list_point_systems(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """The points systems the caller may use -- their companies' and the
-    GaitDesk standard ones, or every one for an admin -- with how many shows
-    and circuits use each."""
+    """The points systems the caller may use -- their companies', or every
+    one for an admin -- with how many shows and circuits use each."""
     caller = await _caller(x_user_id, x_user_role, db)
     # A show's own chart is never part of the library, an admin's included.
     query = select(PointSystem).where(PointSystem.show_id.is_(None)).order_by(func.lower(PointSystem.name))
     if not caller.is_admin:
-        query = query.where(
-            PointSystem.company_id.is_(None) | PointSystem.company_id.in_(caller.member_of)
-        )
+        query = query.where(PointSystem.company_id.in_(caller.member_of))
     systems = (await db.execute(query)).scalars().all()
     shows, circuits = await _usage(db)
     return [_system_payload(s, shows.get(s.id, 0), circuits.get(s.id, 0)) for s in systems]
@@ -450,7 +444,7 @@ async def update_point_system(
     caller works for."""
     caller = await _caller(x_user_id, x_user_role, db)
     system = await _editable_system_or_404(system_id, caller, db)
-    company_id = owning_company(caller, body.company_id if caller.is_admin else (body.company_id or system.company_id))
+    company_id = owning_company(caller, body.company_id or system.company_id)
     await _apply_system(system, body, company_id, db)
     await db.commit()
     shows, circuits = await _usage(db)

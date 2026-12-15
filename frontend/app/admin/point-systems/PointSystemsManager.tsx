@@ -21,7 +21,8 @@ export type AssociationOption = { id: string; code: string; name: string };
 type Draft = {
   id: string | null;
   name: string;
-  /** '' is no company: a system only GaitDesk admins can use. */
+  /** '' only while an admin has yet to choose one: every system is an
+   *  organization's (migration 224). */
   companyId: string;
   associationId: string;
   notes: string;
@@ -43,10 +44,9 @@ function draftFrom(system: PointSystem): Draft {
  * Points systems (migrations 147, 148): the charts that turn a posted placing
  * into high-point points, each kept by a show company for its own shows. A
  * manager or secretary is shown their company's alone, called **templates**,
- * and starts with none: the page leaves the GaitDesk standard charts to the
- * show and circuit pickers. A GaitDesk admin sees every company's and the
- * standard ones, and may keep one under no company, which makes it a standard
- * one. Each association scores its own way, usually scaled by
+ * and starts with none: GaitDesk ships no charts of its own (migration 224). A
+ * GaitDesk admin sees every company's, and keeps a new one under the company
+ * they choose. Each association scores its own way, usually scaled by
  * class size, so a chart is a grid — a row per class size the rules name, a
  * column per place. A flat scale is one row starting at 1. The largest row at
  * or below a class's size applies, which is how a printed chart's "11 or more
@@ -69,20 +69,17 @@ export default function PointSystemsManager({
   owners: PointSystemOwner[];
   isAdmin: boolean;
 }) {
-  // Somebody in one company is never asked which; an admin always is, since
-  // "no company" means a GaitDesk standard system.
+  // Somebody in one company is never asked which; an admin always is.
   const choosesOwner = isAdmin || owners.length > 1;
-  const defaultOwner = isAdmin ? '' : (owners[0]?.id ?? '');
+  // An admin with several companies to pick from starts with none chosen, so
+  // a chart is never filed under whichever happened to sort first.
+  const defaultOwner = isAdmin && owners.length > 1 ? '' : (owners[0]?.id ?? '');
   // Every new template is kept by a company, so an account in none has nowhere
   // to save one. Said before the chart is typed in, not after.
-  const canCreate = isAdmin || owners.length > 0;
+  const canCreate = owners.length > 0;
   const noun = isAdmin ? 'points system' : 'template';
   const [systems, setSystems] = useState<PointSystem[]>(initialSystems);
-  // Companies' charts first, then the GaitDesk standard ones (an admin's list
-  // only).
-  const ordered = [...systems].sort(
-    (a, b) => Number(a.standard) - Number(b.standard) || a.name.localeCompare(b.name),
-  );
+  const ordered = [...systems].sort((a, b) => a.name.localeCompare(b.name));
   const [draft, setDraft] = useState<Draft | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +98,10 @@ export default function PointSystemsManager({
     if (!draft) return;
     if (!draft.name.trim()) {
       setError(`Give the ${noun} a name.`);
+      return;
+    }
+    if (!draft.companyId) {
+      setError('Choose the show management organization that keeps it.');
       return;
     }
     const chart = awardsFromChart(draft.chart);
@@ -211,7 +212,7 @@ export default function PointSystemsManager({
                 className="border rounded px-3 py-2 text-sm"
                 style={inputStyle}
               >
-                {isAdmin && <option value="">None — GaitDesk standard, every organization can use it</option>}
+                {!draft.companyId && <option value="">Choose an organization…</option>}
                 {owners.map((o) => (
                   <option key={o.id} value={o.id}>{o.name}{o.personal ? ' (independent)' : ''}</option>
                 ))}
@@ -272,16 +273,15 @@ export default function PointSystemsManager({
       ) : (
         <ul className="space-y-3">
           {ordered.map((system) => {
-            const editable = isAdmin || !system.standard;
             return (
             <li key={system.id} className="border rounded-lg p-4 space-y-3" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
               <div className="flex items-start justify-between gap-3 flex-wrap">
                 <div>
                   <div className="font-semibold" style={{ color: 'var(--foreground)' }}>
                     {system.name}
-                    {(system.standard || choosesOwner) && (
+                    {choosesOwner && system.company_name && (
                       <span className="ml-2 text-xs font-medium px-2 py-0.5 rounded-full" style={{ backgroundColor: 'var(--accent-bg)', color: 'var(--accent-hover)' }}>
-                        {system.standard ? 'GaitDesk standard' : system.company_name}
+                        {system.company_name}
                       </span>
                     )}
                     {isAdmin && system.association_code && (
@@ -323,12 +323,10 @@ export default function PointSystemsManager({
                   >
                     {isAdmin ? 'Use this template' : 'Make a copy'}
                   </button>
-                  {editable && (
                   <button type="button" onClick={() => edit(draftFrom(system))} disabled={busy || Boolean(draft)} className="hover:underline disabled:opacity-40" style={{ color: 'var(--accent)' }}>
                     Edit
                   </button>
-                  )}
-                  {!editable ? null : confirmDelete === system.id ? (
+                  {confirmDelete === system.id ? (
                     <>
                       <button type="button" onClick={() => remove(system)} disabled={busy} className="font-medium hover:underline" style={{ color: 'var(--error)' }}>
                         Confirm delete

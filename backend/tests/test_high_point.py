@@ -233,27 +233,27 @@ def test_an_admin_may_use_every_system_including_one_no_company_owns():
     assert may_use_point_system("ADMIN", None, [])
 
 
-def test_staff_use_their_own_companies_systems_and_the_standard_ones():
+def test_staff_use_only_their_own_companies_systems():
     assert may_use_point_system("SHOW_SECRETARY", CLUB, [CLUB])
     assert not may_use_point_system("SHOW_SECRETARY", OTHER_CLUB, [CLUB])
-    # A system no company owns is a GaitDesk standard one (migration 151).
-    assert may_use_point_system("SHOW_MANAGER", None, [CLUB])
+    # GaitDesk ships no charts (migration 224): one with no company is nobody's
+    # to pick, rather than everybody's as the old standard ones were.
+    assert not may_use_point_system("SHOW_MANAGER", None, [CLUB])
 
 
-def test_a_standard_system_is_only_gaitdesks_to_change():
-    assert not may_edit_point_system("SHOW_MANAGER", None, [CLUB])
-    assert may_edit_point_system("ADMIN", None, [])
+def test_staff_change_their_own_companies_systems():
     assert may_edit_point_system("SHOW_SECRETARY", CLUB, [CLUB])
     assert not may_edit_point_system("SHOW_SECRETARY", OTHER_CLUB, [CLUB])
+    assert not may_edit_point_system("SHOW_MANAGER", None, [CLUB])
+    assert may_edit_point_system("ADMIN", CLUB, [])
 
 
 SHOW = uuid4()
 
 
 def test_a_shows_own_chart_is_in_nobodys_library():
-    """Migration 153. It has no company, so without the show check it would read
-    as a GaitDesk standard system and turn up in every company's picker -- and
-    could then score another show or a circuit."""
+    """Migration 153. Reached through its show only: it may never score another
+    show or a circuit."""
     assert not may_use_point_system("SHOW_MANAGER", None, [CLUB], SHOW)
     assert not may_use_point_system("ADMIN", None, [], SHOW)
 
@@ -280,9 +280,12 @@ def test_nobody_keeps_a_system_under_somebody_elses_company():
     assert refused.value.status_code == 403
 
 
-def test_an_admin_may_keep_one_under_any_company_or_none():
+def test_an_admin_may_keep_one_under_any_company_but_must_name_it():
+    """Migration 224: no chart is GaitDesk's own, an admin's included."""
     assert owning_company(Caller(ALICE, "ADMIN", []), OTHER_CLUB) == OTHER_CLUB
-    assert owning_company(Caller(ALICE, "ADMIN", []), None) is None
+    with pytest.raises(HTTPException) as refused:
+        owning_company(Caller(ALICE, "ADMIN", []), None)
+    assert refused.value.status_code == 422
 
 
 # ── Whose templates a custom chart joins ─────────────────────────────────────
@@ -311,8 +314,8 @@ def test_a_show_with_no_company_uses_the_callers_one_company():
 
 
 def test_with_no_one_company_to_name_the_chart_stays_the_shows_own():
-    """Never under no company: that would be a GaitDesk standard chart, in
-    every company's list."""
+    """Never under no company: every library chart is an organization's
+    (migration 224)."""
     assert template_company([], Caller(ALICE, "ADMIN", [])) is None
     assert template_company([], Caller(ALICE, "SHOW_MANAGER", [CLUB, OTHER_CLUB])) is None
     assert template_company([uuid4()], Caller(ALICE, "SHOW_MANAGER", [CLUB, OTHER_CLUB])) is None

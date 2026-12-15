@@ -14,16 +14,12 @@ export type PointSystem = {
   id: string;
   name: string;
   /** The show company that owns it (migration 148). Only its members see or
-   *  choose it; null is a system only GaitDesk admins can use. */
+   *  choose it; null only on a show's own chart (migration 224). */
   company_id: string | null;
   company_name: string | null;
   /** Set: this is that show's own chart (migration 153) — copied from a
    *  template on its High Point page, and never offered anywhere else. */
   show_id: string | null;
-  /** No company and no show: a GaitDesk standard system — the associations'
-   *  own charts (migration 151) — every company may choose and only an admin
-   *  may change. */
-  standard: boolean;
   association_id: string | null;
   association_code: string | null;
   notes: string | null;

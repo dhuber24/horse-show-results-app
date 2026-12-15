@@ -12,7 +12,6 @@ const template: PointSystem = {
   company_id: 'club',
   company_name: 'Valley Saddle Club',
   show_id: null,
-  standard: false,
   association_id: null,
   association_code: null,
   notes: null,
@@ -67,17 +66,28 @@ describe('a show manager or secretary', () => {
   });
 });
 
-it('leaves an admin the full list and its wording', () => {
-  render(
-    <PointSystemsManager
-      initialSystems={[{ ...template, id: 's1', name: 'APHA Points', company_id: null, company_name: null, standard: true }]}
-      associations={[]}
-      owners={[club]}
-      isAdmin
-    />,
-  );
-  expect(screen.getByRole('button', { name: '+ Add a points system' })).toBeTruthy();
-  expect(screen.getByText('GaitDesk standard')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Use this template' }));
-  expect(screen.getByText('Association tag')).toBeTruthy();
+const otherClub = { id: 'other', name: 'Hill Country Riders', personal: false };
+
+describe('a GaitDesk admin', () => {
+  const admin = () =>
+    render(
+      <PointSystemsManager initialSystems={[template]} associations={[]} owners={[club, otherClub]} isAdmin />,
+    );
+
+  it('sees every organization’s systems, badged with their owner', () => {
+    admin();
+    expect(screen.getByRole('button', { name: '+ Add a points system' })).toBeTruthy();
+    expect(screen.getByText('Valley Saddle Club')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Use this template' }));
+    expect(screen.getByText('Association tag')).toBeTruthy();
+  });
+
+  it('cannot keep a system under no organization, since GaitDesk ships none', () => {
+    admin();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add a points system' }));
+    expect(screen.queryByText(/GaitDesk standard/)).toBeNull();
+    fireEvent.change(screen.getByPlaceholderText('e.g. APHA open show points'), { target: { value: 'Club Points' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save points system' }));
+    expect(screen.getByText('Choose the show management organization that keeps it.')).toBeTruthy();
+  });
 });

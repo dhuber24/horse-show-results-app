@@ -49,7 +49,7 @@ export default async function AdminCircuitsPage() {
       <CircuitsManager
         initialCircuits={circuits}
         myShows={myShows}
-        systems={systems.map((s) => ({ id: s.id, name: s.standard ? `${s.name} — GaitDesk standard` : s.name }))}
+        systems={systems.map((s) => ({ id: s.id, name: s.name }))}
         userId={user.id}
         isAdmin={user.role === 'ADMIN'}
       />

@@ -104,7 +104,7 @@ export default async function ScoringStepPage({
             the chart folds it once saved (`useFoldSection`). */}
         <FoldingSection
           title="High Point"
-          hint="Create your own High Point System, or start with a pre-built template."
+          hint="Create your own High Point System, or start from one of your organization's templates."
           summary={
             current == null
               ? 'No High Point System yet'

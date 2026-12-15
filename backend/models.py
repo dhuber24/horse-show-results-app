@@ -484,14 +484,16 @@ class ClassCardPhoto(Base):
 
 
 class PointSystem(Base):
-    """A named high-point chart (migration 147), entered by a GaitDesk admin.
+    """A named high-point chart (migration 147), made by a show organizer.
 
     Each association scores placings its own way, usually scaled by class size,
-    so the chart is data rather than code and none is seeded. `association_id`
+    so the chart is data rather than code and none is seeded (migration 224
+    removed the ones 151 had). `association_id`
     only labels whose rules it follows. Read through `backend/high_point.py`.
 
     Owned by a show company (migration 148): only its members see or use it,
-    and GaitDesk admins see every one. `company_id` NULL is admins only.
+    and GaitDesk admins see every one. GaitDesk ships none of its own
+    (migration 224): `ck_point_systems_has_owner` requires a company or a show.
 
     Or owned by one show (migration 153): `show_id` set is that show's own
     chart, copied from a template on its High Point page. Never a library

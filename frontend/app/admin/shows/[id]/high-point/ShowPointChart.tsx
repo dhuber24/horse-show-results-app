@@ -47,7 +47,6 @@ function badgeFor(
   templates: PointSystem[],
 ): string | null {
   if (system.show_id === showId) return 'This show’s own chart';
-  if (system.standard) return 'GaitDesk standard';
   if (isAdmin) return system.company_name;
   // A show a co-manager from another company set up may score by a system this
   // caller cannot see in their own list; say so rather than claim it is theirs.
@@ -58,8 +57,8 @@ function badgeFor(
  * The show's points chart (migration 153).
  *
  * A show used to pick one system from a dropdown and see nothing of it. Now the
- * office picks a template — a GaitDesk standard chart or one of its company's —
- * sees the chart before choosing it, and presses *Use this template* to open it
+ * office picks one of its organization's templates — GaitDesk ships none
+ * (migration 224) — sees the chart before choosing it, and presses *Use this template* to open it
  * as a grid it can change. Saving keeps that grid as **the show's own chart**:
  * a copy, so the template is untouched and a later change to the template does
  * not move this show's standings.
@@ -90,8 +89,8 @@ export default function ShowPointChart({
 }: {
   showId: string;
   showName: string;
-  /** The library systems the caller may start from: GaitDesk standard ones and
-   *  their company's (every company's, for an admin). */
+  /** The library systems the caller may start from: their organization's
+   *  templates (every organization's, for an admin). */
   templates: PointSystem[];
   current: PointSystem | null;
   isAdmin: boolean;
@@ -105,8 +104,6 @@ export default function ShowPointChart({
   const [notice, setNotice] = useState<{ tone: 'success' | 'warning'; text: string } | null>(null);
 
   const isOwn = current?.show_id === showId;
-  const standard = templates.filter((t) => t.standard);
-  const companies = templates.filter((t) => !t.standard);
   const chosen = choice ? templates.find((t) => t.id === choice) ?? null : null;
 
   const openEditor = (from: PointSystem, startedFrom: string | null) => {
@@ -339,14 +336,16 @@ export default function ShowPointChart({
               >
                 {isOwn ? 'Edit chart' : 'Customize for this show'}
               </button>
-              <button
-                type="button"
-                onClick={() => { setChoice(''); setNotice(null); setMode({ kind: 'choose' }); }}
-                className="px-3 py-1.5 rounded border text-sm font-medium"
-                style={quietButton}
-              >
-                Use a pre-built template
-              </button>
+              {templates.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => { setChoice(''); setNotice(null); setMode({ kind: 'choose' }); }}
+                  className="px-3 py-1.5 rounded border text-sm font-medium"
+                  style={quietButton}
+                >
+                  Use one of your templates
+                </button>
+              )}
               <button
                 type="button"
                 onClick={openCustom}
@@ -370,16 +369,16 @@ export default function ShowPointChart({
             Create a custom High Point System
           </button>
           <span className="text-xs" style={{ color: 'var(--muted)' }}>
-            Built from scratch, and added to your organization&apos;s templates for next time. Or start from a pre-built template below.
+            Built from scratch, and added to your organization&apos;s templates for next time.{templates.length > 0 ? ' Or start from one of your templates below.' : ''}
           </span>
         </div>
       )}
 
-      {mode.kind === 'choose' && (
+      {mode.kind === 'choose' && templates.length > 0 && (
         <div className="rounded-lg border p-3 space-y-3" style={panelStyle}>
           <label className="flex flex-col gap-1">
             <span className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>
-              Pre-built templates
+              {isAdmin ? 'Templates' : 'Your organization’s templates'}
             </span>
             <select
               value={choice}
@@ -388,20 +387,11 @@ export default function ShowPointChart({
               style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
             >
               <option value="">Choose a template…</option>
-              {standard.length > 0 && (
-                <optgroup label="GaitDesk standard">
-                  {standard.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                </optgroup>
-              )}
-              {companies.length > 0 && (
-                <optgroup label={isAdmin ? 'Show management organizations' : 'Your organization'}>
-                  {companies.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {isAdmin && t.company_name ? `${t.name} — ${t.company_name}` : t.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
+              {templates.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {isAdmin && t.company_name ? `${t.name} — ${t.company_name}` : t.name}
+                </option>
+              ))}
             </select>
           </label>
 
