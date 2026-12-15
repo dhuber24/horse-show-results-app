@@ -65,7 +65,7 @@ from gaitdesk_invoices import (
     unsettled_shows,
 )
 from mailer import public_app_url
-from models import GaitDeskInvoice, GaitDeskInvoiceLine, ShowCompanySubscription, User
+from models import GaitDeskInvoice, GaitDeskInvoiceLine, ShowCompany, ShowCompanySubscription, User
 from payment_events import (
     KIND_GAITDESK_INVOICE,
     KIND_PRO_PLUS,
@@ -522,6 +522,18 @@ async def connect_stripe(
     if ONLINE_PAYMENTS not in company_features(company):
         raise HTTPException(403, feature_not_enabled_message(ONLINE_PAYMENTS))
     try:
+        if not company.stripe_account_id:
+            # One account per organization, made once. Two presses at the same
+            # moment (two tabs, or Stripe's `refresh` resuming while the
+            # manager clicks) would each make one, the second overwriting the
+            # first -- and the manager could finish Stripe's sign-up on the
+            # account GaitDesk no longer points to. The row lock makes the
+            # second wait and then find the first's account.
+            company.stripe_account_id = (
+                await db.execute(
+                    select(ShowCompany.stripe_account_id).where(ShowCompany.id == company.id).with_for_update()
+                )
+            ).scalar_one()
         if not company.stripe_account_id:
             user = await db.get(User, caller)
             company.stripe_account_id = await stripe_gateway.run(

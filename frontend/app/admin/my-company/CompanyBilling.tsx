@@ -582,6 +582,14 @@ export function OnlinePaymentsPanel({
           it out to your bank, and GaitDesk never handles the money. Stripe charges your account its processing fee
           (usually {rate} a card); you choose below whether credit card payers cover it.
         </p>
+        {!state.connected && (
+          <p>
+            This sets up a new Stripe account just for this organization; it doesn&apos;t connect one you already have, and
+            each organization you run gets its own. Already use Stripe? Sign in with that login on Stripe&apos;s page and
+            Stripe may offer to reuse your business and bank details. Your existing account carries on as it is, with its own
+            payouts and reports.
+          </p>
+        )}
         {state.connected && (
           <p style={{ color: 'var(--warning-strong)' }}>
             {state.details_due
@@ -592,7 +600,7 @@ export function OnlinePaymentsPanel({
           </p>
         )}
         <button type="button" onClick={connect} disabled={busy} title={busy ? 'Opening Stripe…' : undefined} className={primaryButton} style={primaryStyle}>
-          {busy ? 'Opening Stripe…' : state.connected ? 'Continue setting up Stripe' : 'Connect a Stripe account'}
+          {busy ? 'Opening Stripe…' : state.connected ? 'Continue setting up Stripe' : 'Set up Stripe payments'}
         </button>
         {state.connected && state.details_submitted && <ManageStripe accountId={state.stripe_account_id} />}
       </div>

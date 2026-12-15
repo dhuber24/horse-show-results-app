@@ -141,6 +141,14 @@ export default function MyCompanyTabs({
   };
 
   const onChange = (next: MyCompany) => setCompanies((list) => list.map((c) => (c.id === next.id ? next : c)));
+  // A new plan changes more than the company: whether Payment Settings may set
+  // up Stripe (`plan_allows`) and the plans on offer are read by the page, so
+  // read them again. Without this, moving to Pro left Payment Settings saying
+  // online payments need Pro until the page was reloaded.
+  const onPlanChange = (next: MyCompany) => {
+    onChange(next);
+    router.refresh();
+  };
   const onRemoved = (next: MyCompany[]) => {
     setCompanies(next);
     if (!next.some((c) => c.id === selectedId)) setSelectedId(next[0]?.id ?? null);
@@ -198,7 +206,7 @@ export default function MyCompanyTabs({
         online={extra.online}
         settleUp={extra.settleUp}
         openInvoiceId={openInvoiceId}
-        onChange={onChange}
+        onChange={onPlanChange}
       />
     );
   }

@@ -50,9 +50,20 @@ const DOLLARS = { name: /fee dollar amount/i };
 const SAVE = { name: /^save$/i };
 
 describe('setting up Stripe', () => {
-  it('offers to connect an account until there is one', () => {
+  it('offers to set up an account until there is one', () => {
     drawPanel({ ...READY, connected: false, charges_enabled: false, details_submitted: false });
-    expect(screen.getByRole('button', { name: 'Connect a Stripe account' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Set up Stripe payments' })).toBeTruthy();
+  });
+
+  it('says a new account is made, not an existing one connected', () => {
+    drawPanel({ ...READY, connected: false, charges_enabled: false, details_submitted: false });
+    expect(screen.getByText(/doesn.t connect one you already have/)).toBeTruthy();
+  });
+
+  it('stops explaining that once the account exists', () => {
+    drawPanel({ ...READY, charges_enabled: false, details_submitted: false });
+    expect(screen.getByRole('button', { name: 'Continue setting up Stripe' })).toBeTruthy();
+    expect(screen.queryByText(/doesn.t connect one you already have/)).toBeNull();
   });
 
   it('says the account is connected once it is, with nothing left to press', () => {

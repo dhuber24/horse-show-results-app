@@ -1793,6 +1793,15 @@ class ShowCompany(Base):
             "card_fee_percent_bp >= 0 AND card_fee_fixed_cents >= 0",
             name="ck_show_companies_card_fee",
         ),
+        # Migration 172: each organization has its own Stripe account, never
+        # one shared with another -- the Connect webhook finds the organization
+        # by this id, and an exhibitor's payment goes to it.
+        Index(
+            "uq_show_companies_stripe_account",
+            "stripe_account_id",
+            unique=True,
+            postgresql_where=text("stripe_account_id IS NOT NULL"),
+        ),
     )
 
     members = relationship("ShowCompanyMember", back_populates="company", cascade="all, delete-orphan")

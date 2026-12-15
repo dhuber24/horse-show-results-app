@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import MyCompanyTabs from './MyCompanyTabs';
+import type { PlanInfo } from '../../../lib/show-companies';
 import type { MyCompany } from './types';
 
 const mockPush = jest.fn();
@@ -47,12 +48,16 @@ beforeEach(() => {
   mockRefresh.mockReset();
 });
 
-const draw = (companies: MyCompany[], initialTab: 'details' | 'payments' = 'details') =>
+const draw = (
+  companies: MyCompany[],
+  initialTab: 'details' | 'payments' | 'subscription' = 'details',
+  plans: PlanInfo[] = [],
+) =>
   render(
     <MyCompanyTabs
       initialCompanies={companies}
       extras={{}}
-      plans={[]}
+      plans={plans}
       canBuyOnline={false}
       initialTab={initialTab}
       initialCompanyId={companies[0]?.id ?? null}
@@ -73,6 +78,29 @@ describe('the tabs', () => {
       'Subscription',
     ]);
     expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Payment Settings');
+  });
+});
+
+describe('changing the plan', () => {
+  const plan = (key: 'basic' | 'pro', label: string) => ({
+    plan: key, plan_label: label, effective_plan: key, effective_plan_label: label, rate_cents: key === 'pro' ? 400 : 200,
+    sets_up_shows: true, pro_plus: null, pro_plus_requested_at: null,
+  });
+  const offer = (key: 'basic' | 'pro', label: string): PlanInfo => ({
+    key, label, rate_cents: key === 'pro' ? 400 : 200, features: [], includes: [], sets_up_shows: true, self_serve: true,
+  });
+
+  it('reads the page again, so Payment Settings knows the new plan', async () => {
+    answer({ ok: true, body: { ...VALLEY, plan: plan('pro', 'GaitDesk Pro') } });
+    draw([{ ...VALLEY, plan: plan('basic', 'GaitDesk Basic') }], 'subscription', [
+      offer('basic', 'GaitDesk Basic'),
+      offer('pro', 'GaitDesk Pro'),
+    ]);
+    await userEvent.click(screen.getByRole('button', { name: 'Change plan' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Choose Pro' }));
+    await userEvent.click(await screen.findByRole('button', { name: /I accept/ }));
+    await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+    expect(calls.map((c) => c.url)).toEqual(['/api/my-company/co-1/plan']);
   });
 });
 
