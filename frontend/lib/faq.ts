@@ -255,7 +255,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'How do I find a trainer?',
         a: [
           'Open the [Trainer Registry](/trainers) and enter your zip code, or choose Use my location, to see trainers near you — featured trainers first, nearest first. You can also search by name, barn, town or discipline.',
-          'Contact a trainer directly from their listing. GaitDesk doesn\'t book or vet trainers.',
+          'Message a trainer with the Contact Trainer button on their listing. It goes to their GaitDesk inbox, and they reply to the email address you give. GaitDesk doesn\'t book or vet trainers.',
         ],
       },
       {
@@ -392,8 +392,8 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'public-profile',
         q: 'What goes on my public profile?',
         a: [
-          'It\'s public only while you\'re listed in the [Trainer Registry](/trainers). A Basic listing shows your name, business, town and the disciplines you train. On Pro it carries a Featured tag and also shows your bio, headshot, logo, photos, video links, rate sheet, website, social links, association cards and SafeSport, background-check and insurance badges, with Call and Email buttons for your public phone and email and a Contact Trainer form.',
-          'Your login email, private phone and zip code are never on it. Your public email is shown on Pro only — a Basic listing doesn\'t show it.',
+          'It\'s public only while you\'re listed in the [Trainer Registry](/trainers). A Basic listing shows your name, business, town and the disciplines you train. On Pro it carries a Featured tag and also shows your bio, headshot, logo, photos, video links, rate sheet, website, social links, association cards and SafeSport, background-check and insurance badges.',
+          'No email address or phone number is on it, on either plan, and nor is your zip code. Every listing has a Contact Trainer button instead: messages land in your GaitDesk inbox — the envelope in the top bar — and we email you a notice for each one.',
         ],
       },
       {
@@ -408,7 +408,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'trainer-registry-pro',
         q: 'What do I get with Trainer Registry Pro, and how do I pay?',
         a: [
-          'Basic is free. Pro puts you above Basic listings and nearest-first for exhibitors searching near you, with your distance shown, and adds photos, video links, your rate sheet and a Contact Trainer button whose messages land in your GaitDesk inbox — the envelope in the top bar — with an email to tell you each one has arrived. [Compare the plans and their prices](/trainers/plans) — you don\'t need to sign in.',
+          'Basic is free. Pro puts you above Basic listings and nearest-first for exhibitors searching near you, with your distance shown, and adds photos, video links and your rate sheet. Both plans have a Contact Trainer button whose messages land in your GaitDesk inbox — the envelope in the top bar — with an email to tell you each one has arrived. [Compare the plans and their prices](/trainers/plans) — you don\'t need to sign in.',
           'GaitDesk doesn\'t take payment in the app. Choose Upgrade to Pro on your [Trainer Registry page](/profile/registry), and GaitDesk gets in touch to arrange it. Your listing switches to Pro once it\'s set up, and back to Basic if Pro runs out — nothing you added is lost.',
         ],
       },

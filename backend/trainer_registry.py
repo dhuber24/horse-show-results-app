@@ -227,6 +227,11 @@ def public_card(
 
     Basic is the first block alone. On Pro an affiliation whose card has lapsed
     is still left off: "AQHA Professional" on an advert is a claim about today.
+
+    Neither plan carries an email or phone (2026-12-14): visitors reach every
+    listed trainer through the Contact Trainer form, so their messages land in
+    the trainer's GaitDesk inbox. `trainers.email` is where that inbox's
+    notices go (`lead_recipient`), and `trainers.phone` is shown to nobody.
     """
     today = today or date.today()
     card = TrainerPublicOut(
@@ -240,6 +245,7 @@ def public_card(
         country=trainer.country,
         disciplines=list(trainer.disciplines or []),
         tier="basic",
+        can_contact=True,
     )
     if not is_pro(trainer, today):
         return card
@@ -249,8 +255,6 @@ def public_card(
         "tier": "pro",
         "bio": trainer.bio,
         "website": trainer.website,
-        "public_phone": trainer.phone,
-        "public_email": trainer.email,
         "social_facebook": trainer.social_facebook,
         "social_instagram": trainer.social_instagram,
         "social_tiktok": trainer.social_tiktok,
@@ -259,7 +263,6 @@ def public_card(
         "photo_ids": list(media.photo_ids),
         "video_urls": list(trainer.video_urls or []),
         "rate_sheet": [TrainerRateLine.model_validate(line) for line in (trainer.rate_sheet or [])],
-        "can_contact": True,
         "safesport_current": safesport_current(trainer.safesport_completed_at, today),
         "background_check_current": background_check_current(trainer.background_check_expires_at, today),
         "has_liability_insurance": bool(trainer.has_liability_insurance),

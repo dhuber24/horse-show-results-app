@@ -718,8 +718,8 @@ rows were deduplicated into the registry by that identity rule before the drop.
 - `last_name` TEXT NOT NULL (migration 050; editable source of truth)
 - `name` TEXT NOT NULL derived display field retained for existing trainer list/profile responses
 - `private_phone` TEXT nullable, required by trainer self-service once a trainer account is linked
-- `phone` TEXT nullable public phone
-- `email` TEXT nullable public email
+- `phone` TEXT nullable — was the public phone; on no listing since 2026-12-14 and no longer asked for (kept, unused)
+- `email` TEXT nullable — where Contact Trainer notices go (*Email for Message Notices*, API `public_email`), else the login; on no listing since 2026-12-14
 - Public profile (migration 049): `business_name`, `city`, `state`, `country` (NOT NULL default `'US'`), `website`, `bio`, `social_facebook`, `social_instagram`, `social_tiktok`
 - `is_public` BOOLEAN NOT NULL default FALSE — gate for ad-facing exposure
 - Compliance (migration 049): `safesport_completed_at` DATE (valid 1 year), `background_check_expires_at` DATE

@@ -1279,9 +1279,10 @@ class TrainerProRequest(Base):
 
 
 class TrainerLead(Base):
-    """A message from the Contact Trainer button on a Pro listing (migration
-    165). Stored in the trainer's inbox, and the trainer is emailed a notice
-    best-effort. Everything in it is whatever the visitor typed."""
+    """A message from the Contact Trainer button on a listing (migration 165;
+    every listing since 2026-12-14, Basic included). Stored in the trainer's
+    inbox, and the trainer is emailed a notice best-effort. Everything in it
+    is whatever the visitor typed."""
     __tablename__ = "trainer_leads"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)

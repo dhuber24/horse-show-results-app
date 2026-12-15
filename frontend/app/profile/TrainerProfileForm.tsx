@@ -107,7 +107,6 @@ export default function TrainerProfileForm({ trainer, disciplines }: Props) {
     private_email: trainer?.private_email ?? '',
     private_phone: trainer?.private_phone ?? '',
     public_email: trainer?.public_email ?? '',
-    public_phone: trainer?.public_phone ?? '',
     business_name: trainer?.business_name ?? '',
     city: trainer?.city ?? '',
     state: trainer?.state ?? '',
@@ -166,8 +165,10 @@ export default function TrainerProfileForm({ trainer, disciplines }: Props) {
       last_name: form.last_name.trim(),
       private_email: form.private_email,
       private_phone: form.private_phone,
+      // No listing shows a phone or email any more (2026-12-14), so the form
+      // no longer asks for a public phone, and leaves it out here so a save
+      // keeps what is stored. The email is where message notices go.
       public_email: form.public_email || null,
-      public_phone: form.public_phone || null,
       business_name: form.business_name || null,
       city: form.city || null,
       state: form.state || null,
@@ -216,7 +217,8 @@ export default function TrainerProfileForm({ trainer, disciplines }: Props) {
         {open.account && (
           <>
             <p className="text-xs mt-1 mb-4" style={{ color: 'var(--muted)' }}>
-              Used for your account and admin/office contact. Not shown on your public profile or in ads.
+              Used for your account and admin/office contact. None of it is shown on your listing: people reach you
+              through its Contact Trainer button, and the messages land in your GaitDesk inbox.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Field label="First Name">
@@ -230,6 +232,13 @@ export default function TrainerProfileForm({ trainer, disciplines }: Props) {
               </Field>
               <Field label="Private Phone" hint="Up to 10 digits, e.g. (555) 867-5309">
                 <input type="tel" value={form.private_phone} onChange={(e) => update('private_phone', filterPhone(e.target.value))} className={inputClass} style={inputStyle} />
+              </Field>
+              <Field
+                label="Email for Message Notices"
+                hint="We email you here when someone sends you a message from your listing. Leave blank to use your login email."
+                error={fieldErrors.public_email}
+              >
+                <input type="email" value={form.public_email} onChange={(e) => update('public_email', e.target.value)} maxLength={200} className={inputClass} style={inputStyle} />
               </Field>
               {form.private_email !== originalPrivateEmail && (
                 <Field label="Current Password" hint="Required to change your private email">
@@ -333,12 +342,6 @@ export default function TrainerProfileForm({ trainer, disciplines }: Props) {
               </Field>
               <Field label="Country" hint="2-letter code, e.g. US">
                 <input value={form.country} onChange={(e) => update('country', e.target.value)} maxLength={2} className={inputClass} style={inputStyle} />
-              </Field>
-              <Field label="Public Phone" hint="Up to 10 digits, e.g. (555) 867-5309">
-                <input type="tel" value={form.public_phone} onChange={(e) => update('public_phone', filterPhone(e.target.value))} className={inputClass} style={inputStyle} />
-              </Field>
-              <Field label="Public Email" error={fieldErrors.public_email}>
-                <input type="email" value={form.public_email} onChange={(e) => update('public_email', e.target.value)} maxLength={200} className={inputClass} style={inputStyle} />
               </Field>
             </div>
           </>

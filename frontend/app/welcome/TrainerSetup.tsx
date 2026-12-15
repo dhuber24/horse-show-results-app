@@ -239,7 +239,7 @@ export default function TrainerSetup({
           step={numberOf('plan')}
           total={STEPS.length}
           title="Choose a plan"
-          blurb="Basic lists you free. Pro puts you above Basic, nearest-first to the exhibitor searching, with a full profile and a Contact Trainer button."
+          blurb="Basic lists you free, with a Contact Trainer button that messages your GaitDesk inbox. Pro puts you above Basic, nearest-first to the exhibitor searching, with a full profile."
         />
         <PlanMatrix
           limits={options}

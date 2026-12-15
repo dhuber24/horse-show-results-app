@@ -4391,9 +4391,10 @@ class TrainerPublicOut(BaseModel):
     """One Trainer Registry listing, as the public sees it. Built only by
     `trainer_registry.public_card`, which decides what each plan shows.
 
-    Basic: the first block and nothing else. Pro: everything, the public email
-    included. Raw compliance dates, the zip code and every private contact
-    detail stay out on both.
+    Basic: the first block and nothing else. Pro: everything. No email or
+    phone is on either plan, public or private (2026-12-14): a visitor reaches
+    a trainer through the Contact Trainer form, which every listing carries.
+    Raw compliance dates and the zip code stay out on both.
     """
     id: UUID
     first_name: str
@@ -4407,11 +4408,12 @@ class TrainerPublicOut(BaseModel):
     tier: Literal["basic", "pro"] = "basic"
     # How far from the visitor's search, for a Pro listing in a near-me search.
     distance_miles: Optional[float] = None
+    # The Contact Trainer form. Every listing takes messages; false only on a
+    # card built for something other than the registry.
+    can_contact: bool = False
     # ── Pro only ──
     bio: Optional[str] = None
     website: Optional[str] = None
-    public_phone: Optional[str] = None
-    public_email: Optional[str] = None
     social_facebook: Optional[str] = None
     social_instagram: Optional[str] = None
     social_tiktok: Optional[str] = None
@@ -4420,7 +4422,6 @@ class TrainerPublicOut(BaseModel):
     photo_ids: list[UUID] = []
     video_urls: list[str] = []
     rate_sheet: list[TrainerRateLine] = []
-    can_contact: bool = False
     safesport_current: bool = False
     background_check_current: bool = False
     has_liability_insurance: bool = False

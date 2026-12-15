@@ -11,7 +11,7 @@ import {
   registryStates,
   type TrainerListing,
 } from '@/lib/trainer-registry';
-import { ContactLinks, DisciplineList, ListingBadges, FeaturedBadge, TrainerAvatar, linkButtonClass, linkButtonStyle } from './_components/ListingParts';
+import { DisciplineList, ListingBadges, FeaturedBadge, TrainerAvatar, linkButtonClass, linkButtonStyle } from './_components/ListingParts';
 
 export interface NearSearch {
   zip: string;
@@ -48,14 +48,13 @@ function ProCard({ t }: { t: TrainerListing }) {
       <DisciplineList trainer={t} />
       <ListingBadges trainer={t} />
       {t.bio && <p className="text-sm line-clamp-2" style={{ color: 'var(--text-deep)' }}>{t.bio}</p>}
-      <div className="flex flex-wrap gap-2">
-        <ContactLinks trainer={t} />
-        {t.can_contact && (
+      {t.can_contact && (
+        <div className="flex flex-wrap gap-2">
           <Link href={`/trainers/${t.id}#contact`} className={linkButtonClass} style={linkButtonStyle}>
             ✉️ Contact Trainer
           </Link>
-        )}
-      </div>
+        </div>
+      )}
     </li>
   );
 }
@@ -73,6 +72,16 @@ function BasicCard({ t }: { t: TrainerListing }) {
           <div className="text-sm" style={{ color: 'var(--muted)' }}>{t.disciplines.join(' · ')}</div>
         )}
       </Link>
+      {/* A plain link, not Pro's button: Basic stays the plainer card. */}
+      {t.can_contact && (
+        <Link
+          href={`/trainers/${t.id}#contact`}
+          className="inline-block mt-1 text-sm font-medium hover:underline"
+          style={{ color: 'var(--accent)' }}
+        >
+          ✉️ Contact Trainer
+        </Link>
+      )}
     </li>
   );
 }

@@ -12,7 +12,7 @@
  * to `PRIVACY_EFFECTIVE`.
  */
 
-export const PRIVACY_EFFECTIVE = 'December 13, 2026';
+export const PRIVACY_EFFECTIVE = 'December 14, 2026';
 
 export const PRIVACY_MARKDOWN = `
 ## 1. Who we are and what this policy covers
@@ -67,7 +67,7 @@ Under our Terms only adults may hold show office or trainer accounts, and every 
 
 ## 4. Who can see it
 
-**Anyone, without signing in.** A show's schedule, patterns, show bill and details are public. Its class lists show each entry's exhibitor and back number, and the horse with its owner, sire and dam. Its published results and high-point standings add the placing, score or points. Trainer Registry listings are public: a Basic listing shows name, business, disciplines and town, and a Pro listing adds the profile, photos and public email the trainer chooses to publish. A trainer can hide their listing at any time.
+**Anyone, without signing in.** A show's schedule, patterns, show bill and details are public. Its class lists show each entry's exhibitor and back number, and the horse with its owner, sire and dam. Its published results and high-point standings add the placing, score or points. Trainer Registry listings are public: a Basic listing shows name, business, disciplines and town, and a Pro listing adds the profile and photos the trainer chooses to publish. No listing shows a trainer's email address or phone number. A trainer can hide their listing at any time.
 
 **The Show Management Organizations you enter.** When you sign up for a show, its Show Management Organization and the office staff working that show can see what you gave for that show: your profile details, horses, the documents you attach, your entries, signed paperwork, bill and payments. Scribes and gate stewards see what they need to run their classes, such as names, horses and back numbers.
 

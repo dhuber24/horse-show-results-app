@@ -7,9 +7,10 @@ const inputClass = 'w-full border rounded-lg px-3 py-2 text-sm focus:outline-non
 const inputStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--background)' } as const;
 
 /**
- * The Contact Trainer button's form, on a Pro listing. The message lands in the
- * trainer's GaitDesk inbox and they are emailed a notice; they reply to the
- * address given here — the trainer's own is never shown.
+ * The Contact Trainer button's form, on every listing. It is the only way a
+ * visitor reaches a trainer: no listing shows an email or phone (2026-12-14).
+ * The message lands in the trainer's GaitDesk inbox and they are emailed a
+ * notice; they reply to the address given here.
  */
 export default function ContactTrainerForm({ trainerId, trainerName }: { trainerId: string; trainerName: string }) {
   const [form, setForm] = useState({ sender_name: '', sender_email: '', sender_phone: '', message: '', website: '' });

@@ -935,7 +935,7 @@ async def get_public_trainer(trainer_id: UUID, db: AsyncSession = Depends(get_db
     return public_card(trainer, trainer.registrations, media.get(trainer.id, ListingMedia()))
 
 
-# ── Public: the Contact Trainer button on a Pro listing ────────────────────────
+# ── Public: the Contact Trainer button on a listing ────────────────────────────
 
 
 @router.post("/{trainer_id}/leads", status_code=201)
@@ -949,13 +949,14 @@ async def send_trainer_lead(
 ):
     """Stored in the trainer's inbox, then the trainer is emailed a notice --
     `mailer.py` does nothing without SMTP, and a lead that was only an email
-    could be lost. Only a listed Pro trainer takes leads; anybody else is a
-    404, the same as no listing."""
+    could be lost. Every listed trainer takes leads, on either plan: a listing
+    shows no email or phone, so this form is how a visitor reaches them
+    (2026-12-14). Anybody not listed is a 404, the same as no listing."""
     result = await db.execute(
         select(Trainer).options(selectinload(Trainer.user)).where(Trainer.id == trainer_id)
     )
     trainer = result.scalar_one_or_none()
-    if not trainer or not is_listed(trainer) or not is_pro(trainer):
+    if not trainer or not is_listed(trainer):
         raise HTTPException(404, "Trainer not found")
 
     # A bot filled in the hidden field. Told it worked, and nothing is kept:

@@ -8,11 +8,9 @@
 import {
   affiliationLabel,
   initials,
-  mailtoHref,
   mediaUrl,
   safeWebUrl,
   socialUrl,
-  telHref,
   type TrainerListing,
 } from '@/lib/trainer-registry';
 
@@ -101,26 +99,21 @@ export const linkButtonClass = 'inline-flex items-center gap-1 text-sm font-medi
 export const linkButtonStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--surface)', color: 'var(--accent)' } as const;
 
 /**
- * The Call and Email buttons, and with `full` the website and socials. Pro
- * only — a Basic listing carries none of these. The Contact Trainer form sits
- * beside them and sends to the same public email.
+ * The website and social links, on a trainer's own page. Pro only — a Basic
+ * listing carries none of these. No listing has a Call or Email button
+ * (2026-12-14): a visitor reaches the trainer through the Contact Trainer
+ * form, into their GaitDesk inbox.
  */
-export function ContactLinks({ trainer, full }: { trainer: TrainerListing; full?: boolean }) {
+export function WebLinks({ trainer }: { trainer: TrainerListing }) {
   const links: { href: string; label: string; external?: boolean }[] = [];
-  const tel = telHref(trainer.public_phone);
-  if (tel) links.push({ href: tel, label: `📞 ${full ? trainer.public_phone : 'Call'}` });
-  const mailto = mailtoHref(trainer.public_email);
-  if (mailto) links.push({ href: mailto, label: `📧 ${full ? trainer.public_email : 'Email'}` });
-  if (full) {
-    const website = safeWebUrl(trainer.website);
-    const facebook = socialUrl('facebook', trainer.social_facebook);
-    const instagram = socialUrl('instagram', trainer.social_instagram);
-    const tiktok = socialUrl('tiktok', trainer.social_tiktok);
-    if (website) links.push({ href: website, label: '🌐 Website', external: true });
-    if (facebook) links.push({ href: facebook, label: 'Facebook', external: true });
-    if (instagram) links.push({ href: instagram, label: 'Instagram', external: true });
-    if (tiktok) links.push({ href: tiktok, label: 'TikTok', external: true });
-  }
+  const website = safeWebUrl(trainer.website);
+  const facebook = socialUrl('facebook', trainer.social_facebook);
+  const instagram = socialUrl('instagram', trainer.social_instagram);
+  const tiktok = socialUrl('tiktok', trainer.social_tiktok);
+  if (website) links.push({ href: website, label: '🌐 Website', external: true });
+  if (facebook) links.push({ href: facebook, label: 'Facebook', external: true });
+  if (instagram) links.push({ href: instagram, label: 'Instagram', external: true });
+  if (tiktok) links.push({ href: tiktok, label: 'TikTok', external: true });
   if (links.length === 0) return null;
   return (
     <>

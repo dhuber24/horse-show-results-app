@@ -6,8 +6,9 @@
  * Who is listed, what each plan shows and in what order is decided by the
  * backend (`backend/trainer_registry.py`) — this file only presents it.
  * Everything a listing carries was typed by a trainer into their own profile,
- * so every link is built from it defensively: only `http(s)`, `tel:` and
- * `mailto:` ever come out.
+ * so every link is built from it defensively: only `http(s)` ever comes out.
+ * No listing carries an email or phone (2026-12-14): a visitor reaches a
+ * trainer through the Contact Trainer form, into their GaitDesk inbox.
  */
 
 export type TrainerAffiliationStatus = 'professional' | 'non_pro' | 'general';
@@ -40,11 +41,11 @@ export interface TrainerListing {
   disciplines: string[];
   tier: TrainerTier;
   distance_miles: number | null;
+  /** The Contact Trainer form — every listing, either plan. */
+  can_contact: boolean;
   // Pro only:
   bio: string | null;
   website: string | null;
-  public_phone: string | null;
-  public_email: string | null;
   social_facebook: string | null;
   social_instagram: string | null;
   social_tiktok: string | null;
@@ -53,7 +54,6 @@ export interface TrainerListing {
   photo_ids: string[];
   video_urls: string[];
   rate_sheet: RateLine[];
-  can_contact: boolean;
   safesport_current: boolean;
   background_check_current: boolean;
   has_liability_insurance: boolean;
@@ -158,10 +158,8 @@ export function planFeatures(limits: Pick<RegistryOptions, 'max_photos' | 'max_v
     { label: 'Training rate sheet', basic: false, pro: true },
     { label: 'Website and social links', basic: false, pro: true },
     { label: 'Association cards, and SafeSport, background-check and insurance badges', basic: false, pro: true },
-    { label: 'Contact Trainer button — messages to your GaitDesk inbox, with an email to tell you', basic: false, pro: true },
-    { label: 'Call button with your public phone', basic: false, pro: true },
-    { label: 'Your public email shown', basic: false, pro: true },
-    { label: 'Every message kept in your inbox', basic: false, pro: true },
+    { label: 'Contact Trainer button — messages to your GaitDesk inbox, with an email to tell you', basic: true, pro: true },
+    { label: 'Every message kept in your inbox', basic: true, pro: true },
   ];
 }
 
@@ -318,16 +316,4 @@ export function socialUrl(network: keyof typeof SOCIAL_BASES, raw: string | null
   const handle = value.replace(/^@/, '');
   if (!/^[A-Za-z0-9._-]{1,100}$/.test(handle)) return null;
   return `${SOCIAL_BASES[network]}${handle}`;
-}
-
-/** `tel:` for a phone number with at least seven digits, or null. */
-export function telHref(phone: string | null | undefined): string | null {
-  const digits = (phone ?? '').replace(/[^\d+]/g, '');
-  return digits.replace(/\D/g, '').length >= 7 ? `tel:${digits}` : null;
-}
-
-/** `mailto:` for something shaped like an email address, or null. */
-export function mailtoHref(email: string | null | undefined): string | null {
-  const value = (email ?? '').trim();
-  return /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]{2,}$/.test(value) ? `mailto:${value}` : null;
 }

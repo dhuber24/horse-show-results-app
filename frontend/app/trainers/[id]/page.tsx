@@ -10,7 +10,7 @@ import {
   videoLabel,
   type TrainerListing,
 } from '@/lib/trainer-registry';
-import { ContactLinks, DisciplineList, ListingBadges, FeaturedBadge, TrainerAvatar } from '../_components/ListingParts';
+import { WebLinks, DisciplineList, ListingBadges, FeaturedBadge, TrainerAvatar } from '../_components/ListingParts';
 import ContactTrainerForm from './ContactTrainerForm';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -157,12 +157,16 @@ function TrainerListingView({ trainer }: { trainer: TrainerListing }) {
         </Panel>
       )}
 
-      {pro && (
+      {/* Every listing, either plan: the form is the only way a visitor
+          reaches a trainer — no listing shows an email or phone. */}
+      {trainer.can_contact && (
         <Panel title="Get in touch" id="contact">
-          <div className="flex flex-wrap gap-2 mb-3">
-            <ContactLinks trainer={trainer} full />
-          </div>
-          {trainer.can_contact && <ContactTrainerForm trainerId={trainer.id} trainerName={trainer.first_name || trainer.name} />}
+          {pro && (
+            <div className="flex flex-wrap gap-2 mb-3 empty:hidden">
+              <WebLinks trainer={trainer} />
+            </div>
+          )}
+          <ContactTrainerForm trainerId={trainer.id} trainerName={trainer.first_name || trainer.name} />
         </Panel>
       )}
 

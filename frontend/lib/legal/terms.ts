@@ -171,7 +171,9 @@ There is no grace period. When the organization pays the renewal, the new year i
 
 ## 9. Trainer Registry
 
-**Two listings.** A Basic listing is free and shows a trainer's name, business, disciplines and town. A Pro listing is $10 a month or $100 a year. It is marked Featured, appears above Basic listings and nearest-first in location searches, and adds a full profile and a Contact Trainer form.
+**Two listings.** A Basic listing is free and shows a trainer's name, business, disciplines and town. A Pro listing is $10 a month or $100 a year. It is marked Featured, appears above Basic listings and nearest-first in location searches, and adds a full profile.
+
+**Messages go through GaitDesk.** No listing shows a trainer's email address or phone number. Anyone can message a listed trainer, Basic or Pro, with the Contact Trainer form on their listing. The message goes to the trainer's GaitDesk inbox, and GaitDesk emails the trainer a notice that it arrived. A trainer who answers by email shares their own email address with the person they answer.
 
 **Your listing is your responsibility.** Everything in a listing, including credentials, association cards, awards, photos, videos and rates, must be accurate and yours to publish. GaitDesk does not check trainers' qualifications, insurance or conduct, and does not recommend or endorse any trainer. Choosing a trainer, and any agreement with one, is between you and that trainer.
 

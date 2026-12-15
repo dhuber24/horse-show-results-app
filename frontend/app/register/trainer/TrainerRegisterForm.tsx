@@ -12,7 +12,6 @@ type FormState = {
   email: string;
   private_phone: string;
   public_email: string;
-  public_phone: string;
   password: string;
   confirm_password: string;
 };
@@ -74,14 +73,12 @@ export default function TrainerRegisterForm() {
     email: '',
     private_phone: '',
     public_email: '',
-    public_phone: '',
     password: '',
     confirm_password: '',
   });
   // The public boxes show the private values while this is ticked, and the
   // private values are what is sent -- so editing the private email after
   // ticking it can't leave a stale copy behind.
-  const [sameAsPrivate, setSameAsPrivate] = useState(false);
   const [agreed, setAgreed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -89,9 +86,6 @@ export default function TrainerRegisterForm() {
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
-
-  const publicEmail = sameAsPrivate ? form.email : form.public_email;
-  const publicPhone = sameAsPrivate ? form.private_phone : form.public_phone;
 
   const handleSubmit = async () => {
     if (!form.first_name.trim() || !form.last_name.trim() || !form.email || !form.private_phone || !form.password) {
@@ -122,8 +116,9 @@ export default function TrainerRegisterForm() {
         last_name: form.last_name.trim(),
         email: form.email,
         private_phone: form.private_phone,
-        public_email: publicEmail.trim() || null,
-        public_phone: publicPhone.trim() || null,
+        // Where message notices go; blank means the login email. No listing
+        // shows an email or phone (2026-12-14), so no public phone is asked.
+        public_email: form.public_email.trim() || null,
         password: form.password,
         accept_terms: agreed,
       }),
@@ -166,33 +161,17 @@ export default function TrainerRegisterForm() {
       </div>
 
       <div className="space-y-4">
-        <GroupHeading title="Public Contact" note="Optional. Shown with your trainer record, and on your listing if you join the Trainer Registry." />
-        <label className="flex items-start gap-2 text-sm" style={{ color: 'var(--foreground)' }}>
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={sameAsPrivate}
-            onChange={(e) => setSameAsPrivate(e.target.checked)}
-          />
-          <span>My public email and phone are the same as my private ones</span>
-        </label>
-        <TextField
-          name="public_email"
-          label="Public Email"
-          type="email"
-          placeholder={sameAsPrivate ? 'Same as private email' : 'public@example.com (optional)'}
-          value={publicEmail}
-          onChange={handleChange}
-          disabled={sameAsPrivate}
+        <GroupHeading
+          title="Messages From Your Listing"
+          note="Optional. Your listing never shows an email or phone: people message you through GaitDesk, and we email you a notice here. Leave blank to use your private email."
         />
         <TextField
-          name="public_phone"
-          label="Public Phone"
-          type="tel"
-          placeholder={sameAsPrivate ? 'Same as private phone' : '(555) 987-6543 (optional)'}
-          value={publicPhone}
+          name="public_email"
+          label="Email for Message Notices"
+          type="email"
+          placeholder="Same as private email"
+          value={form.public_email}
           onChange={handleChange}
-          disabled={sameAsPrivate}
         />
       </div>
 

@@ -220,10 +220,11 @@ def test_basic_shows_a_name_what_they_train_and_where_and_nothing_more():
         "Jane Smith", "Smith Performance Horses", "Ocala", "FL",
     )
     assert card.disciplines == ["Reining", "Ranch Riding"]
+    assert card.can_contact is True
     empty = TrainerPublicOut(id=trainer.id, first_name="", last_name="", name="")
     for field in (
-        "bio", "website", "public_phone", "public_email", "social_facebook", "headshot_id", "logo_id",
-        "photo_ids", "video_urls", "rate_sheet", "can_contact", "affiliations",
+        "bio", "website", "social_facebook", "headshot_id", "logo_id",
+        "photo_ids", "video_urls", "rate_sheet", "affiliations",
         "safesport_current", "has_liability_insurance",
     ):
         assert getattr(card, field) == getattr(empty, field), field
@@ -235,7 +236,6 @@ def test_pro_shows_the_rich_profile_and_takes_leads():
     card = public_card(trainer, [], ListingMedia(logo_id=logo), today=TODAY)
     assert card.tier == "pro"
     assert card.bio == "Reining and ranch riding."
-    assert card.public_phone == "555-987-6543"
     assert card.logo_id == logo
     assert card.video_urls == ["https://youtube.com/watch?v=abc"]
     assert card.rate_sheet[0].service == "Full training"
@@ -251,10 +251,17 @@ def test_no_plan_shows_the_private_contact_or_the_zip():
         assert "34470" not in dumped
 
 
-def test_only_pro_shows_the_public_email():
-    assert public_card(_pro(), [], ListingMedia(), today=TODAY).public_email == "barn@example.com"
-    dumped = public_card(_trainer(), [], ListingMedia(), today=TODAY).model_dump_json()
-    assert "barn@example.com" not in dumped
+def test_no_plan_shows_the_public_email_or_phone():
+    """Visitors reach a trainer only through the Contact Trainer form
+    (2026-12-14), so the listing carries neither, and has no field for them."""
+    for trainer in (_trainer(), _pro()):
+        card = public_card(trainer, [], ListingMedia(), today=TODAY)
+        dumped = card.model_dump_json()
+        assert "barn@example.com" not in dumped
+        assert "555-987-6543" not in dumped
+        assert "public_email" not in TrainerPublicOut.model_fields
+        assert "public_phone" not in TrainerPublicOut.model_fields
+        assert card.can_contact is True
 
 
 def test_a_lapsed_card_is_left_off_a_pro_listing():

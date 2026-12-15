@@ -8,7 +8,6 @@ import {
   initials,
   listingLocation,
   listingProblem,
-  mailtoHref,
   planFeatures,
   proPlanLabel,
   proThrough,
@@ -16,7 +15,6 @@ import {
   registryStates,
   safeWebUrl,
   socialUrl,
-  telHref,
   videoLabel,
   type TrainerListing,
 } from './trainer-registry';
@@ -36,8 +34,6 @@ function listing(overrides: Partial<TrainerListing> = {}): TrainerListing {
     distance_miles: 12.4,
     bio: 'Started colts for twenty years.',
     website: null,
-    public_phone: null,
-    public_email: null,
     social_facebook: null,
     social_instagram: null,
     social_tiktok: null,
@@ -84,6 +80,14 @@ describe('the plans', () => {
 
   it('leaves Basic most of the table to earn', () => {
     expect(features.filter((row) => !row.basic).length).toBeGreaterThan(features.length / 2);
+  });
+
+  // A listing shows no email or phone, so the form is the only way to reach a
+  // trainer, and every listing has to carry it.
+  it('gives every plan the Contact Trainer button and never a phone or email', () => {
+    const contact = features.find((row) => row.label.startsWith('Contact Trainer'));
+    expect(contact).toMatchObject({ basic: true, pro: true });
+    expect(features.some((row) => /phone|public email/i.test(row.label))).toBe(false);
   });
 
   it('says the photo and video limits the backend holds', () => {
@@ -200,13 +204,5 @@ describe('links', () => {
     expect(socialUrl('facebook', 'facebook.com/smithhorses')).toBe('https://facebook.com/smithhorses');
     expect(socialUrl('instagram', 'javascript:alert(1)')).toBeNull();
     expect(socialUrl('instagram', 'two words')).toBeNull();
-  });
-
-  it('dials and mails only what looks like a number or an address', () => {
-    expect(telHref('(555) 987-6543')).toBe('tel:5559876543');
-    expect(telHref('+1 555 987 6543')).toBe('tel:+15559876543');
-    expect(telHref('call me')).toBeNull();
-    expect(mailtoHref('barn@example.com')).toBe('mailto:barn@example.com');
-    expect(mailtoHref('"><script>@x.com')).toBeNull();
   });
 });
