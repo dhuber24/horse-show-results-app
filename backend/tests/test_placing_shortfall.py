@@ -1,8 +1,7 @@
 """How deep every judge has to have placed before a class is posted.
 
-APHA SC-110.I: "The show management must announce placings in all classes under
-all judges of all contestants one through seven places after the class is
-complete."
+The show's own rule (Show Rules, Judging & Results, migration 225): off, or a
+number of places from 1 to 20. These use seven, a common choice.
 
 The scribe form has warned about *interior* gaps since the publish gate went in
 — 1, 2, 4 with 3 missing. It says nothing about a card that simply stops, so
@@ -14,9 +13,9 @@ from uuid import uuid4
 
 import pytest
 
-from routers.results import placing_shortfall
-from rules import get_rules
-from rules.apha import PUBLISHED_PLACES
+from routers.results import placing_shortfall, required_places, ties_must_be_broken
+
+PUBLISHED_PLACES = 7
 
 
 def result(place, judge_id=None):
@@ -120,17 +119,37 @@ def test_results_on_the_unattributed_card_do_not_count_for_a_judge():
 
 # ── Where the number comes from ──────────────────────────────────────────────
 
-def test_an_association_that_names_no_depth_checks_nothing():
-    """An OPEN show answers to nobody about how deep it places. Inventing a
-    number would block a jackpot that only pays three."""
+def test_a_show_that_set_no_depth_checks_nothing():
+    """Off is "managed outside GaitDesk". Inventing a number would block a
+    jackpot that only pays three."""
     assert placing_shortfall(card([1]), 20, [], None) == []
-    assert get_rules("OPEN").required_published_places(None) is None
+    assert required_places(SimpleNamespace(places_required=None)) is None
 
 
-def test_apha_requires_seven():
-    assert get_rules("APHA").required_published_places(None) == PUBLISHED_PLACES
+def test_the_depth_is_the_shows_own_number():
+    assert required_places(SimpleNamespace(places_required=5)) == 5
+    shortfall = placing_shortfall(card([1, 2, 3]), 20, [], required_places(SimpleNamespace(places_required=5)))
+    assert shortfall == [{"judge_id": None, "missing": [4, 5]}]
 
 
 @pytest.mark.parametrize("bad", [None, 0])
 def test_no_requirement_short_circuits(bad):
     assert placing_shortfall(card([]), 20, [uuid4()], bad) == []
+
+
+# ── Ties must be broken ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("score_type", ["pattern", "time"])
+def test_ties_must_be_broken_in_a_scored_class_when_the_show_says(score_type):
+    show = SimpleNamespace(ties_must_be_broken=True)
+    assert ties_must_be_broken(show, SimpleNamespace(score_type=score_type))
+
+
+def test_a_placed_class_has_no_scores_to_tie():
+    show = SimpleNamespace(ties_must_be_broken=True)
+    assert not ties_must_be_broken(show, SimpleNamespace(score_type="placement"))
+
+
+def test_ties_stand_when_the_show_has_not_said():
+    show = SimpleNamespace(ties_must_be_broken=False)
+    assert not ties_must_be_broken(show, SimpleNamespace(score_type="pattern"))

@@ -15,7 +15,7 @@ from dependencies import require_admin, require_authenticated, require_api_key, 
 from routers.horse_access import approval_url, build_access_request, notify_request
 from routers.auth import clear_security_answer_throttle, hash_security_answer
 import competition_cards
-from staff_certifications import plan_certification_changes, records_aqha_workshop
+from staff_certifications import plan_certification_changes
 from welcome_email import send_welcome_email
 from models import User, Horse, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ExhibitorCompetitionCard, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
 from schemas import (
@@ -278,7 +278,7 @@ class UserProfileUpdate(BaseModel):
 
 
 class AdminUserProfileUpdate(UserProfileUpdate):
-    aqha_management_workshop_completed_at: Optional[date] = None
+    pass
 
 
 class CurrentUserProfileUpdate(UserProfileUpdate):
@@ -454,9 +454,7 @@ async def list_own_certifications(
     dependencies=[Depends(require_admin)],
 )
 async def list_user_certifications(user_id: UUID, db: AsyncSession = Depends(get_db)):
-    """Somebody else's certifications, for the admin user page -- which shows
-    them, and offers the AQHA workshop date only to an AQHA-certified show
-    secretary (`staff_certifications.records_aqha_workshop`)."""
+    """Somebody else's certifications, for the admin user page."""
     return await _certifications_out(user_id, db)
 
 
@@ -475,6 +473,7 @@ async def _certifications_out(uid, db: AsyncSession) -> list[StaffCertificationO
             association_name=row.association.name,
             association_type=row.association.association_type,
             secretary_id_number=row.secretary_id_number,
+            completed_on=row.completed_on,
         )
         for row in rows
     ]
@@ -501,11 +500,16 @@ async def replace_own_certifications(
     uid = safe_uuid(user_id)
 
     requested = []
+    # A course date only where the screen sent one: an older screen never does,
+    # and replacing the list must not wipe a date it could not see.
+    completed: dict = {}
     for cert in body.certifications:
         assoc = await db.get(Association, cert.association_id)
         if not assoc:
             raise HTTPException(400, f"Unknown association: {cert.association_id}")
         requested.append((assoc.id, cert.secretary_id_number))
+        if "completed_on" in cert.model_fields_set:
+            completed[assoc.id] = cert.completed_on
 
     existing_result = await db.execute(
         select(ShowSecretaryCertification).where(ShowSecretaryCertification.user_id == uid)
@@ -521,11 +525,14 @@ async def replace_own_certifications(
         row = existing.get(association_id)
         if row:
             row.secretary_id_number = number
+            if association_id in completed:
+                row.completed_on = completed[association_id]
         else:
             db.add(ShowSecretaryCertification(
                 user_id=uid,
                 association_id=association_id,
                 secretary_id_number=number,
+                completed_on=completed.get(association_id),
             ))
 
     await db.commit()
@@ -648,21 +655,6 @@ async def update_user(user_id: UUID, body: AdminUserProfileUpdate, db: AsyncSess
     if "email" in updates and updates["email"] is not None:
         updates["email"] = _normalize_email(updates["email"])
     _validate_name_parts(updates.get("first_name"), updates.get("last_name"))
-    # The AQHA workshop date belongs on an AQHA-certified show secretary and
-    # nowhere else. Clearing one is always allowed -- that is how a stray date
-    # left on another account is taken off.
-    if updates.get("aqha_management_workshop_completed_at") is not None:
-        certified = await db.execute(
-            select(Association.code)
-            .join(ShowSecretaryCertification, ShowSecretaryCertification.association_id == Association.id)
-            .where(ShowSecretaryCertification.user_id == user.id)
-        )
-        if not records_aqha_workshop(user.role, certified.scalars().all()):
-            raise HTTPException(
-                422,
-                "The AQHA show-management workshop date is recorded only for show secretaries "
-                "certified with AQHA.",
-            )
     # Captured before the edit: the first query below autoflushes the rename,
     # and the flush rewrites full_name.
     old_full_name = user.full_name
@@ -939,6 +931,7 @@ async def build_horse_with_registrations(
             horse_id=horse.id,
             association_id=reg.association_id,
             registration_number=reg.registration_number.strip(),
+            registration_type=(reg.registration_type or "").strip() or None,
         ))
     return horse
 
@@ -1297,6 +1290,7 @@ async def create_horse_registration(
         horse_id=horse_id,
         association_id=body.association_id,
         registration_number=number,
+        registration_type=(body.registration_type or "").strip() or None,
     )
     db.add(reg)
     try:
@@ -2490,14 +2484,14 @@ async def delete_exhibitor_registration(
 
 # ── Exhibitor Competition Cards ───────────────────────────────────────────────
 #
-# Migration 134. What entitles somebody to enter Amateur, Novice Amateur,
-# Amateur Walk-Trot, Novice Youth or Youth Walk-Trot 11-18 -- and the one fact
-# about it that is not derivable, the competition year it is good for.
+# Migration 134. A card some divisions are entered on -- an amateur card, a
+# novice card -- of a kind the office names in its own words (free text since
+# migration 225), and the one fact about it that is not derivable, the
+# competition year it is good for.
 #
-# There is no expiry on the wire in either direction as an *input*. Every one of
-# these cards runs 1 January to 31 December, so the date is `card_expiry()` and
-# the payload carries it out as a convenience for the screen. Accepting one
-# would be letting a client file a card APHA does not issue.
+# There is no expiry on the wire in either direction as an *input*. A card runs
+# 1 January to 31 December, so the date is `card_expiry()` and the payload
+# carries it out as a convenience for the screen.
 
 def _card_out(card: ExhibitorCompetitionCard) -> ExhibitorCompetitionCardOut:
     return ExhibitorCompetitionCardOut(
@@ -2550,34 +2544,17 @@ async def add_exhibitor_competition_card(
     x_user_role: str = Header(...),
     x_api_key: str = Header(...),
 ):
-    """File a card the exhibitor holds.
-
-    The division is checked against the association's own list rather than
-    against the union of every card the app knows about -- an "AQHA Novice
-    Youth card" filed here would be read at a desk and chased at a gate, and no
-    such thing exists as far as this app has been told. That list is
-    `competition_cards.CARD_DIVISIONS_BY_ASSOCIATION`; an association missing
-    from it issues no card the app can describe, which is why the message says
-    so plainly instead of naming a division.
-    """
+    """File a card the exhibitor holds: any association, a kind in the
+    exhibitor's or the office's own words ("Amateur")."""
     await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
 
     association = await db.get(Association, body.association_id)
     if association is None:
         raise HTTPException(422, "Association not found")
 
-    offered = competition_cards.card_divisions_for(association.code)
-    if not offered:
-        raise HTTPException(
-            422,
-            f"{association.code} does not issue competition cards this app can describe.",
-        )
-    division = body.division.strip().upper()
-    if division not in offered:
-        raise HTTPException(
-            422,
-            f"{association.code} does not issue a {competition_cards.division_label(division)} card.",
-        )
+    division = " ".join(body.division.split())
+    if not division:
+        raise HTTPException(422, "Say what kind of card it is, such as Amateur.")
 
     card = ExhibitorCompetitionCard(
         exhibitor_id=exhibitor_id,
@@ -2593,7 +2570,7 @@ async def add_exhibitor_competition_card(
         await db.rollback()
         # One row per (exhibitor, association, division): holding the same card
         # for two years at once is not a thing, and renewing is a PATCH.
-        raise HTTPException(409, "A card for that association and division is already on file")
+        raise HTTPException(409, "A card of that kind from that association is already on file")
 
     result = await db.execute(
         select(ExhibitorCompetitionCard)
@@ -2621,9 +2598,8 @@ async def update_exhibitor_competition_card(
 
     Renewing a card is raising its year -- that is what an annual renewal is,
     and it is why this endpoint exists rather than the exhibitor deleting last
-    year's card and adding this year's. The association and division are not
-    editable: a card for a different division is a different card, and changing
-    it here would silently make a Novice Amateur card out of an Amateur one.
+    year's card and adding this year's. The association and kind are not
+    editable: a card of a different kind is a different card.
     """
     await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
     card = await db.get(ExhibitorCompetitionCard, card_id)

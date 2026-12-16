@@ -21,6 +21,8 @@ export interface PendingReg {
   association_name: string;
   association_type: AssociationType;
   registration_number: string;
+  /** The registry's own type for the papers (migration 225), optional. */
+  registration_type?: string | null;
 }
 
 export interface HorseRegistrationBrief {
@@ -49,7 +51,6 @@ export interface MyHorse {
   breed_names?: string[];
   color_name: string | null;
   pattern_name: string | null;
-  is_solid_paint_bred: boolean;
   owner_exhibitor_id: string | null;
   owner_exhibitor_name?: string | null;
   owner_name?: string | null;

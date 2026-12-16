@@ -26,7 +26,7 @@ import { type Report } from '@/lib/reports';
 interface Bundle {
   show_name: string;
   show_type_code: string | null;
-  apha_show_number: string | null;
+  show_number: string | null;
   start_date: string;
   end_date: string;
   generated_at: string;
@@ -100,7 +100,7 @@ export default async function RetentionArchivePage({
             <p className="text-sm" style={{ color: 'var(--muted)' }}>
               {formatRange(bundle.start_date, bundle.end_date)}
               {bundle.show_type_code && ` · ${bundle.show_type_code}`}
-              {bundle.apha_show_number && ` · Show #${bundle.apha_show_number}`}
+              {bundle.show_number && ` · Show #${bundle.show_number}`}
             </p>
             <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
               Show record for retention · generated{' '}

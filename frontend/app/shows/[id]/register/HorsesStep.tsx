@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import { RELATIONSHIP_OPTION_GROUPS } from '@/lib/apha';
+import { RELATIONSHIP_OPTION_GROUPS } from '@/lib/relationship-options';
 import { errorMessage } from '@/lib/api-error';
 import { healthWarnings, type PreviewHorse } from './types';
 
@@ -15,14 +15,15 @@ import { healthWarnings, type PreviewHorse } from './types';
  * person:
  *
  * 1. **Is it registered with the body running this show?** An exhibitor could
- *    enter an APHA show on a horse with no APHA number on file and hear nothing
- *    about it until the desk asked for papers. Warned about here, at the moment
+ *    enter a breed show on a horse with no registration number on file and
+ *    hear nothing about it until the desk asked for papers. Warned about here, at the moment
  *    the horse is being chosen — never refused, because refusing the entry
  *    would not register the horse and a number can be typed in from the phone
  *    in somebody's hand.
- * 2. **How is this exhibitor entitled to show it?** APHA AM-300.E and YP-015
- *    want the relationship to the owner on every Amateur and Youth entry —
- *    and most of the time there is nothing to ask, because the exhibitor owns
+ * 2. **How is this exhibitor entitled to show it?** Asked only where a
+ *    division the show runs asks for the relationship to the owner (Show
+ *    Rules, Entry Requirements, migration 225) — and most of the time there
+ *    is nothing to ask, because the exhibitor owns
  *    the horse and `horses.owner_exhibitor_id` already says so. Those read
  *    "Self", stated rather than offered as a choice.
  *
@@ -59,11 +60,11 @@ function failure(json: unknown, fallback: string): string {
 }
 
 const RELATIONSHIP_HELP =
-  'APHA asks this on Amateur and Youth entries (AM-300.E, YP-015). You do not own ' +
+  'Some of this show\'s divisions ask how you are entitled to show a horse. You do not own ' +
   'this horse, so it is the one thing about it the app cannot work out. Answered ' +
   'once here and used on every class you enter.';
 
-/** The same thing in the space a phone actually has. The rule citation stays on
+/** The same thing in the space a phone actually has. The longer reason stays on
  *  the select's `title`, where it costs nobody a line. */
 const RELATIONSHIP_HINT = 'Asked once — used on every class.';
 
@@ -308,11 +309,6 @@ function HorseCard({
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <span className="font-medium" style={{ color: 'var(--foreground)' }}>
           {horse.name}
-          {horse.is_solid_paint_bred && (
-            <span className="text-xs ml-1.5" style={{ color: 'var(--muted)' }}>
-              (SPB)
-            </span>
-          )}
         </span>
         <span className="flex items-center gap-3 text-xs" style={{ color: 'var(--muted)' }}>
           <span>
@@ -375,7 +371,7 @@ function HorseCard({
         <p
           className="text-xs mt-2"
           style={{ color: 'var(--text-deep)' }}
-          title="APHA asks how you are entitled to show this horse (AM-300.E, YP-015). You are its recorded owner, so the answer is Self."
+          title="Some of this show's divisions ask how you are entitled to show this horse. You are its recorded owner, so the answer is Self."
         >
           Shown as <strong>Self</strong>
           <span style={{ color: 'var(--muted)' }}> — you&apos;re the recorded owner.</span>

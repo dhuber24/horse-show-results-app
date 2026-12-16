@@ -166,9 +166,10 @@ _SHOW = _object(
             "all-breed show with no breed association. A show approved by APHA that also "
             "runs All Breed club classes is APHA.",
         ),
-        "apha_show_number": _text("APHA show/approval number, only if printed."),
-        "aqha_show_number": _text("AQHA show/approval number, only if printed."),
-        "apha_zone": _nullable("integer", "APHA zone number 1-14, only if the bill states it."),
+        "show_number": _text(
+            "The show or approval number the breed association gave this show, only if printed."
+        ),
+        "region": _text("The association's zone or region the show is in, only if the bill states it."),
         "venue_name": _text("Arena, fairground or facility name."),
         "venue_address": _text("Street address, on one line."),
         "venue_city": _text("City."),
@@ -875,8 +876,7 @@ def normalize_showbill(raw: dict[str, Any]) -> dict[str, Any]:
         key: _clean_str(show_raw.get(key))
         for key in (
             "name",
-            "apha_show_number",
-            "aqha_show_number",
+            "show_number",
             "venue_name",
             "venue_address",
             "venue_city",
@@ -888,8 +888,15 @@ def normalize_showbill(raw: dict[str, Any]) -> dict[str, Any]:
         show[key] = _clean_date(show_raw.get(key))
     breed = show_raw.get("breed_association")
     show["breed_association"] = breed if breed in BREED_ASSOCIATION_CODES else None
+    # Before migration 225 the read was APHA's and AQHA's numbers and an APHA
+    # zone: a stored read from then is taken under the generic names.
+    show["show_number"] = show["show_number"] or _clean_str(
+        show_raw.get("apha_show_number") or show_raw.get("aqha_show_number")
+    )
     zone = show_raw.get("apha_zone")
-    show["apha_zone"] = zone if isinstance(zone, int) and not isinstance(zone, bool) and 1 <= zone <= 14 else None
+    show["region"] = _clean_str(show_raw.get("region")) or (
+        str(zone) if isinstance(zone, int) and not isinstance(zone, bool) else None
+    )
     for key in (
         "shavings_ban_outside",
         "requires_coggins",

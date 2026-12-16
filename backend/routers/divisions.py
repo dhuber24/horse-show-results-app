@@ -12,6 +12,7 @@ from routers.shows import _assert_show_access
 from routers.classes import _renumber_classes
 from division_names import division_key, division_label
 from grid_names import axis_delete_blocker, rename_grid_classes
+from company_show_rules import adopt_for_show_id
 
 router = APIRouter(prefix="/shows/{show_id}/divisions", tags=["Divisions"])
 
@@ -144,6 +145,8 @@ async def create_division(
     db.add(division)
     await db.flush()
     await _set_memberships(division.id, body.discipline_ids, db)
+    # The company's Show Rules for a division of this name (migration 225).
+    await adopt_for_show_id(db, show_id, division_ids=[division.id])
     await db.commit()
     await db.refresh(division)
     return await _serialize(division, 0, db)
@@ -178,6 +181,7 @@ async def bulk_create_divisions(
     await db.flush()
     for d in created:
         await _set_memberships(d.id, body.discipline_ids, db)
+    await adopt_for_show_id(db, show_id, division_ids=[d.id for d in created])
     await db.commit()
     out: list[DivisionOut] = []
     for d in created:

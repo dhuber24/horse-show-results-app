@@ -1,6 +1,7 @@
 """What a new show starts with, when its company has said (migration 217).
 
-A show company sets these once on My Organizations' Show Settings tab, and every
+A show company sets these once on My Organizations' Show Settings tab and Show
+Rules page (back numbers, the membership and papers checks, and judging), and every
 show it sets up afterwards starts from them. **They are copied, never read
 again**: a show's own setup changes its copy, and changing a default changes no
 show that exists -- unlike the self-cancel cut-off (migration 157) and the card
@@ -46,6 +47,9 @@ NEVER_READ_OFF_A_BILL = (
     "stall_inspection_required",
     "stall_inspection_fee_cents",
     "stall_groups_enabled",
+    # Show Rules, Judging & Results (migration 225).
+    "places_required",
+    "ties_must_be_broken",
 )
 
 

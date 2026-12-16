@@ -101,6 +101,33 @@ it('asks about a horse for somebody just typed in, and never whether another sho
   ]);
 });
 
+it("sends the date of birth typed in, which a division's rider ages are checked against", async () => {
+  const { fetched } = await draw();
+  type('Sam Reed');
+  fireEvent.click(screen.getByRole('button', { name: '+ Create “Sam Reed” as a new exhibitor' }));
+  const born = screen.getByLabelText(/Date of birth/) as HTMLInputElement;
+  expect(born.type).toBe('date');
+  fireEvent.change(born, { target: { value: '2012-04-03' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Create & add to show' }));
+  expect(await screen.findByText('Sam Reed is on the roster')).toBeTruthy();
+  const [, init] = fetched.mock.calls[1] as unknown as [string, RequestInit];
+  expect(JSON.parse(init.body as string)).toMatchObject({
+    first_name: 'Sam',
+    last_name: 'Reed',
+    date_of_birth: '2012-04-03',
+  });
+});
+
+it('sends no date of birth where none was typed', async () => {
+  const { fetched } = await draw();
+  type('Sam Reed');
+  fireEvent.click(screen.getByRole('button', { name: '+ Create “Sam Reed” as a new exhibitor' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Create & add to show' }));
+  expect(await screen.findByText('Sam Reed is on the roster')).toBeTruthy();
+  const [, init] = fetched.mock.calls[1] as unknown as [string, RequestInit];
+  expect(JSON.parse(init.body as string).date_of_birth).toBeNull();
+});
+
 it('says none of that to a GaitDesk admin, who can add anybody', async () => {
   await draw({ reachesEverybody: true, exhibitors: [PAT] });
   expect(await screen.findByRole('button', { name: 'Pat Lee' })).toBeTruthy();

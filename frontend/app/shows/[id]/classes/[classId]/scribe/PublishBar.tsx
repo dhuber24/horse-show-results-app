@@ -64,7 +64,8 @@ function StatusLine({ status, lastSavedAt, error, onRetry }: Pick<Props, 'status
   return <span style={{ color: MUTED }}>Changes save automatically.</span>;
 }
 
-/** The association placing-depth shortfall the backend reports (APHA SC-110.I). */
+/** The placing-depth shortfall the backend reports: the show's own Places
+ *  Required rule (Show Rules, Judging & Results, migration 225). */
 interface DepthShortfall {
   code: string;
   message: string;
@@ -72,8 +73,8 @@ interface DepthShortfall {
   shortfall: { judge_id: string | null; judge_name: string; missing: number[] }[];
 }
 
-/** Equal scores nobody has separated (APHA AM-115.B.2 and the pattern class
- *  procedures). A different question from a shortfall: that one asks whether
+/** Equal scores nobody has separated, where the show's Show Rules say ties
+ *  must be broken (migration 225). A different question from a shortfall: that one asks whether
  *  the card is finished, this one asks which of two horses won. */
 interface TieBlock {
   code: string;
@@ -107,10 +108,10 @@ export default function PublishBar({
   // so saying yes to a tie and then meeting a depth shortfall must not quietly
   // drop the first answer and re-ask it.
   const acks = useRef({ incomplete: false, ties: false });
-  // The association's own placing-depth rule, reported by the backend rather
-  // than guessed at here — APHA wants one through seven under every judge
-  // (SC-110.I), and other associations say nothing at all. The local gap check
-  // only sees interior gaps, so a card that simply stops at third reaches this.
+  // The show's own placing-depth rule, reported by the backend rather than
+  // guessed at here — a show may ask for so many places under every judge, or
+  // say nothing at all. The local gap check only sees interior gaps, so a card
+  // that simply stops at third reaches this.
   const [depthShortfall, setDepthShortfall] = useState<DepthShortfall | null>(null);
 
   const isLive = publishedAt !== null;

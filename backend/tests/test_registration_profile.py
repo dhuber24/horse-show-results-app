@@ -33,8 +33,6 @@ from registration_profile import (
     take_horses,
     take_memberships,
 )
-from rules.apha import APHARules
-from rules.default import DefaultRules
 from tests.factories import make_class, make_entry, make_exhibitor, make_show
 
 
@@ -282,41 +280,6 @@ def test_membership_for_reads_the_shows_answer():
     assert membership_for(view, profile_reg.association_id).member_number == "A-2"
     assert membership_for(ShowExhibitorView(profile, None), profile_reg.association_id) is profile_reg
     assert membership_for(view, uuid4()) is None
-
-
-# ── The association rules ─────────────────────────────────────────────────────
-
-
-def test_rules_read_the_entrys_exhibitor_when_no_view_is_given():
-    entry = make_entry()
-    assert DefaultRules.exhibitor_of(entry, {}) is entry.exhibitor
-    assert DefaultRules.exhibitor_of(entry, None) is entry.exhibitor
-
-
-def test_rules_read_the_view_this_show_passes():
-    entry = make_entry()
-    view = ShowExhibitorView(entry.exhibitor, _copy())
-    assert DefaultRules.exhibitor_of(entry, {"exhibitor_views": {entry.exhibitor_id: view}}) is view
-
-
-def test_a_date_of_birth_corrected_for_this_show_decides_the_youth_age_check():
-    """The profile says nineteen; the registration was corrected to seventeen.
-    The show judges the entry on what it holds."""
-    cls = make_class()
-    show = make_show(start_date=date(2026, 6, 1))
-    exhibitor = make_exhibitor(date_of_birth=date(2006, 5, 1))
-    entry = make_entry(
-        cls=cls, exhibitor=exhibitor, apha_division="YOUTH", relationship_to_owner="Self"
-    )
-    context = {"apha_brackets": {cls.id: None}, "apha_entries": []}
-
-    codes = {i["code"] for i in APHARules().validate_entry(entry, show, cls, context)}
-    assert "APHA_YOUTH_TOO_OLD" in codes
-
-    copy = _copy(details_saved_at=_SAVED, date_of_birth=date(2008, 6, 15))
-    context["exhibitor_views"] = {exhibitor.id: ShowExhibitorView(exhibitor, copy)}
-    codes = {i["code"] for i in APHARules().validate_entry(entry, show, cls, context)}
-    assert "APHA_YOUTH_TOO_OLD" not in codes
 
 
 def test_exhibitor_views_skips_anybody_without_a_copy():

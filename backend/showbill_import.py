@@ -55,6 +55,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models import (
     Association,
     ClassSanctioning,
+    Discipline,
     Division,
     Futurity,
     FuturityClass,
@@ -76,8 +77,9 @@ from models import (
     Venue,
 )
 from schemas import DEFAULT_SIDE_POT_PAYOUT_SCHEDULE, ShowBillImportApply, default_d_percents
-from rules.disciplines import DISCIPLINE_KEYWORDS, classify_class_name, entered_by_qualification
+from class_names.disciplines import DISCIPLINE_KEYWORDS, classify_class_name, entered_by_qualification
 from company_show_defaults import apply_to_new_show, load_defaults
+from company_show_rules import adopt_company_rules
 from company_venues import keep_venue, refuse_same_address
 from show_companies import show_setup_company_for
 from class_numbers import number_in_order
@@ -832,9 +834,8 @@ async def apply_import(
         end_date=s.end_date,
         entry_deadline=s.entry_deadline,
         status="DRAFT",
-        apha_show_number=(s.apha_show_number or "").strip() or None,
-        aqha_show_number=(s.aqha_show_number or "").strip() or None,
-        apha_zone=s.apha_zone,
+        show_number=(s.show_number or "").strip() or None,
+        region=(s.region or "").strip() or None,
         shavings_ban_outside=s.shavings_ban_outside,
         requires_coggins=s.requires_coggins,
         requires_health_certificate=s.requires_health_certificate,
@@ -986,6 +987,18 @@ async def apply_import(
             division = by_key.get(division_key(stated.name))
             if division is not None and division.age_min is None and division.age_max is None:
                 division.age_min, division.age_max = stated.age_min, stated.age_max
+
+    # The company's Show Rules (migration 225), on whichever of the bill's
+    # divisions and events share a name with its own lists -- and its Horses &
+    # Riders answers. The bill's lists are the show's; nothing is added to them.
+    await db.flush()
+    await adopt_company_rules(
+        db,
+        show,
+        division_ids=(await db.execute(select(Division.id).where(Division.show_id == show.id))).scalars().all(),
+        discipline_ids=(await db.execute(select(Discipline.id).where(Discipline.show_id == show.id))).scalars().all(),
+        rules_too=True,
+    )
 
     # --- Fees ---
     fee_rows: list[ShowFee] = []

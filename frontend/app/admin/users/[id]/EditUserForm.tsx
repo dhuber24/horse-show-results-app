@@ -11,28 +11,21 @@ interface Props {
     last_name: string;
     full_name: string;
     email: string;
-    aqha_management_workshop_completed_at: string | null;
   };
-  /** An AQHA-certified show secretary, the one account that carries the
-   *  workshop date. Anywhere else the field is not offered and not sent, so a
-   *  save never touches a date left over from before. */
-  showAqhaWorkshop: boolean;
 }
 
-export default function EditUserForm({ user, showAqhaWorkshop }: Props) {
+export default function EditUserForm({ user }: Props) {
   const router = useRouter();
   const [firstName, setFirstName] = useState(user.first_name);
   const [lastName, setLastName] = useState(user.last_name);
   const [email, setEmail] = useState(user.email);
-  const [aqhaWorkshopDate, setAqhaWorkshopDate] = useState(user.aqha_management_workshop_completed_at ?? '');
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const isDirty =
     firstName.trim() !== user.first_name ||
     lastName.trim() !== user.last_name ||
-    email.trim() !== user.email ||
-    (showAqhaWorkshop && aqhaWorkshopDate !== (user.aqha_management_workshop_completed_at ?? ''));
+    email.trim() !== user.email;
 
   const handleSave = async () => {
     if (!firstName.trim() || !lastName.trim() || !email.trim()) return;
@@ -45,7 +38,6 @@ export default function EditUserForm({ user, showAqhaWorkshop }: Props) {
         first_name: firstName.trim(),
         last_name: lastName.trim(),
         email: email.trim(),
-        ...(showAqhaWorkshop ? { aqha_management_workshop_completed_at: aqhaWorkshopDate || null } : {}),
       }),
     });
     setSaving(false);
@@ -95,23 +87,6 @@ export default function EditUserForm({ user, showAqhaWorkshop }: Props) {
           style={inputStyle}
         />
       </div>
-      {showAqhaWorkshop && (
-        <div>
-          <label className="block text-sm font-medium mb-1" style={{ color: 'var(--text-deep)' }}>
-            AQHA Show-Management Workshop Date
-          </label>
-          <input
-            type="date"
-            value={aqhaWorkshopDate}
-            onChange={e => setAqhaWorkshopDate(e.target.value)}
-            className={`${inputClass} sm:max-w-[12rem]`}
-            style={inputStyle}
-          />
-          <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
-            Used by AQHA validation to confirm the show has a secretary who is workshop-current within 3 years.
-          </p>
-        </div>
-      )}
       <div className="flex items-center gap-3">
         <button
           onClick={handleSave}

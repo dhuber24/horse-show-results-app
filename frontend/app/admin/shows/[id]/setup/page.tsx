@@ -127,7 +127,7 @@ function stepHint(key: WizardStepKey, counts: WizardStepsInput): string {
         ? 'No judges added yet.'
         : `${counts.judgeCount} judge${counts.judgeCount === 1 ? '' : 's'} added.`;
     case 'horses':
-      return rulesHint(counts.horseRiderRules ?? null);
+      return rulesHint(counts.horseRiderRules ?? null, counts.judging ?? null);
     case 'sanctioning':
       return counts.sanctioningCount === 0
         ? 'No clubs sanction this show. Skip if none apply.'

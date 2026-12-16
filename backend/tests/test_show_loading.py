@@ -38,5 +38,5 @@ def test_the_show_payload_relationships_are_eagerly_loaded():
     the show list, so a lazy one here is N+1 IO at best and a MissingGreenlet
     inside an async request at worst."""
     relationships = inspect(Show).relationships
-    for name in ("show_type", "show_category", "affiliations", "sanctioning"):
+    for name in ("show_type", "affiliations", "sanctioning"):
         assert relationships[name].lazy == "selectin", name

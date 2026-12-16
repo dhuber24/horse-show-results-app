@@ -1,7 +1,7 @@
 'use client';
 
+import Link from 'next/link';
 import { useId, useState, type ReactNode } from 'react';
-import BackNumberQuestion from '@/components/BackNumberQuestion';
 import {
   SELF_CANCEL_DAYS_RULE,
   SelfCancelChoice,
@@ -17,9 +17,14 @@ import { Field, Message, inputClass, inputStyle, panelClass, panelStyle, primary
 /** The answer that leaves a question to each show's own setup. */
 const NO_DEFAULT = 'No default - Configure in each show setup';
 
+/** Set on the organization's Show Rules page since migration 225: read here
+ *  only so a new show's Step 1 can prefill from the same payload. */
+type RuleField = 'back_number_per' | 'requires_membership_card_check' | 'requires_registration_papers_check';
+
 /** The form keeps numbers as strings, so a box can be cleared mid-edit. */
 type Form = Omit<
   ShowDefaults,
+  | RuleField
   | 'self_entry_days_before'
   | 'entry_deadline_days_before'
   | 'health_certificate_valid_days'
@@ -43,7 +48,6 @@ type Form = Omit<
 
 function toForm(d: ShowDefaults): Form {
   return {
-    back_number_per: d.back_number_per,
     self_entry_closes: d.self_entry_closes,
     self_entry_days_before: d.self_entry_days_before == null ? '7' : String(d.self_entry_days_before),
     entry_deadline_ask: d.entry_deadline_days_before == null,
@@ -55,9 +59,7 @@ function toForm(d: ShowDefaults): Form {
     vaccination_valid_days: String(d.vaccination_valid_days),
     vaccination_notes: d.vaccination_notes ?? '',
     requires_physical_document_check: d.requires_physical_document_check,
-    requires_membership_card_check: d.requires_membership_card_check,
     requires_horse_age_check: d.requires_horse_age_check,
-    requires_registration_papers_check: d.requires_registration_papers_check,
     shavings_ban_outside: d.shavings_ban_outside,
     stall_per_horse_required: d.stall_per_horse_required,
     stall_inspection_required: d.stall_inspection_required,
@@ -73,7 +75,9 @@ function wholeNumber(value: string, min: number, max: number): number | null {
 }
 
 /** What the form would send, or the first thing wrong with it. */
-function toBody(form: Form): { body: Omit<ShowDefaults, 'saved' | 'updated_at' | 'updated_by_name'> } | { problem: string } {
+function toBody(
+  form: Form,
+): { body: Omit<ShowDefaults, RuleField | 'saved' | 'updated_at' | 'updated_by_name'> } | { problem: string } {
   const selfDays = form.self_entry_closes === 'on_date' ? wholeNumber(form.self_entry_days_before, 0, 365) : null;
   if (form.self_entry_closes === 'on_date' && selfDays === null)
     return { problem: 'Class changes: give a number of days from 0 to 365.' };
@@ -92,7 +96,6 @@ function toBody(form: Form): { body: Omit<ShowDefaults, 'saved' | 'updated_at' |
   }
   return {
     body: {
-      back_number_per: form.back_number_per,
       self_entry_closes: form.self_entry_closes,
       self_entry_days_before: selfDays,
       entry_deadline_days_before: deadline,
@@ -103,9 +106,7 @@ function toBody(form: Form): { body: Omit<ShowDefaults, 'saved' | 'updated_at' |
       vaccination_valid_days: vaccination,
       vaccination_notes: form.vaccination_notes.trim() || null,
       requires_physical_document_check: form.requires_physical_document_check,
-      requires_membership_card_check: form.requires_membership_card_check,
       requires_horse_age_check: form.requires_horse_age_check,
-      requires_registration_papers_check: form.requires_registration_papers_check,
       shavings_ban_outside: form.shavings_ban_outside,
       stall_per_horse_required: form.stall_per_horse_required,
       stall_inspection_required: form.stall_inspection_required,
@@ -309,6 +310,18 @@ function ShowDefaultsForm({
           Use these settings to preset rules and requirements for ALL shows you run. Anything set here can be changed
           in each show&apos;s setup, except how late exhibitors can cancel.
         </p>
+        <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
+          Back numbers, membership card and registration papers checks, and the rules GaitDesk applies by division and
+          event are on{' '}
+          <Link
+            href={`/admin/show-rules?company=${company.id}`}
+            className="underline"
+            style={{ color: 'var(--accent)' }}
+          >
+            Show Rules
+          </Link>
+          .
+        </p>
         {saved.saved && saved.updated_at && (
           <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
             Last changed {shortDate(saved.updated_at)}
@@ -383,18 +396,6 @@ function ShowDefaultsForm({
             }}
           />
         </div>
-
-        <div className="space-y-2">
-          <div>
-            <p className="text-sm font-medium" style={{ color: 'var(--foreground)' }}>
-              Back Numbers
-            </p>
-            <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
-              Who a back number belongs to: the exhibitor, the horse, or each exhibitor on each horse.
-            </p>
-          </div>
-          <BackNumberQuestion value={form.back_number_per} onChange={(value) => set('back_number_per', value)} />
-        </div>
       </Group>
 
       <Group title="Health papers" hint="What exhibitors upload for each horse.">
@@ -441,18 +442,6 @@ function ShowDefaultsForm({
       </Group>
 
       <Group title="Checked at the registration desk" hint="What your office looks over in person before an entry. The desk flags what's missing; it never turns anybody away.">
-        <Switch
-          label="Membership cards"
-          detail="The exhibitor's card for each association or club the show runs under."
-          checked={form.requires_membership_card_check}
-          onChange={(v) => set('requires_membership_card_check', v)}
-        />
-        <Switch
-          label="Horse registration papers"
-          detail="Each horse's registration certificate."
-          checked={form.requires_registration_papers_check}
-          onChange={(v) => set('requires_registration_papers_check', v)}
-        />
         <Switch
           label="Horse's age"
           detail="The foaling date on each horse's papers, for age-restricted classes."

@@ -1,11 +1,13 @@
 'use client';
 
 import { useState } from 'react';
+import { errorMessage } from '@/lib/api-error';
 import {
-  cardDivisionLabel,
-  cardDivisionsFor,
+  COMMON_CARD_KINDS,
+  MAX_CARD_KIND_LENGTH,
+  cardKindKey,
+  cardKindLabel,
   cardStanding,
-  issuesCards,
   type CardStanding,
 } from '@/lib/competition-cards';
 
@@ -61,20 +63,18 @@ export default function ExhibitorCompetitionCards({ exhibitorId, initialCards, m
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
-  // Only bodies whose card rules the app actually holds. An association absent
-  // from the map issues no card this app can describe, which is a different
-  // claim from issuing none — so the empty state says so rather than implying
-  // the exhibitor has nothing to file.
-  const cardIssuers = memberships.filter((m) => issuesCards(m.association_code));
+  // Any body the exhibitor is a member of may issue a card (migration 225):
+  // which cards a show asks for is its organizer's answer, not the app's.
+  const cardIssuers = memberships;
   const selectedIssuer = cardIssuers.find((m) => m.association_id === newCard.association_id) ?? null;
-  const held = new Set(cards.map((c) => `${c.association_id}:${c.division}`));
-  const availableDivisions = selectedIssuer
-    ? cardDivisionsFor(selectedIssuer.association_code).filter((d) => !held.has(`${selectedIssuer.association_id}:${d}`))
-    : [];
+  const kind = newCard.division.trim().replace(/\s+/g, ' ');
+  const alreadyHeld =
+    Boolean(selectedIssuer && kind) &&
+    cards.some((c) => c.association_id === newCard.association_id && cardKindKey(c.division) === cardKindKey(kind));
 
   const handleAdd = async () => {
-    if (!newCard.association_id || !newCard.division) {
-      setError('Pick an association and the division the card is for.');
+    if (!newCard.association_id || !kind) {
+      setError('Pick an association and say what the card is for.');
       return;
     }
     setSaving(true);
@@ -84,7 +84,7 @@ export default function ExhibitorCompetitionCards({ exhibitorId, initialCards, m
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         association_id: newCard.association_id,
-        division: newCard.division,
+        division: kind,
         valid_year: Number(newCard.valid_year),
         card_number: newCard.card_number.trim() || null,
       }),
@@ -95,8 +95,7 @@ export default function ExhibitorCompetitionCards({ exhibitorId, initialCards, m
       setCards((prev) => [...prev, created]);
       setNewCard({ association_id: '', division: '', valid_year: String(thisYear), card_number: '' });
     } else {
-      const err = await res.json().catch(() => ({}));
-      setError(err.detail ?? 'Failed to save the card.');
+      setError(errorMessage(await res.json().catch(() => null), 'Failed to save the card.'));
     }
   };
 
@@ -114,8 +113,7 @@ export default function ExhibitorCompetitionCards({ exhibitorId, initialCards, m
       const updated: CompetitionCard = await res.json();
       setCards((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
     } else {
-      const err = await res.json().catch(() => ({}));
-      setError(err.detail ?? 'Failed to renew the card.');
+      setError(errorMessage(await res.json().catch(() => null), 'Failed to renew the card.'));
     }
   };
 
@@ -132,14 +130,8 @@ export default function ExhibitorCompetitionCards({ exhibitorId, initialCards, m
   return (
     <div className="rounded-lg border p-5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
       <h2 className="text-lg font-semibold mb-1" style={{ color: 'var(--foreground)' }}>Competition Cards</h2>
-      {/* One short line on the screen; the citation rides on the title, where
-          it costs nobody a line of a phone screen. */}
-      <p
-        className="text-sm mb-4"
-        style={{ color: 'var(--muted)' }}
-        title='APHA: "Amateur cards run January 1–December 31 and must be renewed annually." Novice Amateur, Amateur Walk-Trot, Novice Youth and Youth Walk-Trot 11–18 cards expire the same day.'
-      >
-        Amateur, Novice and Walk-Trot cards run to 31 December and are renewed every year.
+      <p className="text-sm mb-4" style={{ color: 'var(--muted)' }}>
+        Amateur, Novice and similar cards run to 31 December and are renewed every year.
       </p>
 
       {cards.length === 0 ? (
@@ -162,7 +154,7 @@ export default function ExhibitorCompetitionCards({ exhibitorId, initialCards, m
                       {card.association_code}
                     </span>
                     <span className="text-sm" style={{ color: 'var(--foreground)' }}>
-                      {card.division_label || cardDivisionLabel(card.division)}
+                      {card.division_label || cardKindLabel(card.division)}
                     </span>
                     {card.card_number && (
                       <span className="text-xs ml-2" style={{ color: 'var(--muted)' }}>#{card.card_number}</span>
@@ -208,7 +200,7 @@ export default function ExhibitorCompetitionCards({ exhibitorId, initialCards, m
 
       {cardIssuers.length === 0 ? (
         <p className="text-xs mt-3" style={{ color: 'var(--muted)' }}>
-          Add an APHA membership above and any Amateur, Novice or Walk-Trot cards you hold can be recorded here.
+          Add an association membership above and any Amateur, Novice or similar cards you hold can be recorded here.
         </p>
       ) : (
         <div className="flex flex-wrap gap-2 items-end pt-3">
@@ -216,7 +208,7 @@ export default function ExhibitorCompetitionCards({ exhibitorId, initialCards, m
             <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Association</label>
             <select
               value={newCard.association_id}
-              onChange={(e) => setNewCard((p) => ({ ...p, association_id: e.target.value, division: '' }))}
+              onChange={(e) => setNewCard((p) => ({ ...p, association_id: e.target.value }))}
               className="w-full border rounded px-3 py-2 text-sm"
             >
               <option value="">Association…</option>
@@ -226,19 +218,24 @@ export default function ExhibitorCompetitionCards({ exhibitorId, initialCards, m
             </select>
           </div>
           <div className="flex-1 min-w-[160px]">
-            <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Card</label>
-            <select
+            <label htmlFor="competition-card-kind" className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>
+              Card
+            </label>
+            {/* Free text, as the card itself words it; the list only suggests. */}
+            <input
+              id="competition-card-kind"
+              list="competition-card-kinds"
               value={newCard.division}
               onChange={(e) => setNewCard((p) => ({ ...p, division: e.target.value }))}
-              disabled={!selectedIssuer}
-              className="w-full border rounded px-3 py-2 text-sm disabled:opacity-50"
-              title={selectedIssuer ? undefined : 'Pick an association first'}
-            >
-              <option value="">Card…</option>
-              {availableDivisions.map((d) => (
-                <option key={d} value={d}>{cardDivisionLabel(d)}</option>
+              maxLength={MAX_CARD_KIND_LENGTH}
+              placeholder="e.g. Amateur"
+              className="w-full border rounded px-3 py-2 text-sm"
+            />
+            <datalist id="competition-card-kinds">
+              {COMMON_CARD_KINDS.map((k) => (
+                <option key={k} value={k} />
               ))}
-            </select>
+            </datalist>
           </div>
           {/* A year, not a date: every one of these cards expires 31 December,
               so a date box could only be typed wrong. */}
@@ -261,15 +258,23 @@ export default function ExhibitorCompetitionCards({ exhibitorId, initialCards, m
               onChange={(e) => setNewCard((p) => ({ ...p, card_number: e.target.value }))}
               placeholder="Optional"
               className="w-full border rounded px-3 py-2 text-sm"
-              title="Only if it differs from your association membership number — an APHA amateur card carries your own APHA number."
+              title="Only if it differs from your association membership number — many cards carry your own member number."
             />
           </div>
           <button
             onClick={handleAdd}
-            disabled={saving || availableDivisions.length === 0}
+            disabled={saving || !selectedIssuer || !kind || alreadyHeld}
             className="px-3 py-2 rounded text-sm font-medium disabled:opacity-50"
             style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}
-            title={availableDivisions.length === 0 && selectedIssuer ? 'Every card this association issues is already on file' : undefined}
+            title={
+              !selectedIssuer
+                ? 'Pick an association first'
+                : !kind
+                  ? 'Say what the card is for'
+                  : alreadyHeld
+                    ? 'That card is already on file — renew it above'
+                    : undefined
+            }
           >
             {saving ? 'Saving…' : 'Add'}
           </button>

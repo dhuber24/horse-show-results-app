@@ -52,7 +52,7 @@ async function getTrainerAffiliations(trainerId: string, headers: Record<string,
   return res.json();
 }
 
-type Certification = { association_code: string; association_name: string };
+type Certification = { association_code: string; association_name: string; completed_on?: string | null };
 
 /** The associations a show manager or secretary said they are carded with. */
 async function getCertifications(userId: string, headers: Record<string, string>): Promise<Certification[]> {
@@ -104,11 +104,6 @@ export default async function UserDetailPage({
   const [companies, certifications] = isShowOffice
     ? await Promise.all([getCompanies(user.id, headers), getCertifications(user.id, headers)])
     : [[], []];
-  // The AQHA show-management workshop date is kept for an AQHA-certified show
-  // secretary and nobody else -- `staff_certifications.records_aqha_workshop`,
-  // which `PATCH /users/{id}` enforces.
-  const recordsAqhaWorkshop =
-    user.role === 'SHOW_SECRETARY' && certifications.some((c) => c.association_code?.toUpperCase() === 'AQHA');
 
   if (user.role === 'EXHIBITOR') {
     exhibitor = await getExhibitorByUser(user.id, headers);
@@ -145,15 +140,17 @@ export default async function UserDetailPage({
           {isShowOffice && (
             <span>
               Certified with: {certifications.length > 0
-                ? certifications.map((c) => c.association_code || c.association_name).join(', ')
+                ? certifications
+                    .map(
+                      (c) =>
+                        `${c.association_code || c.association_name}${
+                          c.completed_on
+                            ? ` (completed ${new Date(`${c.completed_on}T00:00:00`).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })})`
+                            : ''
+                        }`,
+                    )
+                    .join(', ')
                 : 'none recorded'}
-            </span>
-          )}
-          {recordsAqhaWorkshop && (
-            <span>
-              AQHA workshop: {user.aqha_management_workshop_completed_at
-                ? new Date(user.aqha_management_workshop_completed_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
-                : 'Not recorded'}
             </span>
           )}
         </div>
@@ -188,7 +185,7 @@ export default async function UserDetailPage({
       ) : (
         <section className="p-5 rounded-lg border space-y-1" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
           <h2 className="text-base font-semibold mb-3" style={{ color: 'var(--foreground)' }}>Profile</h2>
-          <EditUserForm user={user} showAqhaWorkshop={recordsAqhaWorkshop} />
+          <EditUserForm user={user} />
         </section>
       )}
 

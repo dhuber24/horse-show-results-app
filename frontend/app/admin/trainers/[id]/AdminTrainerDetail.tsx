@@ -57,7 +57,6 @@ interface TrainerHorse {
   breed_name: string | null;
   color_name: string | null;
   pattern_name: string | null;
-  is_solid_paint_bred: boolean;
 }
 
 interface Association { id: string; code: string; name: string; }
@@ -396,11 +395,6 @@ export default function AdminTrainerDetail({ trainer, initialAffiliations, initi
                         {horse.sex && (
                           <span className="text-xs px-1.5 py-0.5 rounded" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent)' }}>
                             {horse.sex}
-                          </span>
-                        )}
-                        {horse.is_solid_paint_bred && (
-                          <span className="text-xs px-1.5 py-0.5 rounded font-semibold" style={{ backgroundColor: 'var(--warning-bg)', color: 'var(--warning)' }}>
-                            SPB
                           </span>
                         )}
                       </div>

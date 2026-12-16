@@ -1,0 +1,122 @@
+# Show Rules
+
+Read before changing what GaitDesk enforces or flags at entry time, how classes are posted, an organization's Show Rules page, or the show's Show Rules setup step.
+
+GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). **Every rule it enforces is one the show organizer turned on; everything else is managed outside GaitDesk**, by the show office. Until then `backend/rules/apha.py` and `rules/aqha.py` checked entries against two breed associations' rules; migration 225's release deleted them. One claim per bullet, the claim first.
+
+## Key Files
+
+| Area | File |
+| --- | --- |
+| How an organization's rules reach its shows | `backend/company_show_rules.py` |
+| The organization's Show Rules endpoints | `backend/routers/company_show_rules.py` |
+| A show's Entry Requirements endpoints | `backend/routers/show_entry_requirements.py` |
+| What an entry in a division needs, at entry time | `backend/division_requirements.py` |
+| A division's rider ages, as a requirement | `backend/division_ages.py` |
+| Horses & Riders, enforced at both entry doors | `backend/horse_rider_rules.py`, `backend/routers/horse_rider_rules.py` |
+| Places required and ties, when a class is posted | `backend/routers/results.py` (`required_places`, `ties_must_be_broken`, `placing_shortfall`) |
+| The organization's two pages | `frontend/app/admin/divisions-events/`, `frontend/app/admin/show-rules/`, and what they share in `frontend/app/admin/_lib/` |
+| A list from a CSV file, and the templates | `frontend/lib/list-csv.ts`, `frontend/components/show-rules/ListCsvUpload.tsx` |
+| The show's step | `frontend/app/admin/shows/[id]/setup/show-rules/` |
+| The editors both share | `frontend/components/show-rules/`, `ListsEditor` in `setup/divisions-events/DivisionsEventsClient.tsx`, `HorseRiderRulesEditor` in `setup/show-rules/HorseRiderRulesClient.tsx` |
+| Types and lines | `frontend/lib/show-rules.ts` |
+
+## The rules
+
+| Tab | Rule | Where it lives | What it does |
+| --- | --- | --- | --- |
+| Horses & Riders | Horses per rider, riders per horse, a horse more than once in some classes | `horse_rider_rules`, `horse_rider_limits` (migrations 210, 213–214) | **Refuses** an online entry; the desk may enter anyway (`HORSE_RIDER_RULE`, `overridable`) |
+| Horses & Riders | Who a back number belongs to | `shows.back_number_per` | Numbers the show's exhibitors, horses or pairs |
+| Entry Requirements | Membership cards, registration papers | `shows.requires_membership_card_check`, `requires_registration_papers_check` | The desk checks them in person, and GaitDesk flags a missing membership number or horse registration for the bodies the show runs under (`horse_eligibility.py`) |
+| Entry Requirements | Rider ages, per division, and how a rider's age is counted | `divisions.age_min`/`age_max` (typed on Divisions & Events), `divisions.age_as_of` and, for a chosen date, `age_date_month`/`age_date_day`/`age_date_year_before` | **Refuses** a rider outside the ages, or with no date of birth, as Horses & Riders does; the desk may enter anyway. Both class lists grey such a class out beforehand |
+| Entry Requirements | Relationship to the horse's owner, per division | `divisions.requires_relationship_to_owner` | Asked at entry; **flagged** when missing |
+| Entry Requirements | A signed statement, per division | `divisions.attestation_text` (the organizer's own words) | Ticked at entry and recorded (`entry_attestations`, kind `division_statement`); **flagged** when not signed; never verified |
+| Entry Requirements | A competition card of a named kind, per division | `divisions.required_card` ("Amateur") | **Flagged** unless the exhibitor has a current card of that kind on file |
+| Judging & Results | Places required before a class is posted | `shows.places_required` (1–20, NULL off) | Refuses posting a class short of that depth, capped per card by what the card could place |
+| Judging & Results | Ties must be broken | `shows.ties_must_be_broken` | Refuses posting a pattern or timed class with an unbroken tie for a place |
+
+- **Every rule is off until set, and reads "Off — managed outside GaitDesk".** The one exception is the membership and papers checks, on by default as they were before (migration 160), and Horses & Riders, whose off answer keeps the user's own wording, *No Rules (default) - Nothing will be enforced by GaitDesk*.
+- **Entry Requirements flag; they never refuse** ("fill in, don't gate"). The issues ride back on the entry as `association_warnings`, which both entry screens already show. Horses & Riders and Judging & Results are the rules that refuse, as they did before — and a division's rider ages, below.
+- **A card kind is free text, matched ignoring case, spaces and punctuation** (`card_kind_key`): "Novice Amateur" and "novice amateur" are one card. A card filed before migration 225 carries an upper-case code ("NOVICE_AMATEUR"), which reads as words (`card_kind_label`).
+- **A statement is one kind, whatever its words**: `division_statement`. An entry in a class whose division asks for one ticks one box per distinct statement. `novice_eligibility` stays valid for the rows signed before.
+
+## Rider ages
+
+**A division's ages are a requirement wherever one is typed** (the owner's call, 2026-12-15: there is no point posting ages a rider need not meet). Until then they were a label, "Jr. (11-13)" (migration 212).
+
+- **The ages are typed beside the division** on Divisions & Events, the organization's page or the show's step. Both boxes blank is open to every age. A name that only says its ages ("Youth 14-18") checks nothing until they are typed.
+- **How a rider's age is counted is the organizer's, per division** (`divisions.age_as_of`; on the Entry Requirements tab under *Rider Ages*, which lists only the divisions with ages). The three ways are named for what they do, never for an association that uses them:
+
+  | `age_as_of` | The page says | Counted on, for a show starting March 5, 2027 |
+  | --- | --- | --- |
+  | `date` (default) | Age on a date you choose | The day picked: January 1, 2027 until one is chosen. The rider's age that day is their age for all of 2027 |
+  | `calendar_year` | Age they turn during the show's year | The show's year less the birth year, whatever the birthday |
+  | `show_day` | Age on the show's first day | March 5, 2027 — the first day, not each class's, so a rider is one age all show |
+
+- **A chosen date is one date picker**, captioned in the owner's words, *Choose the date GaitDesk uses to determine the rider's age at the time of the event* (2026-12-15). It replaced two fixed choices, January 1 and December 1, so an organizer can count on any day.
+- **The day may fall in the year before the show**, to set a rider's age for the show's year (`age_date_year_before`): a show that picks December 1, 2026 counts each rider's age that day for all of 2027. The show's picker runs from January 1 of the year before the show to December 31 of its year, and under it the page says what the pick means: *A rider's age on December 1, 2026 is their age for all of 2027.*
+- **The day is stored as a month, a day and which year** (`age_date_month`, `age_date_day`, `age_date_year_before`), never as a date, so an organization's choice carries to each of its shows in that show's own year: December 1 of the year before is December 1, 2026 for a 2027 show and December 1, 2027 for a 2028 one. The organization's page has no show to date it by, so its picker shows the choice against an example year (`exampleShowYear`: next year from July on), says *For a show in 2027, …*, and adds that each show counts on the same day of its own year, or of the year before.
+- **A chosen February 29 is the 28th in a year without one** (`counting_date`).
+- **A division counting on a chosen date cannot save without one in range**: the tab stays, opens *Rider Ages*, and names the division and the two years it may fall in. The month and day are checked again on the server, both or neither (`DivisionRequirementsIn`).
+- **It refuses at both entry doors, like Horses & Riders**, in the same refusal (`HORSE_RIDER_RULE`, `rule` `rider_age`). Online the exhibitor is told the division, its ages, the day they are counted on and the age they are then. The desk is told the rider's name and may *Enter anyway* (`override_horse_rules`, one exception for every rule of the show's own).
+- **Both class lists grey out a class the rider is outside the ages of, before anything is pressed** (2026-12-15), with the reason under it in the words the refusal would use: *The Youth (14-18) division is for riders aged 14 to 18 on December 1, 2026, which sets a rider's age for all of 2027. You are 13 then.*
+  - **Online the class cannot be ticked.** The registration preview sends the reason with each class (`age_refusal`, from `age_reason`), and a class ticked before it closed is left out of the entry.
+  - **At the desk it stays tickable**, the reason ending *The office may still enter them.*, because the desk may enter anyway. Each class carries its ages and the day they are counted on (`age_rule`, from `age_limits`), and the browser works the age out from the date of birth the desk already holds (`lib/division-ages.ts`). Picking a rider in by-class mode shows the same note.
+- **A rider with no date of birth is refused too**: online they are told to add it to their registration (the details step requires one, so it should not happen); the desk is told none is on file at this show, and can type one in.
+- **The desk takes a date of birth over the counter** (2026-12-15), so a rider without one on file need not be entered against a refusal. *New exhibitor* has a *Date of birth (optional)* box, kept on the office's own exhibitor record. The exhibitor's *Contact* form has one too, written to this show's copy of their details, never their profile, as the rest of that form is; a blank clears it. The Contact panel shows it as *Born*. A date in the future or before 1900 is refused.
+- **The date of birth is the one this show reads**: the registration's copy where it has one, else the profile (`ShowExhibitorView`). For an account the office may not read (`exhibitor_reach.hidden_at_show`) the desk reads none, so a refusal never tells it an age it could not see.
+- **Only the entry's own rider is checked.** A team class's other riders are named later (`teams.py`) and are not.
+- **Entries already made are not re-checked**, when ages are typed or changed later.
+- **The organization's counting comes with its rules**: `age_as_of` and the chosen day are copied with the other per-division requirements, even onto a show whose ages came from its bill.
+
+## Where the rules are set
+
+- **An organization sets its lists and rules once, on two pages of its own** (2026-12-15), in the sidebar and the admin hub right under Venues: **Divisions & Events** (`/admin/divisions-events?company=`), then **Show Rules** (`/admin/show-rules?company=&tab=`). A secretary, who has no Venues, has them after My Shows. Show Settings links to Show Rules.
+- **Divisions & Events shows one list at a time, on a tab of its own**: *Divisions* and *Events* (`?tab=divisions|events`, 2026-12-15). The editor stays mounted across the tabs, and leaving a tab saves what was left typed on it — ages, or an open rename — as leaving a Show Rules tab does.
+- **Show Rules has three tabs**: **Horses & Riders**, **Entry Requirements** and **Judging & Results**. Each saves on its own and answers with the whole page, which the other tabs open on.
+- **Until 2026-12-15 both were one Show Rules page in My Organizations**, with the lists as its first tab and a *Show Rules →* link beside the My Organizations tabs. Its address, `/admin/my-company/show-rules`, still works: `tab=lists` goes to Divisions & Events, anything else to Show Rules.
+- **The pages are a show manager's and a secretary's.** An admin is sent to Companies, as before. Someone in more than one organization picks it above the page (`OrganizationPicker`).
+- **GaitDesk offers no ready-made division or event names** (the owner's decision, 2026-12-15). An organization types the ones its shows run, or uploads them from a CSV file, one file per list.
+- **Each list has a template to download beside it**, under *Or bulk upload a CSV file of divisions* (or events). The divisions template has the columns *Division*, *Rider Age From* and *Rider Age To*; the events template has one column, *Event*. Each holds a few example rows to replace and a line starting with `#` that says how to fill it in and to delete that line before uploading; one left in is skipped anyway.
+- **A file is read forgivingly** (`lib/list-csv.ts`), since it is usually a spreadsheet saved as CSV. Its heading row finds the columns; with no heading, or a heading over the names alone, names are the first column and ages the next two. Blank rows and rows starting with `#` are skipped, and Excel's byte-order mark and quoted cells are allowed for.
+- **Choosing a file adds nothing.** The page shows the new names, those already on the list, and each line it cannot use, with why. *Add* sends the new rows in one save.
+- **A name already on the list is left alone**, matched as the list's save dedupes it (`division_key`: case, periods and spaces folded).
+- **A file headed for the other list is refused whole**, by its heading: an *Event* file chosen under Divisions says to upload it under Events.
+- **The upload is on the organization's page only.** A show's Divisions & Events step types a name or picks one of its organization's.
+- **A show's Divisions & Events step offers its organization's names** as chips, headed *Select from your organization's divisions* (or events), from `GET /shows/{id}/organization-lists`. It offered the show type's standard list until 2026-12-15. A show with no organization, or one whose organization has no lists yet, types its own.
+- **An organization keeps its own division and event lists** (`company_divisions`, `company_disciplines`), so its per-division and per-event rules have something to point at. Its Horses & Riders numbers key to them (`company_horse_rider_limits`); its Entry Requirements are columns on `company_divisions`; back numbers, the two desk checks and Judging & Results are on `show_company_show_defaults`.
+- **The lists save whole** (`PUT /my-company/{id}/show-rules/lists`): a row keeps its id, so a renamed division keeps its rules, and a row left out is removed with them. The page runs these saves one at a time, each built from the lists as last saved; the division and event lists add in queues of their own, and two whole-list saves at once would each drop what the other added.
+- **A new organization event takes a score type** the way a show's does: the standard list's for that name, else a guess from the name (`_infer_score_type`).
+- **An organization's numbers per division per event may be left blank, for no limit**: its lists do not say which events run in which divisions, so the page offers every division under every event and asks for at least one number. A show's step asks for every pair its classes run.
+- **The box for a horse more than once in some classes is only the box** on the organization's page: which classes it covers is each show's own.
+- **Each show changes its own copy on its Show Rules setup step** (`setup/show-rules`, the Horses & Riders step until migration 225, which keeps the wizard key `horses`): three tabs, Horses & Riders, Entry Requirements and Judging & Results. Its lists are the Divisions & Events step. The old `setup/horses-riders` address redirects to the first tab.
+- **Leaving a tab saves it**, the way leaving a setup step does (`StepAutosave`): `RulesTabs` waits for the registered saves before it switches, stays on a refusal, and asks about work that cannot save itself.
+- **The membership and papers checks moved off the Paperwork step and Show Settings** to Entry Requirements, beside the other rules about what an entry needs. Paperwork keeps the horse's age and the health originals, and links there.
+
+## How the organization's rules reach a show
+
+**Copied, never read live** — as the show defaults of migration 217 are. Changing an organization's rules changes no show that exists.
+
+- **A show made on Step 1** gets the organization's divisions and events (`copy_lists_to_new_show`), with every rule that points at them: per-division requirements, the Horses & Riders rules and their numbers (through an id map), back numbers, the desk checks and Judging & Results.
+- **A show made from a show bill** keeps the bill's divisions and events. The organization's rules attach wherever a name matches (`adopt_company_rules`), case and punctuation folded as `division_names.division_key` folds them.
+- **A division or event added later** on the show's Divisions & Events step picks up the organization's rules for it when its name matches (`adopt_for_show_id`). Only rows just made are touched: an option the office cleared on an existing division is never put back.
+
+## What went, and what replaced it
+
+| Removed | Now |
+| --- | --- |
+| `rules/apha.py`, `rules/aqha.py`, `rules.get_rules` and the `validate_entry` calls at both entry doors | Nothing checks an association's rules. The entry responses keep `issues: []` until migration 226's release |
+| APHA divisions picked per entry (`entries.apha_division`, `divisions_for_bracket`) | An entry's division is its class's |
+| APHA placing depth (7) and broken ties | `places_required`, `ties_must_be_broken`; migration 225 set 7 and on for shows of type APHA |
+| APHA Novice declaration, relationship divisions, card divisions | Per-division statement, relationship and card, the organizer's own |
+| Horse caps (5 working horses, 2 Longe Line) | Horses & Riders |
+| Youth and horse age checks, walk-trot horse sharing | A division's rider ages, as a requirement (2026-12-15); horse ages and cross-class rules are follow-up work |
+| Readiness panels (`/apha-validation`, `/aqha-validation`), show minimums, show categories and judge counts, zone notes, the symbol-system guidance, the results-due calendar | Nothing. Results filing is the office's |
+| `/apha-export` | `GET /shows/{id}/association-export?association=CODE`, for any body the show runs under, behind `ASSOCIATION_EXPORT` |
+| `apha_show_number`, `aqha_show_number`, `apha_zone` | `shows.show_number`, `shows.region` |
+| `horses.is_solid_paint_bred` | `horse_registrations.registration_type` |
+| `users.aqha_management_workshop_completed_at` | `show_secretary_certifications.completed_on` |
+
+- **Two releases, because renames are not one-step safe.** Migration 225 only adds and copies; the code stops reading the old columns. Migration 226, after 225's release is live, copies again whatever the old code wrote meanwhile, then drops the old columns and `show_categories`, and the entry responses lose the `issues: []` placeholder. (The `aqha_approval_*` columns went earlier, with migration 215.)
+- **The standard class library and the class-name classifiers stay.** They are catalog data, not rules; the classifiers moved from `backend/rules/` to `backend/class_names/` unchanged.
+- **No screen offers the standard division and event lists any more** (2026-12-15). Their tables and `/standard-setup/*` endpoints stay: the backend still reads them for a new event's score type, and the Classes page's importers use the standard classes.

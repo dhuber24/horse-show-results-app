@@ -21,14 +21,15 @@ It does:
 - Let a GaitDesk admin manage it all at Manage Subscriptions (migration 179): every company's plan and every trainer's Pro, what each owes, a plan given free as a comp or a timed trial, a free upgrade to Pro's features while the company still pays for its own plan (migration 188), and the prices themselves. The prices quoted above are the starting ones: **prices are data now**.
 - Track horses, exhibitors, show staff, documents, and association registration data — saddle clubs included, which a rider's profile membership makes them a member of and which a show may score for Saddle Club High Point (migration 193).
 - Run a public Trainer Registry: a free Basic listing, and a paid Pro listing ranked nearest-first (migration 165) — a card subscription, or a date a GaitDesk admin records.
-- Flag association rules where the app stores enough data — APHA and AQHA class-code, registration, membership-number, workshop-date and age checks — without refusing anything over them.
+- Keep each organization's own division and event lists, typed in or uploaded from a CSV file (2026-12-15); GaitDesk offers no ready-made names, and every new show starts with the organization's.
+- Enforce only the rules a show organizer turns on (migration 225): an organization sets its Show Rules once — horses per rider and riders per horse, what an entry in a division needs (its rider ages, counted as the organizer chooses, which refuse; a relationship to the owner, a signed statement, a competition card), the desk's membership and papers checks, and how deep a class is placed and whether ties are broken — every new show starts from a copy, and each show can change its own. No association's rule book is built in; anything left off is the show office's to manage.
 - Export a show's results as data, in the columns the office picks, for clubs and show companies to run their own circuit standings and year-end awards (the Data Export, a Pro feature).
 
 It does not:
 
 - Judge classes.
 - Decide what a maneuver is worth, or which penalty applies.
-- Enforce association judging rules or replace official association review.
+- Apply any association's rule book, enforce association judging rules, or replace official association review.
 
 Placings entered by authorized staff are treated as final published results, with audit history for changes. Every number on a judge's card was called by a judge and written down by a scribe; the app only adds it up, and a human can overrule the sum (`judge_cards.override_score`, audited). Why the card is added up at all: [docs/design/results-and-scoring.md](docs/design/results-and-scoring.md).
 
@@ -60,7 +61,8 @@ Each design doc holds that subsystem's data model notes, its rules, the reasons 
 | A show's discussion board: posting, anonymity, moderation, the profanity filter | [docs/design/discussion-board.md](docs/design/discussion-board.md) |
 | Show companies, office access to a show, plans (Basic / Pro) and paid features, what a plan costs, comps and trials, whose details an office may see, Manage Subscriptions | [docs/design/companies.md](docs/design/companies.md) |
 | Anything that takes a payment online: Stripe, the card fee, GaitDesk's invoices to companies, a company's own Stripe account, Trainer Pro subscriptions | [docs/design/payments.md](docs/design/payments.md) |
-| Associations, APHA/AQHA rules, memberships and competition cards, class-code catalogs | [docs/design/associations.md](docs/design/associations.md) |
+| What GaitDesk enforces at a show: an organization's Divisions & Events and Show Rules pages, the show's Show Rules step, Horses & Riders, Entry Requirements, Judging & Results | [docs/design/show-rules.md](docs/design/show-rules.md) |
+| Associations, memberships and competition cards, staff certifications, the association entries export, class-code catalogs | [docs/design/associations.md](docs/design/associations.md) |
 | Roles, accounts, `/welcome`, the profile, exhibitor/trainer/judge records, the Trainer Registry and its plans, horses, horse documents | [docs/design/accounts.md](docs/design/accounts.md) |
 | A migration, or a release to production | [docs/design/operations.md](docs/design/operations.md) and the `release` skill |
 
@@ -73,8 +75,6 @@ Background and narrative:
 | Current database model and migrations | `docs/database.md` |
 | Frontend route and UI conventions | `docs/frontend.md` |
 | Show lifecycle and operational workflow | `docs/show-workflow.md` |
-| APHA and association-specific behavior | `docs/apha.md` |
-| AQHA research, class codes, and validation | `docs/aqha.md` |
 | Setting a show up from its printed show bill | `docs/showbill-import.md` |
 | Production deployment, environments, readiness | `docs/deployment.md` |
 | Capacity ceilings and what hosting costs at scale | `docs/scaling.md` |
@@ -95,7 +95,8 @@ Core files only; each design doc lists the files for its subsystem.
 | ORM models | `backend/models.py` |
 | Pydantic schemas | `backend/schemas.py` |
 | Backend routers | `backend/routers/` |
-| Association rules | `backend/rules/` |
+| How an organization's Show Rules reach its shows | `backend/company_show_rules.py` |
+| What an entry in a division needs | `backend/division_requirements.py` |
 | All money math | `backend/billing.py` |
 | Every call to Stripe | `backend/stripe_gateway.py` |
 | NextAuth config | `frontend/auth.ts` |
@@ -145,8 +146,8 @@ Each line is the short form; the linked doc has the reason and the history.
 - **`classes.class_number` is published identity.** Never renumber to match a view, and never sort a schedule by discipline and division. A show numbered by hand keeps its numbers verbatim (`class_numbers_as_printed`, the Class Builder's *Class numbers* choice; a show read off its bill starts there) and no two classes share one; a Grand & Reserve class has none (`""`) — print numbers through `class_numbers.py` / `lib/class-number.ts`. → [show-setup](docs/design/show-setup.md)
 - **`_serialize` in `routers/shows.py` builds the show payload by hand.** A new `shows` column goes into both `ShowOut` and `_serialize`, or it reads back as the default and the next save wipes it. → [show-setup](docs/design/show-setup.md)
 - **Affiliations live in `associations`; `show_types` is show configuration.** OPEN is a show type with no `associations` row, and clubs (NSBA, WSCA) are not show types. → [associations](docs/design/associations.md)
-- **Never invent an association's rules.** No points chart, penalty label, card division or year-end the association has not published goes into the app under its name. → [associations](docs/design/associations.md)
-- **GaitDesk records and exports; the show company decides.** Which registrations, clubs and association rules a show holds exhibitors to is the company's call, so no association rule refuses an entry: the APHA and AQHA checks come back on `EntryOut.association_warnings` and the readiness panels, and only a value the database cannot store refuses (`rules.REFUSING_CODES`). Club eligibility — membership-gated points, Championship qualifying — is applied by the club to the Data Export, never built into the app. → [associations](docs/design/associations.md)
+- **Never build an association's rules into the app.** A rule is an option any organizer can turn on (Show Rules), and no rule, points chart, penalty label, card kind or year-end goes in under an association's name. → [show-rules](docs/design/show-rules.md)
+- **GaitDesk records and exports; the show company decides.** Every rule GaitDesk enforces is one the organizer turned on in Show Rules, copied to each new show and changed per show; anything left off is the show office's to manage. Entry Requirements only flag (`EntryOut.association_warnings`); Horses & Riders refuses an online entry and the desk may override; Judging & Results refuses posting a class. Club eligibility — membership-gated points, Championship qualifying — is applied by the club to the Data Export, never built into the app. → [show-rules](docs/design/show-rules.md)
 - **AI reading only ever suggests.** A show read off its bill is created as a DRAFT only at a person's press, and creates no shared record from the read alone: a judge or venue is attached on its own only on an exact directory match, and otherwise the person finds it or adds it — a judge with an email or phone, a venue with its full address — and a club is never created. An unset `ANTHROPIC_API_KEY` must never stop anybody setting up a show. → [show-setup](docs/design/show-setup.md)
 - **Email is best-effort** (`backend/mailer.py` does nothing without SMTP). Every flow that mails a link also returns it for copy/paste, and nothing depends on delivery. → [accounts](docs/design/accounts.md)
 - **An `EXHIBITOR` or `TRAINER` user is created together with its `exhibitors` or `trainers` row.** → [accounts](docs/design/accounts.md)

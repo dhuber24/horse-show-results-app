@@ -7,6 +7,8 @@
  */
 import type { StallCheck } from '@/lib/stall-periods';
 import type { TeamMember } from '@/lib/teams';
+import type { ClassRequirements } from '@/lib/relationship-options';
+import type { DeskAgeRule } from '@/lib/division-ages';
 import type { ClubPointsSetup, RiderClubs } from '@/lib/clubs';
 import type { VerificationCheck } from './CheckRow';
 import type { Bill, BillFuturityLine } from '@/lib/my-shows';
@@ -121,6 +123,10 @@ export interface ExhibitorContact {
    *  as against the emergency contact, who you ring if something happens. */
   guardian_name: string | null;
   guardian_phone: string | null;
+  /** "2012-04-03", as this show holds it. Not a way to reach anybody, so not
+   *  in `has_any`: here because the Contact form is where the office types it
+   *  in, for a division's rider ages to be checked against. */
+  date_of_birth?: string | null;
   has_any: boolean;
 }
 
@@ -136,10 +142,13 @@ export interface DeskClass {
   is_free?: boolean;
   discipline_name: string | null;
   division_name: string | null;
-  /** The APHA division an entry in this class is filed under, read off its
-   *  bracket — decided when the class was built, so the desk states it rather
-   *  than asking. Null at a non-APHA show, and where the class does not say. */
-  apha_division: string | null;
+  /** What the class's division asks of an entry (Show Rules, Entry
+   *  Requirements, migration 225); null when it asks nothing. Optional for a
+   *  frontend deployed ahead of the backend that sends it. */
+  requirements?: ClassRequirements;
+  /** The division's rider ages and the day they are counted on here
+   *  (`lib/division-ages.ts`); null for a division without ages. */
+  age_rule?: DeskAgeRule | null;
   entry_count: number;
   /** Ridden by a team of this many riders (migration 192); null for one. */
   team_size?: number | null;
@@ -177,7 +186,6 @@ export interface DeskEntry {
   owner_name: string | null;
   sire_name: string | null;
   dam_name: string | null;
-  apha_division: string | null;
   is_disqualified: boolean;
   /** The rest of the team, in a team class (migration 192). `?? []` at every
    *  use, for a desk payload from before the field. */

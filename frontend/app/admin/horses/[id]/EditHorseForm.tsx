@@ -36,7 +36,6 @@ interface Horse {
   breed_ids?: string[];
   color_id: string | null;
   pattern_id: string | null;
-  is_solid_paint_bred: boolean;
   age: number | null;
 }
 
@@ -68,7 +67,6 @@ export default function EditHorseForm({ horse, breeds, colors, patterns, exhibit
     breed_ids: horse.breed_ids ?? (horse.breed_id ? [horse.breed_id] : []),
     color_id: horse.color_id ?? '',
     pattern_id: horse.pattern_id ?? '',
-    is_solid_paint_bred: horse.is_solid_paint_bred,
   });
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -114,7 +112,6 @@ export default function EditHorseForm({ horse, breeds, colors, patterns, exhibit
       breed_ids: form.breed_ids,
       color_id: form.color_id || null,
       pattern_id: form.pattern_id || null,
-      is_solid_paint_bred: form.is_solid_paint_bred,
     };
 
     const res = await fetch(`/api/horses/${horse.id}`, {

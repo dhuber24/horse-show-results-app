@@ -21,7 +21,7 @@ interface Document {
 }
 interface TrainerHorse {
   id: string; name: string; sex: string | null; age: number | null; breed_name: string | null;
-  color_name: string | null; pattern_name: string | null; is_solid_paint_bred: boolean; owner_exhibitor_name: string | null;
+  color_name: string | null; pattern_name: string | null; owner_exhibitor_name: string | null;
 }
 interface Exhibitor {
   id: string;

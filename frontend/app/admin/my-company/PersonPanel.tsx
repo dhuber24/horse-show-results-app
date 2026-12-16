@@ -390,7 +390,7 @@ export default function PersonPanel({
             </Section>
 
             <Section title="Certifications">
-              {person.certifications.length === 0 && !person.aqha_workshop_completed_on ? (
+              {person.certifications.length === 0 ? (
                 <p className="text-sm" style={{ color: 'var(--muted)' }}>None on their profile.</p>
               ) : (
                 <dl className="space-y-1.5">
@@ -398,11 +398,9 @@ export default function PersonPanel({
                     <Row key={cert.association_code} label={cert.association_code}>
                       {cert.association_name}
                       {cert.secretary_id_number ? ` · #${cert.secretary_id_number}` : ''}
+                      {cert.completed_on ? ` · completed ${shortDate(cert.completed_on)}` : ''}
                     </Row>
                   ))}
-                  {person.aqha_workshop_completed_on && (
-                    <Row label="AQHA workshop">Show management workshop completed {shortDate(person.aqha_workshop_completed_on)}</Row>
-                  )}
                 </dl>
               )}
             </Section>

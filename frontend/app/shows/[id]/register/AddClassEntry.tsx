@@ -4,12 +4,7 @@ import { useMemo, useState } from 'react';
 import { isTeamClass, teamSizeLabel } from '@/lib/teams';
 import { ridesSeveralHorses } from '@/lib/horse-rider-rules';
 import Link from 'next/link';
-import {
-  ATTESTATION_REQUIRED_DIVISIONS,
-  NOVICE_ELIGIBILITY_STATEMENT,
-  RELATIONSHIP_REQUIRED_DIVISIONS,
-  divisionLabel,
-} from '@/lib/apha';
+import { STATEMENT_KIND } from '@/lib/relationship-options';
 import { warningLines } from '@/lib/association-warnings';
 import {
   formatMoney,
@@ -40,9 +35,9 @@ import {
  * one exhibitor may show two horses in it), and a class under way or already
  * run is gone. So what is ticked is what goes in, and the press is all or
  * nothing: `POST /shows/{id}/register` commits the batch together or refuses
- * it naming the class. An APHA or AQHA rule is not a refusal: the entry goes in
- * and what the rules said comes back beside the "entered" line, for the show
- * office to take up.
+ * it naming the class. A division's Entry Requirements (Show Rules, migration
+ * 225) are not a refusal: the entry goes in and what they said comes back
+ * beside the "entered" line, for the show office to take up.
  *
  * Championship classes are left out entirely, and that one is not a filter on
  * this exhibitor: a Grand & Reserve Champion class calls back the top two from
@@ -54,26 +49,17 @@ import {
  * different door: `POST /shows/{id}/register` derives the exhibitor from the
  * session, so this cannot be pointed at anybody else.
  *
- * **No division picker and no relationship picker.** The class already answers
- * the APHA division — `divisions_for_bracket` reads it off the bracket — so a
- * ticked class states it. The relationship to the horse's owner is answered
- * once, per horse, on the wizard's horses step, and usually not even there: a
- * horse the exhibitor owns is "Self", and the horse's record already says so.
+ * **No relationship picker.** Where a class's division asks for it, the
+ * relationship to the horse's owner is answered once, per horse, on the
+ * wizard's horses step, and usually not even there: a horse the exhibitor owns
+ * is "Self", and the horse's record already says so. A division's signed
+ * statement is the organizer's own words, ticked here once for every ticked
+ * class in that division.
  */
 
 function backendMessage(detail: unknown, fallback: string): string {
   if (typeof detail === 'string') return detail;
-  const d = detail as {
-    code?: string;
-    message?: string;
-    issues?: { severity: string; message: string }[];
-  };
-  if (d?.code === 'ASSOCIATION_VALIDATION_FAILED' && Array.isArray(d.issues)) {
-    const issues = d.issues.filter((i) => i.severity === 'error').map((i) => i.message).join(' ');
-    // The batch is refused whole, so the class it was refused over is the
-    // first thing to say: that is the one to untick.
-    return d.message ? `${d.message}: ${issues}` : issues;
-  }
+  const d = detail as { message?: string };
   return d?.message ?? fallback;
 }
 
@@ -124,14 +110,12 @@ function reconcilePots(classes: PreviewClass[], chosen: string[]): string[] {
 
 export default function AddClassEntry({
   showId,
-  showTypeCode,
   classes,
   horses,
   existingEntries,
   onAdded,
 }: {
   showId: string;
-  showTypeCode: string | null;
   classes: PreviewClass[];
   horses: PreviewHorse[];
   existingEntries: ExistingEntry[];
@@ -143,14 +127,15 @@ export default function AddClassEntry({
   const [horseId, setHorseId] = useState(horses.length === 1 ? horses[0].id : '');
   const [ticked, setTicked] = useState<string[]>([]);
   const [filter, setFilter] = useState('');
-  const [noviceDeclared, setNoviceDeclared] = useState(false);
+  // The division statements signed, by their words: one tick signs it for
+  // every ticked class whose division asks it.
+  const [signed, setSigned] = useState<string[]>([]);
   const [potIds, setPotIds] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
 
-  const isApha = showTypeCode === 'APHA';
   const selectedHorse = horses.find((h) => h.id === horseId);
   // A horse taken off the registration since it was picked is no horse.
   const activeHorseId = selectedHorse ? horseId : '';
@@ -255,25 +240,29 @@ export default function AddClassEntry({
   }, [shown]);
 
   // Only what is still on offer counts as ticked: a reload that brings a class
-  // back as entered must not leave it in the next press.
+  // back as entered, or closed to this rider's age, must not leave it in the
+  // next press.
   const tickedClasses = useMemo(
-    () => offered.filter((c) => ticked.includes(c.id)),
+    () => offered.filter((c) => ticked.includes(c.id) && !c.age_refusal),
     [offered, ticked],
   );
 
-  // The division comes off the class, never off a picker — see the header.
-  const aphaDivisionOf = (cls: PreviewClass) => (isApha && cls.apha_divisions?.[0]) || '';
-
-  const needsNoviceDeclaration = tickedClasses.some((c) => ATTESTATION_REQUIRED_DIVISIONS.has(aphaDivisionOf(c)));
-  // Offered, never required: an association rule flags an entry and does not
-  // refuse it, so a Novice class goes in undeclared and comes back flagged.
-  const missingNoviceDeclaration = needsNoviceDeclaration && !noviceDeclared;
+  // The statements the ticked classes' divisions ask for, each once.
+  // Offered, never required: a requirement flags an entry and does not refuse
+  // it, so a class goes in unsigned and comes back flagged.
+  const statements = useMemo(
+    () =>
+      Array.from(
+        new Set(tickedClasses.map((c) => c.requirements?.attestation_text ?? '').filter((text) => text)),
+      ),
+    [tickedClasses],
+  );
   // Answered on the horses step. Missing is a prompt with a destination, never
   // a block: the backend takes the entry either way and the office chases it.
   const missingRelationship =
     Boolean(selectedHorse) &&
     !selectedHorse?.relationship_to_owner &&
-    tickedClasses.some((c) => RELATIONSHIP_REQUIRED_DIVISIONS.has(aphaDivisionOf(c)));
+    tickedClasses.some((c) => c.requirements?.requires_relationship_to_owner);
 
   // The side pots the ticked classes are in, once each however many of their
   // classes are ticked: one buy-in covers every class the pot names.
@@ -322,13 +311,11 @@ export default function AddClassEntry({
 
     const entries = tickedClasses.map((cls) => {
       const entry: Record<string, unknown> = { class_id: cls.id, horse_id: selectedHorse.id };
-      const division = aphaDivisionOf(cls);
-      if (division) entry.apha_division = division;
       // `relationship_to_owner` is deliberately not sent. The backend reads it
       // off this show's registration, which is where the horses step wrote it.
-      if (noviceDeclared && ATTESTATION_REQUIRED_DIVISIONS.has(division)) {
-        entry.attestations = ['novice_eligibility'];
-      }
+      // The statement's words are the division's own; the backend records them.
+      const statement = cls.requirements?.attestation_text;
+      if (statement && signed.includes(statement)) entry.attestations = [STATEMENT_KIND];
       // Each buy-in rides on the classes it covers, so the pot and the entries
       // it was bought for commit together or not at all.
       const pots = potIds.filter((id) => (cls.side_pots ?? []).some((pot) => pot.id === id));
@@ -367,7 +354,7 @@ export default function AddClassEntry({
       // The reload brings each buy-in back as a pot already joined, so the
       // next class in it asks for nothing.
       setPotIds([]);
-      setNoviceDeclared(false);
+      setSigned([]);
       onAdded();
     } catch {
       setSaving(false);
@@ -438,13 +425,18 @@ export default function AddClassEntry({
                   {formatDay(day)}
                 </legend>
                 {dayClasses.map((c) => {
-                  const on = ticked.includes(c.id);
+                  // Outside the division's rider ages (`age_refusal`): listed,
+                  // greyed out and not tickable, with the reason -- the entry
+                  // door refuses it anyway, and a class missing from the list
+                  // reads as the show having pulled it.
+                  const closed = c.age_refusal || null;
+                  const on = !closed && ticked.includes(c.id);
                   const price = priceLabel(c);
                   // The only classes left that the exhibitor is already in are
                   // individually worked classes on another horse. Say so, or
                   // the row reads as the filter having missed one.
                   const ridingAlready = (horseIdsByClass.get(c.id) ?? []).length > 0;
-                  const division = on ? aphaDivisionOf(c) : '';
+                  const card = on ? c.requirements?.required_card : null;
                   const meta = [
                     // A team class (migration 192): entered by one rider, who
                     // names the rest of the team once it is in.
@@ -452,19 +444,25 @@ export default function AddClassEntry({
                     c.sanctioning_codes.length > 0 ? c.sanctioning_codes.join(', ') : null,
                     (c.side_pots ?? []).length > 0 ? 'side pot' : null,
                     ridingAlready ? 'another horse' : null,
-                    division ? `Division: ${divisionLabel(division)}` : null,
+                    // Checked by the show office against the cards on your
+                    // profile; said here so it is not news at the desk.
+                    card ? `needs a current ${card} card` : null,
                   ].filter(Boolean);
                   return (
                     <label
                       key={c.id}
-                      className="flex items-start gap-2 rounded px-2 py-1.5 text-sm cursor-pointer"
-                      style={{ backgroundColor: on ? 'var(--accent-bg)' : undefined }}
+                      className={`flex items-start gap-2 rounded px-2 py-1.5 text-sm ${closed ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+                      style={{
+                        backgroundColor: on ? 'var(--accent-bg)' : undefined,
+                        opacity: closed ? 0.6 : undefined,
+                      }}
                     >
                       <input
                         type="checkbox"
                         checked={on}
+                        disabled={Boolean(closed)}
                         onChange={(e) => toggle(c.id, e.target.checked)}
-                        className="mt-0.5 h-4 w-4 shrink-0"
+                        className={`mt-0.5 h-4 w-4 shrink-0 ${closed ? 'cursor-not-allowed' : ''}`}
                       />
                       <span className="flex-1 min-w-0">
                         <span style={{ color: 'var(--foreground)' }}>
@@ -472,12 +470,13 @@ export default function AddClassEntry({
                           {c.class_name}
                         </span>
                         {meta.length > 0 && (
-                          <span
-                            className="block text-xs"
-                            style={{ color: 'var(--muted)' }}
-                            title={division ? "Filed on the entry and reported to APHA. It follows from the class's bracket, so there is nothing to choose." : undefined}
-                          >
+                          <span className="block text-xs" style={{ color: 'var(--muted)' }}>
                             {meta.join(' · ')}
+                          </span>
+                        )}
+                        {closed && (
+                          <span className="block text-xs" style={{ color: 'var(--text-deep)' }}>
+                            {closed}
                           </span>
                         )}
                       </span>
@@ -534,7 +533,7 @@ export default function AddClassEntry({
           className="text-xs rounded border p-2"
           style={{ backgroundColor: 'var(--warning-bg)', borderColor: 'var(--warning-border)', color: 'var(--warning)' }}
         >
-          APHA asks how you&apos;re related to {selectedHorse.name}&apos;s owner. Set it once on{' '}
+          A class you ticked asks how you&apos;re related to {selectedHorse.name}&apos;s owner. Set it once on{' '}
           <Link href="#registration-horses" className="font-medium underline" style={{ color: 'var(--accent)' }}>
             your horses
           </Link>{' '}
@@ -587,27 +586,32 @@ export default function AddClassEntry({
         </div>
       )}
 
-      {needsNoviceDeclaration && (
+      {/* The show's own words, one tick per statement: what the app cannot
+          check (points, earnings), so the entry carries a signed statement. */}
+      {statements.map((statement) => (
         <label
+          key={statement}
           className="flex items-start gap-2 text-xs rounded border p-2"
           style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
         >
           <input
             type="checkbox"
-            checked={noviceDeclared}
-            onChange={(e) => setNoviceDeclared(e.target.checked)}
+            checked={signed.includes(statement)}
+            onChange={(e) =>
+              setSigned((prev) => (e.target.checked ? [...prev, statement] : prev.filter((s) => s !== statement)))
+            }
             className="mt-0.5 h-4 w-4 shrink-0"
           />
           <span style={{ color: 'var(--text-deep)' }}>
-            {NOVICE_ELIGIBILITY_STATEMENT}
-            {missingNoviceDeclaration && (
+            <span className="whitespace-pre-line">{statement}</span>
+            {!signed.includes(statement) && (
               <span className="block mt-1" style={{ color: 'var(--muted)' }}>
                 You can enter without it; the show office may ask you about it.
               </span>
             )}
           </span>
         </label>
-      )}
+      ))}
 
       {/* Said where the press is: in the bar below while it is on screen, in
           its place here once a horse has nothing left to enter. */}
@@ -677,8 +681,8 @@ function Outcome({
       <p className="text-sm" role="status" style={{ color: 'var(--success-strong)' }}>
         {notice}
       </p>
-      {/* Entered all the same: the association's rules are the show office's
-          to apply, so they are said here and chased at the desk. */}
+      {/* Entered all the same: the show's entry requirements are the show
+          office's to apply, so they are said here and chased at the desk. */}
       {warnings.length > 0 && (
         <div
           className="text-xs rounded border p-2"

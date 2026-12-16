@@ -210,8 +210,7 @@ export default async function ShowDetailsPage({ params }: { params: Promise<{ id
               : 'Outside shavings are allowed. Bags can also be ordered from the show.'}
           </Row>
         )}
-        {show.apha_show_number && <Row label="APHA show #">{show.apha_show_number}</Row>}
-        {show.aqha_show_number && <Row label="AQHA show #">{show.aqha_show_number}</Row>}
+        {show.show_number && <Row label="Show #">{show.show_number}</Row>}
       </div>
 
       {/* The show office's general notes for exhibitors (migration 184), as

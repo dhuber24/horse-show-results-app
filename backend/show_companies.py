@@ -144,7 +144,7 @@ FEATURES: dict[str, Feature] = {
         label="Export Show Results",
         description=(
             "Export the show's results in the file format a breed association asks for, "
-            "such as APHA's results CSV."
+            "such as an association's entries CSV."
         ),
         plan=PRO_LABEL,
     ),

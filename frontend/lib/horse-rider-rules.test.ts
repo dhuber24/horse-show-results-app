@@ -43,4 +43,17 @@ describe('rulesHint', () => {
       'No horses per rider rule; no riders per horse rule. A horse may go more than once in some classes.',
     );
   });
+
+  it('adds the Judging & Results rules only where one is on', () => {
+    const none = { horses_per_rider: 'none', riders_per_horse: 'none' } as const;
+    expect(rulesHint(none, { places_required: null, ties_must_be_broken: false })).toBe(
+      'No horses per rider rule; no riders per horse rule.',
+    );
+    expect(rulesHint(none, { places_required: 5, ties_must_be_broken: true })).toBe(
+      'No horses per rider rule; no riders per horse rule. 5 places required before a class is posted; ties must be broken.',
+    );
+    expect(rulesHint(null, { places_required: null, ties_must_be_broken: true })).toMatch(
+      /^Not answered yet.* No places required; ties must be broken\.$/,
+    );
+  });
 });

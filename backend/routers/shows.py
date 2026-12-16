@@ -46,8 +46,6 @@ from schemas import (
     CLASS_CHANGES_DATE_AFTER_END,
     CLASS_CHANGES_DATE_MISSING,
     SIGNUP_DEADLINE_AFTER_END,
-    APHAValidationOut,
-    AssociationValidationOut,
     ShowCreate,
     ShowUpdate,
     ShowOut,
@@ -56,24 +54,16 @@ from schemas import (
     ShowPlanOut,
     ShowTestingFlag,
 )
-from apha_context import apha_entry_context
 from exhibitor_reach import hidden_at_show
+from show_associations import show_associations
 from registration_profile import exhibitor_views, load_copies_for_show
-from rules import get_rules
-from rules.apha import (
-    RESULTS_RETENTION_REQUIREMENTS,
-    RESULTS_SUBMISSION_REQUIREMENTS,
-    category_requirements,
-    results_window,
-    show_minimums,
-)
-import standard_classes
 from horse_rider_rules import rules_summary
 from venue_rings import adopt_venue_rings, apply_venue_change
 from self_entry import ON_DATE, class_entry_open, signup_open
 from show_access import SHOW_OFFICE_TABLES, show_office_users, worked_show_ids, works_show
 from testing_visibility import sees_testing_shows, without_testing_shows
 from company_show_defaults import apply_to_new_show, load_defaults
+from company_show_rules import copy_lists_to_new_show
 from company_venues import keep_venue
 from show_companies import (
     ALL_FEATURE_ROLES,
@@ -160,36 +150,15 @@ def _serialize(show: Show) -> dict:
         "back_number_per": show.back_number_per or "exhibitor",
         "signup_open": signup_open(show.status, show.entry_deadline),
         "status": show.status,
-        "apha_show_number": show.apha_show_number,
         # Serialized here because this function builds the payload by hand and
-        # ShowOut would otherwise fill the gap with its own default. Left out, it
-        # meant every show reported `apha_zone: null` whatever was stored -- and
-        # the edit form, loading that null and posting it back, wiped the zone on
-        # the next save. The migration-097 note below warned about this exact
-        # shape; the zone arrived in migration 119, after it.
-        "apha_zone": show.apha_zone,
-        # Which kind of show (migration 124).
-        # `Show.show_category` is lazy="selectin" so this costs one extra SELECT
-        # for the whole list rather than one per show.
-        "show_category_id": show.show_category_id,
-        "show_category": (
-            {
-                "id": str(show.show_category.id),
-                "show_type_id": (
-                    str(show.show_category.show_type_id)
-                    if show.show_category.show_type_id else None
-                ),
-                "code": show.show_category.code,
-                "name": show.show_category.name,
-                "min_judges": show.show_category.min_judges,
-                "max_judges": show.show_category.max_judges,
-                "judge_limit_basis": show.show_category.judge_limit_basis,
-                "min_days": show.show_category.min_days,
-                "rule_reference": show.show_category.rule_reference,
-            }
-            if show.show_category else None
-        ),
-        "aqha_show_number": show.aqha_show_number,
+        # ShowOut would otherwise fill the gap with its own default -- and the
+        # edit form, loading that default and posting it back, would wipe the
+        # stored value on the next save (migration 225; see migration 097 below).
+        "show_number": show.show_number,
+        "region": show.region,
+        # Show Rules, Judging & Results (migration 225).
+        "places_required": show.places_required,
+        "ties_must_be_broken": bool(show.ties_must_be_broken),
         "shavings_ban_outside": show.shavings_ban_outside,
         # Every horse entered needs its own stall (migration 194).
         "stall_per_horse_required": show.stall_per_horse_required,
@@ -213,8 +182,8 @@ def _serialize(show: Show) -> dict:
         "public_notes": show.public_notes,
         # Which show bill the Show Bill button opens (migration 127). Named here
         # as well as on ShowOut because this function builds the payload by hand
-        # -- the `apha_zone` note above is what happens when a column is in only
-        # one of the two.
+        # -- the `show_number` note above is what happens when a column is in
+        # only one of the two.
         "showbill_source": show.showbill_source,
         # Migration 191: whether the class numbers are the bill's, kept as
         # printed, so the Class Builder knows to leave them alone on a move.
@@ -377,6 +346,9 @@ async def create_show(
         await adopt_venue_rings(show.id, show.venue_id, db)
     # Migration 223: and puts the venue on its company's own list.
     await keep_venue(db, company_id, show.venue_id)
+    # Migration 225: the company's own divisions and events, and its Show Rules
+    # for them (`company_show_rules.py`).
+    await copy_lists_to_new_show(db, show)
     await db.commit()
 
     # The creator reaches the show through the company when it has one; a
@@ -625,17 +597,11 @@ async def association_id_by_code(db: AsyncSession, code: str) -> Optional[UUID]:
     Horse and exhibitor registration numbers key on `associations`, not on
     `show_types` (migration 080). Anything reading a registration or membership
     number needs this id, and reaching for `show.show_type_id` instead is the
-    mistake that left the APHA export raising AttributeError on every show whose
-    entered horses held a registration row.
+    mistake that once left the association export raising AttributeError on
+    every show whose entered horses held a registration row.
     """
     result = await db.execute(select(Association.id).where(Association.code == code))
     return result.scalar_one_or_none()
-
-
-async def get_aqha_association_id(db: AsyncSession) -> Optional[UUID]:
-    """AQHA's row in the `associations` registry. Shared by every caller that
-    builds an AQHA validation context."""
-    return await association_id_by_code(db, "AQHA")
 
 
 async def _count_show_classes(db: AsyncSession, show_id: UUID) -> int:
@@ -906,228 +872,6 @@ async def set_show_affiliations(
     return {"ok": True}
 
 
-def _class_association_code(class_: Class, show_type_id: UUID) -> str | None:
-    for assoc in class_.associations or []:
-        if assoc.show_type_id == show_type_id or (assoc.show_type and assoc.show_type.code == "AQHA"):
-            return assoc.association_class_code
-    return None
-
-
-def _aqha_workshop_cutoff(show_date: date) -> date:
-    try:
-        return show_date.replace(year=show_date.year - 3)
-    except ValueError:
-        # Feb. 29 shows use Feb. 28 as the 3-year lookback boundary.
-        return show_date.replace(year=show_date.year - 3, day=28)
-
-
-async def _qualified_aqha_management_workshop_staff(db: AsyncSession, show: Show) -> list[User]:
-    # The show's office is its company's staff as well as anybody assigned by
-    # hand (migration 156), and any one of them may be the qualified person.
-    cutoff = _aqha_workshop_cutoff(show.start_date)
-    return [
-        user
-        for user in await show_office_users(db, show)
-        if user.aqha_management_workshop_completed_at is not None
-        and user.aqha_management_workshop_completed_at >= cutoff
-    ]
-
-
-@router.get("/{show_id}/aqha-validation", response_model=AssociationValidationOut)
-async def aqha_validation(
-    show_id: UUID,
-    x_api_key: str = Header(...),
-    x_user_id: str = Header(...),
-    x_user_role: str = Header(...),
-    db: AsyncSession = Depends(get_db),
-):
-    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    show = await _get_show_with_type(db, show_id)
-    if not show:
-        raise HTTPException(404, "Show not found")
-    if not show.show_type or show.show_type.code != "AQHA":
-        raise HTTPException(400, "This show is not an AQHA sanctioned show")
-
-    classes_result = await db.execute(
-        select(Class)
-        .options(selectinload(Class.associations).selectinload(ClassAssociation.show_type))
-        .where(Class.show_id == show_id)
-        .order_by(Class.class_date, Class.sort_order.nullslast(), Class.class_number)
-    )
-    classes = classes_result.scalars().all()
-    codes = sorted(
-        {
-            code
-            for cls in classes
-            for code in [_class_association_code(cls, show.show_type_id)]
-            if code
-        }
-    )
-    standard_by_code = await standard_classes.lookup_many(db, "AQHA", list(codes))
-
-    aqha_association_id = await get_aqha_association_id(db)
-
-    rules = get_rules("AQHA")
-    issues = rules.validate_show_schedule(
-        show,
-        classes,
-        {
-            "aqha_show_type_id": show.show_type_id,
-            "aqha_association_id": aqha_association_id,
-            "standard_classes_by_code": standard_by_code,
-            "qualified_management_workshop_staff": await _qualified_aqha_management_workshop_staff(db, show),
-        },
-    )
-
-    entries_result = await db.execute(
-        select(Entry)
-        .join(Class, Entry.class_id == Class.id)
-        .where(Class.show_id == show_id)
-        .options(
-            selectinload(Entry.class_).selectinload(Class.associations).selectinload(ClassAssociation.show_type),
-            selectinload(Entry.horse).selectinload(Horse.registrations),
-            selectinload(Entry.exhibitor).selectinload(Exhibitor.registrations),
-        )
-        .order_by(Class.sort_order.nullslast(), Class.class_number, Entry.back_number)
-    )
-    entries = entries_result.scalars().all()
-    # Membership numbers and dates of birth as each exhibitor gave them to this
-    # show, where they changed either on their registration (migration 145).
-    views = exhibitor_views(
-        (entry.exhibitor for entry in entries),
-        await load_copies_for_show(show_id, db),
-        await hidden_at_show(db, show_id, x_user_role),
-    )
-    for entry in entries:
-        class_ = entry.class_
-        aqha_code = _class_association_code(class_, show.show_type_id)
-        entry_issues = rules.validate_entry(
-            entry,
-            show,
-            class_,
-            {
-                "aqha_show_type_id": show.show_type_id,
-                "aqha_association_id": aqha_association_id,
-                "aqha_class_code": aqha_code,
-                "aqha_class": standard_by_code.get(aqha_code),
-                "exhibitor_views": views,
-            },
-        )
-        for issue in entry_issues:
-            issue.setdefault("entry_id", str(entry.id))
-        issues.extend(entry_issues)
-
-    return {
-        "show_id": show_id,
-        "association": "AQHA",
-        "error_count": sum(1 for issue in issues if issue.get("severity") == "error"),
-        "warning_count": sum(1 for issue in issues if issue.get("severity") == "warning"),
-        "issues": issues,
-    }
-
-
-@router.get("/{show_id}/apha-validation", response_model=APHAValidationOut)
-async def apha_validation(
-    show_id: UUID,
-    x_api_key: str = Header(...),
-    x_user_id: str = Header(...),
-    x_user_role: str = Header(...),
-    db: AsyncSession = Depends(get_db),
-):
-    """SC-090 approval readiness plus the per-entry APHA rules, in one read.
-
-    The entry rules already run at both entry doors and block there, so the
-    schedule half is most of what comes back. They are re-run anyway because an
-    entry that passed can stop passing without anybody touching it: a horse's
-    foaling date corrected after it was entered, a division corrected at the
-    desk, a fifth horse added under SC-185.F.
-    """
-    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-
-    result = await db.execute(
-        select(Show)
-        .options(
-            selectinload(Show.show_type),
-            selectinload(Show.venue_rel),
-            # SC-090.B reads each assigned judge's carding. `Judge.associations`
-            # is lazy="selectin" on the model, so loading the judge brings it.
-            selectinload(Show.judges).selectinload(ShowJudge.judge),
-        )
-        .where(Show.id == show_id)
-    )
-    show = result.scalar_one_or_none()
-    if not show:
-        raise HTTPException(404, "Show not found")
-    if not show.show_type or show.show_type.code != "APHA":
-        raise HTTPException(400, "This show is not an APHA approved show")
-
-    classes_result = await db.execute(
-        select(Class)
-        # SC-095.A reads the discipline the classifier assigned and the bracket,
-        # because "Open halter, 2 and under" is not a column and has to be read
-        # off both. The rules module is pure and never touches a session, so an
-        # unloaded relationship here is a MissingGreenlet inside the check.
-        .options(selectinload(Class.discipline), selectinload(Class.division))
-        .where(Class.show_id == show_id)
-        .order_by(Class.class_date, Class.sort_order.nullslast(), Class.class_number)
-    )
-    classes = classes_result.scalars().all()
-
-    rules = get_rules("APHA")
-    today = date.today()
-    # Computed once and passed in, so the checklist on the payload and the
-    # findings in the list cannot disagree about the same schedule.
-    minimums = show_minimums(show, classes)
-    issues = rules.validate_show_schedule(
-        show, classes, {"as_of": today, "minimums": minimums}
-    )
-
-    # The same context both entry doors build. One pair of queries for the whole
-    # show, rather than one per entry per rule.
-    entry_context = await apha_entry_context(show_id, db)
-    entries_result = await db.execute(
-        select(Entry)
-        .join(Class, Entry.class_id == Class.id)
-        .where(Class.show_id == show_id)
-        # The exhibitor too: YP-075's youth age check reads their date of birth,
-        # and left unloaded that read is lazy IO in an async request -- a 500 on
-        # every APHA show with a single youth-division entry.
-        .options(
-            selectinload(Entry.class_),
-            selectinload(Entry.horse),
-            selectinload(Entry.exhibitor),
-        )
-        .order_by(Class.sort_order.nullslast(), Class.class_number)
-    )
-    entries = entries_result.scalars().all()
-    # Dates of birth as each exhibitor gave them to this show, where they
-    # corrected one on their registration (migration 145).
-    entry_context["exhibitor_views"] = exhibitor_views(
-        (entry.exhibitor for entry in entries),
-        await load_copies_for_show(show_id, db),
-        await hidden_at_show(db, show_id, x_user_role),
-    )
-    for entry in entries:
-        entry_issues = rules.validate_entry(entry, show, entry.class_, entry_context)
-        for issue in entry_issues:
-            issue.setdefault("entry_id", str(entry.id))
-        issues.extend(entry_issues)
-
-    return {
-        "show_id": show_id,
-        "association": "APHA",
-        "error_count": sum(1 for issue in issues if issue.get("severity") == "error"),
-        "warning_count": sum(1 for issue in issues if issue.get("severity") == "warning"),
-        "issues": issues,
-        "minimums": minimums,
-        "category_requirements": category_requirements(show),
-        "results_window": results_window(show, today),
-        "results_requirements": (
-            RESULTS_SUBMISSION_REQUIREMENTS + RESULTS_RETENTION_REQUIREMENTS
-        ),
-    }
-
-
 @router.get("/{show_id}/plan", response_model=ShowPlanOut)
 async def get_show_plan(
     show_id: UUID,
@@ -1188,41 +932,53 @@ async def get_show_plan(
     )
 
 
-@router.get("/{show_id}/apha-export", dependencies=[Depends(require_show_feature(ASSOCIATION_EXPORT))])
-async def apha_export(
+@router.get("/{show_id}/association-export", dependencies=[Depends(require_show_feature(ASSOCIATION_EXPORT))])
+async def association_export(
     show_id: UUID,
+    association: Optional[str] = None,
     x_api_key: str = Header(...),
     x_user_id: str = Header(...),
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
+    """The show's entries as one association asks for them: one row per entry
+    with the show's number, the horse's registration number and the exhibitor's
+    membership number with that body, and the class's code from that body's
+    catalog.
+
+    `association` is the body's code, one of the bodies the show runs under --
+    the breed body it is approved by or a club sanctioning it
+    (`show_associations.py`). Left out, the show's only one. Nothing here is
+    any one association's: the columns are the ones results files ask for, read
+    from the generic columns (migration 225).
+    """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     show = await _get_show_with_type(db, show_id)
     if not show:
         raise HTTPException(404, "Show not found")
-    if not show.show_type or show.show_type.code != "APHA":
-        raise HTTPException(400, "This show is not an APHA sanctioned show")
-    if not show.apha_show_number:
-        raise HTTPException(400, "Set the APHA Show Number on the show before exporting")
 
-    # Two different APHA ids, doing two different jobs. A class *code* is the
-    # breed body's catalog identifier and keys on `show_types`; a registration or
-    # membership *number* is an affiliation and keys on `associations` (migration
-    # 080). Reading `show_type_id` off a registration row is what broke this
-    # endpoint — the column has not existed since 080.
-    apha_type_result = await db.execute(
-        select(ShowType).where(ShowType.code == "APHA")
-    )
-    apha_show_type = apha_type_result.scalar_one_or_none()
-    apha_association_id = await association_id_by_code(db, "APHA")
+    bodies = await show_associations(show, db)
+    if not bodies:
+        raise HTTPException(400, "This show runs under no association, so there is nothing to export for one.")
+    wanted = (association or "").strip().upper()
+    if wanted:
+        match = [(aid, code) for aid, code in bodies if (code or "").upper() == wanted]
+        if not match:
+            raise HTTPException(400, f"This show does not run under {association}.")
+        association_id, code = match[0]
+    elif len(bodies) == 1:
+        association_id, code = bodies[0]
+    else:
+        raise HTTPException(
+            400, "This show runs under more than one association. Say which one to export for."
+        )
 
-    # Fetch all entries for this show with related data
     entries_result = await db.execute(
         select(Entry)
         .join(Class, Entry.class_id == Class.id)
         .where(Class.show_id == show_id)
         .options(
-            selectinload(Entry.class_),
+            selectinload(Entry.class_).selectinload(Class.associations).selectinload(ClassAssociation.show_type),
             selectinload(Entry.exhibitor).selectinload(Exhibitor.registrations),
             selectinload(Entry.horse).selectinload(Horse.registrations),
         )
@@ -1230,23 +986,37 @@ async def apha_export(
     )
     entries = entries_result.scalars().all()
 
-    # Look up the APHA class code per class via the class_associations table.
-    apha_code_by_class: dict = {}
-    if apha_show_type:
-        for entry in entries:
-            cls = entry.class_
-            if cls.id in apha_code_by_class:
-                continue
-            code = ""
-            for assoc in cls.associations:
-                if assoc.show_type_id == apha_show_type.id:
-                    code = assoc.association_class_code or ""
-                    break
-            apha_code_by_class[cls.id] = code
+    def class_code(cls) -> str:
+        """The class's code in this body's catalog. A class *code* keys on
+        `show_types`, whose code is the body's; a registration or membership
+        *number* keys on `associations` (migration 080)."""
+        for assoc in cls.associations or []:
+            if assoc.show_type and (assoc.show_type.code or "").upper() == (code or "").upper():
+                return assoc.association_class_code or ""
+        return ""
 
-    # The number worn on each entry: the exhibitor's, or the horse's where the
-    # show numbers horses -- which is what APHA SC-160.D asks for.
+    def registration_number(horse) -> str:
+        if horse is None:
+            return ""
+        for reg in horse.registrations:
+            if reg.association_id == association_id:
+                return reg.registration_number or ""
+        return ""
+
+    def member_number(exhibitor) -> str:
+        if exhibitor is None:
+            return ""
+        for reg in exhibitor.registrations:
+            if reg.association_id == association_id:
+                return reg.member_number or ""
+        return ""
+
     numbers = await back_numbers_for_show(show_id, db)
+    views = exhibitor_views(
+        (entry.exhibitor for entry in entries),
+        await load_copies_for_show(show_id, db),
+        await hidden_at_show(db, show_id, x_user_role),
+    )
 
     output = io.StringIO()
     writer = csv.writer(output)
@@ -1255,63 +1025,26 @@ async def apha_export(
         "HORSE'S NAME", "CLASS CODE", "CLASS DESCRIPTION",
         "EXHIBITOR ID", "EXHIBITOR'S NAME",
     ])
-
     show_yr = show.start_date.year if show.start_date else ""
-
-    def apha_registration_number(horse) -> str:
-        """The horse's APHA number, off the `associations`-keyed registry."""
-        if horse is None or not apha_association_id:
-            return ""
-        for reg in horse.registrations:
-            if reg.association_id == apha_association_id:
-                return reg.registration_number or ""
-        return ""
-
-    def apha_member_number(exhibitor) -> str:
-        """The exhibitor's APHA membership number.
-
-        `exhibitor_registrations` is the registry every other affiliation reads
-        from, so it wins. `exhibitors.apha_member_number` is the pre-080 column
-        and is still the only place some records carry a number, so it stays as a
-        fallback rather than silently exporting a blank.
-        """
-        if exhibitor is None:
-            return ""
-        if apha_association_id:
-            for reg in exhibitor.registrations:
-                if reg.association_id == apha_association_id:
-                    return reg.member_number or ""
-        return exhibitor.apha_member_number or ""
-
-    # The membership number each exhibitor gave this show, where they changed
-    # it on their registration (migration 145).
-    views = exhibitor_views(
-        (entry.exhibitor for entry in entries),
-        await load_copies_for_show(show_id, db),
-        await hidden_at_show(db, show_id, x_user_role),
-    )
-
     for entry in entries:
         writer.writerow([
-            show.apha_show_number,
+            show.show_number or "",
             show_yr,
             numbers.resolve(entry.exhibitor_id, entry.horse_id) or "",
-            apha_registration_number(entry.horse),
+            registration_number(entry.horse),
             entry.horse.name if entry.horse else "",
-            apha_code_by_class.get(entry.class_.id, ""),
+            class_code(entry.class_),
             entry.class_.class_name,
-            apha_member_number(views.get(entry.exhibitor_id) or entry.exhibitor),
+            member_number(views.get(entry.exhibitor_id) or entry.exhibitor),
             entry.exhibitor.full_name,
         ])
 
-    csv_content = output.getvalue()
-    # Named for what it holds. This export carries entries, not placings — there
-    # is no place, judge or score column in it — and a file called "results" that
-    # contains none is how an office submits the wrong thing to APHA.
-    filename = f"apha_entries_{show_id}.csv"
-
+    # Named for what it holds: entries, not placings -- there is no place, judge
+    # or score column in it, and a file called "results" that contains none is
+    # how an office submits the wrong thing.
+    filename = f"{(code or 'association').lower()}_entries_{show_id}.csv"
     return StreamingResponse(
-        iter([csv_content]),
+        iter([output.getvalue()]),
         media_type="text/csv",
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )

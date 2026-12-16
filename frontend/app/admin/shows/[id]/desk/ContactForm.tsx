@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { todayIso } from '@/lib/minor';
 import { COLORS, type ExhibitorContact } from './types';
 
 /** The fields `PATCH /shows/{id}/exhibitors/{id}/contact` takes. */
@@ -13,6 +14,8 @@ export type ContactValues = {
   zip: string;
   guardian_name: string;
   guardian_phone: string;
+  /** "2012-04-03", or "" for none. */
+  date_of_birth: string;
 };
 
 /** What the form opens with. The email box is the office's own address: for an
@@ -30,6 +33,7 @@ function initialValues(contact: ExhibitorContact | undefined): ContactValues {
     zip: contact?.zip ?? '',
     guardian_name: contact?.guardian_name ?? '',
     guardian_phone: contact?.guardian_phone ?? '',
+    date_of_birth: contact?.date_of_birth ?? '',
   };
 }
 
@@ -60,7 +64,8 @@ function Field({
 }
 
 /**
- * The office typing in how to reach somebody, over the counter.
+ * The office typing in how to reach somebody, over the counter -- and their
+ * date of birth, which a division's rider ages are checked against.
  *
  * Nothing here is required — an exhibitor with no telephone is somebody the
  * office reaches another way, not paperwork anybody owes — so every box may be
@@ -172,6 +177,25 @@ export default function ContactForm({
             style={inputStyle}
           />
         </Field>
+      </div>
+
+      {/* Checked against a division's rider ages (`backend/division_ages.py`):
+          a rider with none on file is refused a division with ages. */}
+      <div className="grid gap-2 sm:grid-cols-2">
+        <Field label="Date of birth (optional)">
+          <input
+            type="date"
+            value={values.date_of_birth}
+            onChange={set('date_of_birth')}
+            min="1900-01-01"
+            max={todayIso()}
+            className={inputClass}
+            style={inputStyle}
+          />
+        </Field>
+        <p className="text-xs self-end pb-1.5" style={{ color: COLORS.muted }}>
+          Checked against a division&apos;s rider ages.
+        </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">

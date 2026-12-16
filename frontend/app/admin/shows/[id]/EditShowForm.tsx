@@ -31,10 +31,11 @@ interface Show {
   self_entry_closes: SelfEntryCloses | null;
   /** Migration 206: the last day of an `on_date` answer. */
   self_entry_closes_on?: string | null;
-  apha_show_number: string | null;
-  apha_zone: number | null;
-  show_category_id: string | null;
-  aqha_show_number: string | null;
+  /** The association's number for the show, and its region or zone, as the
+   *  show bill prints them (migration 225). Generic: the office knows which
+   *  body it runs under. */
+  show_number?: string | null;
+  region?: string | null;
   /** Migration 184. For exhibitors: the show page and the show bill. */
   public_notes?: string | null;
 }
@@ -43,20 +44,6 @@ interface ShowType {
   id: string;
   code: string;
   name: string;
-}
-
-/** APHA SC-100 / SC-105. `show_type_id` null is a generic row, offered for any
- *  show type. */
-interface ShowCategory {
-  id: string;
-  show_type_id: string | null;
-  code: string;
-  name: string;
-  min_judges: number | null;
-  max_judges: number | null;
-  judge_limit_basis: string;
-  min_days: number | null;
-  rule_reference: string | null;
 }
 
 const COLORS = {
@@ -75,7 +62,6 @@ export default function EditShowForm({
   show,
   venues,
   showTypes,
-  showCategories = [],
   officeNotes,
   ownVenueIds = [],
 }: {
@@ -84,7 +70,6 @@ export default function EditShowForm({
   /** The venues on the show's company's own list (migration 223), offered first. */
   ownVenueIds?: string[];
   showTypes: ShowType[];
-  showCategories?: ShowCategory[];
   /**
    * The office's own notes (migration 184), read from their own endpoint
    * because the show payload is public. `undefined` is "could not be read":
@@ -105,10 +90,8 @@ export default function EditShowForm({
     entry_deadline: show.entry_deadline ?? '',
     self_entry_closes: (show.self_entry_closes ?? '') as SelfEntryCloses | '',
     self_entry_closes_on: show.self_entry_closes_on ?? '',
-    apha_show_number: show.apha_show_number ?? '',
-    apha_zone: show.apha_zone === null || show.apha_zone === undefined ? '' : String(show.apha_zone),
-    show_category_id: show.show_category_id ?? '',
-    aqha_show_number: show.aqha_show_number ?? '',
+    show_number: show.show_number ?? '',
+    region: show.region ?? '',
     public_notes: show.public_notes ?? '',
     office_notes: officeNotes ?? '',
   });
@@ -140,14 +123,6 @@ export default function EditShowForm({
   }, isDirty);
 
   const selectedShowType = showTypes.find((t) => t.id === form.show_type_id);
-
-  // A category belongs to one show type, plus the generic rows that belong to
-  // none. Filtered here rather than refetched, because the show-type picker sits
-  // directly above and the list has to change the moment it does.
-  const categoriesForType = showCategories.filter(
-    (c) => c.show_type_id === null || c.show_type_id === form.show_type_id,
-  );
-  const selectedCategory = categoriesForType.find((c) => c.id === form.show_category_id);
 
   /** True once saved; false with the reason on screen. */
   const handleSave = async (): Promise<boolean> => {
@@ -184,10 +159,8 @@ export default function EditShowForm({
         entry_deadline: form.entry_deadline || null,
         self_entry_closes: form.self_entry_closes || null,
         self_entry_closes_on: form.self_entry_closes === 'on_date' ? form.self_entry_closes_on : null,
-        apha_show_number: form.apha_show_number || null,
-        apha_zone: form.apha_zone ? Number(form.apha_zone) : null,
-        show_category_id: form.show_category_id || null,
-        aqha_show_number: form.aqha_show_number || null,
+        show_number: form.show_number.trim() || null,
+        region: form.region.trim() || null,
         public_notes: form.public_notes.trim() || null,
         ...(officeNotesLoaded ? { office_notes: form.office_notes.trim() || null } : {}),
       }),
@@ -320,97 +293,43 @@ export default function EditShowForm({
           </label>
         </div>
 
-        {categoriesForType.length > 0 && (
+        {/* The association's own identifiers (migration 225), under generic
+            names: the office knows which body it runs under. Read by the
+            association export and the show's records. */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <label className="block">
             <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
-              Kind of show
-            </span>
-            <select
-              name="show_category_id"
-              value={form.show_category_id}
-              onChange={handleChange}
-              className="w-full border rounded px-3 py-2"
-              style={{ borderColor: COLORS.border }}
-            >
-              <option value="">Not stated</option>
-              {categoriesForType.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.rule_reference ? ` (${c.rule_reference})` : ''}
-                </option>
-              ))}
-            </select>
-            {selectedCategory && (
-              <span className="block text-xs mt-1" style={{ color: COLORS.muted }}>
-                {selectedCategory.min_judges === selectedCategory.max_judges
-                  ? `${selectedCategory.max_judges} judge${selectedCategory.max_judges === 1 ? '' : 's'}`
-                  : `${selectedCategory.min_judges ?? 1}\u2013${selectedCategory.max_judges} judges`}
-                {selectedCategory.judge_limit_basis === 'in_arena'
-                  ? ' in the arena at any given time'
-                  : ''}
-                {selectedCategory.min_days
-                  ? `, over ${selectedCategory.min_days} or more consecutive days`
-                  : ''}
-                .
-              </span>
-            )}
-          </label>
-        )}
-
-        {selectedShowType?.code === 'APHA' && (
-          <label className="block">
-            <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
-              APHA Show Number
+              Show number
             </span>
             <input
-              name="apha_show_number"
-              value={form.apha_show_number}
+              name="show_number"
+              value={form.show_number}
               onChange={handleChange}
+              maxLength={50}
               className="w-full border rounded px-3 py-2"
               style={{ borderColor: COLORS.border }}
-              placeholder="e.g. 2024-TX-0042"
+              placeholder={
+                selectedShowType && selectedShowType.code !== 'OPEN'
+                  ? `The ${selectedShowType.code} number, as on the show bill`
+                  : 'As printed on the show bill, if any'
+              }
             />
           </label>
-        )}
-        {selectedShowType?.code === 'APHA' && (
           <label className="block">
             <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
-              APHA Zone
+              Region or zone
             </span>
-            <select
-              name="apha_zone"
-              value={form.apha_zone}
+            <input
+              name="region"
+              value={form.region}
               onChange={handleChange}
+              maxLength={50}
               className="w-full border rounded px-3 py-2"
               style={{ borderColor: COLORS.border }}
-            >
-              <option value="">Not stated</option>
-              {Array.from({ length: 14 }, (_, i) => i + 1).map((z) => (
-                <option key={z} value={z}>Zone {z}</option>
-              ))}
-            </select>
+              placeholder="If the association numbers them"
+            />
           </label>
-        )}
-        {selectedShowType?.code === 'AQHA' && (
-          <div
-            className="border rounded p-3 space-y-3"
-            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--background)' }}
-          >
-            <label className="block">
-              <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
-                AQHA Show Number
-              </span>
-              <input
-                name="aqha_show_number"
-                value={form.aqha_show_number}
-                onChange={handleChange}
-                className="w-full border rounded px-3 py-2"
-                style={{ borderColor: COLORS.border }}
-                placeholder="As printed on the show bill"
-              />
-            </label>
-          </div>
-        )}
+        </div>
 
         {/* Its own block rather than a date among the dates: the entry deadline
             used to be an optional box here that closed nothing. It is the first

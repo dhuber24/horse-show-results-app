@@ -70,7 +70,7 @@ We may remove content, or suspend an account, that breaks this section (see sect
 
 **Published results are the Show Management Organization's.** Once published, results appear on public show pages. Questions, protests and corrections go to the Show Management Organization and, where it applies, the association. GaitDesk does not hear protests or change a Show Management Organization's results on request.
 
-**Association checks are a convenience.** Where GaitDesk holds enough information, it flags likely problems, such as an AQHA class code, a membership number, a horse's registration, a workshop date or an age. These flags can be wrong or incomplete, and they never replace an association's own rules or review. Checking eligibility, and submitting results and fees to an association, remain the Show Management Organization's and the Exhibitor's responsibility.
+**Show rules and checks are a convenience.** GaitDesk applies no association's rule book. It enforces only the rules a Show Management Organization turns on, and where it holds enough information it flags likely problems, such as a missing membership number, a horse's registration or a competition card. These rules and flags can be wrong or incomplete, and they never replace an association's own rules or review. Checking eligibility, and submitting results and fees to an association, remain the Show Management Organization's and the Exhibitor's responsibility.
 
 **Points and standings are unofficial.** High-point standings, circuit totals and similar figures in GaitDesk are worked out from the Show Management Organization's published results and settings. They are not an association's official points unless that association says so.
 

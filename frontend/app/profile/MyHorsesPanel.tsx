@@ -472,11 +472,6 @@ export default function MyHorsesPanel({ exhibitorId, initialHorses }: Props) {
                         {horse.sex}
                       </span>
                     )}
-                    {horse.is_solid_paint_bred && (
-                      <span className="text-xs px-1.5 py-0.5 rounded font-semibold" style={{ backgroundColor: 'var(--warning-bg)', color: 'var(--warning)' }}>
-                        SPB
-                      </span>
-                    )}
                     <span className="text-xs px-1.5 py-0.5 rounded font-medium" style={badgeStyle}>
                       {badgeLabel}
                     </span>

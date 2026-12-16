@@ -10,14 +10,7 @@
 // `@types/jest` to the dependency tree.
 import { describe, expect, it } from '@jest/globals';
 
-import {
-  APHA_CARD_DIVISIONS,
-  cardDivisionLabel,
-  cardDivisionsFor,
-  cardExpiry,
-  cardStanding,
-  issuesCards,
-} from './competition-cards';
+import { cardExpiry, cardKindKey, cardKindLabel, cardStanding } from './competition-cards';
 
 describe('cardExpiry', () => {
   it('is the last day of the card year', () => {
@@ -46,33 +39,22 @@ describe('cardStanding', () => {
   });
 });
 
-describe('cardDivisionsFor', () => {
-  it('gives APHA the five cards its own notice names', () => {
-    expect(cardDivisionsFor('APHA')).toEqual([...APHA_CARD_DIVISIONS]);
+describe('cardKindLabel', () => {
+  it('reads a kind as it was typed', () => {
+    expect(cardKindLabel('Novice Amateur')).toBe('Novice Amateur');
+    expect(cardKindLabel('Walk-Trot 11-18')).toBe('Walk-Trot 11-18');
   });
 
-  it('offers nothing for an association whose card rules are not on file', () => {
-    // Not the same claim as "AQHA issues no cards" — see the module comment.
-    expect(cardDivisionsFor('AQHA')).toEqual([]);
-    expect(issuesCards('AQHA')).toBe(false);
-    expect(issuesCards(null)).toBe(false);
-  });
-
-  it('does not care how the code was typed', () => {
-    expect(cardDivisionsFor(' apha ')).toEqual([...APHA_CARD_DIVISIONS]);
-  });
-
-  it('leaves out the divisions that need no card', () => {
-    const apha = cardDivisionsFor('APHA');
-    expect(apha).not.toContain('YOUTH');
-    expect(apha).not.toContain('YOUTH_WALK_TROT_5_10');
-    expect(apha).not.toContain('OPEN');
+  it('reads a code filed before migration 225 as words', () => {
+    expect(cardKindLabel('NOVICE_AMATEUR')).toBe('Novice Amateur');
+    expect(cardKindLabel('YOUTH_WALK_TROT_11_18')).toBe('Youth Walk Trot 11 18');
   });
 });
 
-describe('cardDivisionLabel', () => {
-  it('writes a division the way the rule book does', () => {
-    expect(cardDivisionLabel('YOUTH_WALK_TROT_11_18')).toBe('Youth Walk-Trot 11–18');
-    expect(cardDivisionLabel('AMATEUR_WALK_TROT')).toBe('Amateur Walk-Trot');
+describe('cardKindKey', () => {
+  it('is one card however it was typed', () => {
+    expect(cardKindKey('Novice Amateur')).toBe(cardKindKey('NOVICE_AMATEUR'));
+    expect(cardKindKey(' novice  amateur ')).toBe(cardKindKey('Novice-Amateur'));
+    expect(cardKindKey(null)).toBe('');
   });
 });

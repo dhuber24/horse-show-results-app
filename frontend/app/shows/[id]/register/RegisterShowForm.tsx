@@ -482,10 +482,11 @@ export default function RegisterShowForm({
             showId={showId}
             horses={horses}
             otherProfileHorses={preview.other_profile_horses ?? []}
-            // Only a show whose association asks. Elsewhere it is a field with
-            // no reader, and a form that asks for what nothing consumes is how
-            // people learn to skim past the questions that matter.
-            needsRelationship={show.show_type_code === 'APHA'}
+            // Only a show with a division that asks (Show Rules, migration 225).
+            // Elsewhere it is a field with no reader, and a form that asks for
+            // what nothing consumes is how people learn to skim past the
+            // questions that matter.
+            needsRelationship={preview.classes.some((c) => c.requirements?.requires_relationship_to_owner)}
             showTypeCode={show.show_type_code}
           />
           {signupError && (

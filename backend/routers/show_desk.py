@@ -43,6 +43,9 @@ excluded, as they are on Financials: the desk carries every exhibitor's balance.
 """
 from __future__ import annotations
 
+from division_ages import age_limits
+from division_requirements import requirements_summary
+
 import logging
 from datetime import datetime, timezone
 from typing import Optional
@@ -96,7 +99,6 @@ from exhibitor_merge import (
     unanswered,
 )
 from horse_rider_rules import show_rules
-from rules.apha import division_for_class
 from teams import is_team_class, team_out, teammates_of
 from stabling import stall_checks_for_roster
 from self_entry import signup_open
@@ -244,7 +246,6 @@ async def get_desk(
             ),
             "sire_name": horse.sire_name if horse else None,
             "dam_name": horse.dam_name if horse else None,
-            "apha_division": entry.apha_division,
             "is_disqualified": entry.is_disqualified,
             # The rest of the team and who is still to be named on it -- a
             # flag the desk shows, never a refusal (`backend/teams.py`).
@@ -464,17 +465,14 @@ async def get_desk(
                 "is_free": cls.is_free,
                 "discipline_name": cls.discipline.name if cls.discipline else None,
                 "division_name": cls.division.name if cls.division else None,
-                # The APHA division an entry in this class is filed under — the
-                # same answer `POST .../entries` fills in, from the same
-                # function. The desk states it rather than asking, and its Novice
-                # check reads it. Only at an APHA show.
-                "apha_division": (
-                    division_for_class(
-                        cls.division.name if cls.division else None, cls.class_name
-                    )
-                    if show_type_code == "APHA"
-                    else None
-                ),
+                # What the class's division asks of an entry (Show Rules,
+                # migration 225), for the desk to ask: None when nothing.
+                "requirements": requirements_summary(cls.division),
+                # The division's rider ages and the day they are counted on
+                # here (`division_ages.age_limits`), so the entry form can grey
+                # out a class its rider is outside before the press. None for
+                # a division without ages.
+                "age_rule": age_limits(cls.division, show.start_date),
                 "entry_count": entry_count_by_class.get(cls.id, 0),
                 "team_size": cls.team_size if is_team_class(cls) else None,
                 # The show lets a horse into this class more than once
@@ -778,6 +776,8 @@ async def create_exhibitor_at_desk(
         full_name=f"{first} {last}",
         email=email,
         phone=(body.phone or "").strip() or None,
+        # What a division's rider ages are checked against (`division_ages`).
+        date_of_birth=body.date_of_birth,
         created_by_user_id=safe_uuid(x_user_id),
     )
     db.add(exhibitor)

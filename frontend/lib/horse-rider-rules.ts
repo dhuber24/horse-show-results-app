@@ -9,6 +9,8 @@
  * (migration 213).
  */
 
+import { judgingSummary, type Judging } from '@/lib/show-rules';
+
 type ClassLike = {
   score_type?: string | null;
   team_size?: number | null;
@@ -40,12 +42,16 @@ export type RuleName = 'horses_per_rider' | 'riders_per_horse';
  *  and whether some classes take a horse more than once (migration 213). */
 export type HorseRiderSummary = Record<RuleName, RuleMode> & { horse_more_than_once?: boolean };
 
-/** A refusal from an entry door under these rules, and whether the desk may
- *  enter anyway. */
+/** A refusal from an entry door under these rules -- or a division's ages
+ *  (`backend/division_ages.py`), which refuse the same way -- and whether the
+ *  desk may enter anyway. */
 export function horseRiderRefusal(detail: unknown): { message: string; overridable: boolean } | null {
   const d = detail as { code?: string; message?: string; overridable?: boolean } | null;
   if (!d || typeof d !== 'object' || d.code !== 'HORSE_RIDER_RULE') return null;
-  return { message: d.message ?? "That entry breaks this show's horse and rider rules.", overridable: Boolean(d.overridable) };
+  return {
+    message: d.message ?? "That entry breaks one of this show's own entry rules.",
+    overridable: Boolean(d.overridable),
+  };
 }
 
 const BY: Record<Exclude<RuleMode, 'none'>, string> = {
@@ -54,11 +60,14 @@ const BY: Record<Exclude<RuleMode, 'none'>, string> = {
   division_discipline: 'by division and event',
 };
 
-/** The step's line on the setup checklist. */
-export function rulesHint(rules: HorseRiderSummary | null): string {
-  if (!rules) return 'Not answered yet — how many horses a rider may show, and how many riders a horse.';
+/** The Show Rules step's line on the setup checklist: its Horses & Riders
+ *  answers, and its Judging & Results rules where any is on. */
+export function rulesHint(rules: HorseRiderSummary | null, judging: Judging | null = null): string {
+  const judged =
+    judging && (judging.places_required != null || judging.ties_must_be_broken) ? ` ${judgingSummary(judging)}` : '';
+  if (!rules) return `Not answered yet — how many horses a rider may show, and how many riders a horse.${judged}`;
   const part = (mode: RuleMode, what: string) => (mode === 'none' ? `no ${what} rule` : `${what} ${BY[mode]}`);
   const text = `${part(rules.horses_per_rider, 'horses per rider')}; ${part(rules.riders_per_horse, 'riders per horse')}.`;
   const again = rules.horse_more_than_once ? ' A horse may go more than once in some classes.' : '';
-  return text.charAt(0).toUpperCase() + text.slice(1) + again;
+  return text.charAt(0).toUpperCase() + text.slice(1) + again + judged;
 }

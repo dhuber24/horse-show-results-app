@@ -72,3 +72,22 @@ def asked_of(records: Iterable, association_ids: set) -> list:
     show.
     """
     return [r for r in records if r.association_id in association_ids]
+
+
+async def membership_associations(show, db: AsyncSession) -> list[tuple]:
+    """The bodies whose membership numbers the show asks exhibitors for: every
+    body it runs under, while its Show Rules check membership numbers
+    (`shows.requires_membership_card_check`), and none once the office has
+    turned that off -- it is then managed outside GaitDesk."""
+    if not getattr(show, "requires_membership_card_check", True):
+        return []
+    return await show_associations(show, db)
+
+
+async def registration_associations(show, db: AsyncSession) -> list[tuple]:
+    """The bodies whose registration numbers a horse is flagged without: every
+    body the show runs under, while its Show Rules check registration papers
+    (`shows.requires_registration_papers_check`), and none once it is off."""
+    if not getattr(show, "requires_registration_papers_check", True):
+        return []
+    return await show_associations(show, db)

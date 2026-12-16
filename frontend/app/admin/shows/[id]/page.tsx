@@ -18,17 +18,11 @@ import TestingOnlyToggle from '@/components/TestingOnlyToggle';
 import { registrationAnswered } from '@/lib/registration-window';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import VenueMapLink from '@/components/VenueMapLink';
-import ValidationIssues, { ValidationResult } from '@/components/ValidationIssues';
-import AphaMinimums from './AphaMinimums';
 import { featureDeclined, featureStepHref } from '../_wizard/steps';
 import { fetchStepCounts } from './setup/_lib/fetchStepCounts';
 import { showSections, type ShowSection as Tile } from './sections';
 import { BOARD_NOT_LIVE, boardReadable } from '@/lib/show-board';
-import {
-  RESULTS_BANDS,
-  AphaResultsWindow,
-  AphaShowMinimums,
-} from '@/lib/apha';
+import { exportBodies } from '@/lib/association-export';
 
 /**
  * A tile whose setup step was skipped (migration 154): the show said it does not
@@ -125,7 +119,7 @@ function DisabledTile({ tile, reason }: { tile: Tile; reason: string }) {
 }
 
 /**
- * The APHA export at a show whose company is on GaitDesk Basic (migration 168).
+ * The association export at a show whose company is on GaitDesk Basic (migration 168).
  * The section stays, so the office knows the export exists and what it needs;
  * the endpoint refuses a Basic show itself (`require_show_feature`).
  */
@@ -134,7 +128,7 @@ function AssociationExportLocked({ plan, mine }: { plan: ShowPlan | null; mine: 
   return (
     <div className="flex flex-col sm:flex-row sm:items-center gap-3">
       <p className="text-sm flex-1" style={{ color: 'var(--muted)' }}>
-        Exporting results in APHA&apos;s format is part of GaitDesk Pro
+        Exporting entries in an association&apos;s format is part of GaitDesk Pro
         {plan?.company_name ? `, and ${plan.company_name} is on ${plan.plan_label}` : ''}.
         {!scope && ' Ask the show’s manager about upgrading.'}
       </p>
@@ -142,16 +136,6 @@ function AssociationExportLocked({ plan, mine }: { plan: ShowPlan | null; mine: 
     </div>
   );
 }
-
-// Both readiness endpoints return the same shape, which is why the issue list
-// is one component. APHA adds its checklists on top, because a checklist is not
-// a finding — it is still true when nothing is wrong.
-type AphaValidationData = ValidationResult & {
-  minimums: AphaShowMinimums | null;
-  category_requirements: string[];
-  results_window: AphaResultsWindow | null;
-  results_requirements: string[];
-};
 
 async function fetchScribeNames(
   showId: string,
@@ -175,18 +159,6 @@ async function fetchOfficeNotes(showId: string): Promise<string | null> {
   if (!res.ok) return null;
   const body = await readJsonBody(res);
   return (body?.office_notes as string | null | undefined) ?? null;
-}
-
-async function getAssociationValidation(
-  showId: string,
-  association: 'aqha' | 'apha',
-  headers: Record<string, string>,
-) {
-  const res = await fetch(`${API_URL}/shows/${showId}/${association}-validation`, {
-    headers,
-    cache: 'no-store',
-  });
-  return res.ok ? res.json() : null;
 }
 
 /** Whether the show is testing-only (migration 221). Admin only. */
@@ -213,8 +185,6 @@ export default async function AdminShowPage({ params }: { params: Promise<{ id: 
   const isShowAdmin = user?.role === 'SHOW_SECRETARY';
 
   let scribeNames: string[] = [];
-  let aqhaValidation: ValidationResult | null = null;
-  let aphaValidation: AphaValidationData | null = null;
   let showPlan: ShowPlan | null = null;
   let mine: MyFeatures = NO_FEATURES;
   let isTesting = false;
@@ -229,16 +199,13 @@ export default async function AdminShowPage({ params }: { params: Promise<{ id: 
     scribeNames = await fetchScribeNames(id, headers);
     // Testing-only (migration 221) is a GaitDesk admin's flag alone.
     if (isAdmin) isTesting = await fetchIsTesting(id, headers);
-    if (show.show_type_code === 'AQHA') {
-      aqhaValidation = await getAssociationValidation(id, 'aqha', headers);
-    } else if (show.show_type_code === 'APHA') {
-      aphaValidation = await getAssociationValidation(id, 'apha', headers);
-    }
   }
 
-  // The APHA export is GaitDesk Pro (migration 168), and the show's plan --
-  // not the caller's -- decides it, for whichever office role is reading.
-  if (show.show_type_code === 'APHA') {
+  // The association export is GaitDesk Pro (migration 168), and the show's
+  // plan -- not the caller's -- decides it, for whichever office role is reading.
+  // Offered for every body the show runs under (migration 225).
+  const bodies = exportBodies(show);
+  if (bodies.length > 0) {
     const authHeaders = await getAuthHeaders();
     [showPlan, mine] = await Promise.all([fetchShowPlan(id, authHeaders), fetchMyFeatures(authHeaders)]);
   }
@@ -371,144 +338,47 @@ export default async function AdminShowPage({ params }: { params: Promise<{ id: 
         ))}
       </div>
 
-      {show.show_type_code === 'APHA' && (
-        <div className="border rounded-lg p-4" style={{ borderColor: 'var(--border)' }}>
-          <h2 className="font-semibold mb-2" style={{ color: 'var(--foreground)' }}>APHA Submission</h2>
+      {bodies.length > 0 && (
+        <div className="border rounded-lg p-4 space-y-3" style={{ borderColor: 'var(--border)' }}>
+          <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>Association Export</h2>
+          <p className="text-sm" style={{ color: 'var(--muted)' }}>
+            Show #:{' '}
+            <span className="font-mono" style={{ color: 'var(--foreground)' }}>{show.show_number || 'Not set'}</span>
+            {show.region ? (
+              <>
+                {' '}· Region:{' '}
+                <span className="font-mono" style={{ color: 'var(--foreground)' }}>{show.region}</span>
+              </>
+            ) : null}
+          </p>
           {!showHasFeature(showPlan, ASSOCIATION_EXPORT) ? (
             <AssociationExportLocked plan={showPlan} mine={mine} />
-          ) : show.apha_show_number ? (
-            <div className="flex items-center gap-4">
-              <span className="text-sm" style={{ color: 'var(--muted)' }}>
-                Show #: <span className="font-mono font-medium" style={{ color: 'var(--foreground)' }}>{show.apha_show_number}</span>
-              </span>
-              <a
-                href={`/api/shows/${id}/apha-export`}
-                download
-                className="px-4 py-2 rounded text-sm font-medium"
-                style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}
-              >
-                Export APHA Results (CSV)
-              </a>
-            </div>
           ) : (
-            <p className="text-sm" style={{ color: 'var(--muted)' }}>
-              Set the APHA Show Number in{' '}
-              <a href={`/admin/shows/${id}/edit`} className="hover:underline" style={{ color: 'var(--accent)' }}>
-                Edit Show Details
-              </a>{' '}
-              to enable export.
-            </p>
-          )}
-        </div>
-      )}
-
-      {show.show_type_code === 'AQHA' && (
-        <div className="border rounded-lg p-4 space-y-3" style={{ borderColor: 'var(--border)' }}>
-          <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>AQHA Show</h2>
-          <p className="text-sm" style={{ color: 'var(--muted)' }}>
-            Show #: <span className="font-mono" style={{ color: 'var(--foreground)' }}>{show.aqha_show_number || 'Not set'}</span>
-          </p>
-          {aqhaValidation && <ValidationIssues label="AQHA validation" data={aqhaValidation} />}
-          <a href={`/admin/shows/${id}/edit`} className="text-sm hover:underline" style={{ color: 'var(--accent)' }}>
-            Update AQHA show details
-          </a>
-        </div>
-      )}
-
-      {show.show_type_code === 'APHA' && (
-        <div className="border rounded-lg p-4 space-y-3" style={{ borderColor: 'var(--border)' }}>
-          <div className="flex items-center justify-between gap-3">
-            <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>APHA Show</h2>
-            {/* Every show is taken as already approved; the number is shown
-                because the results export refuses without it. */}
-            <span
-              className="text-xs font-mono px-2 py-1 rounded"
-              style={
-                show.apha_show_number
-                  ? { backgroundColor: 'var(--success-bg)', color: 'var(--success)' }
-                  : { backgroundColor: 'var(--warning-bg)', color: 'var(--warning)' }
-              }
-            >
-              {show.apha_show_number ? `SHOW #${show.apha_show_number}` : 'NO SHOW NUMBER'}
-            </span>
-          </div>
-
-          <p className="text-sm" style={{ color: 'var(--muted)' }}>
-            {show.show_category
-              ? `${show.show_category.name} (${show.show_category.rule_reference ?? 'SC-105'})`
-              : 'Kind of show not stated'}
-          </p>
-
-          {aphaValidation?.minimums && <AphaMinimums minimums={aphaValidation.minimums} />}
-
-          {/* SC-125. Rendered only once the show's last day has passed, which is
-              also when `results_window` starts being non-null: before then there
-              is nothing to file, and eight lines about submission would sit on
-              the dashboard for eleven months teaching people to skip the panel. */}
-          {aphaValidation?.results_window && (
-            <div className="rounded p-3 text-sm space-y-1" style={{ backgroundColor: 'var(--background)', color: 'var(--text-deep)' }}>
-              <p className="font-medium" style={{ color: 'var(--foreground)' }}>
-                Filing the results (SC-125)
-              </p>
-              <p>
-                <span className="text-xs" style={{ color: 'var(--muted)' }}>Due </span>
-                <span className="font-mono">{aphaValidation.results_window.due}</span>
-                <span className="text-xs" style={{ color: 'var(--muted)' }}>
-                  {' '}·{' '}
-                  {aphaValidation.results_window.days_remaining >= 0
-                    ? `${aphaValidation.results_window.days_remaining} days left`
-                    : `${-aphaValidation.results_window.days_remaining} days ago`}
-                </span>
-              </p>
-              <p
-                className="font-medium"
-                style={{
-                  color:
-                    RESULTS_BANDS[aphaValidation.results_window.band].tone === 'bad'
-                      ? 'var(--error)'
-                      : RESULTS_BANDS[aphaValidation.results_window.band].tone === 'warn'
-                        ? 'var(--warning)'
-                        : 'var(--success)',
-                }}
-              >
-                {RESULTS_BANDS[aphaValidation.results_window.band].label}
-              </p>
-              <ul className="space-y-1 list-disc pl-4 pt-1">
-                {aphaValidation.results_requirements.map((note, index) => (
-                  <li key={index}>{note}</li>
+            <>
+              {/* One file per body the show runs under: each body's own class
+                  codes, registration and membership numbers (migration 225). */}
+              <div className="flex flex-wrap gap-2">
+                {bodies.map((code) => (
+                  <a
+                    key={code}
+                    href={`/api/shows/${id}/association-export?association=${encodeURIComponent(code)}`}
+                    download
+                    className="px-4 py-2 rounded text-sm font-medium"
+                    style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}
+                  >
+                    Export {code} Entries (CSV)
+                  </a>
                 ))}
-              </ul>
-              <p className="text-xs pt-1" style={{ color: 'var(--muted)' }}>
-                The app cannot see a postmark. This is the calendar, not a claim
-                that anything is outstanding.
+              </div>
+              <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                One row per entry: show number and year, back number, the horse&apos;s registration number,
+                class code and name, and the exhibitor&apos;s membership number with that association.
+                {!show.show_number && ' The show number column stays empty until one is set.'}
               </p>
-            </div>
+            </>
           )}
-
-          {aphaValidation && <ValidationIssues label="APHA readiness" data={aphaValidation} />}
-
-          {/* SC-100 / SC-105 conditions the app cannot check — regional club
-              sponsorship, the per-year caps, clinician approval. Text rather
-              than findings: an item nobody can ever clear would train the office
-              to scroll past the list above it. */}
-          {aphaValidation && aphaValidation.category_requirements.length > 0 && (
-            <div className="rounded p-3 text-sm space-y-1" style={{ backgroundColor: 'var(--background)' }}>
-              <p className="font-medium" style={{ color: 'var(--foreground)' }}>
-                Not checked here
-              </p>
-              <ul className="space-y-1 list-disc pl-4" style={{ color: 'var(--text-deep)' }}>
-                {aphaValidation.category_requirements.map((note, index) => (
-                  <li key={index}>{note}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <p className="text-xs" style={{ color: 'var(--muted)' }}>
-            Read-only. Nothing here is filed with APHA.
-          </p>
           <a href={`/admin/shows/${id}/edit`} className="text-sm hover:underline" style={{ color: 'var(--accent)' }}>
-            Update APHA show details
+            Update show number and region
           </a>
         </div>
       )}

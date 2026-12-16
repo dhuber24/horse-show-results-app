@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { errorMessage } from '@/lib/api-error';
+import { todayIso } from '@/lib/minor';
 import { type AssociationOption, type LookupOption } from './StaffAddHorseForm';
 import { COLORS, type OnlineSignup } from './types';
 
@@ -106,6 +107,8 @@ export default function AddExhibitorForm({
     last_name: string;
     email: string;
     phone: string;
+    /** "2012-04-03" or "": what a division's rider ages are checked against. */
+    date_of_birth: string;
   } | null>(null);
 
   /** Set once the record exists, which is what turns the horse form on. */
@@ -175,6 +178,7 @@ export default function AddExhibitorForm({
       last_name: rest.join(' '),
       email: '',
       phone: '',
+      date_of_birth: '',
     });
     setError(null);
   };
@@ -192,6 +196,7 @@ export default function AddExhibitorForm({
         last_name: draft.last_name.trim(),
         email: draft.email.trim() || null,
         phone: draft.phone.trim() || null,
+        date_of_birth: draft.date_of_birth || null,
         acknowledge_email_on_file: somebodyElse,
       }),
     });
@@ -324,6 +329,24 @@ export default function AddExhibitorForm({
             <input
               value={draft.phone}
               onChange={(e) => setDraft({ ...draft, phone: e.target.value })}
+              className="w-full border rounded px-2 py-1.5 text-sm mt-0.5"
+              style={{ borderColor: COLORS.border, color: COLORS.text }}
+            />
+          </label>
+        </div>
+
+        {/* Checked against a division's rider ages: without one, a division
+            with ages refuses them until the office enters them anyway. */}
+        <div className="grid grid-cols-2 gap-2">
+          <label className="text-xs" style={{ color: COLORS.muted }}>
+            Date of birth <span style={{ color: COLORS.muted }}>(optional)</span>
+            <input
+              type="date"
+              value={draft.date_of_birth}
+              min="1900-01-01"
+              max={todayIso()}
+              onChange={(e) => setDraft({ ...draft, date_of_birth: e.target.value })}
+              title="Checked against a division's rider ages."
               className="w-full border rounded px-2 py-1.5 text-sm mt-0.5"
               style={{ borderColor: COLORS.border, color: COLORS.text }}
             />

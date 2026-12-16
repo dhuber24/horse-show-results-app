@@ -18,6 +18,9 @@ const GROUP_HINTS: Record<AssociationType, string> = {
 export interface CertEntry {
   association_id: string;
   secretary_id_number: string;
+  /** When the certification or its workshop was last completed, as a
+   *  `YYYY-MM-DD` date, or '' for not said (migration 225). */
+  completed_on: string;
 }
 
 /**
@@ -45,14 +48,14 @@ export default function CertificationPicker({
   const toggle = (assoc: AssociationOption) => {
     const next = { ...value };
     if (next[assoc.id]) delete next[assoc.id];
-    else next[assoc.id] = { association_id: assoc.id, secretary_id_number: '' };
+    else next[assoc.id] = { association_id: assoc.id, secretary_id_number: '', completed_on: '' };
     onChange(next);
   };
 
-  const setNumber = (associationId: string, secretary_id_number: string) => {
+  const setField = (associationId: string, field: 'secretary_id_number' | 'completed_on', text: string) => {
     onChange({
       ...value,
-      [associationId]: { ...value[associationId], secretary_id_number },
+      [associationId]: { ...value[associationId], [field]: text },
     });
   };
 
@@ -104,7 +107,8 @@ export default function CertificationPicker({
                     </span>
                   </label>
                   {checked && (
-                    <div className="mt-2 pl-7">
+                    <div className="mt-2 pl-7 grid gap-2 sm:grid-cols-2">
+                      <div>
                       <label
                         htmlFor={`cert-number-${assoc.id}`}
                         className="block text-xs mb-1"
@@ -116,7 +120,7 @@ export default function CertificationPicker({
                       <input
                         id={`cert-number-${assoc.id}`}
                         value={value[assoc.id].secretary_id_number}
-                        onChange={(e) => setNumber(assoc.id, e.target.value)}
+                        onChange={(e) => setField(assoc.id, 'secretary_id_number', e.target.value)}
                         disabled={disabled}
                         placeholder="If you have one to hand"
                         className="w-full border rounded px-3 py-1.5 text-sm"
@@ -126,6 +130,31 @@ export default function CertificationPicker({
                           color: 'var(--foreground)',
                         }}
                       />
+                      </div>
+                      {/* Some bodies certify through a workshop that has to be
+                          kept current; the date is recorded, never checked. */}
+                      <div>
+                        <label
+                          htmlFor={`cert-completed-${assoc.id}`}
+                          className="block text-xs mb-1"
+                          style={{ color: 'var(--text-deep)' }}
+                        >
+                          Completed on <span style={{ color: 'var(--muted)' }}>(optional)</span>
+                        </label>
+                        <input
+                          id={`cert-completed-${assoc.id}`}
+                          type="date"
+                          value={value[assoc.id].completed_on}
+                          onChange={(e) => setField(assoc.id, 'completed_on', e.target.value)}
+                          disabled={disabled}
+                          className="w-full border rounded px-3 py-1.5 text-sm"
+                          style={{
+                            borderColor: 'var(--border)',
+                            backgroundColor: 'var(--surface)',
+                            color: 'var(--foreground)',
+                          }}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>

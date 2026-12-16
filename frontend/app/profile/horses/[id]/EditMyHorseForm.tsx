@@ -16,7 +16,7 @@ interface Breed { id: string; name: string; }
 interface HorseColor { id: string; name: string; }
 interface HorsePattern { id: string; name: string; }
 interface Association { id: string; code: string; name: string; association_type: AssociationType; }
-interface Registration { id: string; association_id: string; association_code: string; association_name: string; association_type: AssociationType; registration_number: string; }
+interface Registration { id: string; association_id: string; association_code: string; association_name: string; association_type: AssociationType; registration_number: string; registration_type?: string | null; }
 interface Rider { exhibitor_id: string; full_name: string; }
 interface ExhibitorName { id: string; full_name: string; }
 
@@ -40,7 +40,6 @@ interface Horse {
   breed_names?: string[];
   color_id: string | null;
   pattern_id: string | null;
-  is_solid_paint_bred: boolean;
   age: number | null;
 }
 
@@ -96,6 +95,9 @@ function RegistrationRow({ reg, onRemove }: { reg: Registration; onRemove?: () =
       <div>
         <span className="font-mono text-sm font-semibold" style={{ color: 'var(--accent)' }}>{reg.association_code}</span>
         <span className="text-sm ml-2" style={{ color: 'var(--foreground)' }}>{reg.registration_number}</span>
+        {reg.registration_type && (
+          <span className="text-xs ml-2" style={{ color: 'var(--text-deep)' }}>{reg.registration_type}</span>
+        )}
         <span className="text-xs ml-2" style={{ color: 'var(--muted)' }}>{reg.association_name}</span>
         <span className="ml-2"><AssociationTypeBadge type={reg.association_type} /></span>
       </div>
@@ -144,7 +146,6 @@ export default function EditMyHorseForm({
     breed_ids: horse.breed_ids ?? (horse.breed_id ? [horse.breed_id] : []),
     color_id: horse.color_id ?? '',
     pattern_id: horse.pattern_id ?? '',
-    is_solid_paint_bred: horse.is_solid_paint_bred,
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -160,7 +161,9 @@ export default function EditMyHorseForm({
   const [associations, setAssociations] = useState<Association[]>([]);
   const [exhibitorNames, setExhibitorNames] = useState<ExhibitorName[]>([]);
   const [registrations, setRegistrations] = useState<Registration[]>(initialRegs);
-  const [newReg, setNewReg] = useState({ association_id: '', registration_number: '' });
+  // The registry's own type for the papers ("Solid Paint-Bred", "Appendix"),
+  // optional (migration 225).
+  const [newReg, setNewReg] = useState({ association_id: '', registration_number: '', registration_type: '' });
   const [regError, setRegError] = useState<string | null>(null);
   const [addingReg, setAddingReg] = useState(false);
   const [newRiderId, setNewRiderId] = useState('');
@@ -222,7 +225,6 @@ export default function EditMyHorseForm({
         breed_ids: form.breed_ids,
         color_id: form.color_id || null,
         pattern_id: form.pattern_id || null,
-        is_solid_paint_bred: form.is_solid_paint_bred,
       }),
     });
     setSaving(false);
@@ -277,13 +279,17 @@ export default function EditMyHorseForm({
     const res = await fetch(`/api/horses/${horse.id}/registrations`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ association_id: newReg.association_id, registration_number: trimmed }),
+      body: JSON.stringify({
+        association_id: newReg.association_id,
+        registration_number: trimmed,
+        registration_type: newReg.registration_type.trim() || null,
+      }),
     });
     setAddingReg(false);
     if (res.ok) {
       const created = await res.json();
       setRegistrations((prev) => [...prev, created]);
-      setNewReg({ association_id: '', registration_number: '' });
+      setNewReg({ association_id: '', registration_number: '', registration_type: '' });
     } else {
       const err = await res.json().catch(() => ({}));
       setRegError(err.detail ?? 'Failed to add registration.');
@@ -459,16 +465,6 @@ export default function EditMyHorseForm({
                 </select>
                 <p className="text-xs mt-1" style={{ color: 'var(--text-dimmed)' }}>A Paint has both — the papers say something like &ldquo;Bay Tobiano&rdquo;.</p>
               </div>
-              <div className="flex items-center gap-2 sm:col-span-2">
-                <input
-                  type="checkbox"
-                  id="spb_edit"
-                  checked={form.is_solid_paint_bred}
-                  onChange={(e) => setForm((prev) => ({ ...prev, is_solid_paint_bred: e.target.checked }))}
-                  className="h-4 w-4"
-                />
-                <label htmlFor="spb_edit" className="text-sm" style={{ color: 'var(--muted)' }}>Solid Paint-Bred (SPB)</label>
-              </div>
             </div>
             {saveRow('details')}
           </>
@@ -490,13 +486,6 @@ export default function EditMyHorseForm({
             />
             <ReadOnlyField label="Color" value={colors.find((c) => c.id === form.color_id)?.name} />
             <ReadOnlyField label="Pattern" value={patterns.find((p) => p.id === form.pattern_id)?.name} />
-            {form.is_solid_paint_bred && (
-              <div className="sm:col-span-2">
-                <dd className="text-xs px-1.5 py-0.5 rounded inline-block font-semibold" style={OWNER_BADGE}>
-                  Solid Paint-Bred (SPB)
-                </dd>
-              </div>
-            )}
           </dl>
         )}
       </TabPanel>
@@ -639,6 +628,16 @@ export default function EditMyHorseForm({
             <div className="flex-1 min-w-[160px]">
               <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Registration / Member #</label>
               <input value={newReg.registration_number} onChange={(e) => setNewReg((p) => ({ ...p, registration_number: e.target.value }))} placeholder="e.g. 1234567" className="w-full border rounded px-3 py-2 text-sm" />
+            </div>
+            <div className="flex-1 min-w-[140px]">
+              <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Registration type</label>
+              <input
+                value={newReg.registration_type}
+                onChange={(e) => setNewReg((p) => ({ ...p, registration_type: e.target.value }))}
+                placeholder="Optional, as on the papers"
+                maxLength={60}
+                className="w-full border rounded px-3 py-2 text-sm"
+              />
             </div>
             <button onClick={handleAddReg} disabled={addingReg} className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50" style={PRIMARY_BUTTON}>
               {addingReg ? 'Adding...' : 'Add'}

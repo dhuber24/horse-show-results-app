@@ -1,50 +1,47 @@
 /**
- * Competition cards — which associations issue them, and the one date they all
+ * Competition cards — an Amateur card, a Novice card — and the one date they
  * expire on.
  *
- * APHA gates five divisions on a card rather than on age or membership alone,
- * and every one of them runs 1 January to 31 December and is renewed annually:
- * "Amateur cards run January 1–December 31 and must be renewed annually"
- * (apha.com/competition/amateurs), and on APHA's own entry form, "ALL APHA
- * AMATEUR, NOVICE AMATEUR, AMATEUR WALK TROT, NOVICE YOUTH AND YOUTH WALK TROT
- * 11-18 CARDS EXPIRE DECEMBER 31ST".
+ * A card is issued to a member of an association, for a kind of division, for
+ * one competition year: it runs 1 January to 31 December and is renewed
+ * annually. So the exhibitor is asked for a **year**, never a date.
+ * `cardExpiry()` is here only to print what the backend already derived; the
+ * row's authority is its year.
  *
- * So the exhibitor is asked for a **year**, never a date. `cardExpiry()` is here
- * only to print what the backend already derived; the row's authority is its
- * year. YOUTH and Youth Walk-Trot 5–10 are deliberately not on the list — APHA's
- * notice does not name them, youth eligibility being age and youth membership.
- *
- * Mirrors `CARD_DIVISIONS_BY_ASSOCIATION` in `backend/competition_cards.py`,
- * which is what checks a card that arrives. Keep the two in step: an
- * association absent from both issues no card this app can describe, which is
- * not the same claim as issuing none.
+ * The kind is free text in the office's or the exhibitor's own words (migration
+ * 225). Which divisions ask for a card, and of which kind, is the show
+ * organizer's answer (Show Rules, Entry Requirements); the backend matches
+ * kinds ignoring case, spaces and punctuation (`card_kind_key` in
+ * `backend/division_requirements.py`), so "Novice Amateur" and "novice amateur"
+ * are one card.
  */
-import { divisionLabel } from './apha';
 
-export const APHA_CARD_DIVISIONS = [
-  'AMATEUR',
-  'NOVICE_AMATEUR',
-  'AMATEUR_WALK_TROT',
-  'NOVICE_YOUTH',
-  'YOUTH_WALK_TROT_11_18',
-] as const;
+/** The longest kind the backend takes (`MAX_KIND_LENGTH`). */
+export const MAX_CARD_KIND_LENGTH = 60;
 
-export const CARD_DIVISIONS_BY_ASSOCIATION: Record<string, readonly string[]> = {
-  APHA: APHA_CARD_DIVISIONS,
-};
+/** Suggestions for the kind box, not a list it is held to. */
+export const COMMON_CARD_KINDS = ['Amateur', 'Novice Amateur', 'Youth', 'Novice Youth', 'Walk-Trot'] as const;
 
-/** The divisions this association issues a card for. Empty is a real answer. */
-export function cardDivisionsFor(associationCode: string | null | undefined): readonly string[] {
-  if (!associationCode) return [];
-  return CARD_DIVISIONS_BY_ASSOCIATION[associationCode.trim().toUpperCase()] ?? [];
+/**
+ * How a stored kind reads. A card filed before migration 225 carries an
+ * upper-case code ("NOVICE_AMATEUR"), which reads as words. Mirrors
+ * `card_kind_label` in `backend/division_requirements.py`.
+ */
+export function cardKindLabel(kind: string): string {
+  if (kind && kind === kind.toUpperCase() && /[A-Z]/.test(kind)) {
+    return kind
+      .split('_')
+      .filter(Boolean)
+      .map((part) => part.charAt(0) + part.slice(1).toLowerCase())
+      .join(' ');
+  }
+  return kind;
 }
 
-export function issuesCards(associationCode: string | null | undefined): boolean {
-  return cardDivisionsFor(associationCode).length > 0;
+/** Two kinds are one card when they match ignoring case, spaces and punctuation. */
+export function cardKindKey(kind: string | null | undefined): string {
+  return (kind ?? '').toLowerCase().replace(/[^0-9a-z]+/g, '');
 }
-
-/** How a card division reads on screen. Borrowed, not restated. */
-export const cardDivisionLabel = divisionLabel;
 
 /** 31 December of the competition year — the whole rule. */
 export function cardExpiry(validYear: number): string {

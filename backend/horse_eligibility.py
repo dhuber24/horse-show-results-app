@@ -95,8 +95,8 @@ def registration_codes(registrations: Iterable) -> list[str]:
 
 # -- How this exhibitor is entitled to show this horse -------------------------
 #
-# APHA AM-300.E and YP-015 want the relationship to the horse's *owner* on every
-# Amateur and Youth entry. Most of the time there is nothing to ask: the
+# A division whose Show Rules ask for it (migration 225) wants the rider's
+# relationship to the horse's *owner* on every entry. Most of the time there is nothing to ask: the
 # exhibitor owns the horse, and `horses.owner_exhibitor_id` already says so.
 #
 # What the app cannot derive is the other case. When somebody else owns the
@@ -107,8 +107,8 @@ def registration_codes(registrations: Iterable) -> list[str]:
 #
 # Do not try to infer the second case from `exhibitors.parent_guardian_name`
 # matching `horses.owner_name`. That is a guess at identity from free text and
-# then a guess at which parent, and the wrong answer goes onto an entry APHA
-# reads as a statement of eligibility.
+# then a guess at which parent, and the wrong answer goes onto an entry an
+# association reads as a statement of eligibility.
 
 SELF_RELATIONSHIP = "Self"
 

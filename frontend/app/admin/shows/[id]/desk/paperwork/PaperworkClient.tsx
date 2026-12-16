@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import FoldingSection from '@/components/FoldingSection';
@@ -32,7 +33,11 @@ import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '../../setup/
  * (migrations 138 and 160), all on by default because that is what every show
  * did before. A card, papers or age check that is off leaves the desk
  * entirely; the health originals are the exception, because a health sign-off
- * clears the horse's flag even where the show did not ask for one.
+ * clears the horse's flag even where the show did not ask for one. The card and
+ * papers checks are set on the Show Rules step's Entry Requirements since
+ * migration 225, beside the other rules about what an entry needs — they also
+ * decide whether GaitDesk flags a missing membership number or registration —
+ * so this card asks only the horse's age and the health originals.
  *
  * **Waivers.** Free text, because the entry blank and the liability release are
  * written by the venue's insurer or the fair board and this app has no business
@@ -78,11 +83,9 @@ export type HealthRequirements = {
    *  above say, so turning a document off and on again does not lose the
    *  show's answer. */
   requires_physical_document_check: boolean;
-  /** Which of the other desk sign-offs the office does (migration 160). Off
-   *  takes that check off the desk altogether. */
-  requires_membership_card_check: boolean;
+  /** Whether the desk signs off the horse's age (migration 160). Off takes the
+   *  check off the desk altogether. The card and papers checks are Show Rules'. */
   requires_horse_age_check: boolean;
-  requires_registration_papers_check: boolean;
 };
 
 /** One tick-box line: what the desk checks, and what that means at the counter. */
@@ -241,9 +244,7 @@ export default function PaperworkClient({
           vaccination_valid_days: req.vaccination_valid_days,
           vaccination_notes: req.vaccination_notes?.trim() || null,
           requires_physical_document_check: req.requires_physical_document_check,
-          requires_membership_card_check: req.requires_membership_card_check,
           requires_horse_age_check: req.requires_horse_age_check,
-          requires_registration_papers_check: req.requires_registration_papers_check,
         }),
       });
       if (!res.ok) {
@@ -334,8 +335,6 @@ export default function PaperworkClient({
       .join(', ') || 'No health documents required';
   const deskSummary =
     [
-      req.requires_membership_card_check && 'Membership cards',
-      req.requires_registration_papers_check && 'Registration papers',
       req.requires_horse_age_check && "Horse's age",
       anyDocumentRequired && req.requires_physical_document_check && 'Health documents in person',
     ]
@@ -513,22 +512,17 @@ export default function PaperworkClient({
         fold={foldFor('desk', deskSummary)}
       >
         <div className="space-y-3">
-          <InspectionOption
-            label="Membership cards"
-            detail="The exhibitor's card for each association or club this show runs under."
-            checked={req.requires_membership_card_check}
-            onChange={(checked) => setReq({ ...req, requires_membership_card_check: checked })}
-          />
-          <div className="pt-2 border-t" style={{ borderColor: COLORS.borderSoft }}>
-            <InspectionOption
-              label="Horse registration papers"
-              detail="Each horse's registration certificate, for the associations this show runs under."
-              checked={req.requires_registration_papers_check}
-              onChange={(checked) =>
-                setReq({ ...req, requires_registration_papers_check: checked })
-              }
-            />
-          </div>
+          <p className="text-xs" style={{ color: COLORS.muted }}>
+            Membership cards and horse registration papers are set with the show&apos;s other entry rules, on{' '}
+            <Link
+              href={`/admin/shows/${showId}/setup/show-rules?tab=entry`}
+              className="underline"
+              style={{ color: COLORS.accent }}
+            >
+              Show Rules › Entry Requirements
+            </Link>
+            .
+          </p>
           <div className="pt-2 border-t" style={{ borderColor: COLORS.borderSoft }}>
             <InspectionOption
               label="Horse's age"

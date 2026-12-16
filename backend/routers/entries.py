@@ -11,7 +11,7 @@ from backnumbers import (
     resolve_back_number,
     sort_key,
 )
-from exhibitor_reach import assert_may_enter, hidden_at_show
+from exhibitor_reach import assert_may_enter
 from database import get_db
 from dependencies import require_admin_or_show_admin
 from models import (
@@ -27,7 +27,8 @@ from models import (
 from horse_eligibility import effective_relationship
 from horse_rider_rules import EntryRules, discipline_names, rides_several_horses
 from horse_rider_rules import refusal as horse_rider_refusal
-from registration_profile import exhibitor_views, load_copy, relationship_for
+from registration_profile import relationship_for
+from class_numbers import class_label
 from futurity_enrollment import release_scratched_enrollments
 from side_pot_membership import (
     assert_pots_joinable,
@@ -49,12 +50,10 @@ from teams import (
     riders_in_class,
     rides_together,
 )
-from routers.shows import _assert_show_access, get_aqha_association_id
-from rules import get_rules, refusing_issues
-from rules.apha import division_for_class
-from apha_context import apha_entry_context
+from routers.shows import _assert_show_access
 from attestations import build_attestations
-import standard_classes
+from division_requirements import entry_issues, load_cards, wants_statement
+from division_ages import desk_age_breach
 
 router = APIRouter(prefix="/shows/{show_id}/classes/{class_id}/entries", tags=["Entries"])
 
@@ -64,10 +63,10 @@ async def _get_class_or_404(show_id: UUID, class_id: UUID, db: AsyncSession):
         select(Class)
         .options(
             selectinload(Class.associations).selectinload(ClassAssociation.show_type),
-            # The bracket, which is what says which APHA division this class is
-            # run for. Eager-loaded because `create_entry` reads it to fill a
-            # division the desk left blank, and a lazy relationship in an async
-            # request is a MissingGreenlet rather than a slow query.
+            # The division, whose Show Rules say what an entry in it needs
+            # (`division_requirements`). Eager-loaded because a lazy
+            # relationship in an async request is a MissingGreenlet rather than
+            # a slow query.
             selectinload(Class.division),
         )
         .where(Class.id == class_id)
@@ -114,55 +113,22 @@ async def _get_exhibitor_or_404(exhibitor_id: UUID, db: AsyncSession):
     return exhibitor
 
 
-def _aqha_class_code(show: Show, class_: Class) -> str | None:
-    for assoc in class_.associations or []:
-        if assoc.show_type_id == show.show_type_id or (assoc.show_type and assoc.show_type.code == "AQHA"):
-            return assoc.association_class_code
-    return None
-
-
-async def _association_validation_context(
-    show: Show, class_: Class, db: AsyncSession, role: str, exhibitor=None
-):
-    context = {}
-    if exhibitor is not None:
-        # The exhibitor's date of birth and memberships as this show holds them,
-        # which is not the profile once they changed either on their
-        # registration here (migration 145) -- see `DefaultRules.exhibitor_of`.
-        context["exhibitor_views"] = exhibitor_views(
-            [exhibitor],
-            {exhibitor.id: await load_copy(show.id, exhibitor.id, db)},
-            await hidden_at_show(db, show.id, role),
-        )
-    if show.show_type and show.show_type.code == "AQHA":
-        aqha_code = _aqha_class_code(show, class_)
-        context["aqha_show_type_id"] = show.show_type_id
-        context["aqha_association_id"] = await get_aqha_association_id(db)
-        context["aqha_class_code"] = aqha_code
-        context["aqha_class"] = await standard_classes.lookup(db, "AQHA", aqha_code)
-    if show.show_type and show.show_type.code == "APHA":
-        # The horse caps and the Walk-Trot shared-horse rule are about the
-        # exhibitor’s *other* entries at this show, which one entry cannot
-        # answer. Built once per request; see `apha_context`.
-        context.update(await apha_entry_context(show.id, db))
-    return context
-
-
-def _raise_for_validation_errors(issues: list[dict]) -> None:
-    """Refuse only a request the database could not store (`REFUSING_CODES`).
-
-    Every association rule is a flag now, never a gate: the entry is saved and
-    its issues go back on `association_warnings` for the screen to show.
-    """
-    if refusing_issues(issues):
-        raise HTTPException(
-            422,
-            {
-                "code": "ASSOCIATION_VALIDATION_FAILED",
-                "message": "Entry fails association validation",
-                "issues": refusing_issues(issues),
-            },
-        )
+async def _division_issues(show: Show, class_: Class, entry: Entry, signed: bool, db: AsyncSession) -> list[dict]:
+    """What the class's division asks of this entry that it has not given --
+    flags for whoever entered it, never a refusal (`division_requirements`)."""
+    division = class_.division
+    if division is None:
+        return []
+    cards = await load_cards(db, entry.exhibitor_id) if division.required_card else []
+    return entry_issues(
+        division,
+        relationship=entry.relationship_to_owner,
+        signed_statement=signed,
+        cards=cards,
+        show_last_day=show.end_date,
+        class_id=class_.id,
+        class_text=class_label(class_),
+    )
 
 
 @router.get("/", response_model=list[EntryOut])
@@ -229,12 +195,6 @@ async def create_entry(
     # who registered for this show, or whom it typed in here (`exhibitor_reach.py`).
     await assert_may_enter(db, show_id, body.exhibitor_id, body.horse_id, x_user_role)
 
-    # The APHA division checks that used to sit here are in `rules/apha.py` now,
-    # and run below through `rules.validate_entry` like every other association
-    # rule. They were only ever enforced on this endpoint, so the exhibitor's own
-    # class registration — which has always gone through the rules engine — was
-    # validated against an empty APHA rule set.
-
     # An individually worked class -- a pattern or timed class -- can have the
     # same exhibitor entered on several horses; a rail class cannot. See
     # `horse_rider_rules`.
@@ -250,9 +210,10 @@ async def create_entry(
             raise HTTPException(409, "This exhibitor is already entered in this class.")
 
     # The show's own Horses & Riders rules (migration 210): horses per rider
-    # and riders per horse. They refuse -- but this is the office, which may
-    # make an exception to its own rule: the refusal says whether it may, and
-    # the desk sends `override_horse_rules` to enter anyway.
+    # and riders per horse -- and the ages of the class's division, where the
+    # organizer typed any (`division_ages.py`). They refuse -- but this is the
+    # office, which may make an exception to its own rule: the refusal says
+    # whether it may, and the desk sends `override_horse_rules` to enter anyway.
     horse_rules = await EntryRules.load(db, show, [class_])
     breaches = horse_rules.check(
         horse_rules.new_entry(
@@ -264,6 +225,9 @@ async def create_entry(
         ),
         you=False,
     )
+    age = await desk_age_breach(db, show, class_, exhibitor, x_user_role)
+    if age is not None:
+        breaches.append(age)
     if body.override_horse_rules:
         breaches = [b for b in breaches if not b.overridable]
     if breaches:
@@ -315,20 +279,9 @@ async def create_entry(
     payload.pop("side_pot_ids", None)
     payload.pop("override_horse_rules", None)
     attestation_kinds = payload.pop("attestations", [])
-    # Which APHA division this class is run for, filled in when the caller did
-    # not say. Neither entry form asks any more -- the class answers it, since
-    # the division was chosen when the class was built -- so this fill is what
-    # puts a division on a desk entry at all. A value on the request still wins,
-    # for an API caller with a reason to file something else.
-    if not payload.get("apha_division"):
-        division = division_for_class(
-            class_.division.name if class_.division else None, class_.class_name
-        )
-        if division:
-            payload["apha_division"] = division
 
-    # How the exhibitor is entitled to show this horse (AM-300.E, YP-015),
-    # filled in rather than asked for again. Derived from ownership where it can
+    # How the exhibitor is entitled to show this horse, filled in rather than
+    # asked for again. Derived from ownership where it can
     # be and read from what the exhibitor told this show where it cannot -- the
     # same two sources the exhibitor's own registration uses, because a
     # relationship that only one of the two doors fills in is a compliance sheet
@@ -347,19 +300,12 @@ async def create_entry(
     entry.class_ = class_
     entry.horse = horse
     entry.exhibitor = exhibitor
-    # Assigned before validation so the rules engine can read a declaration off
-    # an entry that has not been flushed yet, and before commit so the cascade
-    # writes them. The statement text comes from the rules module, never from the
-    # request — a caller able to compose it could attest to anything it liked.
-    entry.attestations = await build_attestations(attestation_kinds, x_user_id, db)
-    rules = get_rules(show.show_type.code if show.show_type else None)
-    issues = rules.validate_entry(
-        entry,
-        show,
-        class_,
-        await _association_validation_context(show, class_, db, x_user_role, exhibitor),
-    )
-    _raise_for_validation_errors(issues)
+    # Before commit, so the cascade writes them. The statement text is the
+    # division's own, never the request's -- a caller able to compose it could
+    # attest to anything it liked.
+    statement = class_.division.attestation_text if class_.division else None
+    entry.attestations = await build_attestations(attestation_kinds, statement, x_user_id, db)
+    issues = await _division_issues(show, class_, entry, wants_statement(attestation_kinds), db)
 
     db.add(entry)
     # After validation, so a refused entry never leaves a buy-in behind, and in
@@ -401,8 +347,10 @@ async def update_entry(
         select(Entry)
         .options(
             selectinload(Entry.class_).selectinload(Class.associations).selectinload(ClassAssociation.show_type),
+            selectinload(Entry.class_).selectinload(Class.division),
             selectinload(Entry.horse).selectinload(Horse.registrations),
             selectinload(Entry.exhibitor).selectinload(Exhibitor.registrations),
+            selectinload(Entry.attestations),
         )
         .where(Entry.id == entry_id)
     )
@@ -412,14 +360,7 @@ async def update_entry(
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(entry, k, v)
     class_ = entry.class_
-    rules = get_rules(show.show_type.code if show.show_type else None)
-    issues = rules.validate_entry(
-        entry,
-        show,
-        class_,
-        await _association_validation_context(show, class_, db, x_user_role, entry.exhibitor),
-    )
-    _raise_for_validation_errors(issues)
+    issues = await _division_issues(show, class_, entry, bool(entry.attestations), db)
     await db.commit()
     await db.refresh(entry)
     entry.association_warnings = issues

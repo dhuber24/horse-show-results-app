@@ -731,7 +731,6 @@ def _exhibitor(**fields):
             "full_name": "Pat Lee",
             "email": "pat@example.com",
             "user": SimpleNamespace(email="pat-login@example.com"),
-            "apha_member_number": "123",
             "registrations": ["a membership"],
             "competition_cards": ["a card"],
             "documents": ["a document"],
@@ -745,7 +744,7 @@ def test_a_hidden_exhibitor_keeps_their_name_and_nothing_else():
     exhibitor = _exhibitor()
     view = ShowExhibitorView(exhibitor, hidden=True)
     assert view.full_name == "Pat Lee" and view.id == exhibitor.id
-    for name in [*DETAIL_FIELDS, "email", "user", "apha_member_number"]:
+    for name in [*DETAIL_FIELDS, "email", "user"]:
         assert getattr(view, name) is None, name
     assert view.registrations == [] and view.competition_cards == [] and view.documents == []
 

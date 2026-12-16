@@ -54,9 +54,8 @@ def raw_read(**overrides):
             "end_date": "2027-08-22",
             "entry_deadline": None,
             "breed_association": "APHA",
-            "apha_show_number": None,
-            "aqha_show_number": None,
-            "apha_zone": None,
+            "show_number": None,
+            "region": None,
             "venue_name": "Double F Arena",
             "venue_address": None,
             "venue_city": "Hinckley",
@@ -481,9 +480,14 @@ def test_an_early_rate_without_its_deadline_is_dropped_not_half_kept():
     assert fee["early_amount_cents"] is None and fee["early_deadline"] is None
 
 
-def test_a_zone_outside_apha_numbering_is_dropped():
-    show = raw_read()["show"] | {"apha_zone": 22}
-    assert normalize_showbill(raw_read(show=show))["show"]["apha_zone"] is None
+def test_the_region_is_kept_as_the_bill_prints_it():
+    show = raw_read()["show"] | {"region": "  Zone 7 "}
+    assert normalize_showbill(raw_read(show=show))["show"]["region"] == "Zone 7"
+
+
+def test_a_read_made_before_migration_225_keeps_its_zone_as_the_region():
+    show = raw_read()["show"] | {"region": None, "apha_zone": 9}
+    assert normalize_showbill(raw_read(show=show))["show"]["region"] == "9"
 
 
 def test_a_club_printed_twice_is_one_club():

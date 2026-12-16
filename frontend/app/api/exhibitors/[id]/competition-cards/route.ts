@@ -4,7 +4,7 @@ import { getAuthHeaders, API_URL, safeFetchBackend } from '@/lib/backend-fetch';
 /**
  * The competition cards an exhibitor holds (migration 134).
  *
- * There is no expiry on the request body in either direction: an APHA
+ * There is no expiry on the request body in either direction: a
  * competition card runs 1 January to 31 December, so the backend derives the
  * date from the card's year. See `backend/competition_cards.py`.
  */

@@ -19,9 +19,18 @@ The other thing pinned here is that none of it is a check: `_build_contact`
 runs after `outstanding` is counted, and an exhibitor with nothing on file is
 somebody to telephone rather than paperwork anybody owes.
 """
+import asyncio
+from datetime import date, timedelta
 from types import SimpleNamespace
+from uuid import uuid4
 
+import pytest
+
+from models import Exhibitor
+from registration_profile import DETAIL_FIELDS
+from routers import show_desk, show_office
 from routers.show_office import _build_contact
+from schemas import ExhibitorContactUpdate, ShowDeskExhibitorCreate
 
 
 def make_exhibitor(**kwargs):
@@ -35,6 +44,7 @@ def make_exhibitor(**kwargs):
         "zip": None,
         "parent_guardian_name": None,
         "parent_guardian_phone": None,
+        "date_of_birth": None,
         "user": None,
     }
     fields.update(kwargs)
@@ -193,13 +203,152 @@ def test_the_desk_payload_keeps_the_contact_block():
 def test_the_office_edit_never_names_the_sign_in_address():
     """The office's form writes `exhibitors.email`, the address taken at the
     counter. Nothing in the update reaches `users.email`, which is a login."""
-    from schemas import ExhibitorContactUpdate
-
     assert set(ExhibitorContactUpdate.model_fields) == {
         "email", "phone", "address", "city", "state", "zip",
-        "guardian_name", "guardian_phone",
+        "guardian_name", "guardian_phone", "date_of_birth",
     }
     # Everything optional: the office may save a phone number and nothing else.
     assert ExhibitorContactUpdate.model_validate({"phone": "555-0100"}).model_dump(
         exclude_unset=True
     ) == {"phone": "555-0100"}
+
+
+# ── The date of birth the desk types in ───────────────────────────────────────
+# What a division's rider ages are checked against (`division_ages`). The desk
+# could refuse a walk-up for having none on file and give no way to add one.
+
+
+def test_the_date_of_birth_is_carried_but_is_no_way_to_reach_anybody():
+    contact = _build_contact(make_exhibitor(date_of_birth=date(2012, 4, 3)))
+    assert contact["date_of_birth"] == date(2012, 4, 3)
+    assert contact["has_any"] is False
+
+
+def test_the_desk_payload_keeps_the_date_of_birth():
+    from schemas import ShowDeskExhibitorOut
+
+    row = ShowDeskExhibitorOut.model_validate(
+        {
+            "exhibitor_id": "00000000-0000-0000-0000-000000000001",
+            "exhibitor_name": "Ava Lindqvist",
+            "contact": _build_contact(make_exhibitor(date_of_birth=date(2012, 4, 3))),
+        }
+    )
+    assert row.model_dump(mode="json")["contact"]["date_of_birth"] == "2012-04-03"
+
+
+@pytest.mark.parametrize("form", [ExhibitorContactUpdate, ShowDeskExhibitorCreate])
+def test_a_date_of_birth_is_a_real_past_date_and_a_blank_is_none(form):
+    names = {"first_name": "Sam", "last_name": "Reed"} if form is ShowDeskExhibitorCreate else {}
+    assert form.model_validate({**names, "date_of_birth": "2012-04-03"}).date_of_birth == date(2012, 4, 3)
+    blank = form.model_validate({**names, "date_of_birth": ""})
+    assert blank.date_of_birth is None
+    assert "date_of_birth" in blank.model_fields_set
+    for wrong in ((date.today() + timedelta(days=1)).isoformat(), "1899-12-31", "2012-02-30"):
+        with pytest.raises(ValueError):
+            form.model_validate({**names, "date_of_birth": wrong})
+
+
+async def _nothing(*_args, **_kwargs):
+    return None
+
+
+def _copy(**kwargs):
+    """This show's copy of the exhibitor's details, not yet holding any."""
+    fields = {field: None for field in DETAIL_FIELDS}
+    fields["details_saved_at"] = None
+    fields.update(kwargs)
+    return SimpleNamespace(**fields)
+
+
+class _OneExhibitor:
+    def __init__(self, row):
+        self.row = row
+        self.committed = False
+
+    async def execute(self, _query):
+        return SimpleNamespace(scalar_one=lambda: self.row)
+
+    async def commit(self):
+        self.committed = True
+
+
+def _save_contact(monkeypatch, body, *, profile, copy=None):
+    """`set_contact` with the checks passed; returns (reply, the show's copy)."""
+    made = copy if copy is not None else _copy()
+
+    async def existing(*_args, **_kwargs):
+        return copy
+
+    async def created(*_args, **_kwargs):
+        return made
+
+    monkeypatch.setattr(show_office, "_assert_show_access", _nothing)
+    monkeypatch.setattr(show_office, "_assert_exhibitor_on_roster", _nothing)
+    monkeypatch.setattr(show_office, "assert_details_shared", _nothing)
+    monkeypatch.setattr(show_office, "load_copy", existing)
+    monkeypatch.setattr(show_office, "get_or_create_copy", created)
+    db = _OneExhibitor(profile)
+    reply = asyncio.run(
+        show_office.set_contact(
+            uuid4(), uuid4(), body, x_api_key="key", x_user_id=str(uuid4()), x_user_role="SHOW_SECRETARY", db=db
+        )
+    )
+    assert db.committed
+    return reply, made
+
+
+def test_the_office_types_a_date_of_birth_into_this_show_s_copy(monkeypatch):
+    """Like the telephone beside it: the show's copy, never the profile -- and
+    the first write takes the profile's other details across with it."""
+    profile = make_exhibitor(phone="555-0100")
+    reply, copy = _save_contact(monkeypatch, ExhibitorContactUpdate(date_of_birth="2012-04-03"), profile=profile)
+    assert copy.date_of_birth == date(2012, 4, 3)
+    assert copy.phone == "555-0100"
+    assert profile.date_of_birth is None
+    assert reply["date_of_birth"] == date(2012, 4, 3)
+
+
+def test_a_blank_clears_the_date_of_birth_and_leaving_it_out_leaves_it(monkeypatch):
+    held = _copy(details_saved_at=date(2026, 12, 1), date_of_birth=date(2012, 4, 3))
+    _save_contact(monkeypatch, ExhibitorContactUpdate(phone="555-0101"), profile=make_exhibitor(), copy=held)
+    assert held.date_of_birth == date(2012, 4, 3)
+    assert held.phone == "555-0101"
+    reply, _ = _save_contact(monkeypatch, ExhibitorContactUpdate(date_of_birth=""), profile=make_exhibitor(), copy=held)
+    assert held.date_of_birth is None
+    assert reply["date_of_birth"] is None
+
+
+class _Desk:
+    """Records what the walk-up form writes."""
+
+    def __init__(self):
+        self.added = []
+
+    def add(self, row):
+        self.added.append(row)
+
+    async def flush(self):
+        pass
+
+    async def commit(self):
+        pass
+
+    async def refresh(self, _row):
+        pass
+
+
+def test_a_walk_up_is_typed_in_with_their_date_of_birth(monkeypatch):
+    monkeypatch.setattr(show_desk, "_assert_show_access", _nothing)
+    monkeypatch.setattr(show_desk, "_get_show_or_404", _nothing)
+    monkeypatch.setattr(show_desk, "assign_back_number_if_missing", _nothing)
+    db = _Desk()
+    body = ShowDeskExhibitorCreate(first_name="Sam", last_name="Reed", date_of_birth="2012-04-03")
+    asyncio.run(
+        show_desk.create_exhibitor_at_desk(
+            uuid4(), body, x_api_key="key", x_user_id=str(uuid4()), x_user_role="SHOW_SECRETARY", db=db
+        )
+    )
+    walk_up = next(row for row in db.added if isinstance(row, Exhibitor))
+    assert walk_up.full_name == "Sam Reed"
+    assert walk_up.date_of_birth == date(2012, 4, 3)

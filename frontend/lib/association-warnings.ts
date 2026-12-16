@@ -1,11 +1,11 @@
 /**
- * What the association rules said about entries that were just saved.
+ * What the show's entry requirements said about entries that were just saved.
  *
- * Nothing refuses an entry over an APHA or AQHA rule any more (2026-10-27):
- * which rules a show holds its exhibitors to is the show company's call. The
- * entry is saved and its issues come back on `association_warnings`, and this
- * is how the screen that saved it says so — the office chases them from the
- * show's readiness panel.
+ * A division's Entry Requirements (Show Rules, migration 225) — relationship
+ * to the owner, a signed statement, a competition card — flag an entry, they
+ * never refuse it. The entry is saved and its issues come back on
+ * `association_warnings` (the field kept its name), and this is how the screen
+ * that saved it says so; the office chases them at the desk.
  */
 
 export type AssociationWarning = {
@@ -21,8 +21,8 @@ export type SavedEntry = {
 };
 
 /**
- * One line per issue, named by its class, the ones the association would not
- * accept first. The same message twice for one class is said once.
+ * One line per issue, named by its class, errors first. The same message
+ * twice for one class is said once.
  */
 export function warningLines(
   entries: SavedEntry[],

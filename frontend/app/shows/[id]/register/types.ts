@@ -14,6 +14,7 @@ import type { Registration } from '@/components/ExhibitorRegistrations';
 import type { RegistrationWindow } from '@/lib/registration-window';
 import type { BackNumberPer } from '@/lib/back-numbers';
 import type { StallCheck } from '@/lib/stall-periods';
+import type { ClassRequirements } from '@/lib/relationship-options';
 
 export type PreviewClass = {
   id: string;
@@ -49,11 +50,15 @@ export type PreviewClass = {
   /** Ridden by a team of this many riders (migration 192), or null. Whoever
    *  enters it names the rest of the team on the class page afterwards. */
   team_size?: number | null;
-  /** Which APHA divisions this class is actually run for, read off its bracket
-   *  by `divisions_for_bracket`. **Null means the class does not say**, and
-   *  every division stays on offer — not "no division fits". Only ever sent at
-   *  an APHA show. */
-  apha_divisions: string[] | null;
+  /** What the class's division asks of an entry (Show Rules, Entry
+   *  Requirements, migration 225); null when it asks nothing. Optional for a
+   *  frontend deployed ahead of the backend that sends it. */
+  requirements?: ClassRequirements;
+  /** Why this rider may not enter it: outside the division's rider ages as the
+   *  division counts them, or no date of birth to count from
+   *  (`backend/division_ages.py`). The list greys the class out with it; the
+   *  POST refuses the same entry. Null or absent: open to them. */
+  age_refusal?: string | null;
   sanctioning_codes: string[];
   sanction_cents: number;
   /** The show's own per-class fees one entry here would be charged — a "$5
@@ -116,17 +121,14 @@ export type HealthCheck = {
 export type PreviewHorse = {
   id: string;
   name: string;
-  /** A registry fact for the horse's card. Decides nothing about an entry:
-   *  APHA ended the separate Solid Paint-Bred showing divisions in 2025. */
-  is_solid_paint_bred: boolean;
   /** Advisory, never a gate — see `healthWarnings`. */
   health?: HealthCheck[];
   /** Association codes this horse holds papers with, for display. */
   registrations?: string[];
   /** What the show's own associations would ask for and cannot find. */
   registration_flags?: HorseRegistrationFlag[];
-  /** How this exhibitor is entitled to show this horse (APHA AM-300.E,
-   *  YP-015), copied onto every entry — never picked per class. "Self" is
+  /** How this exhibitor is entitled to show this horse, where a division's
+   *  Show Rules ask (migration 225), copied onto every entry — never picked per class. "Self" is
    *  derived from `owns_horse`; anything else was answered once on the horses
    *  step. Null means it still needs asking, which only happens for a horse
    *  somebody else owns. */

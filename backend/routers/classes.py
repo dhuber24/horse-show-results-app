@@ -29,8 +29,7 @@ from models import (
     discipline_divisions,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from rules.apha import zone_individual_work_note
-from rules.disciplines import classify_class_name, entered_by_qualification, team_size as team_size_for_name
+from class_names.disciplines import classify_class_name, entered_by_qualification, team_size as team_size_for_name
 from class_numbers import (
     class_label, hash_label, holder_of, next_number, number_in_order, taken_message,
 )
@@ -599,12 +598,6 @@ async def list_classes(show_id: UUID, db: AsyncSession = Depends(get_db)):
             "division_label": (
                 division_label(division_name, division_age_min, division_age_max) if division_name else None
             ),
-            # The association's class-procedure note for this show's zone, where it
-            # has one — APHA Zones 12-14 work equitation and horsemanship
-            # individually from the gate with no rail work. Computed here rather
-            # than in the gate screen, so the rule lives in `rules/apha.py` and
-            # every surface that shows a class quotes the same sentence.
-            "procedure_note": zone_individual_work_note(show, discipline_name),
             # Which clubs sanction this class. On the payload rather than left
             # to a second request because the show bill prints it against the
             # class row — a per-class sanction fee that the bill cannot say

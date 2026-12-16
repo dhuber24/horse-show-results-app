@@ -60,13 +60,15 @@ async function loadList<T>(path: string, headers: Record<string, string>): Promi
 }
 
 async function loadCertifications(headers: Record<string, string>): Promise<CertEntry[]> {
-  const rows = await loadList<{ association_id: string; secretary_id_number: string | null }>(
-    '/users/me/certifications',
-    headers,
-  );
+  const rows = await loadList<{
+    association_id: string;
+    secretary_id_number: string | null;
+    completed_on?: string | null;
+  }>('/users/me/certifications', headers);
   return rows.map((row) => ({
     association_id: row.association_id,
     secretary_id_number: row.secretary_id_number ?? '',
+    completed_on: row.completed_on ?? '',
   }));
 }
 

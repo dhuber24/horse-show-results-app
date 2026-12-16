@@ -94,8 +94,6 @@ def owns_horses(copy) -> bool:
 _PRIVATE_FIELDS = frozenset(DETAIL_FIELDS) | {
     "email",
     "user",
-    "apha_member_number",
-    "apha_member_expiry",
     "amateur_card_number",
     "amateur_card_expiry",
     "amateur_novice_codes",
@@ -150,9 +148,9 @@ def exhibitor_views(exhibitors: Iterable, copies: dict, hidden: Iterable = ()) -
     """`{exhibitor_id: view}` for the exhibitors who have a copy at this show, or
     whose details it may not read (`exhibitor_reach.hidden_at_show`).
 
-    What an association rule check over many entries passes in its context as
-    `exhibitor_views` -- see `DefaultRules.exhibitor_of`. Everybody else is left
-    out, because their answer is the row the entry already carries.
+    What a reader of many entries at once looks up by exhibitor -- the
+    association export and the show reports. Everybody else is left out,
+    because their answer is the row the entry already carries.
     """
     hidden = frozenset(hidden)
     out = {}

@@ -10,6 +10,7 @@ from schemas import DisciplineCreate, DisciplineUpdate, DisciplineOut, Disciplin
 from routers.shows import _assert_show_access
 from routers.classes import _renumber_classes
 from grid_names import axis_delete_blocker, rename_grid_classes
+from company_show_rules import adopt_for_show_id
 
 
 def _infer_score_type(name: str) -> str:
@@ -111,6 +112,9 @@ async def create_discipline(
         default_score_type=body.default_score_type,
     )
     db.add(discipline)
+    await db.flush()
+    # The company's Show Rules for an event of this name (migration 225).
+    await adopt_for_show_id(db, show_id, discipline_ids=[discipline.id])
     await db.commit()
     await db.refresh(discipline)
     return await _discipline_with_count(discipline, db)
@@ -155,6 +159,8 @@ async def bulk_create_disciplines(
         sort_order += 10
         db.add(discipline)
         created.append(discipline)
+    await db.flush()
+    await adopt_for_show_id(db, show_id, discipline_ids=[d.id for d in created])
     await db.commit()
     out: list[DisciplineOut] = []
     for d in created:

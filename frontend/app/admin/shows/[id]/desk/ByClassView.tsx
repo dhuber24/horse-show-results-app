@@ -36,7 +36,6 @@ function haystack(row: Row): string {
     // A team is found by any of its riders and their horses (migration 192).
     ...(row.team_members ?? []).map((m) => `${m.exhibitor_name} ${m.horse_name ?? ''}`),
     row.back_number != null ? `#${row.back_number} ${row.back_number}` : '',
-    row.apha_division ?? '',
     row.owner_name ?? '',
     row.sire_name ?? '',
     row.dam_name ?? '',
@@ -290,14 +289,6 @@ export default function ByClassView({
                                     {(row.team_short ?? 0) > 0 && (
                                       <span className="ml-2 text-xs font-medium whitespace-nowrap" style={{ color: 'var(--warning-strong)' }}>
                                         {teamShortLabel(row.team_short ?? 0)}
-                                      </span>
-                                    )}
-                                    {row.apha_division && (
-                                      <span
-                                        className="ml-2 text-xs px-1.5 py-0.5 rounded whitespace-nowrap"
-                                        style={{ backgroundColor: 'var(--border-subtle)', color: 'var(--text-deep)' }}
-                                      >
-                                        {row.apha_division.replace(/_/g, ' ')}
                                       </span>
                                     )}
                                     {(countByExhibitor[row.exhibitor_id] ?? 1) > 1 && (

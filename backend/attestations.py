@@ -5,12 +5,11 @@ exhibitor's own class registration (`routers/show_registration.py`) — for the
 same reason the rules themselves are: a check written into one router protects
 one door out of two.
 
-The caller names the declaration it is making. The *words* come from
-`rules.apha.ATTESTATION_STATEMENTS` and are copied into the row here, so a
-client cannot compose the sentence it is attesting to. That mirrors the rule
-that a paperwork verification never accepts its own value — with the difference
-that there is nothing on file to derive a declaration from, so the backend
-supplies the text rather than reading it.
+The caller says the entrant signed. The *words* are the class's division's own
+statement (`divisions.attestation_text`, Show Rules, migration 225), copied into
+the row here, so a client cannot compose the sentence it is attesting to. That
+mirrors the rule that a paperwork verification never accepts its own value.
+A division with no statement takes none.
 """
 from __future__ import annotations
 
@@ -22,7 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from dependencies import safe_uuid
 from models import EntryAttestation, User
-from rules.apha import ATTESTATION_STATEMENTS
+from division_requirements import STATEMENT_KIND, wants_statement
 
 
 async def _attester_name(user_id: Optional[str], db: AsyncSession) -> Optional[str]:
@@ -45,26 +44,25 @@ async def _attester_name(user_id: Optional[str], db: AsyncSession) -> Optional[s
 
 async def build_attestations(
     kinds: Iterable[str],
+    statement: Optional[str],
     user_id: Optional[str],
     db: AsyncSession,
 ) -> list[EntryAttestation]:
-    """Rows for the declarations named, deduplicated and in a stable order.
+    """The signed statement's row, where the division has one and it was signed.
 
-    Returned unattached: the caller assigns them to `entry.attestations` before
-    validating, so the rules engine sees them on an entry that has not been
-    written yet, and the relationship cascade writes them on commit.
+    `statement` is the division's `attestation_text`. Returned unattached: the
+    caller assigns it to `entry.attestations`, and the relationship cascade
+    writes it on commit.
     """
-    wanted = [k for k in dict.fromkeys(kinds) if k in ATTESTATION_STATEMENTS]
-    if not wanted:
+    text = (statement or "").strip()
+    if not text or not wants_statement(kinds):
         return []
-    name = await _attester_name(user_id, db)
     uid: Optional[UUID] = safe_uuid(user_id) if user_id else None
     return [
         EntryAttestation(
-            kind=kind,
-            statement=ATTESTATION_STATEMENTS[kind],
+            kind=STATEMENT_KIND,
+            statement=text,
             attested_by_user_id=uid,
-            attested_by_name=name,
+            attested_by_name=await _attester_name(user_id, db),
         )
-        for kind in wanted
     ]

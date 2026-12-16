@@ -52,8 +52,8 @@ def an_entry(entry_id, exhibitor_id, horse_id, class_id, **over):
         "registration_number": "APH-123",
         "member_number": "M-900",
         "member_expires_at": date(2026, 12, 31),
-        "apha_division": "AMATEUR",
-        "apha_division_label": "Amateur",
+        "division_label": "Amateur",
+        "requires_relationship_to_owner": True,
         "relationship_to_owner": "Self",
         "status": "ENTERED",
         "attestations": [],
@@ -87,7 +87,7 @@ def a_record(*, classes=None, entries=None, results=None, cards=None, exhibitors
         "show_name": "Paint-O-Rama",
         "show_type_code": "APHA",
         "association_code": "APHA",
-        "apha_show_number": "12345",
+        "show_number": "12345",
         "start_date": date(2026, 6, 12),
         "end_date": date(2026, 6, 14),
         "judges": judges,
@@ -437,7 +437,7 @@ def test_a_declaration_is_quoted_in_full():
 
 
 def test_no_declarations_explains_when_they_are_asked_for():
-    assert "Novice" in notes("attestations", a_record())
+    assert "signed statement" in notes("attestations", a_record())
 
 
 # ── The loader's judge names ───────────────────────────────────────────────────

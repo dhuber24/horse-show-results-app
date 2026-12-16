@@ -476,8 +476,7 @@ export default function ShowbillDocument({
               </ul>
             </Fact>
           )}
-          {show.apha_show_number && <Fact label="APHA show #">{show.apha_show_number}</Fact>}
-          {show.aqha_show_number && <Fact label="AQHA show #">{show.aqha_show_number}</Fact>}
+          {show.show_number && <Fact label="Show #">{show.show_number}</Fact>}
         </div>
       </Section>
 

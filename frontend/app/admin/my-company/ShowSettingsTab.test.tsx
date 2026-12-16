@@ -2,7 +2,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import BackNumberQuestion from '@/components/BackNumberQuestion';
 import RegistrationQuestions from '@/components/RegistrationQuestions';
 import ShowSettingsTab from './ShowSettingsTab';
 import type { MyCompany, ShowDefaults } from './types';
@@ -53,31 +52,36 @@ const answers = (group: HTMLElement) =>
     .getAllByRole('radio')
     .map((radio) => radio.closest('label')?.textContent);
 const selfEntry = () => screen.getByRole('group', { name: /Until when can exhibitors enter and scratch/ });
-const backNumbers = () => screen.getByRole('group', { name: 'Back numbers' });
 
 describe('Exhibitor Registration Settings', () => {
-  it('asks about class changes and back numbers in the words a show’s setup uses', () => {
+  it('asks about class changes in the words a show’s setup uses', () => {
     const nothing = () => undefined;
     const setup = render(
-      <>
-        <RegistrationQuestions
-          entryDeadline=""
-          selfEntryCloses=""
-          selfEntryClosesOn=""
-          endDate=""
-          onEntryDeadline={nothing}
-          onSelfEntryCloses={nothing}
-          onSelfEntryClosesOn={nothing}
-        />
-        <BackNumberQuestion value="exhibitor" onChange={nothing} />
-      </>,
+      <RegistrationQuestions
+        entryDeadline=""
+        selfEntryCloses=""
+        selfEntryClosesOn=""
+        endDate=""
+        onEntryDeadline={nothing}
+        onSelfEntryCloses={nothing}
+        onSelfEntryClosesOn={nothing}
+      />,
     );
-    const asked = { selfEntry: answers(selfEntry()), backNumbers: answers(backNumbers()) };
+    const asked = answers(selfEntry());
     setup.unmount();
 
     draw();
-    expect(answers(selfEntry())).toEqual(['No default - Configure in each show setup', ...asked.selfEntry]);
-    expect(answers(backNumbers())).toEqual(asked.backNumbers);
+    expect(answers(selfEntry())).toEqual(['No default - Configure in each show setup', ...asked]);
+  });
+
+  it('leaves back numbers and the card and papers checks to Show Rules, and links there', () => {
+    draw();
+    expect(screen.queryByRole('group', { name: 'Back numbers' })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Membership cards/ })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: /Horse registration papers/ })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Show Rules' }).getAttribute('href')).toBe(
+      '/admin/show-rules?company=co-1',
+    );
   });
 
   it('holds the cancellation cut-off, with one Save for all of it', () => {
@@ -118,10 +122,12 @@ describe('Exhibitor Registration Settings', () => {
 
   it('leaves the cut-off alone when only a default changed', async () => {
     draw();
-    await userEvent.click(within(backNumbers()).getByRole('radio', { name: /One per horse/ }));
+    await userEvent.click(screen.getByRole('checkbox', { name: /Ban outside shavings/ }));
     await save();
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].url).toBe('/api/my-company/co-1/show-defaults');
+    expect(puts[0].body).toMatchObject({ shavings_ban_outside: true });
+    expect(puts[0].body).not.toHaveProperty('back_number_per');
     expect(onChange).not.toHaveBeenCalled();
   });
 

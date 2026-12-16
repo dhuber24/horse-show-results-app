@@ -62,7 +62,6 @@ exhibitor out of it. A DRAFT or COMPLETED show answers 403 to everything here.
 """
 import uuid
 from datetime import date
-from types import SimpleNamespace
 from uuid import UUID
 from typing import Optional
 
@@ -113,7 +112,7 @@ from stabling import (
     still_bookable,
 )
 from stall_groups import group_for, group_mates_booking, leader_pays_refusal, pooled_booking
-from show_associations import show_associations
+from show_associations import membership_associations, registration_associations, show_associations
 from billing import (
     breed_judge_count,
     build_bill,
@@ -163,10 +162,14 @@ from models import (
 from routers.futurities import load_billable_futurities, missing_horse_details
 from routers.people import _exhibitor_reg_out, _member_number, _require_expiry_for_breed
 from routers.horse_documents import health_by_horse
-from routers.shows import get_aqha_association_id
-from rules import get_rules, refusing_issues
-from rules.apha import RELATIONSHIP_OPTIONS, divisions_for_bracket
-from apha_context import apha_entry_context
+from division_ages import age_breach, age_reason
+from division_requirements import (
+    RELATIONSHIP_OPTIONS,
+    entry_issues,
+    load_cards,
+    requirements_summary,
+    wants_statement,
+)
 from attestations import build_attestations
 from backnumbers import (
     PER_EXHIBITOR,
@@ -233,7 +236,6 @@ from teams import (
     team_out,
     teammates_of,
 )
-import standard_classes
 
 router = APIRouter(prefix="/shows/{show_id}/register", tags=["Show Registration"])
 
@@ -243,10 +245,10 @@ router = APIRouter(prefix="/shows/{show_id}/register", tags=["Show Registration"
 class ShowRegistrationItem(BaseModel):
     class_id: UUID
     horse_id: UUID
-    apha_division: Optional[str] = Field(default=None, max_length=40)
     relationship_to_owner: Optional[str] = Field(default=None, max_length=200)
-    # Which declarations the exhibitor is making. Names only — the wording lives
-    # in `rules/apha.py` and is copied in server-side.
+    # `["division_statement"]` where the exhibitor signed the class's division's
+    # statement. Names only -- the wording is the division's own
+    # (`divisions.attestation_text`) and is copied in server-side.
     attestations: list[str] = Field(default_factory=list)
     # The side pots to buy into with this class. A class an open pot covers may
     # only be entered by somebody in that pot, so the choice rides on the entry
@@ -565,7 +567,8 @@ async def _profile_status(
     checklist = profile_checklist(
         view,
         horse_count=len(links),
-        associations=await _show_associations(show, db),
+        # Only while the show's rules check membership numbers.
+        associations=await membership_associations(show, db),
         registered_association_ids={r.association_id for r in (view.registrations or [])},
         # A minor is judged on the show's first day: that is when somebody has
         # to be answerable for them, and a birthday the week before the show
@@ -607,36 +610,6 @@ def _profile_incomplete(missing: list[str]) -> HTTPException:
             "missing": missing,
         },
     )
-
-
-def _aqha_class_code(show: Show, class_: Class) -> str | None:
-    for assoc in class_.associations or []:
-        if assoc.show_type_id == show.show_type_id or (
-            assoc.show_type and assoc.show_type.code == "AQHA"
-        ):
-            return assoc.association_class_code
-    return None
-
-
-async def _association_validation_context(
-    show: Show, class_: Class, db: AsyncSession, shared: Optional[dict] = None
-):
-    """Per-class validation context, on top of whatever is show-wide.
-
-    `shared` carries the show-wide half — APHA's entry limits need every other
-    entry at the show, which is one query, not one per class in a batch. It is
-    also the batch's own running total: entries created earlier in this request
-    are appended to it, because six horses submitted together are still six
-    horses and the database has not seen any of them yet.
-    """
-    context: dict = dict(shared or {})
-    if show.show_type and show.show_type.code == "AQHA":
-        aqha_code = _aqha_class_code(show, class_)
-        context["aqha_show_type_id"] = show.show_type_id
-        context["aqha_association_id"] = await get_aqha_association_id(db)
-        context["aqha_class_code"] = aqha_code
-        context["aqha_class"] = await standard_classes.lookup(db, "AQHA", aqha_code)
-    return context
 
 
 # ── Sign-up ───────────────────────────────────────────────────────────────────
@@ -1262,12 +1235,12 @@ async def remove_registration_horse(
     await db.commit()
 
 
-# APHA's ownership rule (AM-300.E, YP-015) needs the exhibitor's relationship to
-# the horse's owner on every Amateur and Youth entry. It was asked on the entry
-# form, per class, from a list of twenty-five -- so entering eight classes on
-# your own horse meant answering "Self" eight times, and answering it
-# differently on the eighth was a data error nothing would catch. Asked once on
-# the wizard's horses step and copied onto every entry at this show from there.
+# A division whose Show Rules ask for it (`divisions.requires_relationship_to_owner`,
+# migration 225) needs the exhibitor's relationship to the horse's owner on each
+# entry. Asking it per class meant answering "Self" eight times for eight
+# classes, and answering it differently on the eighth was a data error nothing
+# would catch. Asked once on the wizard's horses step and copied onto every
+# entry at this show from there.
 
 class HorseRelationshipBody(BaseModel):
     relationship_to_owner: Optional[str] = Field(default=None, max_length=200)
@@ -1303,8 +1276,8 @@ async def set_horse_relationship(
     if value is not None and value not in RELATIONSHIP_OPTIONS:
         # Checked against the same list the picker offers, for the reason a
         # paperwork verification never takes its value from the client: the
-        # relationship goes onto an entry APHA reads, and free text there is a
-        # relationship nobody can report against.
+        # relationship goes onto an entry the office reports, and free text
+        # there is a relationship nobody can report against.
         raise HTTPException(422, "That is not one of the recognised relationships.")
 
     if owns_horses(copy) or links[horse_id] != value:
@@ -1820,20 +1793,21 @@ async def preview_registration(
     # says the doors are shut.
     show = await _load_published_show_or_403(show_id, db, SELF_ENTRY_STATUSES)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(user_id), db)
-    is_apha = bool(show.show_type and show.show_type.code == "APHA")
     # The bodies this show runs under. The same list the membership checklist
     # is built from, so the exhibitor's card and the horse's papers are judged
     # against one set of associations rather than two that can drift apart.
-    association_pairs = await _show_associations(show, db)
+    # Only while the show's rules check registration papers: once the office
+    # has turned that off, a missing number is not GaitDesk's to flag.
+    association_pairs = await registration_associations(show, db)
 
     classes_result = await db.execute(
         select(Class)
         .options(
             selectinload(Class.associations).selectinload(ClassAssociation.show_type),
-            # The bracket, which is what says which APHA divisions this class is
-            # actually run for. Eager-loaded because the payload below reads it
-            # per class, and a lazy relationship in an async request is a
-            # MissingGreenlet rather than a slow query.
+            # The division, whose Show Rules say what an entry in it needs.
+            # Eager-loaded because the payload below reads it per class, and a
+            # lazy relationship in an async request is a MissingGreenlet rather
+            # than a slow query.
             selectinload(Class.division),
         )
         .where(Class.show_id == show_id, Class.status != "CLOSED")
@@ -2025,18 +1999,16 @@ async def preview_registration(
                 # Ridden by a team of this many riders (migration 192), or None.
                 # Whoever enters it names the rest of the team afterwards.
                 "team_size": c.team_size if is_team_class(c) else None,
-                # Which APHA divisions this class is actually run for, read off
-                # its bracket. None means the class does not say, and every
-                # division stays on offer -- see `divisions_for_bracket`, which
-                # narrows and never assigns. Only sent at an APHA show, because
-                # nowhere else asks the question.
-                "apha_divisions": (
-                    divisions_for_bracket(
-                        c.division.name if c.division else None, c.class_name
-                    )
-                    if is_apha
-                    else None
-                ),
+                # What the class's division asks of an entry (Show Rules,
+                # migration 225): the relationship to the horse's owner, a
+                # signed statement in the organizer's words, a competition
+                # card. None when it asks nothing. Flags, never a refusal.
+                "requirements": requirements_summary(c.division),
+                # Why this rider may not enter it -- outside the division's
+                # rider ages as the division counts them, or no date of birth
+                # to count from (`division_ages`) -- or None. The picker greys
+                # the class out with it; the POST refuses the same entry.
+                "age_refusal": age_reason(c.division, view.date_of_birth, show.start_date),
                 # Which clubs sanction this class, and what that adds to the
                 # entry — not every class at a sanctioned show carries a
                 # sanction fee (migration 113).
@@ -2078,10 +2050,6 @@ async def preview_registration(
             {
                 "id": str(h.id),
                 "name": h.name,
-                # A registry fact, shown on the horse's card. It no longer
-                # decides anything about an entry: SC-325 ended the separate
-                # Solid Paint-Bred showing divisions on 1 January 2025.
-                "is_solid_paint_bred": h.is_solid_paint_bred,
                 # What this horse is registered with, and what the show would
                 # ask for that is not there. Warnings only: refusing the entry
                 # would not register the horse, a number can be typed in from
@@ -2235,7 +2203,8 @@ async def register_for_show(
     classes_result = await db.execute(
         select(Class)
         .options(
-            selectinload(Class.associations).selectinload(ClassAssociation.show_type)
+            selectinload(Class.associations).selectinload(ClassAssociation.show_type),
+            selectinload(Class.division),
         )
         .where(Class.id.in_(requested_class_ids))
     )
@@ -2316,19 +2285,13 @@ async def register_for_show(
     # times and could produce a different answer on the eighth. A value on the
     # request still wins, for an API caller with a reason.
 
-    rules = get_rules(show.show_type.code if show.show_type else None)
-
-    # APHA's horse caps and its Walk-Trot shared-horse rule are about the
-    # exhibitor's *other* entries at this show, which one entry cannot answer.
-    # Built once for the whole request rather than per class, and added to as the
-    # batch goes so entries submitted together count against each other.
-    shared_context: dict = {}
-    if show.show_type and show.show_type.code == "APHA":
-        shared_context = await apha_entry_context(show.id, db)
-    # The rules read the exhibitor's date of birth and memberships as this show
-    # holds them, which may not be what the profile says -- see
-    # `DefaultRules.exhibitor_of`.
-    shared_context["exhibitor_views"] = {exhibitor.id: ShowExhibitorView(exhibitor, copy)}
+    # The exhibitor's competition cards, read once for the batch, where any
+    # class's division asks for one (Show Rules, `division_requirements`).
+    cards = (
+        await load_cards(db, exhibitor.id)
+        if any(c.division and c.division.required_card for c in classes_by_id.values())
+        else []
+    )
 
     # Pull all of this exhibitor's existing entries for the requested classes
     # so we can pre-check "one horse per exhibitor" in the classes that allow
@@ -2355,6 +2318,9 @@ async def register_for_show(
     # they read -- added to as the batch goes, so horses entered together count
     # against each other.
     horse_rules = await EntryRules.load(db, show, classes_by_id.values())
+    # The rider's date of birth as this show reads it, for a class whose
+    # division has ages (`division_ages.py`).
+    date_of_birth = ShowExhibitorView(exhibitor, copy).date_of_birth
 
     # Side pot buy-ins for this batch. Validated up front and joined once, ahead
     # of the entry loop, so the pot requirement each class is checked against
@@ -2431,6 +2397,10 @@ async def register_for_show(
             horse_name=horse.name or "",
         )
         breaches = horse_rules.check(new_entry, you=True)
+        # And the ages of the class's division, where the organizer typed any.
+        age = age_breach(cls.division, date_of_birth, show.start_date, class_label=class_label(cls), you=True)
+        if age is not None:
+            breaches.append(age)
         if breaches:
             raise horse_rider_refusal(cls.id, breaches, desk=False)
 
@@ -2454,16 +2424,12 @@ async def register_for_show(
             class_id=item.class_id,
             exhibitor_id=exhibitor.id,
             horse_id=item.horse_id,
-            # Explicit, not left to the column default: that default is applied
-            # at flush, and validate_entry runs before this is ever flushed. An
-            # unset status reads as None and short-circuits every association
-            # rule, silently skipping validation.
+            # Explicit, not left to the column default, which is applied at flush.
             status="ENTERED",
             # A class the show lets a horse into more than once (migration
             # 213): the entry carries that answer, which keeps it out of
             # `entries_class_horse_uniq`.
             horse_more_than_once=horse_rules.allows_horse_again(cls.id),
-            apha_division=item.apha_division,
             relationship_to_owner=(
                 item.relationship_to_owner
                 or effective_relationship(
@@ -2471,53 +2437,27 @@ async def register_for_show(
                 )
             ),
         )
-        # Wire relationships so validate_entry can read them without lazy loads.
-        entry.class_ = cls
-        entry.horse = horse
-        entry.exhibitor = exhibitor
-        # Same as the desk path: assigned before validation so the rules engine
-        # sees the declaration on an entry that has not been flushed, and before
-        # commit so the cascade writes it.
-        entry.attestations = await build_attestations(item.attestations, x_user_id, db)
-
-        issues = rules.validate_entry(
-            entry,
-            show,
-            cls,
-            await _association_validation_context(show, cls, db, shared_context),
+        # Before commit, so the cascade writes it. The words are the division's
+        # own, never the request's.
+        division = cls.division
+        entry.attestations = await build_attestations(
+            item.attestations, division.attestation_text if division else None, x_user_id, db
         )
-        # Only a request the database could not store is refused; every
-        # association rule is a flag, carried back on the entry for the
-        # exhibitor to read (`rules.REFUSING_CODES`).
-        refused = refusing_issues(issues)
-        if refused:
-            raise HTTPException(
-                422,
-                {
-                    "code": "ASSOCIATION_VALIDATION_FAILED",
-                    "message": (
-                        f"Entry for {class_label(cls)} "
-                        "fails validation"
-                    ),
-                    "issues": refused,
-                },
-            )
-        entry.association_warnings = issues
+        # What the class's division asks that this entry has not given: flags,
+        # carried back on the entry for the exhibitor to read.
+        entry.association_warnings = entry_issues(
+            division,
+            relationship=entry.relationship_to_owner,
+            signed_statement=wants_statement(item.attestations),
+            cards=cards,
+            show_last_day=show.end_date,
+            class_id=cls.id,
+            class_text=class_label(cls),
+        )
 
         db.add(entry)
         created.append(entry)
         horse_rules.add(new_entry)
-        # Count this one against the rest of the batch. Nothing is flushed until
-        # the end, so without this six horses submitted in one request would each
-        # be validated against a show that has none of the other five in it.
-        if "apha_entries" in shared_context:
-            shared_context["apha_entries"].append(SimpleNamespace(
-                id=entry.id,
-                exhibitor_id=exhibitor.id,
-                horse_id=item.horse_id,
-                class_id=item.class_id,
-                apha_division=item.apha_division,
-            ))
         sanction_cents = _class_sanction_cents(show, cls)
         fee_breakdown.append(
             FeeBreakdownItem(

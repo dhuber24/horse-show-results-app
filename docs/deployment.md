@@ -475,7 +475,7 @@ The steps:
    ```powershell
    $s = Read-Host 'Key' -AsSecureString
    $k = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
-   try { (Invoke-WebRequest -UseBasicParsing -Uri 'https://api.gaitdesk.com/judging-systems/symbol-system' -Headers @{ 'X-API-Key' = $k }).StatusCode } catch { [int]$_.Exception.Response.StatusCode }
+   try { (Invoke-WebRequest -UseBasicParsing -Uri 'https://api.gaitdesk.com/judging-systems/' -Headers @{ 'X-API-Key' = $k }).StatusCode } catch { [int]$_.Exception.Response.StatusCode }
    Remove-Variable s, k
    ```
    Then prove the two services agree: a public class page with entries lists

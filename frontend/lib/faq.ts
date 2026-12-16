@@ -79,7 +79,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'associations',
         q: 'Which associations does GaitDesk work with?',
         a: [
-          'Shows on GaitDesk may be approved by a breed association such as APHA or AQHA, sanctioned by clubs, or run as open shows. GaitDesk checks some association details where it holds the information — AQHA class codes and membership numbers, for example — but the association\'s own rules always govern.',
+          'Shows on GaitDesk may be approved by a breed association such as APHA or AQHA, sanctioned by clubs, or run as open shows. GaitDesk doesn\'t apply any association\'s rule book: each show organization chooses which rules GaitDesk enforces, and the association\'s own rules always govern.',
         ],
       },
       {
@@ -660,7 +660,8 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'association-rules',
         q: 'Does GaitDesk enforce association rules?',
         a: [
-          'Only where it holds the information to check — for example AQHA class codes, registration and membership numbers, and some age checks. It flags problems for your office; it doesn\'t replace the association\'s own rules or review.',
+          'Only the rules your organization turns on. Set them once in My Organizations, Show Rules — horses per rider and riders per horse, what an entry in each division needs (the rider\'s relationship to the owner, a signed statement, a competition card), membership and registration checks, how many places are required and whether ties must be broken — and change them for any one show in its setup. Anything left off is managed outside GaitDesk.',
+          'A horses-per-rider or riders-per-horse limit stops an online entry past it; the office can still enter one at the desk. Entry requirements and membership and registration checks flag an entry for your office rather than turning it away. None of it replaces the association\'s own rules or review.',
         ],
       },
       {

@@ -1,4 +1,4 @@
-import { fetchShow, fetchVenues, fetchShowTypes, fetchShowCategories } from '@/lib/api';
+import { fetchShow, fetchVenues, fetchShowTypes } from '@/lib/api';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
 import EditShowForm from '../EditShowForm';
 import RingsSection, { type ShowRing, type VenueRing } from '../RingsSection';
@@ -32,7 +32,6 @@ export default async function EditShowDetailsPage({
   const [
     venues,
     showTypes,
-    showCategories,
     companyStaff,
     availableManagers,
     availableSecretaries,
@@ -48,7 +47,6 @@ export default async function EditShowDetailsPage({
   ] = await Promise.all([
     fetchVenues(),
     fetchShowTypes(),
-    fetchShowCategories(),
     fetchAuthed<ShowCompanyStaffPayload | null>(`${API_URL}/shows/${id}/company-staff`, null),
     fetchAuthed<StaffUser[]>(`${API_URL}/users/by-role?role=SHOW_MANAGER`, []),
     fetchAuthed<StaffUser[]>(`${API_URL}/users/by-role?role=SHOW_SECRETARY`, []),
@@ -91,7 +89,6 @@ export default async function EditShowDetailsPage({
           venues={venues}
           ownVenueIds={ownVenues.map((v) => v.id)}
           showTypes={showTypes}
-          showCategories={showCategories}
           officeNotes={officeNotes ? officeNotes.office_notes : undefined}
         />
 

@@ -90,6 +90,7 @@ export default function WelcomeFlow({
           certifications: Object.values(certs).map((c) => ({
             association_id: c.association_id,
             secretary_id_number: c.secretary_id_number.trim() || null,
+            completed_on: c.completed_on || null,
           })),
         }),
       });

@@ -1,6 +1,6 @@
 """The show's results as data, in the columns the office picks.
 
-The association reports (`show_reports.py`, the APHA entry file) are laid out
+The association reports (`show_reports.py`, the association entry file) are laid out
 the way a breed body asks for them, and they stay that way: a format an
 association specifies is not this app's to rearrange. This is the other thing a
 show company needs -- everything the show recorded, in a file it can take
@@ -303,7 +303,7 @@ def _entry_cells(record: dict, entry: dict, bodies: list[dict]) -> dict:
         "back_number": entry["back_number"],
         "entry_status": "Scratched" if entry["status"] == "WITHDRAWN" else "Entered",
         "gate_no_show": entry_extra.get("gate_no_show"),
-        "entry_division": entry["apha_division_label"],
+        "entry_division": entry["division_label"],
         "relationship_to_owner": entry["relationship_to_owner"],
         "exhibitor_name": entry["exhibitor_name"],
         "exhibitor_id": str(entry["exhibitor_id"]) if entry["exhibitor_id"] else None,

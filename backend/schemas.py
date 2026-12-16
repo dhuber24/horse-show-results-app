@@ -8,7 +8,7 @@ from uuid import UUID
 # that disagreed with the CHECK constraint would 422 or 500 depending on which
 # one bit first. `competition_cards` imports only from `rules`, which imports
 # nothing from here, so there is no cycle.
-from competition_cards import MAX_CARD_YEAR, MIN_CARD_YEAR
+from competition_cards import MAX_CARD_YEAR, MAX_KIND_LENGTH, MIN_CARD_YEAR
 from division_names import division_label
 from terms_acceptance import AcceptsTerms
 
@@ -155,18 +155,15 @@ class ShowCreate(BaseModel):
     # The last day, inclusive, of an `on_date` answer (migration 206).
     self_entry_closes_on: Optional[date] = None
     # Who a back number belongs to (migration 161): one per exhibitor, one per
-    # horse as APHA SC-160.D requires, or one per exhibitor per horse
+    # horse, or one per exhibitor per horse
     # (migration 178). Left out, the show company's default (migration 217),
     # else one per exhibitor.
     back_number_per: Optional[Literal["exhibitor", "horse", "pair"]] = None
     status: Literal["DRAFT", "PUBLISHED", "ACTIVE"] = "DRAFT"
-    apha_show_number: Optional[str] = Field(default=None, max_length=50)
-    # APHA zone 1-14 (migration 119). Not derived from the venue: a guessed
-    # zone is wrong at exactly the shows that sit near a border.
-    apha_zone: Optional[int] = Field(default=None, ge=1, le=14)
-    # Which kind of show (migration 124).
-    show_category_id: Optional[UUID] = None
-    aqha_show_number: Optional[str] = Field(default=None, max_length=50)
+    # The number the association the show runs under gave it, and its region
+    # or zone as that body writes it (migration 225).
+    show_number: Optional[str] = Field(default=None, max_length=50)
+    region: Optional[str] = Field(default=None, max_length=50)
     # The company that runs it, when Step 1 asked: somebody who could run it
     # under more than one (`show_companies.show_setup_companies`). Left out,
     # the creator's default company runs it, as before.
@@ -201,12 +198,12 @@ class ShowUpdate(BaseModel):
     self_entry_closes_on: Optional[date] = None
     back_number_per: Optional[Literal["exhibitor", "horse", "pair"]] = None
     status: Optional[Literal["DRAFT", "PUBLISHED", "ACTIVE", "COMPLETED"]] = None
-    apha_show_number: Optional[str] = Field(default=None, max_length=50)
-    # APHA zone 1-14 (migration 119). Not derived from the venue: a guessed
-    # zone is wrong at exactly the shows that sit near a border.
-    apha_zone: Optional[int] = Field(default=None, ge=1, le=14)
-    show_category_id: Optional[UUID] = None
-    aqha_show_number: Optional[str] = Field(default=None, max_length=50)
+    show_number: Optional[str] = Field(default=None, max_length=50)
+    region: Optional[str] = Field(default=None, max_length=50)
+    # Show Rules, Judging & Results (migration 225). Send `places_required: null`
+    # for no rule.
+    places_required: Optional[int] = Field(default=None, ge=1, le=20)
+    ties_must_be_broken: Optional[bool] = None
     shavings_ban_outside: Optional[bool] = None
     # Every horse entered needs its own stall (migration 194). Flagged, never
     # refused -- see `stabling.stall_checks`.
@@ -294,44 +291,6 @@ class ShowAffiliationOut(BaseModel):
 class ShowAffiliationUpdate(BaseModel):
     show_type_ids: list[UUID]
 
-class ShowCategoryCreate(BaseModel):
-    """Admin-only. The four APHA categories arrive in migration 124's seed; this
-    exists so another association's taxonomy can be added without a migration,
-    the way the judging-system catalog is meant to grow."""
-    show_type_id: Optional[UUID] = None
-    code: str = Field(min_length=1, max_length=50)
-    name: str = Field(min_length=1, max_length=100)
-    min_judges: Optional[int] = Field(default=None, ge=1, le=50)
-    max_judges: Optional[int] = Field(default=None, ge=1, le=50)
-    judge_limit_basis: Literal["total", "in_arena"] = "total"
-    min_days: Optional[int] = Field(default=None, ge=1, le=30)
-    rule_reference: Optional[str] = Field(default=None, max_length=50)
-    sort_order: int = 0
-
-
-class ShowCategoryOut(BaseModel):
-    """What kind of show this is, and the judge panel it permits (migration 124).
-
-    `judge_limit_basis` is what stops a finding overclaiming. `total` means the
-    rule bounds how many judges the show may have, which the app can check.
-    `in_arena` means it bounds how many may judge at once (APHA SC-100.A,
-    SC-105.C.1) -- concurrency the app does not model, so the assignment count is
-    only a reason to check the category.
-    """
-    id: UUID
-    show_type_id: Optional[UUID] = None
-    code: str
-    name: str
-    min_judges: Optional[int] = None
-    max_judges: Optional[int] = None
-    judge_limit_basis: str
-    min_days: Optional[int] = None
-    rule_reference: Optional[str] = None
-
-    class Config:
-        from_attributes = True
-
-
 class ShowOut(BaseModel):
     id: UUID
     name: str
@@ -363,11 +322,11 @@ class ShowOut(BaseModel):
     # link to the right place without opening the show.
     signup_open: bool = False
     status: str
-    apha_show_number: Optional[str] = None
-    apha_zone: Optional[int] = None
-    show_category_id: Optional[UUID] = None
-    show_category: Optional[ShowCategoryOut] = None
-    aqha_show_number: Optional[str] = None
+    # Migration 225. Serialized in `_serialize` too -- see `showbill_source`.
+    show_number: Optional[str] = None
+    region: Optional[str] = None
+    places_required: Optional[int] = None
+    ties_must_be_broken: bool = False
     # Migration 191: the class numbers are the bill's, kept as printed. Serialized
     # in `_serialize` too -- see `showbill_source`.
     class_numbers_as_printed: bool = False
@@ -1572,7 +1531,6 @@ class UserOut(BaseModel):
     email: str
     last_login_at: Optional[datetime] = None
     is_approved: bool
-    aqha_management_workshop_completed_at: Optional[date] = None
     created_at: datetime
 
     class Config:
@@ -1743,9 +1701,8 @@ class ShowBillImportShow(BaseModel):
     start_date: date
     end_date: date
     entry_deadline: Optional[date] = None
-    apha_show_number: Optional[str] = Field(default=None, max_length=50)
-    aqha_show_number: Optional[str] = Field(default=None, max_length=50)
-    apha_zone: Optional[int] = Field(default=None, ge=1, le=14)
+    show_number: Optional[str] = Field(default=None, max_length=50)
+    region: Optional[str] = Field(default=None, max_length=50)
     shavings_ban_outside: bool = False
     requires_coggins: bool = True
     requires_health_certificate: bool = False
@@ -2613,6 +2570,9 @@ class HorsePatternOut(BaseModel):
 class HorseRegistrationCreate(BaseModel):
     association_id: UUID
     registration_number: str = Field(min_length=1, max_length=100)
+    # The horse's registration type with this body, e.g. Solid Paint-Bred or
+    # Appendix (migration 225). Optional.
+    registration_type: Optional[str] = Field(default=None, max_length=60)
 
 class HorseRegistrationOut(BaseModel):
     id: UUID
@@ -2622,6 +2582,7 @@ class HorseRegistrationOut(BaseModel):
     association_name: Optional[str] = None
     association_type: Optional[AssociationType] = None
     registration_number: str
+    registration_type: Optional[str] = None
     created_at: datetime
 
     @model_validator(mode='before')
@@ -2638,6 +2599,7 @@ class HorseRegistrationOut(BaseModel):
             'association_name': association.name if association else None,
             'association_type': association.association_type if association else None,
             'registration_number': v.registration_number,
+            'registration_type': getattr(v, 'registration_type', None),
             'created_at': v.created_at,
         }
 
@@ -2849,7 +2811,6 @@ class HorseCreate(BaseModel):
     breed_ids: Optional[list[UUID]] = None
     color_id: Optional[UUID] = None
     pattern_id: Optional[UUID] = None
-    is_solid_paint_bred: bool = False
 
 class HorseWithRegistrationsBase(HorseCreate):
     """A horse plus the association numbers to file with it, in one request, so
@@ -2886,7 +2847,6 @@ class HorseUpdate(BaseModel):
     breed_ids: Optional[list[UUID]] = None
     color_id: Optional[UUID] = None
     pattern_id: Optional[UUID] = None
-    is_solid_paint_bred: Optional[bool] = None
 
 def _horse_out_data(v) -> dict:
     """Shared ORM -> dict projection for HorseOut and its subclasses."""
@@ -2928,7 +2888,6 @@ def _horse_out_data(v) -> dict:
         'color_name': color.name if color else None,
         'pattern_id': getattr(v, 'pattern_id', None),
         'pattern_name': pattern.name if pattern else None,
-        'is_solid_paint_bred': getattr(v, 'is_solid_paint_bred', False),
         'created_at': v.created_at,
     }
     if foaling_date:
@@ -2958,7 +2917,6 @@ class HorseOut(BaseModel):
     color_name: Optional[str] = None
     pattern_id: Optional[UUID] = None
     pattern_name: Optional[str] = None
-    is_solid_paint_bred: bool = False
     age: Optional[int] = None
     created_at: datetime
 
@@ -2978,6 +2936,7 @@ class HorseRegistrationBrief(BaseModel):
     association_code: str
     association_type: AssociationType
     registration_number: str
+    registration_type: Optional[str] = None
 
 
 class HorseDocumentBrief(BaseModel):
@@ -3074,7 +3033,7 @@ class ExhibitorRegistrationUpdate(BaseModel):
     """Correcting a membership already on file.
 
     Exists because the expiry became required on a breed registration: without
-    it, an exhibitor whose APHA row predates that rule could only satisfy it by
+    it, an exhibitor whose membership row predates that rule could only satisfy it by
     deleting the membership and typing it in again. `expires_at` is sent
     explicitly, so `exclude_unset` is what tells a deliberate clear apart from a
     field the caller did not mention -- and the router refuses the clear on a
@@ -3104,7 +3063,9 @@ class ExhibitorCompetitionCardCreate(BaseModel):
     a second, editable copy of a rule the app already knows.
     """
     association_id: UUID
-    division: str
+    # The card's kind in the office's words, e.g. "Amateur" (free text since
+    # migration 225); matched against `divisions.required_card`.
+    division: str = Field(min_length=1, max_length=MAX_KIND_LENGTH)
     valid_year: int = Field(ge=MIN_CARD_YEAR, le=MAX_CARD_YEAR)
     card_number: Optional[str] = Field(default=None, max_length=50)
 
@@ -3153,11 +3114,16 @@ class StaffCertificationOut(BaseModel):
     association_name: str
     association_type: str
     secretary_id_number: Optional[str] = None
+    # When they completed this body's course for show staff, where it has one
+    # (migration 225).
+    completed_on: Optional[date] = None
 
 
 class StaffCertificationIn(BaseModel):
     association_id: UUID
     secretary_id_number: Optional[str] = Field(default=None, max_length=100)
+    # Left out, the date on file stays: an older screen never sends it.
+    completed_on: Optional[date] = None
 
 
 class StaffCertificationsReplace(BaseModel):
@@ -3174,8 +3140,6 @@ class StaffCertificationsReplace(BaseModel):
 
 class ExhibitorCreate(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
-    apha_member_number: Optional[str] = Field(default=None, max_length=50)
-    apha_member_expiry: Optional[date] = None
     amateur_card_number: Optional[str] = Field(default=None, max_length=50)
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = Field(default=None, max_length=200)
@@ -3192,8 +3156,6 @@ class ExhibitorCreate(BaseModel):
 
 class ExhibitorUpdate(BaseModel):
     full_name: Optional[str] = Field(default=None, max_length=200)
-    apha_member_number: Optional[str] = Field(default=None, max_length=50)
-    apha_member_expiry: Optional[date] = None
     amateur_card_number: Optional[str] = Field(default=None, max_length=50)
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = Field(default=None, max_length=200)
@@ -3212,8 +3174,6 @@ class ExhibitorOut(BaseModel):
     id: UUID
     full_name: str
     user_id: Optional[UUID] = None
-    apha_member_number: Optional[str] = None
-    apha_member_expiry: Optional[date] = None
     amateur_card_number: Optional[str] = None
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = None
@@ -3323,47 +3283,54 @@ class ExhibitorRegistryRow(BaseModel):
     class_entries: int = 0
 
 
+def blank_date(value):
+    """A date box left empty arrives as "": no date."""
+    return None if isinstance(value, str) and not value.strip() else value
+
+
+def checked_date_of_birth(value: Optional[date]) -> Optional[date]:
+    """A date of birth the office typed in: not in the future, nor before 1900."""
+    if value is None:
+        return None
+    if value > date.today():
+        raise ValueError("A date of birth cannot be in the future.")
+    if value.year < 1900:
+        raise ValueError("A date of birth cannot be before 1900.")
+    return value
+
+
 class ShowDeskExhibitorCreate(BaseModel):
     """A walk-up the app has never seen, typed in at the registration desk.
 
     A first and last name is the whole requirement, because that is what is on
-    the paper entry blank being handed across. Email and phone are whatever the
-    office was given; no `users` row is created from this.
+    the paper entry blank being handed across. Email, phone and date of birth
+    are whatever the office was given; no `users` row is created from this.
     """
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     email: Optional[str] = None
     phone: Optional[str] = None
+    # What a division's rider ages are checked against (`division_ages`): a
+    # walk-up typed in without one cannot be entered in a division with ages
+    # unless the office enters them anyway.
+    date_of_birth: Optional[date] = None
     # An email already on file is answered with `409 EMAIL_ON_FILE` naming the
     # records it belongs to. Set once staff have said this is somebody else --
     # a youth entered under a parent's address is the ordinary case.
     acknowledge_email_on_file: bool = False
 
+    _blank_born = field_validator("date_of_birth", mode="before")(blank_date)
+    _born = field_validator("date_of_birth")(checked_date_of_birth)
+
 
 # ── Entries ────────────────────────────────────────────────────────────────────
 
-# Named once rather than spelled out per schema. It was written twice, and both
-# copies were missing the three Walk-Trot divisions — which is what two copies of
-# an enum are for.  Mirrors the CHECK on `entries.apha_division` (migration 115)
-# and `DIVISIONS` in `rules/apha.py`.
-APHADivision = Literal[
-    "OPEN",
-    "SOLID_PAINT_BRED",
-    "AMATEUR",
-    "NOVICE_AMATEUR",
-    "AMATEUR_WALK_TROT",
-    "YOUTH",
-    "NOVICE_YOUTH",
-    "YOUTH_WALK_TROT_11_18",
-    "YOUTH_WALK_TROT_5_10",
-]
-
-
-# The caller names the declaration it is making and nothing else. The wording
-# lives in `rules/apha.py` and is copied into the row by the router, so a client
-# cannot compose the sentence it is attesting to — the same reason a paperwork
-# verification never accepts its own value.
-AttestationKind = Literal["novice_eligibility"]
+# The entrant says they signed the division's statement and nothing else. The
+# wording is the division's own (`divisions.attestation_text`, migration 225),
+# copied into the row by the router, so a client cannot compose the sentence it
+# is attesting to. `novice_eligibility` is what an entry screen from before
+# migration 225 sends for the same tick.
+AttestationKind = Literal["division_statement", "novice_eligibility"]
 
 
 class EntryAttestationOut(BaseModel):
@@ -3438,7 +3405,6 @@ class EntryCreate(BaseModel):
     horse_id: UUID
     back_number: Optional[int] = None
     status: Literal["ENTERED", "WITHDRAWN"] = "ENTERED"
-    apha_division: Optional[APHADivision] = None
     relationship_to_owner: Optional[str] = Field(default=None, max_length=200)
     attestations: list[AttestationKind] = Field(default_factory=list)
     is_disqualified: bool = False
@@ -3460,7 +3426,6 @@ class EntryCreate(BaseModel):
 class EntryUpdate(BaseModel):
     back_number: Optional[int] = None
     status: Optional[Literal["ENTERED", "WITHDRAWN"]] = None
-    apha_division: Optional[APHADivision] = None
     relationship_to_owner: Optional[str] = Field(default=None, max_length=200)
     is_disqualified: Optional[bool] = None
 
@@ -3471,7 +3436,6 @@ class EntryOut(BaseModel):
     horse_id: Optional[UUID]
     back_number: Optional[int]
     status: str
-    apha_division: Optional[str] = None
     relationship_to_owner: Optional[str] = None
     attestations: list[EntryAttestationOut] = Field(default_factory=list)
     is_disqualified: bool = False
@@ -3482,9 +3446,10 @@ class EntryOut(BaseModel):
     # The rest of the team, in a team class (migration 192); empty otherwise.
     # `exhibitor_id` and `horse_id` above are the team's first rider.
     team_members: list[TeamMemberOut] = Field(default_factory=list)
-    # What the association rules said about this entry as it was saved. Nothing
-    # refuses an entry over them any more (`rules.REFUSING_CODES`), so this is how
-    # whoever entered it hears about them. Empty on every read but a save.
+    # What the class's division asks that this entry has not given, as it was
+    # saved (Show Rules, `division_requirements.py`). Flags, never refusals, so
+    # this is how whoever entered it hears about them. Empty on every read but
+    # a save. The name predates migration 225.
     association_warnings: list["AssociationValidationIssue"] = Field(default_factory=list)
 
     class Config:
@@ -3740,6 +3705,10 @@ class ExhibitorContactOut(BaseModel):
     zip: Optional[str] = None
     guardian_name: Optional[str] = None
     guardian_phone: Optional[str] = None
+    # Not a way to reach anybody, so not counted in `has_any`: here because the
+    # desk's Contact form is where the office types it in, for a division's
+    # rider ages to be checked against (`division_ages`).
+    date_of_birth: Optional[date] = None
     has_any: bool = False
 
 
@@ -3759,6 +3728,11 @@ class ExhibitorContactUpdate(BaseModel):
     zip: Optional[str] = Field(default=None, max_length=20)
     guardian_name: Optional[str] = Field(default=None, max_length=200)
     guardian_phone: Optional[str] = Field(default=None, max_length=30)
+    # Written to the show's copy with the rest; sent blank, it is cleared.
+    date_of_birth: Optional[date] = None
+
+    _blank_born = field_validator("date_of_birth", mode="before")(blank_date)
+    _born = field_validator("date_of_birth")(checked_date_of_birth)
 
 
 class VerificationExhibitorOut(BaseModel):
@@ -4219,8 +4193,8 @@ class JudgeCardOut(BaseModel):
 class ClassResultsPublishIn(BaseModel):
     """Posting a class.
 
-    `acknowledge_incomplete` posts past an association placing-depth shortfall —
-    APHA SC-110.I wants one through seven under every judge, and the app cannot
+    `acknowledge_incomplete` posts past the show's placing-depth shortfall
+    (Show Rules, `shows.places_required`) -- and the app cannot
     see a scratch, a disqualification, or a class the judge genuinely placed
     shallow. So it names the gap and lets a human say yes.
     """
@@ -4271,7 +4245,7 @@ class AphaStandardClassOut(BaseModel):
     def derive_discipline(cls, v):
         if isinstance(v, dict):
             return v
-        from rules.disciplines import classify_class_name
+        from class_names.disciplines import classify_class_name
         classified = classify_class_name(v.name)
         return {
             'code': v.code,
@@ -4607,7 +4581,7 @@ class AqhaStandardClassOut(BaseModel):
     def derive_discipline(cls, v):
         if isinstance(v, dict):
             return v
-        from rules.disciplines import classify_class_name
+        from class_names.disciplines import classify_class_name
         classified = classify_class_name(v.name)
         return {
             'code': v.code,
@@ -4695,83 +4669,9 @@ class AssociationValidationIssue(BaseModel):
 EntryOut.model_rebuild()
 
 
-class AssociationValidationOut(BaseModel):
-    show_id: UUID
-    association: str
-    error_count: int
-    warning_count: int
-    issues: list[AssociationValidationIssue] = []
-
-
-class APHAShowMinimumsOut(BaseModel):
-    """APHA SC-095.A -- what a three-or-more-judge show has to offer.
-
-    Carried beside the findings rather than folded into them: a
-    minimum-requirements checklist is still true when nothing is wrong. Only the shortfalls that survive every reading of the rule
-    are raised as issues -- the rest is these lists, for a human to read.
-
-    `open_halter_unclassified` is the honest half. "Open division" is not a column
-    and the halter age split is not either, so both are inferred from the class
-    name and its bracket; a Grand & Reserve Champion class is Open halter with no
-    age in it, and belongs on a list rather than in a false finding.
-
-    `performance_upper_bound` counts every class the classifier did not route to a
-    halter discipline. SC-190.A defines a performance contest and has not been
-    supplied, so this is an upper bound and named as one.
-    """
-    judge_count: int
-    applies: bool
-    required_performance: int
-    open_junior_halter: list[str] = []
-    open_senior_halter: list[str] = []
-    open_halter_unclassified: list[str] = []
-    # Classes whose discipline is one SC-190.A enumerates. This is the figure the
-    # requirement is judged on; `performance_upper_bound` (everything that is not
-    # halter) is kept beside it so the panel can say how many classes were not
-    # matched and therefore how much of the count rests on the classifier.
-    performance_confirmed: int = 0
-    performance_upper_bound: int
-
-
-class APHAResultsWindowOut(BaseModel):
-    """APHA SC-125.A -- how long the office has to file the show's results.
-
-    None until the show's last day: there is nothing to file before then. `band`
-    is `open`, `late` (past ten calendar days, a late fee is assessed) or
-    `delinquent` (past thirty, and the show is listed in the Paint Horse
-    Journal). `days_remaining` goes negative once the deadline passes.
-
-    The app cannot see a postmark, so none of this says the results were not
-    sent -- only that the date has gone by.
-    """
-    due: date
-    delinquent_after: date
-    days_remaining: int
-    band: Literal["open", "late", "delinquent"]
-
-
-class APHAValidationOut(AssociationValidationOut):
-    """The APHA readiness read. Every show is taken as already approved, so
-    nothing here is about the approval application."""
-    # SC-125.A. None until the show's last day.
-    results_window: Optional[APHAResultsWindowOut] = None
-    # SC-125.A and SC-125.D: what a submission consists of and what has to be
-    # kept. Text, because the format is delegated to the APHA Performance
-    # Department and two of the documents are paper the app never holds.
-    results_requirements: list[str] = []
-    minimums: Optional[APHAShowMinimumsOut] = None
-    # SC-100 / SC-105 requirements for the chosen category that the app cannot
-    # check -- regional club sponsorship, per-year caps, clinician approval, the
-    # clinic exemption.
-    # Text rather than findings: a finding nobody can clear is one they scroll past.
-    category_requirements: list[str] = []
-
-
 class ExhibitorCreateWithUser(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
     user_id: Optional[UUID] = None
-    apha_member_number: Optional[str] = Field(default=None, max_length=50)
-    apha_member_expiry: Optional[date] = None
     amateur_card_number: Optional[str] = Field(default=None, max_length=50)
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = Field(default=None, max_length=200)
@@ -5942,6 +5842,20 @@ class ReportOut(BaseModel):
 # for why none of these figures are computed there.
 
 
+class ShowDeskAgeRuleOut(BaseModel):
+    """A division's rider ages and the day they are counted on at this show
+    (`division_ages.age_limits`)."""
+
+    age_min: Optional[int] = None
+    age_max: Optional[int] = None
+    counted_on: date
+    # How it is counted: `calendar_year`'s age is the one turned that year.
+    age_as_of: Literal["date", "calendar_year", "show_day"] = "date"
+    # "for riders aged 14 to 18 on January 1, 2027" -- the reason under a
+    # greyed-out class.
+    words: str
+
+
 class ShowDeskClassOut(BaseModel):
     """A class as the desk's entry picker needs it."""
 
@@ -5957,10 +5871,13 @@ class ShowDeskClassOut(BaseModel):
     # Riding style and age/skill bracket — the two axes the picker groups by.
     discipline_name: Optional[str] = None
     division_name: Optional[str] = None
-    # The APHA division an entry here is filed under, read off the bracket by
-    # `rules.apha.division_for_class`. None at a non-APHA show, and where the
-    # class does not say — an entry is then filed with no division.
-    apha_division: Optional[str] = None
+    # What the class's division asks of an entry (Show Rules, migration 225):
+    # `division_requirements.requirements_summary`. None when it asks nothing.
+    requirements: Optional[dict] = None
+    # The division's rider ages (`division_ages`), for the picker to grey out a
+    # class its rider is outside; None for a division without ages. The desk may
+    # still enter them anyway.
+    age_rule: Optional[ShowDeskAgeRuleOut] = None
     entry_count: int = 0
     # Ridden by a team of this many riders (migration 192); None for one rider.
     team_size: Optional[int] = None
@@ -6014,7 +5931,6 @@ class ShowDeskEntryOut(BaseModel):
     owner_name: Optional[str] = None
     sire_name: Optional[str] = None
     dam_name: Optional[str] = None
-    apha_division: Optional[str] = None
     is_disqualified: bool = False
     # The rest of the team, in a team class (migration 192), and how many riders
     # are still to be named on it -- a flag for the desk, never a refusal.

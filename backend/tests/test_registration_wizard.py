@@ -1,12 +1,7 @@
 """What the registration wizard narrows, warns about, and refuses.
 
-Three things moved in migration 128, and each one is a place where being wrong
-is quiet rather than loud:
+Each is a place where being wrong is quiet rather than loud:
 
-* `divisions_for_bracket` narrows the APHA division picker. Narrowing too far
-  refuses an entry the show meant to take; narrowing not at all is the bug it
-  was written for, where "56 - Youth WT Showmanship 5-10" could be entered as
-  Amateur. Both directions are pinned below.
 * `horse_registration_flags` warns about papers. A warning nobody can clear is
   one people learn to scroll past, so the empty cases matter as much as the
   full ones.
@@ -25,121 +20,7 @@ from horse_eligibility import (
     registration_codes,
 )
 from routers.my_shows import resume_step
-from rules.apha import DIVISIONS, division_for_class, divisions_for_bracket
 from schemas import StaffWaiverSignatureCreate, WaiverSignatureCreate
-
-
-# ── The division picker ──────────────────────────────────────────────────────
-
-@pytest.mark.parametrize(
-    "bracket,expected",
-    [
-        # The bug this exists for: a bracket naming a division has to exclude
-        # the others, or the picker offers Amateur on a Youth Walk-Trot class.
-        ("Youth WT 5-10", ("YOUTH_WALK_TROT_5_10",)),
-        ("Youth W/T Ages 11-18", ("YOUTH_WALK_TROT_11_18",)),
-        ("Youth Walk-Trot 13 & Under", ("YOUTH_WALK_TROT_11_18",)),
-        ("Amateur Walk-Trot", ("AMATEUR_WALK_TROT",)),
-        ("Am W/T", ("AMATEUR_WALK_TROT",)),
-        ("Novice Youth", ("NOVICE_YOUTH",)),
-        ("Novice Amateur", ("NOVICE_AMATEUR",)),
-        ("Open", ("OPEN",)),
-    ],
-)
-def test_a_bracket_that_names_a_division_narrows_to_it(bracket, expected):
-    assert divisions_for_bracket(bracket) == expected
-
-
-def test_plain_youth_and_amateur_are_not_their_novice_variants():
-    """A Novice division is not a choice made *inside* an Amateur class.
-
-    A show that offers one runs it as its own class -- MNSPHC's schedule has
-    class 59 "Novice Amateur Showmanship" sitting beside class 60 "Amateur
-    Showmanship" -- so a bracket reading plainly "Amateur" is the Amateur class.
-    An exhibitor holding Novice status at a show that offers no Novice class
-    shows in Amateur, and that entry is an Amateur entry.
-
-    This is what lets the entry form drop the picker: no bracket is left that
-    resolves to a genuine choice.
-    """
-    assert divisions_for_bracket("Youth 13 & Under") == ("YOUTH",)
-    assert divisions_for_bracket("Amateur") == ("AMATEUR",)
-    assert divisions_for_bracket("Novice Amateur Showmanship") == ("NOVICE_AMATEUR",)
-
-
-@pytest.mark.parametrize(
-    "bracket",
-    [
-        "Youth WT 5-10", "Youth W/T 11-18", "Amateur Walk-Trot", "Novice Youth",
-        "Novice Amateur", "Open", "Youth", "Amateur",
-    ],
-)
-def test_every_bracket_that_matches_resolves_to_exactly_one_division(bracket):
-    """The entry form has no division picker, so a bracket producing two would
-    leave the second unreachable -- silently filing every such entry under the
-    first."""
-    assert len(divisions_for_bracket(bracket)) == 1
-
-
-@pytest.mark.parametrize(
-    "bracket", ["Unassigned", "Yearling", "Four Year & Older", "", None, "   "]
-)
-def test_a_bracket_that_says_nothing_files_no_division_at_all(bracket):
-    """None is "this class does not say", never a guess.
-
-    "Yearling Stallions" is almost always an Open halter class, and filing it as
-    OPEN would be right most of the time and wrong the rest -- a youth or amateur
-    entry in a class the show ran for everyone, filed under a division nobody
-    chose, on the entry APHA reads. The entry is filed with no division,
-    which is what every entry did before the picker existed and what
-    `validate_entry` returns early on by design.
-    """
-    assert divisions_for_bracket(bracket) is None
-
-
-@pytest.mark.parametrize("bracket", ["Solid Paint-Bred", "SPB"])
-def test_a_solid_paint_bred_bracket_is_not_a_division_any_more(bracket):
-    """SC-325 ended the separate Solid Paint-Bred showing divisions on 1 January
-    2025. A bracket still reading that way is a leftover, so it files nothing
-    rather than a division nobody can run."""
-    assert divisions_for_bracket(bracket) is None
-
-
-def test_the_class_name_is_read_when_the_bracket_is_silent():
-    """A show that files everything under "Unassigned" still names its classes."""
-    assert divisions_for_bracket(
-        "Unassigned", "Amateur Walk-Trot Horsemanship"
-    ) == ("AMATEUR_WALK_TROT",)
-
-
-def test_the_bracket_wins_over_the_class_name():
-    """Where the two disagree, the show's own bracketing is the deliberate one."""
-    assert divisions_for_bracket("Open", "Youth Showmanship") == ("OPEN",)
-
-
-def test_every_division_returned_is_one_an_entry_may_actually_store():
-    """A narrowed list that offers a value outside the CHECK constraint would
-    hand the exhibitor an option the INSERT rejects."""
-    brackets = [
-        "Youth WT 5-10", "Youth W/T 11-18", "Amateur Walk-Trot", "Novice Youth",
-        "Novice Amateur", "Open", "Youth", "Amateur",
-    ]
-    for bracket in brackets:
-        for division in divisions_for_bracket(bracket) or ():
-            assert division in DIVISIONS
-
-
-def test_the_desk_files_the_same_division_the_class_names():
-    """Neither entry form asks for a division now. `division_for_class` is what
-    the staff endpoint fills in and what the desk prints beside its picker, so
-    the two cannot disagree about a class."""
-    assert division_for_class("Amateur", "Amateur Western Pleasure") == "AMATEUR"
-    assert division_for_class("Unassigned", "Youth WT 5-10 Showmanship") == "YOUTH_WALK_TROT_5_10"
-
-
-def test_a_class_that_does_not_say_files_no_division():
-    assert division_for_class("Yearling Stallions") is None
-    assert division_for_class(None, None) is None
 
 
 # ── Signing a release at the desk ────────────────────────────────────────────
@@ -241,7 +122,7 @@ def test_somebody_elses_horse_still_has_to_be_asked():
 def test_an_unowned_horse_is_nobodys():
     """`owner_exhibitor_id` NULL is a horse with only a free-text owner name.
     That is not the caller's horse, and guessing from the text would put a
-    statement of eligibility on an entry APHA reads."""
+    statement of eligibility on an entry an association reads."""
     horse = SimpleNamespace(owner_exhibitor_id=None)
 
     assert owns_horse(horse, "ex-1") is False
@@ -266,9 +147,9 @@ def test_whitespace_is_not_a_recorded_answer():
 
 def test_every_derived_value_is_one_the_picker_offers():
     """A derived relationship goes onto an entry beside hand-picked ones and is
-    reported to APHA in the same column; a value outside the list would be a
+    reported to the association in the same column; a value outside the list would be a
     local invention."""
-    from rules.apha import RELATIONSHIP_OPTIONS
+    from division_requirements import RELATIONSHIP_OPTIONS
 
     assert effective_relationship(SimpleNamespace(owner_exhibitor_id="ex-1"), "ex-1") in (
         RELATIONSHIP_OPTIONS

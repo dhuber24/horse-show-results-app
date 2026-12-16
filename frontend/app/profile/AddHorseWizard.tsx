@@ -83,10 +83,17 @@ const HEALTH_DOC_OPTIONS = DOC_TYPES.filter((t) => HEALTH_DOC_TYPES.includes(t.v
 const emptyForm = {
   name: '', barn_name: '',
   trainer_id: '', trainer_name: '', sex: '', sire_name: '', dam_name: '', foaling_date: '',
-  breed_ids: [] as string[], color_id: '', pattern_id: '', is_solid_paint_bred: false,
+  breed_ids: [] as string[], color_id: '', pattern_id: '',
 };
 const emptyOwner = { mode: 'self' as OwnerMode, firstName: '', lastName: '', email: '' };
-const emptyNewReg = { association_id: '', association_type: null as AssociationType | null, registration_number: '' };
+const emptyNewReg = {
+  association_id: '',
+  association_type: null as AssociationType | null,
+  registration_number: '',
+  // The registry's own type for the papers ("Solid Paint-Bred", "Appendix"),
+  // optional (migration 225). Asked of a breed registry only.
+  registration_type: '',
+};
 
 const PRIMARY_BUTTON = { backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' };
 const PANEL_STYLE = { borderColor: 'var(--border)', backgroundColor: 'var(--surface)' };
@@ -583,6 +590,7 @@ export default function AddHorseWizard({
       association_name: st.name,
       association_type: st.association_type,
       registration_number: trimmed,
+      registration_type: newReg.registration_type.trim() || null,
     }]);
     setNewReg(emptyNewReg);
     setRegError(null);
@@ -649,7 +657,6 @@ export default function AddHorseWizard({
 
     const body: Record<string, unknown> = {
       name: form.name.trim(),
-      is_solid_paint_bred: form.is_solid_paint_bred,
       claim_ownership: owner.mode === 'self',
       // The backend links to an existing exhibitor when the email matches one,
       // and otherwise creates a standalone owner record.
@@ -661,6 +668,7 @@ export default function AddHorseWizard({
       registrations: pendingRegs.map((r) => ({
         association_id: r.association_id,
         registration_number: r.registration_number,
+        registration_type: r.registration_type ?? null,
       })),
       trainer_id: form.trainer_id || null,
       trainer_name: form.trainer_name.trim() || null,
@@ -935,10 +943,6 @@ export default function AddHorseWizard({
                 A Paint has both — the papers say something like &ldquo;Bay Tobiano&rdquo;.
               </p>
             </div>
-            <div className="flex items-center gap-2 col-span-full">
-              <input type="checkbox" id="spb_new" checked={form.is_solid_paint_bred} onChange={(e) => setForm((prev) => ({ ...prev, is_solid_paint_bred: e.target.checked }))} className="h-4 w-4" />
-              <label htmlFor="spb_new" className="text-sm" style={{ color: 'var(--muted)' }}>Solid Paint-Bred (SPB)</label>
-            </div>
           </div>
         </div>
       )}
@@ -1069,6 +1073,7 @@ export default function AddHorseWizard({
                         <span>
                           <span className="font-mono font-semibold mr-2">{r.association_code}</span>
                           {r.registration_number}
+                          {r.registration_type && <span className="ml-2 text-xs">{r.registration_type}</span>}
                           {regsWithoutBreed.includes(r) && (
                             <span className="ml-2 text-xs" style={{ color: 'var(--warning)' }}>
                               — its breed is not ticked
@@ -1090,6 +1095,7 @@ export default function AddHorseWizard({
                           association_id: e.target.value,
                           association_type: kind,
                           registration_number: newReg.association_type === kind ? newReg.registration_number : '',
+                          registration_type: newReg.association_type === kind ? newReg.registration_type : '',
                         })}
                         className="w-full border rounded px-3 py-2 text-sm"
                         style={{ borderColor: 'var(--border)' }}
@@ -1107,6 +1113,19 @@ export default function AddHorseWizard({
                         style={{ borderColor: 'var(--border)' }}
                       />
                     </div>
+                    {kind === 'breed' && (
+                      <div className="flex-1 min-w-[120px]">
+                        <input
+                          value={newReg.association_type === kind ? newReg.registration_type : ''}
+                          onChange={(e) => setNewReg((p) => ({ ...p, association_type: kind, registration_type: e.target.value }))}
+                          placeholder="Type (optional)"
+                          title="The registry's own type for the papers, if it has one"
+                          maxLength={60}
+                          className="w-full border rounded px-3 py-2 text-sm"
+                          style={{ borderColor: 'var(--border)' }}
+                        />
+                      </div>
+                    )}
                     <button
                       onClick={handleAddReg}
                       disabled={newReg.association_type !== kind}
@@ -1142,7 +1161,6 @@ export default function AddHorseWizard({
             <ReviewRow label="Breeds" value={breedLabel} skipped={!breedLabel} />
             <ReviewRow label="Color" value={colors.find((c) => c.id === form.color_id)?.name} skipped={!form.color_id} />
             <ReviewRow label="Pattern" value={patterns.find((p) => p.id === form.pattern_id)?.name} skipped={!form.pattern_id} />
-            <ReviewRow label="SPB" value={form.is_solid_paint_bred ? 'Yes' : 'No'} />
             {owner.mode === 'self' && (
               <ReviewRow label="Trainer" value={trainerLabel} skipped={!trainerLabel} />
             )}

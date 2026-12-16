@@ -60,7 +60,7 @@ from registration_profile import (
     load_copies_for_exhibitor,
     profile_horse_links,
 )
-from routers.show_registration import _show_associations
+from show_associations import membership_associations
 
 router = APIRouter(prefix="/my-shows", tags=["My Shows"])
 
@@ -217,7 +217,8 @@ async def _started_registrations(exhibitor: Exhibitor, db: AsyncSession) -> list
             # Per show: which bodies a membership is wanted for depends on what
             # this show runs under, which is the whole reason the row is
             # omitted at a show with no affiliation at all.
-            associations=await _show_associations(show, db),
+            # Only while the show's rules check membership numbers.
+            associations=await membership_associations(show, db),
             registered_association_ids=held,
             as_of=show.start_date,
         )

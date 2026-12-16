@@ -367,6 +367,10 @@ def _build_contact(exhibitor) -> dict:
         # person you ring first, not the person you ring if something happens.
         "guardian_name": (exhibitor.parent_guardian_name or "").strip() or None,
         "guardian_phone": (exhibitor.parent_guardian_phone or "").strip() or None,
+        # Beside the contact details because the Contact form is where the
+        # office types it in; a division's rider ages are checked against it.
+        # Not a way to reach anybody, so not in `has_any` below.
+        "date_of_birth": exhibitor.date_of_birth,
     }
     # One definition of "there is nothing here", so the screen's empty state and
     # any future count cannot disagree about it.
@@ -1165,9 +1169,10 @@ async def set_contact(
     somebody the office reaches another way -- so every field is optional and a
     blank clears it.
 
-    Telephone, postal address and a youth exhibitor's guardian go to this
-    show's copy of the exhibitor's details, never to the profile (migration
-    145), exactly as the emergency contact beside them does. The email is the
+    Telephone, postal address, a youth exhibitor's guardian and the date of
+    birth -- what a division's rider ages are checked against (`division_ages`)
+    -- go to this show's copy of the exhibitor's details, never to the profile
+    (migration 145), exactly as the emergency contact beside them does. The email is the
     one field the copy does not hold: it is `exhibitors.email`, the address the
     office takes at the counter (migration 140) and which only the office
     writes. The address an account signs in with is untouched, because a login
@@ -1192,6 +1197,9 @@ async def set_contact(
     ).scalar_one()
 
     sent = body.model_dump(exclude_unset=True)
+    # The one field that is not text: already a date, or None to clear it.
+    born_sent = "date_of_birth" in sent
+    born = sent.pop("date_of_birth", None)
     values = {key: (value or "").strip() or None for key, value in sent.items()}
 
     if "email" in values:
@@ -1203,6 +1211,8 @@ async def set_contact(
     copy_values = {
         column: values[key] for key, column in _CONTACT_COPY_FIELDS.items() if key in values
     }
+    if born_sent:
+        copy_values["date_of_birth"] = born
     copy = await load_copy(show_id, exhibitor_id, db)
     if copy_values:
         copy = await get_or_create_copy(show_id, exhibitor_id, db)

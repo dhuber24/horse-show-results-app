@@ -19,7 +19,6 @@ from models import Class, Entry, Result, ResultAudit, Show, ShowJudge
 from show_access import require_scoring_access
 from show_companies import refuse_frozen_show
 from placings import RANKED_OUTCOMES, is_ranked
-from rules import get_rules
 from schemas import (
     AuditOut,
     ClassResultsPublishIn,
@@ -82,8 +81,8 @@ def _ranked(result) -> bool:
 def placing_shortfall(results, entry_count: int, judge_ids, required: Optional[int]):
     """Which of the required places each judge's card is still missing.
 
-    `required` comes from the association (`rules.required_published_places`) and
-    is a floor: a class with four entries can only fill four places, so the depth
+    `required` is the show's own rule (`shows.places_required`, Show Rules,
+    migration 225) and is a floor: a class with four entries can only fill four places, so the depth
     checked is capped by how many entries that card could actually place.
 
     That cap is **per card**, not per class. A judge who disqualified two horses
@@ -91,15 +90,15 @@ def placing_shortfall(results, entry_count: int, judge_ids, required: Optional[i
     them — so a class-wide count would report the strict judge as short of a
     depth they could not have reached. Rows that carry a place despite a
     non-placed outcome still fill their slot: an Over Fences elimination during
-    a ride-off (AM-111.D) is a placing.
+    a ride-off is a placing.
 
     Cards are the show's **assigned judges**, not the judges who happen to have
     filed — a three-judge panel where one has entered nothing is exactly the case
-    SC-110.I is about, and keying off the results would report it as complete.
+    the rule is about, and keying off the results would report it as complete.
     A show with no judges assigned has one unattributed card, which is what the
     NULL `judge_id` means.
 
-    Returns [] when the association names no depth, so this costs nothing on a
+    Returns [] when the show names no depth, so this costs nothing on a
     show whose rules do not ask.
     """
     if not required or entry_count <= 0:
@@ -176,7 +175,7 @@ async def _recompute_places_from_scores(class_: Class, db: AsyncSession) -> None
     **Only 'placed' rows are ranked** (migration 121). A disqualified or
     no-scored entry is not in the running, and whatever place it carries is a
     human's answer rather than a derivation — an Over Fences rider eliminated
-    during a ride-off (AM-111.D) is still placed, last among that group, and the
+    during a ride-off is still placed, last among that group, and the
     app has no way of knowing a ride-off happened. Those rows are left exactly as
     the scribe filed them.
 
@@ -338,13 +337,24 @@ async def list_results(
     return result.scalars().all()
 
 
-async def _show_rules(show_id: UUID, db: AsyncSession):
-    """The association rules for this show, or the defaults."""
-    show = await db.execute(
-        select(Show).options(selectinload(Show.show_type)).where(Show.id == show_id)
+#: The classes whose ties the app worked out from two equal numbers, which a
+#: show's "ties must be broken" rule is about. A `placement` class tie is one the
+#: scribe ticked deliberately, recording a decision the judge already made.
+SCORED_TIE_TYPES = ("pattern", "time")
+
+
+def required_places(show) -> Optional[int]:
+    """How deep each judge places before a class is posted: the show's own rule
+    (`shows.places_required`, migration 225), or None for none."""
+    return getattr(show, "places_required", None) or None
+
+
+def ties_must_be_broken(show, class_) -> bool:
+    """Whether an unbroken tie in this class stops it being posted: the show's
+    own rule (`shows.ties_must_be_broken`, migration 225), in a scored class."""
+    return bool(getattr(show, "ties_must_be_broken", False)) and (
+        getattr(class_, "score_type", None) in SCORED_TIE_TYPES
     )
-    show = show.scalar_one_or_none()
-    return get_rules(show.show_type.code if show and show.show_type else None)
 
 
 async def _judge_labels(show_id: UUID, db: AsyncSession):
@@ -365,17 +375,17 @@ async def _judge_labels(show_id: UUID, db: AsyncSession):
 
 
 async def _raise_for_unresolved_ties(show_id: UUID, class_: Class, db: AsyncSession) -> None:
-    """422 where the association leaves ties to the judge and one is unbroken.
+    """422 where the show's rules say ties must be broken and one is not.
 
-    APHA words it the same way in every scored class: equal scores are separated
-    at the judge's discretion (AM-115.B.2 and the pattern class procedures). The
-    app must not answer it — so this refuses the post, names the entries, and the
-    scribe records the judge's answer in `tiebreak_rank`, leaving both scores as
-    they were called. `acknowledge_ties` posts a shared place anyway, because a
-    class the judge genuinely left tied is not something the app can rule out.
+    The show office's own rule (Show Rules, migration 225): equal scores are
+    separated at the judge's discretion. The app must not answer it -- so this
+    refuses the post, names the entries, and the scribe records the judge's
+    answer in `tiebreak_rank`, leaving both scores as they were called.
+    `acknowledge_ties` posts a shared place anyway, because a class the judge
+    genuinely left tied is not something the app can rule out.
     """
-    rules = await _show_rules(show_id, db)
-    if not rules.ties_must_be_broken(class_):
+    show = await db.get(Show, show_id)
+    if not ties_must_be_broken(show, class_):
         return
 
     results = list((await db.execute(
@@ -408,9 +418,8 @@ async def _raise_for_unresolved_ties(show_id: UUID, class_: Class, db: AsyncSess
 
 
 async def _raise_for_incomplete_placings(show_id: UUID, class_: Class, db: AsyncSession) -> None:
-    """422 with the per-judge shortfall, where the association names a depth."""
-    rules = await _show_rules(show_id, db)
-    required = rules.required_published_places(class_)
+    """422 with the per-judge shortfall, where the show's rules name a depth."""
+    required = required_places(await db.get(Show, show_id))
     if not required:
         return
 
@@ -474,8 +483,8 @@ async def publish_results(
     timestamp rather than moving it, so "when did this go up?" stays answerable
     after a correction.
 
-    Where the association names a placing depth (APHA SC-110.I: one through seven
-    under every judge), an incomplete card is refused with the shortfall named,
+    Where the show's rules name a placing depth (`shows.places_required`), an
+    incomplete card is refused with the shortfall named,
     and `acknowledge_incomplete` posts anyway. It is a confirmation rather than a
     hard block because the app cannot see a scratch, a disqualification, or a
     class the judge genuinely placed shallow — but it must not be silent, because

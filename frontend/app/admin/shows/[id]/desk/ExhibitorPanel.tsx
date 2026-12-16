@@ -260,6 +260,14 @@ function addressLines(contact: ExhibitorContact): string[] {
 }
 
 /** One labelled line of the contact block. */
+/** A date of birth, "Apr 3, 2012": a date alone, read in no time zone. */
+function bornOn(value: string): string {
+  const date = new Date(`${value}T00:00:00`);
+  return Number.isNaN(date.getTime())
+    ? value
+    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+}
+
 function ContactLine({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-wrap items-baseline gap-x-2">
@@ -297,11 +305,18 @@ function ContactDetails({
   contact: ExhibitorContact | undefined;
   name: string;
 }) {
+  // Not a way to reach them, so not in `has_any`, but where the office looks
+  // for it: a division's rider ages are checked against it.
+  const born = contact?.date_of_birth ? <ContactLine label="Born">{bornOn(contact.date_of_birth)}</ContactLine> : null;
+
   if (!contact?.has_any) {
     return (
-      <p className="text-sm" style={{ color: COLORS.muted }}>
-        No email, telephone number or address on file. None of it is required.
-      </p>
+      <div className="space-y-1.5">
+        <p className="text-sm" style={{ color: COLORS.muted }}>
+          No email, telephone number or address on file. None of it is required.
+        </p>
+        {born}
+      </div>
     );
   }
 
@@ -383,6 +398,8 @@ function ContactDetails({
           )}
         </ContactLine>
       )}
+
+      {born}
 
       <p className="text-xs pt-1" style={{ color: COLORS.muted }}>
         {name}&rsquo;s details as this show holds them. The emergency contact is in Paperwork

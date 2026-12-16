@@ -42,13 +42,13 @@ describe('errorMessage', () => {
   it('joins several validation errors and drops repeats', () => {
     const body = {
       detail: [
-        { loc: ['body', 'apha_zone'], msg: 'Input should be less than or equal to 14' },
+        { loc: ['body', 'places_required'], msg: 'Input should be less than or equal to 20' },
         { loc: ['body', 'name'], msg: 'Field required' },
-        { loc: ['body', 'apha_zone'], msg: 'Input should be less than or equal to 14' },
+        { loc: ['body', 'places_required'], msg: 'Input should be less than or equal to 20' },
       ],
     };
     expect(errorMessage(body, 'fallback')).toBe(
-      'apha_zone: Input should be less than or equal to 14; name: Field required',
+      'places_required: Input should be less than or equal to 20; name: Field required',
     );
   });
 

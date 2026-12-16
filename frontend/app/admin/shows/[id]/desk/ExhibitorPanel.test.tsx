@@ -1,6 +1,6 @@
 // Globals are imported rather than declared ambiently: see `safe-next.test.ts`.
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import ExhibitorPanel from './ExhibitorPanel';
 import type { Desk, DeskExhibitor } from './types';
 
@@ -102,6 +102,43 @@ describe('somebody who registered', () => {
     expect(screen.queryByText(/details are hidden/)).toBeNull();
     expect(sections().join(' ')).toMatch(/Contact/);
     expect(screen.getByLabelText('Emergency contact name')).toBeTruthy();
+  });
+});
+
+// What a division's rider ages are checked against (`backend/division_ages.py`):
+// the desk could refuse somebody for having none on file and give no way to add one.
+describe('a date of birth at the desk', () => {
+  it('shows under Contact, even with nothing else on file', () => {
+    draw({
+      ...PAT,
+      contact: {
+        ...PAT.contact,
+        email: null,
+        email_source: null,
+        phone: null,
+        has_any: false,
+        date_of_birth: '2012-04-03',
+      },
+    });
+    expect(screen.getByText('No email, telephone number or address on file. None of it is required.')).toBeTruthy();
+    expect(screen.getByText('Born')).toBeTruthy();
+    expect(screen.getByText('Apr 3, 2012')).toBeTruthy();
+  });
+
+  it('is typed into the Contact form and sent alone when nothing else changed', async () => {
+    const sent: RequestInit[] = [];
+    global.fetch = jest.fn((url: string, init?: RequestInit) => {
+      if (!url.endsWith('/contact')) return new Promise(() => {});
+      sent.push(init ?? {});
+      return Promise.resolve({ ok: true, json: async () => ({}) } as Response);
+    }) as unknown as typeof fetch;
+    draw(PAT);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit contact details' }));
+    fireEvent.change(screen.getByLabelText('Date of birth (optional)'), { target: { value: '2012-04-03' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save contact details' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].method).toBe('PATCH');
+    expect(JSON.parse(sent[0].body as string)).toEqual({ date_of_birth: '2012-04-03' });
   });
 });
 

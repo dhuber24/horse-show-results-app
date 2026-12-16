@@ -18,8 +18,9 @@ export function todayIso(now: Date = new Date()): string {
 }
 
 /**
- * Whole years old on `asOf`, birthday and all — a person's real age, not
- * YP-075's 1 January age and not a horse's calendar age. Null when either date
+ * Whole years old on `asOf`, birthday and all — a person's real age that day,
+ * not a horse's calendar age. A division's rider ages are counted with it on
+ * the day the division names (`lib/division-ages.ts`). Null when either date
  * is not a `YYYY-MM-DD` string.
  */
 export function ageOn(dateOfBirth: string, asOf: string): number | null {

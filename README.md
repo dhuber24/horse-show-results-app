@@ -10,8 +10,9 @@ A browser-based application for ranch and western pleasure horse shows.
 - Supports score-driven placings for pattern/time classes.
 - Supports optional side-pot payouts across class bundles.
 - Publishes results live.
-- Supports APHA-specific class import/export and certification checks.
-- Supports AQHA class-code import, AQHA class picker, approval metadata, workshop tracking, and first-pass AQHA entry/schedule validation.
+- Keeps each organization's own division and event lists, typed in or uploaded from a CSV file. No ready-made names are built in.
+- Enforces only the rules a show organizer turns on: an organization sets its Show Rules once, every new show starts from a copy, and each show can change its own. No association's rule book is built in.
+- Loads association class-code catalogs, records association registrations, memberships, competition cards and staff certifications, and exports a show's entries for any association it runs under.
 - Supports trainer registry links with horse-level free-text fallback.
 - Supports per-show class templates and schedule-builder tools for quickly creating ordered class lineups.
 
@@ -20,7 +21,7 @@ A browser-based application for ranch and western pleasure horse shows.
 - No judging.
 - No maneuver scoring.
 - No penalty calculations.
-- No judging-rule engine. The app has limited association compliance validation where the required data is modeled, such as AQHA class-code/registration/workshop/age checks.
+- No judging-rule engine, and no association's rules built in. What the organizer leaves off in Show Rules is managed outside the app.
 
 Placings entered by authorized show staff are final, with audit history for result changes.
 
@@ -151,8 +152,8 @@ pushing schema.
 - Show workflow: [docs/show-workflow.md](docs/show-workflow.md)
 - Deployment, environments, releasing, rollback: [docs/deployment.md](docs/deployment.md)
 - Contributing and the commit workflow: [CONTRIBUTING.md](CONTRIBUTING.md)
-- APHA behavior: [docs/apha.md](docs/apha.md)
-- AQHA behavior: [docs/aqha.md](docs/aqha.md)
+- What GaitDesk enforces at a show (Show Rules): [docs/design/show-rules.md](docs/design/show-rules.md)
+- Associations, memberships and class codes: [docs/design/associations.md](docs/design/associations.md)
 - Historical improvements: [IMPROVEMENTS.md](IMPROVEMENTS.md)
 
 ## Status

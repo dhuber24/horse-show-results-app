@@ -1,6 +1,6 @@
 # Results, Scoring And The Judge's Card
 
-Read before changing results, a scribe screen, the judge's card, card types, publishing, patterns, or the show-record reports. Live boards and high-point standings are in [live-boards-and-high-point.md](live-boards-and-high-point.md); the screens are described in [frontend.md](../frontend.md) (Scribe Form Branching) and the APHA rules behind them in [apha.md](../apha.md).
+Read before changing results, a scribe screen, the judge's card, card types, publishing, patterns, or the show-record reports. Live boards and high-point standings are in [live-boards-and-high-point.md](live-boards-and-high-point.md); the screens are described in [frontend.md](../frontend.md) (Scribe Form Branching). How deep a class must be placed and whether ties must be broken before it is posted are the show's own Show Rules, in [show-rules.md](show-rules.md).
 
 These are the rules this part of the app keeps and the reasons behind them, moved here from `Claude.md` so they load when the work needs them rather than on every request. One claim per bullet, the claim first. Add new ones under the heading they belong to.
 

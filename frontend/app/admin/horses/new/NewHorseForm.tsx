@@ -40,7 +40,6 @@ export default function NewHorseForm({ breeds, colors, patterns, exhibitors, ass
     breed_ids: [] as string[],
     color_id: '',
     pattern_id: '',
-    is_solid_paint_bred: false,
   });
   const [pendingRegs, setPendingRegs] = useState<PendingReg[]>([]);
   const [newReg, setNewReg] = useState({ association_id: '', registration_number: '' });
@@ -108,7 +107,6 @@ export default function NewHorseForm({ breeds, colors, patterns, exhibitors, ass
       owner_exhibitor_id: form.owner_exhibitor_id || null,
       trainer_id: form.trainer_id || null,
       trainer_name: form.trainer_name.trim() || null,
-      is_solid_paint_bred: form.is_solid_paint_bred,
     };
     if (form.sex) body.sex = form.sex;
     if (form.sire_name.trim()) body.sire_name = form.sire_name.trim();
@@ -254,18 +252,6 @@ export default function NewHorseForm({ breeds, colors, patterns, exhibitors, ass
               <option value="">- Not specified -</option>
               {patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
-          </div>
-          <div className="flex items-center gap-2 sm:col-span-2">
-            <input
-              type="checkbox"
-              id="is_solid_paint_bred"
-              checked={form.is_solid_paint_bred}
-              onChange={(e) => setForm((prev) => ({ ...prev, is_solid_paint_bred: e.target.checked }))}
-              className="h-4 w-4"
-            />
-            <label htmlFor="is_solid_paint_bred" className="text-sm" style={{ color: 'var(--muted)' }}>
-              Solid Paint-Bred (SPB)
-            </label>
           </div>
         </div>
       </div>

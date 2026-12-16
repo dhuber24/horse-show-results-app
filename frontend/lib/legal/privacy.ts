@@ -73,7 +73,7 @@ Under our Terms only adults may hold show office or trainer accounts, and every 
 
 **Others with a part in your records.** A horse's owner, and the exhibitors and trainers linked to that horse, can see its record. A trainer sees the messages people send through their Contact Trainer form.
 
-**Associations.** A Show Management Organization may send results and entry details to an association, for example as an APHA results file. Once sent, the association's own policies apply.
+**Associations.** A Show Management Organization may send results and entry details to an association, for example as an association entries file. Once sent, the association's own policies apply.
 
 **GaitDesk.** Our administrators can see records when they need to support you, a Show Management Organization or the Service.
 
@@ -180,7 +180,7 @@ No system is perfectly secure. Keep your password private and tell us at danjhub
 
 ## 12. Changes to this policy and how to contact us
 
-**Effective date:** 12/13/2026.
+**Effective date:** 12/14/2026.
 
 **Changes.** We will post any update here with its new effective date. If a change materially affects how we use information we already hold, we will email account holders at least 30 days before it takes effect.
 

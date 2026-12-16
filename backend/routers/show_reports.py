@@ -60,7 +60,8 @@ from models import (
     Venue,
     judge_associations,
 )
-from rules.apha import DIVISION_LABELS, RELATIONSHIP_REQUIRED_DIVISIONS
+from division_requirements import card_kind_label
+from division_names import division_label
 from schemas import ReportDefinitionOut, ReportOut
 from show_associations import show_associations
 from show_companies import DATA_EXPORT, require_show_feature
@@ -132,7 +133,7 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
 
     class_rows = (await db.execute(
         select(Class)
-        .options(selectinload(Class.associations))
+        .options(selectinload(Class.associations), selectinload(Class.division))
         .where(Class.show_id == show_id)
         .order_by(Class.class_date, Class.sort_order.nullslast(), Class.class_number)
     )).scalars().all()
@@ -170,12 +171,22 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             "results_published_at": c.results_published_at,
             "pattern_posted_at": c.pattern_posted_at,
             "association_class_code": class_code(c),
+            "division_label": (
+                division_label(c.division.name, c.division.age_min, c.division.age_max)
+                if c.division else None
+            ),
+            # Show Rules (migration 225): the class's division asks each entry
+            # how the rider is entitled to show the horse.
+            "requires_relationship_to_owner": bool(
+                c.division and c.division.requires_relationship_to_owner
+            ),
             "entry_count": entry_counts.get(c.id, 0),
             # Ridden by a team of this many (migration 192), or None.
             "team_size": c.team_size if is_team_class(c) else None,
         }
         for c in class_rows
     ]
+    classes_by_id = {c["id"]: c for c in classes}
 
     entry_rows = (await db.execute(
         select(Entry)
@@ -201,23 +212,13 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
     )
 
     def member(exhibitor) -> tuple[Optional[str], Optional[object]]:
-        """This show's association membership number and its expiry.
-
-        Falls back to the pre-080 `exhibitors.apha_member_number` column, which
-        is still the only place some records carry a number — the same fallback
-        the APHA entry export makes, for the same reason.
-        """
+        """This show's association membership number and its expiry."""
         if exhibitor is None:
             return None, None
         if association_id:
             for reg in exhibitor.registrations:
                 if reg.association_id == association_id:
                     return reg.member_number, reg.expires_at
-        if association_code == "APHA":
-            return (
-                getattr(exhibitor, "apha_member_number", None),
-                getattr(exhibitor, "apha_member_expiry", None),
-            )
         return None, None
 
     def registration(horse) -> Optional[str]:
@@ -261,8 +262,8 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             "registration_number": registration(e.horse),
             "member_number": member_number,
             "member_expires_at": member_expires,
-            "apha_division": e.apha_division,
-            "apha_division_label": DIVISION_LABELS.get(e.apha_division or "", e.apha_division),
+            "division_label": classes_by_id[e.class_id]["division_label"],
+            "requires_relationship_to_owner": classes_by_id[e.class_id]["requires_relationship_to_owner"],
             "relationship_to_owner": e.relationship_to_owner,
             "status": e.status,
             "attestations": [
@@ -348,11 +349,11 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             person["horse_ids"].add(e["horse_id"])
             if not e["registration_number"]:
                 person["horses_without_registration"].add(e["horse_id"])
-        if e["apha_division_label"]:
-            person["divisions"].add(e["apha_division_label"])
-        # Only the divisions that actually require it — showing every Open entry
+        if e["division_label"]:
+            person["divisions"].add(e["division_label"])
+        # Only the divisions whose show rules ask for it -- showing every entry
         # as missing a relationship would bury the ones that matter.
-        if e["apha_division"] in RELATIONSHIP_REQUIRED_DIVISIONS and not e["relationship_to_owner"]:
+        if e["requires_relationship_to_owner"] and not e["relationship_to_owner"]:
             person["entries_needing_relationship"] += 1
 
     exhibitors = [
@@ -382,13 +383,13 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
         "show_name": show.name,
         "show_type_code": show.show_type.code if show.show_type else None,
         "association_code": association_code,
-        "apha_show_number": show.apha_show_number,
+        "show_number": show.show_number,
         "start_date": show.start_date,
         "end_date": show.end_date,
         "judges": judges,
         "judges_by_id": {j["id"]: j for j in judges},
         "classes": classes,
-        "classes_by_id": {c["id"]: c for c in classes},
+        "classes_by_id": classes_by_id,
         "entries": entries,
         "entries_by_id": {e["id"]: e for e in entries},
         "results": results,
@@ -512,10 +513,9 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
             ).where(ExhibitorCompetitionCard.exhibitor_id.in_(exhibitor_ids))
         )).all():
             code = associations.get(association_id, {}).get("code", "")
-            label = DIVISION_LABELS.get(division, division)
+            label = card_kind_label(division)
             cards.setdefault(exhibitor_id, []).append(f"{code} {label} {year}".strip())
 
-        apha_id = next((a for a, body in associations.items() if body["code"] == "APHA"), None)
         for row in (await db.execute(
             select(Exhibitor)
             .options(selectinload(Exhibitor.registrations))
@@ -526,13 +526,6 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
                 reg.association_id: {"number": reg.member_number, "expires_at": reg.expires_at}
                 for reg in view.registrations
             }
-            # The pre-080 column is still the only home of some APHA numbers --
-            # the fallback the Show Results report and the APHA file both make.
-            if apha_id and apha_id not in memberships and view.apha_member_number:
-                memberships[apha_id] = {
-                    "number": view.apha_member_number,
-                    "expires_at": view.apha_member_expiry,
-                }
             exhibitors[row.id] = {
                 "date_of_birth": view.date_of_birth,
                 "city": view.city,
@@ -644,7 +637,7 @@ async def get_retention_archive(
 
     Associations and clubs commonly ask a show's management to keep the signed
     judge's cards, the results and the entry cards for a period after the show
-    (APHA's SC-110.J is one such rule). The app holds all of those in some form
+    (an association may ask for one). The app holds all of those in some form
     and had no way to get them out together. This is that — one bundle,
     generated from the show's own data the way the show bill is, rather than an
     upload that would go stale the moment a placing is corrected.
@@ -694,7 +687,7 @@ async def get_retention_archive(
         "show_id": record["show_id"],
         "show_name": record["show_name"],
         "show_type_code": record["show_type_code"],
-        "apha_show_number": record["apha_show_number"],
+        "show_number": record["show_number"],
         "start_date": record["start_date"],
         "end_date": record["end_date"],
         "generated_at": datetime.now(timezone.utc),

@@ -12,7 +12,7 @@ import pytest
 from fastapi import HTTPException
 
 from data_export import ENTRIES, PLACINGS, build_data_export
-from rules.disciplines import team_size
+from class_names.disciplines import team_size
 from show_reports import build_report
 from teams import (
     Teammate,

@@ -96,39 +96,9 @@ class ShowType(Base):
     shows = relationship("Show", back_populates="show_type")
 
 
-class ShowCategory(Base):
-    """What kind of show this is, and the judge panel it permits.
-
-    APHA SC-100 and SC-105 name four: Single-Judge, Two-Judge, Paint-O-Rama and
-    Zone Show. Keyed on `show_types` the way `JudgingSystem` is -- which
-    categories exist is the breed body's taxonomy, and `show_type_id` NULL is a
-    generic row offered whatever the show type.
-
-    `judge_limit_basis` is the column that keeps the findings honest. SC-100.A
-    and SC-105.C.1 limit judges "in the arena at any given time", which is
-    concurrency; the app records assignments and knows nothing about who is in
-    the arena when, so for those the judge count is a hint that the category may
-    be wrong rather than a rule check. SC-105.D.2 and SC-105.E.2 bound the total,
-    and that the app can check outright.
-    """
-    __tablename__ = "show_categories"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    show_type_id = Column(
-        UUID(as_uuid=True), ForeignKey("show_types.id", ondelete="CASCADE"), nullable=True
-    )
-    code = Column(Text, nullable=False)
-    name = Column(Text, nullable=False)
-    min_judges = Column(Integer, nullable=True)
-    max_judges = Column(Integer, nullable=True)
-    judge_limit_basis = Column(Text, nullable=False)
-    min_days = Column(Integer, nullable=True)
-    rule_reference = Column(Text, nullable=True)
-    sort_order = Column(Integer, nullable=False, server_default="0")
-    is_active = Column(Boolean, nullable=False, server_default="true")
-    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
-
-    show_type = relationship("ShowType", lazy="selectin")
+# `ShowCategory` (migration 124) is no longer mapped: APHA's show categories
+# and the judge panels they allow were the association's rules, and GaitDesk
+# enforces none (2026-12-14, migration 225). Migration 226 drops the table.
 
 
 class Venue(Base):
@@ -176,26 +146,25 @@ class Show(Base):
     self_entry_closes_on = Column(Date, nullable=True)
     # Who a back number belongs to at this show (migration 161): `exhibitor`,
     # one per person on `show_entries.back_number`; `horse`, one per horse on
-    # `show_horse_numbers` -- APHA SC-160.D numbers horses; or `pair`, one per
+    # `show_horse_numbers`; or `pair`, one per
     # exhibitor per horse on `show_pair_numbers` (migration 178). Read through
     # `backnumbers.back_numbers_for_show`, never by picking a column directly.
     back_number_per = Column(Text, nullable=False, server_default="exhibitor", default="exhibitor")
-    # What kind of show this is and the judge panel it allows (migration 124).
-    # NULL means the show has not said, which is how every show predating the
-    # migration reads -- and which APHA's application asks for.
-    show_category_id = Column(UUID(as_uuid=True), ForeignKey("show_categories.id"), nullable=True)
     # `offers_clinic` (migration 124) is gone: whether a clinic runs alongside
     # the show is the office's to track, and the SC-105.C.3 exemption it switched
     # is text on the readiness panel. Migration 215 drops the column.
     status = Column(Text, nullable=False, default="DRAFT")
-    apha_show_number = Column(Text, nullable=True)
-    # APHA zone 1-14 (migration 119). NULL means not stated. Zones 12, 13 and 14
-    # change class procedure for equitation and horsemanship — worked
-    # individually from the gate, no rail work — and lower the Green class point
-    # threshold to 10. Nothing derives it from the venue's state: a zone the app
-    # guessed at would be wrong at exactly the shows that sit near a border.
-    apha_zone = Column(Integer, nullable=True)
-    aqha_show_number = Column(Text, nullable=True)
+    # The number the association the show runs under gave it, and that body's
+    # region or zone as it writes it (migration 225). Generic names: the office
+    # knows which body it runs under. They replace `apha_show_number`,
+    # `aqha_show_number` and `apha_zone`, which migration 226 drops.
+    show_number = Column(Text, nullable=True)
+    region = Column(Text, nullable=True)
+    # Show Rules (migration 225): how deep each judge places before a class is
+    # posted -- NULL for no rule -- and whether a tie must be broken first. The
+    # organizer's own answers, off unless set; `routers/results.py` reads them.
+    places_required = Column(SmallInteger, nullable=True)
+    ties_must_be_broken = Column(Boolean, nullable=False, server_default="false", default=False)
     # The class numbers are the show bill's, stored as printed (migration 191),
     # rather than 1..N down the running order. See `class_numbers.py`.
     class_numbers_as_printed = Column(Boolean, nullable=False, server_default="false")
@@ -294,8 +263,8 @@ class Show(Base):
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     venue_rel = relationship("Venue", back_populates="shows")
-    # `lazy="selectin"` for the same reason `show_category` below is, plus one
-    # this relationship learned the hard way. Two routers load the same Show row
+    # `lazy="selectin"` so the hand-built show payload never lazy-loads it, plus
+    # one reason this relationship learned the hard way. Two routers load the same Show row
     # in one request with `populate_existing=True` and *different* loader
     # options -- the desk asks for `show_type`, `show_financials` asks for
     # `fees` / `judges` / `sanctioning` -- and a refresh erases every
@@ -306,10 +275,6 @@ class Show(Base):
     # `class_associations` rows, and that is a weak reference and an accident. A
     # selectin load rides along on every refresh, so no caller has to know.
     show_type = relationship("ShowType", back_populates="shows", lazy="selectin")
-    # `lazy="selectin"` for the reason `Class.sanctioning` is: the show payload is
-    # built by hand for every row of the show list, so an unloaded relationship
-    # here is either N+1 lazy IO or a MissingGreenlet inside an async request.
-    show_category = relationship("ShowCategory", lazy="selectin")
     created_by = relationship("User", foreign_keys=[created_by_user_id])
     affiliations = relationship("ShowAffiliation", back_populates="show", cascade="all, delete", lazy="selectin")
     rings = relationship("Ring", back_populates="show", cascade="all, delete")
@@ -338,6 +303,12 @@ class Show(Base):
     )
     waivers = relationship(
         "ShowWaiver", back_populates="show", cascade="all, delete", order_by="ShowWaiver.sort_order"
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "places_required IS NULL OR places_required BETWEEN 1 AND 20", name="ck_shows_places_required"
+        ),
     )
 
 
@@ -663,6 +634,13 @@ class Discipline(Base):
     )
 
 
+#: A division's age date is a real day of the year (Feb 29 allowed): migration 225.
+AGE_DATE_CHECK = (
+    "age_date_month BETWEEN 1 AND 12 AND age_date_day BETWEEN 1 AND "
+    "CASE WHEN age_date_month = 2 THEN 29 WHEN age_date_month IN (4, 6, 9, 11) THEN 30 ELSE 31 END"
+)
+
+
 class Division(Base):
     """Per-show age/skill bracket (Youth 14-18, Novice Amateur, Walk-Trot, ...),
     scoped to one or more Disciplines via discipline_divisions. Formerly known
@@ -675,9 +653,25 @@ class Division(Base):
     sort_order = Column(Integer, nullable=True)
     # The riders' ages this division is for, in years (migration 212): NULL
     # for no bound on that side, both NULL for none stated. Printed beside the
-    # name where a division is shown on its own -- `division_names.division_label`.
+    # name where a division is shown on its own -- `division_names.division_label`
+    # -- and, wherever one is typed, a requirement an entry's rider must meet,
+    # their age counted as `age_as_of` says (migration 225, `division_ages.py`):
+    # on a date the organizer chooses (`date`: `age_date_month`/`_day`, in the
+    # show's year or, with `age_date_year_before`, the year before it), by the
+    # age turned during the show's year, or on the show's first day.
     age_min = Column(SmallInteger, nullable=True)
     age_max = Column(SmallInteger, nullable=True)
+    age_as_of = Column(Text, nullable=False, server_default="date", default="date")
+    age_date_month = Column(SmallInteger, nullable=False, server_default="1", default=1)
+    age_date_day = Column(SmallInteger, nullable=False, server_default="1", default=1)
+    age_date_year_before = Column(Boolean, nullable=False, server_default="false", default=False)
+    # Show Rules: what an entry in this division needs (migration 225), each the
+    # organizer's own and off unless set -- the horse's relationship to its
+    # owner, a statement signed in the organizer's words, a competition card of
+    # a named kind ("Amateur"). See `division_requirements.py`.
+    requires_relationship_to_owner = Column(Boolean, nullable=False, server_default="false", default=False)
+    attestation_text = Column(Text, nullable=True)
+    required_card = Column(Text, nullable=True)
 
     __table_args__ = (
         UniqueConstraint("show_id", "name", name="uq_divisions_show_name"),
@@ -686,6 +680,8 @@ class Division(Base):
         CheckConstraint(
             "age_min IS NULL OR age_max IS NULL OR age_min <= age_max", name="ck_divisions_age_order"
         ),
+        CheckConstraint("age_as_of IN ('date', 'calendar_year', 'show_day')", name="ck_divisions_age_as_of"),
+        CheckConstraint(AGE_DATE_CHECK, name="ck_divisions_age_date"),
     )
 
     show = relationship("Show", back_populates="divisions")
@@ -897,7 +893,7 @@ class Class(Base):
     # Entered by placing, not by signing up (migration 129). A Grand & Reserve
     # Champion halter class calls back the first and second from each qualifying
     # class, so there is nothing to enter at registration time. Seeded from the
-    # class name by `rules.disciplines.entered_by_qualification` when the class
+    # class name by `class_names.disciplines.entered_by_qualification` when the class
     # is created and owned by whoever edits the class thereafter -- the same
     # derive-then-store shape as `score_type`. Exhibitor self-registration
     # refuses these; the desk still enters them, because the office knows who
@@ -918,7 +914,7 @@ class Class(Base):
     horse_more_than_once = Column(Boolean, nullable=False, server_default="false")
     # Ridden by a team of this many riders (migration 192): Tandem Bareback 2,
     # 4-In-A-Line 4. NULL is an ordinary class. Seeded from the class name by
-    # `rules.disciplines.team_size` when the class is created and the office's
+    # `class_names.disciplines.team_size` when the class is created and the office's
     # to correct after -- the derive-then-store shape `entered_by_qualification`
     # has. The entry stays the team's (the rider who entered it, their horse,
     # their number, one fee); `entry_team_members` names the rest. See
@@ -1061,7 +1057,9 @@ class User(Base):
     hashed_password = Column(Text, nullable=True)
     last_login_at = Column(TIMESTAMP(timezone=True), nullable=True)
     is_approved = Column(Boolean, nullable=False, default=True)
-    aqha_management_workshop_completed_at = Column(Date, nullable=True)
+    # `aqha_management_workshop_completed_at` is no longer mapped: when somebody
+    # completed an association's course is `ShowSecretaryCertification.completed_on`
+    # (migration 225). Migration 226 drops the column.
     # Self-serve password reset. question/hash are a pair (DB CHECK); the two
     # throttle columns gate the reset route only, never the password login.
     security_question = Column(Text, nullable=True)
@@ -1387,7 +1385,8 @@ class Horse(Base):
     # Coat pattern, independent of colour (migration 116). A Paint is a colour
     # AND a pattern — "Bay Tobiano" — and one column could only hold one of them.
     pattern_id = Column(UUID(as_uuid=True), ForeignKey("horse_patterns.id"), nullable=True)
-    is_solid_paint_bred = Column(Boolean, nullable=False, server_default="false")
+    # `is_solid_paint_bred` is no longer mapped: a registration type is
+    # `HorseRegistration.registration_type` (migration 225). Migration 226 drops it.
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     entries = relationship("Entry", back_populates="horse", passive_deletes=True)
@@ -1424,8 +1423,9 @@ class Exhibitor(Base):
     created_by_user_id = Column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    apha_member_number = Column(Text, nullable=True)
-    apha_member_expiry = Column(Date, nullable=True)
+    # `apha_member_number` / `apha_member_expiry` are no longer mapped: every
+    # membership is an `ExhibitorRegistration` (migrations 080, 225). Migration
+    # 226 drops them.
     amateur_card_number = Column(Text, nullable=True)
     amateur_card_expiry = Column(Date, nullable=True)
     amateur_novice_codes = Column(Text, nullable=True)
@@ -1455,8 +1455,8 @@ class ExhibitorHorse(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     exhibitor_id = Column(UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="CASCADE"), nullable=False)
     horse_id = Column(UUID(as_uuid=True), ForeignKey("horses.id", ondelete="CASCADE"), nullable=False)
-    # How this exhibitor is entitled to show this horse -- APHA AM-300.E and
-    # YP-015 (migration 128). A fact about the person and the horse, not about
+    # How this exhibitor is entitled to show this horse (migration 128), asked
+    # where a division's Show Rules require it (migration 225). A fact about the person and the horse, not about
     # the class, so it is answered once here and copied onto every entry rather
     # than picked from a list of twenty-five on each one.
     #
@@ -1545,13 +1545,12 @@ class ExhibitorRegistration(Base):
 class ExhibitorCompetitionCard(Base):
     """A card the exhibitor holds for one division, for one competition year.
 
-    APHA's Amateur, Novice Amateur, Amateur Walk-Trot, Novice Youth and Youth
-    Walk-Trot 11-18 cards all run 1 January to 31 December and are renewed
-    annually, so **there is no expiry column** -- it is 31 December of
-    `valid_year`, derived in `backend/competition_cards.py`. Storing a date
-    would let a card claim to lapse in June, which is not a card APHA issues,
-    and the desk would be reading it off a screen that looked authoritative.
-    Renewing is raising the year.
+    Competition cards (an Amateur card, a Novice card) run 1 January to
+    31 December and are renewed annually, so **there is no expiry column** -- it
+    is 31 December of `valid_year`, derived in `backend/competition_cards.py`.
+    Storing a date would let a card claim to lapse in June, and the desk would be
+    reading it off a screen that looked authoritative. Renewing is raising the
+    year.
 
     One row per (exhibitor, association, division): somebody legitimately holds
     an Amateur card and a Novice Amateur card in the same year, and holds them
@@ -1563,18 +1562,12 @@ class ExhibitorCompetitionCard(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     exhibitor_id = Column(UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="CASCADE"), nullable=False)
     association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False)
-    # `entries.apha_division`'s own vocabulary (migration 115) -- a card is what
-    # entitles an entry to name that division, and two lists for one concept is
-    # how they drift. See competition_cards.ALL_CARD_DIVISIONS.
-    division = Column(
-        Text,
-        CheckConstraint(
-            "division IN ('AMATEUR','NOVICE_AMATEUR','AMATEUR_WALK_TROT','NOVICE_YOUTH','YOUTH_WALK_TROT_11_18')"
-        ),
-        nullable=False,
-    )
-    # Ordinarily NULL: an APHA amateur card carries the member's own APHA
-    # number, so asking for it again is asking for the same digits twice.
+    # The card's kind, in the words the show office uses ("Amateur", "Novice
+    # Youth") -- free text since migration 225, matched against a division's
+    # `required_card` by `division_requirements.card_kind_key`. Rows from
+    # before then hold upper-case codes ("NOVICE_AMATEUR"), which match the same way.
+    division = Column(Text, nullable=False)
+    # Often NULL: many cards carry the member's own number.
     card_number = Column(Text, nullable=True)
     valid_year = Column(Integer, nullable=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
@@ -1584,7 +1577,7 @@ class ExhibitorCompetitionCard(Base):
             "exhibitor_id", "association_id", "division",
             name="uq_exhibitor_competition_cards_exhibitor_association_division",
         ),
-        CheckConstraint("valid_year BETWEEN 1962 AND 2100", name="ck_exhibitor_competition_cards_valid_year"),
+        CheckConstraint("valid_year BETWEEN 1900 AND 2100", name="ck_exhibitor_competition_cards_valid_year"),
     )
 
     exhibitor = relationship("Exhibitor", back_populates="competition_cards")
@@ -1598,6 +1591,9 @@ class HorseRegistration(Base):
     horse_id = Column(UUID(as_uuid=True), ForeignKey("horses.id", ondelete="CASCADE"), nullable=False)
     association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False)
     registration_number = Column(Text, nullable=False)
+    # The horse's registration type with this body -- Solid Paint-Bred,
+    # Appendix -- as the body writes it (migration 225). NULL: not stated.
+    registration_type = Column(Text, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     __table_args__ = (
@@ -2031,12 +2027,20 @@ class ShowCompanyShowDefaults(Base):
     stall_inspection_fee_cents = Column(Integer, nullable=True)
     stall_groups_enabled = Column(Boolean, nullable=False, server_default="false", default=False)
     public_notes = Column(Text, nullable=True)
+    # Show Rules, Judging & Results (migration 225): `shows.places_required` and
+    # `shows.ties_must_be_broken` for every new show.
+    places_required = Column(SmallInteger, nullable=True)
+    ties_must_be_broken = Column(Boolean, nullable=False, server_default="false", default=False)
     updated_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now(), default=func.now())
 
     __table_args__ = (
         CheckConstraint(
             "back_number_per IN ('exhibitor', 'horse', 'pair')", name="ck_company_defaults_back_number_per"
+        ),
+        CheckConstraint(
+            "places_required IS NULL OR places_required BETWEEN 1 AND 20",
+            name="ck_show_company_show_defaults_places_required",
         ),
         CheckConstraint(
             "self_entry_closes IS NULL OR self_entry_closes IN ('class_start', 'office_only', 'on_date')",
@@ -2058,6 +2062,133 @@ class ShowCompanyShowDefaults(Base):
         CheckConstraint(
             "stall_inspection_fee_cents IS NULL OR stall_inspection_fee_cents BETWEEN 1 AND 10000000",
             name="ck_company_defaults_inspection_fee",
+        ),
+    )
+
+
+class CompanyDivision(Base):
+    """One division on an organization's own list (Show Rules, migration 225),
+    with its riders' ages and what an entry in it needs. Copied onto each new
+    show the organization makes, and matched by name onto a show whose
+    divisions came from its bill -- `company_show_rules.py`. Never read live."""
+
+    __tablename__ = "company_divisions"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), nullable=False)
+    name = Column(Text, nullable=False)
+    sort_order = Column(Integer, nullable=False, server_default="0", default=0)
+    age_min = Column(SmallInteger, nullable=True)
+    age_max = Column(SmallInteger, nullable=True)
+    age_as_of = Column(Text, nullable=False, server_default="date", default="date")
+    age_date_month = Column(SmallInteger, nullable=False, server_default="1", default=1)
+    age_date_day = Column(SmallInteger, nullable=False, server_default="1", default=1)
+    age_date_year_before = Column(Boolean, nullable=False, server_default="false", default=False)
+    requires_relationship_to_owner = Column(Boolean, nullable=False, server_default="false", default=False)
+    attestation_text = Column(Text, nullable=True)
+    required_card = Column(Text, nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("uq_company_divisions_name", "company_id", text("lower(name)"), unique=True),
+        CheckConstraint("age_min IS NULL OR age_min BETWEEN 1 AND 120", name="ck_company_divisions_age_min"),
+        CheckConstraint("age_max IS NULL OR age_max BETWEEN 1 AND 120", name="ck_company_divisions_age_max"),
+        CheckConstraint(
+            "age_min IS NULL OR age_max IS NULL OR age_min <= age_max", name="ck_company_divisions_age_order"
+        ),
+        CheckConstraint(
+            "age_as_of IN ('date', 'calendar_year', 'show_day')", name="ck_company_divisions_age_as_of"
+        ),
+        CheckConstraint(AGE_DATE_CHECK, name="ck_company_divisions_age_date"),
+    )
+
+
+class CompanyDiscipline(Base):
+    """One event on an organization's own list (Show Rules, migration 225)."""
+
+    __tablename__ = "company_disciplines"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), nullable=False)
+    name = Column(Text, nullable=False)
+    sort_order = Column(Integer, nullable=False, server_default="0", default=0)
+    default_score_type = Column(Text, nullable=False, server_default="placement", default="placement")
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("uq_company_disciplines_name", "company_id", text("lower(name)"), unique=True),
+    )
+
+
+class CompanyHorseRiderRules(Base):
+    """An organization's default Horses & Riders answers (migration 225): the
+    shape of `HorseRiderRules`, keyed on the company, copied onto each new show."""
+
+    __tablename__ = "company_horse_rider_rules"
+
+    company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), primary_key=True)
+    horses_per_rider = Column(Text, nullable=False, server_default="none")
+    riders_per_horse = Column(Text, nullable=False, server_default="none")
+    horses_per_rider_each = Column(Boolean, nullable=False, server_default="false")
+    horses_per_rider_count = Column(SmallInteger, nullable=True)
+    riders_per_horse_each = Column(Boolean, nullable=False, server_default="false")
+    riders_per_horse_count = Column(SmallInteger, nullable=True)
+    horse_more_than_once = Column(Boolean, nullable=False, server_default="false")
+    updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
+
+    __table_args__ = (
+        CheckConstraint(
+            "horses_per_rider IN ('none', 'division', 'discipline', 'division_discipline')",
+            name="ck_company_horse_rider_rules_horses_per_rider",
+        ),
+        CheckConstraint(
+            "riders_per_horse IN ('none', 'division', 'discipline', 'division_discipline')",
+            name="ck_company_horse_rider_rules_riders_per_horse",
+        ),
+        CheckConstraint(
+            "horses_per_rider_count IS NULL OR horses_per_rider_count BETWEEN 1 AND 99",
+            name="ck_company_horse_rider_rules_horses_per_rider_count",
+        ),
+        CheckConstraint(
+            "riders_per_horse_count IS NULL OR riders_per_horse_count BETWEEN 1 AND 99",
+            name="ck_company_horse_rider_rules_riders_per_horse_count",
+        ),
+    )
+
+
+class CompanyHorseRiderLimit(Base):
+    """One number in an organization's default Horses & Riders rules, per its own
+    division, event, or both (migration 225). The shape of `HorseRiderLimit`."""
+
+    __tablename__ = "company_horse_rider_limits"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), nullable=False)
+    rule = Column(Text, nullable=False)
+    company_division_id = Column(
+        UUID(as_uuid=True), ForeignKey("company_divisions.id", ondelete="CASCADE"), nullable=True
+    )
+    company_discipline_id = Column(
+        UUID(as_uuid=True), ForeignKey("company_disciplines.id", ondelete="CASCADE"), nullable=True
+    )
+    max_count = Column(SmallInteger, nullable=False)
+
+    __table_args__ = (
+        CheckConstraint(
+            "rule IN ('horses_per_rider', 'riders_per_horse')", name="ck_company_horse_rider_limits_rule"
+        ),
+        CheckConstraint("max_count BETWEEN 1 AND 99", name="ck_company_horse_rider_limits_max_count"),
+        CheckConstraint(
+            "company_division_id IS NOT NULL OR company_discipline_id IS NOT NULL",
+            name="ck_company_horse_rider_limits_scope",
+        ),
+        Index(
+            "uq_company_horse_rider_limits",
+            "company_id",
+            "rule",
+            text("COALESCE(company_division_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            text("COALESCE(company_discipline_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            unique=True,
         ),
     )
 
@@ -2181,7 +2312,9 @@ class Entry(Base):
     horse_id = Column(UUID(as_uuid=True), ForeignKey("horses.id", ondelete="SET NULL"), nullable=True)
     back_number = Column(Integer)
     status = Column(Text, nullable=False, default="ENTERED")
-    apha_division = Column(Text, nullable=True)
+    # `apha_division` is no longer mapped: an entry's division is its class's
+    # (migration 225). Migration 226 drops it and `ck_entries_apha_division`.
+    # Asked for where the class's division requires it (`division_requirements`).
     relationship_to_owner = Column(Text, nullable=True)
     is_disqualified = Column(Boolean, nullable=False, server_default="false")
     gate_order = Column(Integer, nullable=True)
@@ -2218,15 +2351,6 @@ class Entry(Base):
             "exhibitor_id",
             unique=True,
             postgresql_where=text("horse_id IS NOT NULL"),
-        ),
-        CheckConstraint(
-            # The Walk-Trot divisions (AM-300, YP-109, YP-110) arrived in
-            # migration 115. Youth Walk-Trot is split by age because APHA runs
-            # 11-18 and 5-10 as separate divisions with separate class lists.
-            "apha_division IN ('OPEN','SOLID_PAINT_BRED','AMATEUR','NOVICE_AMATEUR',"
-            "'AMATEUR_WALK_TROT','YOUTH','NOVICE_YOUTH','YOUTH_WALK_TROT_11_18',"
-            "'YOUTH_WALK_TROT_5_10')",
-            name="ck_entries_apha_division",
         ),
     )
 
@@ -2355,17 +2479,17 @@ class Result(Base):
 class EntryAttestation(Base):
     """What the entrant declared about an entry, and when (migration 118).
 
-    Recorded, never verified. APHA's Novice divisions are gated on points and
-    prize money the app does not hold and never will, and the rule book puts the
-    responsibility on the exhibitor (AM-205) with the burden of proof on whoever
-    protests (YP-255.A.1). So the honest thing is to capture the declaration —
-    who made it, when, and the exact words — rather than to pretend to check it.
+    Recorded, never verified: a division whose eligibility rests on facts the
+    app does not hold -- points, prize money -- asks for a signed statement
+    instead (`divisions.attestation_text`, migration 225), and the record is
+    who made it, when, and the exact words.
 
     `statement` is a stored copy rather than a lookup for the same reason a
-    signed waiver keeps its own text: the wording changes when APHA revises its
-    limits, and a pointer would silently restate what somebody agreed to two
-    seasons ago. It is written by the backend from `rules.apha`, never taken
-    from the client.
+    signed waiver keeps its own text: the organizer may reword the division's
+    statement, and a pointer would silently restate what somebody agreed to.
+    It is written by the backend from the division, never taken from the
+    client. `kind` is `division_statement`; rows signed before migration 225
+    say `novice_eligibility`.
     """
     __tablename__ = "entry_attestations"
 
@@ -2380,7 +2504,7 @@ class EntryAttestation(Base):
     attested_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     __table_args__ = (
-        CheckConstraint("kind IN ('novice_eligibility')", name="ck_entry_attestations_kind"),
+        CheckConstraint("kind IN ('novice_eligibility', 'division_statement')", name="ck_entry_attestations_kind"),
         UniqueConstraint("entry_id", "kind", name="uq_entry_attestations_entry_kind"),
     )
 
@@ -3822,6 +3946,9 @@ class ShowSecretaryCertification(Base):
     user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False)
     secretary_id_number = Column(Text, nullable=True)
+    # When they completed this association's course for show staff, where it
+    # has one (migration 225; was `users.aqha_management_workshop_completed_at`).
+    completed_on = Column(Date, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     __table_args__ = (

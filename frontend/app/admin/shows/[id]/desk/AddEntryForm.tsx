@@ -21,13 +21,10 @@ import {
 } from './types';
 import type { Desk, DeskClass, DeskExhibitor, DeskFuturity, DeskSidePot, ProfileHorse } from './types';
 import { warningLines, type SavedEntry } from '@/lib/association-warnings';
+import { ageMismatch } from '@/lib/division-ages';
 import { formatMoney } from '@/lib/financials';
 import { horseRiderRefusal, ridesSeveralHorses } from '@/lib/horse-rider-rules';
-import {
-  ATTESTATION_REQUIRED_DIVISIONS,
-  NOVICE_ELIGIBILITY_STATEMENT,
-  divisionLabel,
-} from '@/lib/apha';
+import { STATEMENT_KIND } from '@/lib/relationship-options';
 
 /**
  * Adding class entries, from either end.
@@ -44,12 +41,13 @@ import {
  * class of a six-class entry. Pin the class by passing `cls`: pick the exhibitor
  * and the horse, one entry.
  *
- * **No division picker and no relationship picker**, the same as the
- * exhibitor's own form. The division was chosen when the class was built — its
- * bracket says Amateur or Youth 14-18 — so the class is the answer and the
- * screen states it. How the exhibitor is related to the horse's owner is
- * derived from ownership or read off their horse link. `POST .../entries` fills
- * both from those same sources.
+ * **No relationship picker**, the same as the exhibitor's own form. How the
+ * exhibitor is related to the horse's owner is derived from ownership or read
+ * off their horse link, and `POST .../entries` fills it from those same
+ * sources. What a class's division asks of an entry (Show Rules, Entry
+ * Requirements, migration 225) is said beside the class: a signed statement
+ * is ticked here, once for every ticked class whose division asks it, and the
+ * rest is flagged for the office, never refused.
  *
  * **A futurity class asks for the futurity enrollment in the same press**, once
  * per futurity however many of its classes are ticked. The class carries no fee
@@ -73,15 +71,25 @@ import {
 
 function backendMessage(detail: unknown, fallback: string): string {
   if (typeof detail === 'string') return detail;
-  const d = detail as { code?: string; message?: string; issues?: { severity: string; message: string }[] };
-  if (d?.code === 'ASSOCIATION_VALIDATION_FAILED' && Array.isArray(d.issues)) {
-    return d.issues.filter((i) => i.severity === 'error').map((i) => i.message).join(' ');
-  }
+  const d = detail as { message?: string };
   return d?.message ?? fallback;
 }
 
 function plural(n: number, one: string, many = `${one}es`): string {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+/** What a class's division asks of an entry, in a few words, or null. */
+function requirementsLine(c: DeskClass): string | null {
+  const r = c.requirements;
+  if (!r) return null;
+  const asks = [
+    r.requires_relationship_to_owner ? "the rider's relationship to the owner" : null,
+    r.attestation_text ? 'a signed statement' : null,
+    r.required_card ? `a current ${r.required_card} card` : null,
+  ].filter(Boolean) as string[];
+  if (asks.length === 0) return null;
+  return asks.length === 1 ? asks[0] : `${asks.slice(0, -1).join(', ')} and ${asks[asks.length - 1]}`;
 }
 
 function formatDay(dateStr: string): string {
@@ -118,7 +126,8 @@ export default function AddEntryForm({
   const [horseId, setHorseId] = useState('');
   const [ticked, setTicked] = useState<string[]>([]);
   const [filter, setFilter] = useState('');
-  const [noviceDeclared, setNoviceDeclared] = useState(false);
+  // The division statements signed, by their words (migration 225).
+  const [signed, setSigned] = useState<string[]>([]);
   const [horses, setHorses] = useState<ProfileHorse[]>([]);
   const [horsesLoading, setHorsesLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -140,7 +149,6 @@ export default function AddEntryForm({
   // somebody joins a pot for its own sake.
   const [potIds, setPotIds] = useState<string[]>([]);
 
-  const isApha = desk.show_type_code === 'APHA';
   const exhibitorId = exhibitor?.exhibitor_id ?? pickedExhibitorId;
   const person = exhibitor ?? desk.exhibitors.find((e) => e.exhibitor_id === pickedExhibitorId);
   const selectedHorse = horses.find((h) => h.id === horseId);
@@ -346,16 +354,13 @@ export default function AddEntryForm({
   const enrolling = toEnroll.filter((f) => !enrollOff.includes(f.id));
   const enrollmentIncomplete = enrolling.some((f) => !choiceIsComplete(f, enrollments[f.id] ?? EMPTY_CHOICE));
 
-  // Off the class, never off a picker — the same `division_for_class` answer
-  // the entry endpoint files. Empty means the class does not say.
-  const divisionOf = (c: DeskClass) => (isApha && c.apha_division) || '';
-
-  // The Novice divisions turn on points and earnings the app does not hold, so
-  // the entry carries a declaration instead of a check. Offered, never
-  // required: an association rule flags an entry rather than refusing it, so an
-  // undeclared Novice entry goes in and comes back flagged for the office.
-  const needsNoviceDeclaration = targetClasses.some((c) => ATTESTATION_REQUIRED_DIVISIONS.has(divisionOf(c)));
-  const missingNoviceDeclaration = needsNoviceDeclaration && !noviceDeclared;
+  // The statements the ticked classes' divisions ask for, each once: what the
+  // app cannot check (points, earnings), so the entry carries a signed
+  // statement. Offered, never required: an unsigned entry goes in and comes
+  // back flagged for the office.
+  const statements = Array.from(
+    new Set(targetClasses.map((c) => c.requirements?.attestation_text ?? '').filter((text) => text)),
+  );
 
   /** `overrideFor` is the class the office chose to enter anyway, past the
    *  show's own ceiling on horses; every other class is entered as usual. */
@@ -382,11 +387,10 @@ export default function AddEntryForm({
         horse_id: horseId,
         is_disqualified: false,
       };
-      // Neither the division nor the relationship to the owner is sent: the
-      // endpoint fills both from the class and the horse link.
-      if (noviceDeclared && ATTESTATION_REQUIRED_DIVISIONS.has(divisionOf(c))) {
-        body.attestations = ['novice_eligibility'];
-      }
+      // The relationship to the owner is not sent: the endpoint fills it from
+      // the horse link. The statement's words are the division's own.
+      const statement = c.requirements?.attestation_text;
+      if (statement && signed.includes(statement)) body.attestations = [STATEMENT_KIND];
       // The buy-in rides on each entry it covers, so the two commit together:
       // a pot joined by a separate call before a refused entry would be money
       // owed for a class nobody is in. Joining twice is joining once.
@@ -453,7 +457,7 @@ export default function AddEntryForm({
       }
       setEnrollments({});
       setEnrollOff([]);
-      setNoviceDeclared(false);
+      setSigned([]);
     }
 
     const horseName = selectedHorse?.name ?? 'The horse';
@@ -534,6 +538,12 @@ export default function AddEntryForm({
           ? 'Pick the futurity category, or untick the enrollment'
           : null;
 
+  // The pinned class's rider ages, for whoever is picked to enter it.
+  const pickedOutsideAges =
+    cls && person
+      ? ageMismatch(cls.age_rule, person.contact?.date_of_birth, person.exhibitor_name, cls.division_name)
+      : null;
+
   const count = targetClasses.length;
   const extra = enrolling.length > 0 ? ' & enroll' : potIds.length > 0 ? ' & buy in' : '';
   const buttonLabel = saving
@@ -577,6 +587,14 @@ export default function AddEntryForm({
         </p>
       )}
 
+      {/* The class's rider ages, once somebody outside them is picked: the
+          press is refused, and the office may enter them anyway. */}
+      {pickedOutsideAges && (
+        <p className="text-xs" style={{ color: 'var(--text-deep)' }}>
+          {pickedOutsideAges} The office may still enter them.
+        </p>
+      )}
+
       {/* The pinned exhibitor's horse, and every class it can still enter. */}
       {exhibitor && selectedHorse && offeredClasses.length === 0 && (
         <p className="text-sm" style={{ color: COLORS.muted }}>
@@ -599,38 +617,39 @@ export default function AddEntryForm({
           list rather than under it. The list scrolls and can run to dozens of
           classes; with these at its foot the futurity enrollment and the
           button were off screen at the moment they were needed. */}
-      {/* Stated, not asked: it goes on the entry and is reported to APHA, so
-          the desk should see what is being filed — but it follows from the
-          class, and a control with one correct answer is not a question. */}
-      {cls && divisionOf(cls) && (
-        <p
-          className="text-xs"
-          style={{ color: 'var(--text-deep)' }}
-          title="Filed on the entry and reported to APHA. It follows from the class's bracket, set when the class was built."
-        >
-          Division: <strong>{divisionLabel(divisionOf(cls))}</strong>
-          <span style={{ color: COLORS.muted }}> — from the class.</span>
+      {/* What the class's division asks (Show Rules, migration 225), stated
+          so the desk knows what the office will be chasing. Flagged, never
+          refused. */}
+      {cls && requirementsLine(cls) && (
+        <p className="text-xs" style={{ color: 'var(--text-deep)' }}>
+          {cls.division_name ?? 'This division'} asks for {requirementsLine(cls)}.
         </p>
       )}
 
-      {needsNoviceDeclaration && (
-        <label className="flex items-start gap-2 text-xs rounded border p-2" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
+      {statements.map((statement) => (
+        <label
+          key={statement}
+          className="flex items-start gap-2 text-xs rounded border p-2"
+          style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
+        >
           <input
             type="checkbox"
-            checked={noviceDeclared}
-            onChange={(e) => setNoviceDeclared(e.target.checked)}
+            checked={signed.includes(statement)}
+            onChange={(e) =>
+              setSigned((prev) => (e.target.checked ? [...prev, statement] : prev.filter((s) => s !== statement)))
+            }
             className="mt-0.5 h-4 w-4 shrink-0"
           />
           <span style={{ color: 'var(--text-deep)' }}>
-            {NOVICE_ELIGIBILITY_STATEMENT}
-            {missingNoviceDeclaration && (
+            <span className="whitespace-pre-line">{statement}</span>
+            {!signed.includes(statement) && (
               <span className="block mt-1" style={{ color: 'var(--muted)' }}>
                 Not ticked, the entry still goes in and is flagged for the office.
               </span>
             )}
           </span>
         </label>
-      )}
+      ))}
 
       {/* The buy-ins that come with these classes. Listed whether or not
           anything is being asked for: a pot they are already in is the answer
@@ -742,7 +761,7 @@ export default function AddEntryForm({
               Enter anyway
             </button>
             <span className="text-xs" style={{ color: COLORS.muted }}>
-              An exception to this show&rsquo;s own horse and rider rules, made by the office.
+              An exception to this show&rsquo;s own entry rules, made by the office.
             </span>
           </div>
         )}
@@ -794,16 +813,26 @@ export default function AddEntryForm({
                 </legend>
                 {dayClasses.map((c) => {
                   const on = ticked.includes(c.id);
+                  // Outside the division's rider ages, or no date of birth to
+                  // count them from: greyed out with the reason, and still
+                  // tickable -- the press is refused, and the office may enter
+                  // them anyway.
+                  const ageNote = ageMismatch(
+                    c.age_rule,
+                    exhibitor.contact?.date_of_birth,
+                    exhibitor.exhibitor_name,
+                    c.division_name,
+                  );
                   // The only rows left that they are already in are pattern
                   // classes with another horse. Say so, or the entry reads
                   // as the filter having missed one.
                   const ridingAlready = (exhibitor.entries ?? []).some((e) => e.class_id === c.id);
                   const futurity = futurityForClass(desk, c.id);
-                  const division = on ? divisionOf(c) : '';
+                  const asks = on ? requirementsLine(c) : null;
                   const meta = [
                     potsForClass(desk, c.id).length > 0 ? 'side pot' : null,
                     ridingAlready ? 'another horse' : null,
-                    division ? `Division: ${divisionLabel(division)}` : null,
+                    asks ? `asks for ${asks}` : null,
                   ].filter(Boolean);
                   const price = futurity
                     ? 'priced by the futurity'
@@ -816,7 +845,10 @@ export default function AddEntryForm({
                     <label
                       key={c.id}
                       className="flex items-start gap-2 rounded px-2 py-1 text-sm cursor-pointer"
-                      style={{ backgroundColor: on ? 'var(--accent-bg)' : undefined }}
+                      style={{
+                        backgroundColor: on ? 'var(--accent-bg)' : undefined,
+                        opacity: ageNote ? 0.6 : undefined,
+                      }}
                     >
                       <input
                         type="checkbox"
@@ -835,6 +867,11 @@ export default function AddEntryForm({
                         </span>
                         {meta.length > 0 && (
                           <span className="block text-xs" style={{ color: COLORS.muted }}>{meta.join(' · ')}</span>
+                        )}
+                        {ageNote && (
+                          <span className="block text-xs" style={{ color: 'var(--text-deep)' }}>
+                            {ageNote} The office may still enter them.
+                          </span>
                         )}
                       </span>
                       {price && (

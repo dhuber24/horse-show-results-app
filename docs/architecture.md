@@ -1,6 +1,6 @@
 # Architecture
 
-GaitDesk is a browser-based system for managing horse show entries, back numbers, manual placings, and published results. It is intentionally not a judging engine: it does not score maneuvers or calculate penalties. It does include limited association compliance validation where the app models the required data, such as AQHA class-code, registration, membership-number, and age checks.
+GaitDesk is a browser-based system for managing horse show entries, back numbers, manual placings, and published results. It is intentionally not a judging engine: it does not score maneuvers or calculate penalties. Nor does it apply any association's rule book: it enforces only the rules a show organizer turns on (Show Rules), and records and exports association data — show numbers, class codes, registrations and memberships — under generic names.
 
 ## Stack
 
@@ -80,7 +80,7 @@ Use this as the default routing heuristic when adding features:
 | ORM models | `backend/models.py` | Database entities and relationships |
 | API schemas | `backend/schemas.py` | Pydantic request/response models |
 | Backend routers | `backend/routers/` | Domain API endpoints |
-| Association rules | `backend/rules/` | Per-association validation hooks, with AQHA currently overriding entry and show-schedule validation |
+| Show Rules | `backend/company_show_rules.py`, `backend/division_requirements.py`, `backend/horse_rider_rules.py` | The rules a show organizer turns on: copied from the organization onto each new show, then checked at both entry doors and when a class is posted |
 | Next auth | `frontend/auth.ts` | Credentials login through backend `/auth/verify` |
 | Backend fetch helper | `frontend/lib/backend-fetch.ts` | Auth headers and backend error handling |
 | Next pages | `frontend/app/` | App Router pages and layouts |
@@ -128,12 +128,11 @@ The readiness check is bounded by `READINESS_TIMEOUT_SECONDS` (5s) via `asyncio.
 
 Money movements are logged in `backend/routers/show_financials.py`: one INFO line per payment recorded and per payment deleted, plus a WARNING when two staff open the same roster row concurrently. `show_payments` is the app's only record that money moved and `recorded_by_name` is denormalized because staff accounts do not outlive the show, so a few dozen lines a day is worth it. `billing.py` itself logs nothing — it is pure, it is covered by tests, and a line per exhibitor per screen render would drown the lines above.
 
-## Association Rules
+## Show Rules
 
-Association-specific behavior is dispatched through `backend/rules/__init__.py`.
+GaitDesk applies no association's rule book (2026-12-14). Every rule it enforces is one the show organizer turned on; anything left off is the show office's to manage. Full narrative: [design/show-rules.md](design/show-rules.md).
 
-- `DefaultRules` is the safe fallback for unaffiliated or unsupported associations.
-- `AQHARules` currently validates official class-code presence, AQHA horse registration, AQHA exhibitor membership number presence, supported DOB/age constraints, youth/stallion restrictions, ranch/VRH minimum age, 2-year-old performance timing, and Level 1 schedule pairing warnings.
-- Entry create/update calls the rule layer before saving and blocks `error` severity issues.
-- `GET /shows/{show_id}/aqha-validation` returns show-level and existing-entry issues for AQHA dashboards.
-
+- An organization sets its rules once (`routers/company_show_rules.py`); every new show gets a copy (`company_show_rules.copy_lists_to_new_show`, `adopt_company_rules`), and the show's Show Rules setup step changes its own copy. Nothing is read live from the organization.
+- Both entry doors — the desk's `POST .../entries` and the exhibitor's `POST /shows/{id}/register` — check the same rules: Horses & Riders refuses (the desk may override), and a division's Entry Requirements come back as flags on `association_warnings`.
+- Posting a class checks the show's places required and ties must be broken (`routers/results.py`), when they are set.
+- The class-name classifiers that read a discipline and section out of a class's name live in `backend/class_names/`; they are catalog helpers, not rules.

@@ -149,8 +149,13 @@ export type Person = {
   on_gaitdesk_since: string | null;
   is_me: boolean;
   /** [] is none on their profile. */
-  certifications: { association_code: string; association_name: string; secretary_id_number: string | null }[];
-  aqha_workshop_completed_on: string | null;
+  certifications: {
+    association_code: string;
+    association_name: string;
+    secretary_id_number: string | null;
+    /** When it was last completed (migration 225), or null. */
+    completed_on?: string | null;
+  }[];
   card: PersonCard;
   shows: ShowWorked[];
 };

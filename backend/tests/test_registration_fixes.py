@@ -18,7 +18,7 @@ from uuid import uuid4
 import pytest
 
 from reservations import minimum_shortfall, required_quantity, stalls_reserved
-from rules.disciplines import entered_by_qualification
+from class_names.disciplines import entered_by_qualification
 
 
 # -- The bedding floor -------------------------------------------------------

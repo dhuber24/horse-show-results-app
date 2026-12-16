@@ -75,8 +75,8 @@ async function renderStep(user: User) {
       showId="s1"
       initialDivisions={DIVISIONS}
       initialEvents={EVENTS}
-      standardDivisions={['Amateur', 'Jr', 'Open', 'Youth']}
-      standardEvents={['Halter', 'Showmanship', 'Trail', 'Western Pleasure']}
+      offeredDivisions={['Amateur', 'Jr', 'Open', 'Youth']}
+      offeredEvents={['Halter', 'Showmanship', 'Trail', 'Western Pleasure']}
     />,
   );
   await openBoth(user);
@@ -97,10 +97,10 @@ describe('DivisionsEventsClient', () => {
     expect(screen.queryByRole('button', { name: 'Add Amateur' })).toBeNull();
     await user.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByText('Select from popular Divisions used at other shows')).toBeTruthy();
+    expect(screen.getByText('Select from your organization’s divisions')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Add Amateur' })).toBeTruthy();
     await user.click(screen.getByRole('button', { name: /Add events/ }));
-    expect(screen.getByText('Select from popular Events used at other shows')).toBeTruthy();
+    expect(screen.getByText('Select from your organization’s events')).toBeTruthy();
     await user.click(toggle);
     expect(screen.queryByRole('button', { name: 'Add Amateur' })).toBeNull();
   });
@@ -112,8 +112,8 @@ describe('DivisionsEventsClient', () => {
         showId="s1"
         initialDivisions={DIVISIONS}
         initialEvents={EVENTS}
-        standardDivisions={[]}
-        standardEvents={[]}
+        offeredDivisions={[]}
+        offeredEvents={[]}
       />,
     );
     const section = screen.getByRole('button', { name: 'Events' });
@@ -136,8 +136,8 @@ describe('DivisionsEventsClient', () => {
         showId="s1"
         initialDivisions={[]}
         initialEvents={EVENTS}
-        standardDivisions={['Amateur']}
-        standardEvents={['Halter']}
+        offeredDivisions={['Amateur']}
+        offeredEvents={['Halter']}
         />,
     );
     expect(screen.getByText('No divisions yet')).toBeTruthy();
@@ -146,7 +146,7 @@ describe('DivisionsEventsClient', () => {
     expect(screen.getByRole('button', { name: /Add events/ }).getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('offers only the standard names the show does not have yet', async () => {
+  it('offers only the organization’s names the show does not have yet', async () => {
     const user = userEvent.setup();
     await renderStep(user);
     await user.click(screen.getByRole('button', { name: /Add divisions/ }));
@@ -173,7 +173,7 @@ describe('DivisionsEventsClient', () => {
     expect(screen.getByLabelText('Rider age from, Amateur')).toBeTruthy();
   });
 
-  it('adds a typed event in the standard spelling, and refuses one already there', async () => {
+  it('adds a typed event in the organization’s spelling, and refuses one already there', async () => {
     const user = userEvent.setup();
     await renderStep(user);
     await user.click(screen.getByRole('button', { name: /Add events/ }));

@@ -35,17 +35,15 @@ def make_show(**overrides) -> SimpleNamespace:
         # Dates
         start_date=date(2026, 6, 1),
         end_date=date(2026, 6, 3),
-        # The day entries close (migration 123). None is the ordinary case -- most
-        # shows have never set one, which is the case APHA SC-090.C has to fall
-        # back from.
+        # The day entries close (migration 123). None is the ordinary case --
+        # most shows have never set one.
         entry_deadline=None,
-        # APHA zone 1-14 (migration 119). None is the ordinary case — most
-        # shows are not APHA and none of them state a zone by default.
-        apha_zone=None,
-        # What kind of APHA show (migration 124). None is every show that has
-        # not said — which is the case SC-100 and SC-105 have nothing to check
-        # against.
-        show_category=None,
+        # The association's show number and region (migration 225), and the
+        # Judging & Results rules -- all off, as a show that never said.
+        show_number=None,
+        region=None,
+        places_required=None,
+        ties_must_be_broken=False,
         # Health paperwork policy (migration 097)
         requires_coggins=True,
         requires_health_certificate=False,
@@ -184,19 +182,12 @@ def make_class(**overrides) -> SimpleNamespace:
 
 
 def make_horse(name="Dusty", **overrides) -> SimpleNamespace:
-    """A horse, as the association rules engines see it.
-
-    `rules/apha.py` and `rules/aqha.py` read attributes off whatever they are
-    handed and never touch a session, so a namespace is the whole fixture.
-    Defaults describe a Regular Registry horse with nothing unusual about it.
-    """
+    """A horse, as the code under test reads it: a namespace is the whole
+    fixture. Defaults describe a horse with nothing unusual about it."""
     defaults = dict(
         id=uuid4(),
         name=name,
-        is_solid_paint_bred=False,
-        # None is the ordinary case: plenty of horses have no foaling date on
-        # file, and APHA SC-190.A.3.a declines to check an age nobody recorded
-        # rather than guessing one.
+        # None is the ordinary case: plenty of horses have no foaling date on file.
         foaling_date=None,
     )
     defaults.update(overrides)
@@ -244,17 +235,13 @@ def make_entry(cls=..., horse_name="Dusty", horse_id=..., **overrides) -> Simple
         class_id=cls.id if cls is not None else None,
         horse=make_horse(name=horse_name) if horse_name is not None else None,
         horse_id=horse_id,
-        # Both doors wire `entry.exhibitor` in memory before validating, so the
-        # rules engine can read it without a lazy load and the fixture has to
-        # carry it too. `exhibitor_id` is taken from the object rather than
+        # Both doors wire `entry.exhibitor` in memory, so code under test can
+        # read it without a lazy load and the fixture has to carry it too. `exhibitor_id` is taken from the object rather than
         # invented, so a test that reads either gets the same person.
         exhibitor=exhibitor,
         exhibitor_id=exhibitor.id,
         back_number=None,
-        # Association validation fields. None is the ordinary case — most shows
-        # are not APHA and never name a division.
         status="ENTERED",
-        apha_division=None,
         relationship_to_owner=None,
         # Declarations made about this entry (migration 118). Empty by default,
         # and present at all so a rule reading it behaves like it does against a

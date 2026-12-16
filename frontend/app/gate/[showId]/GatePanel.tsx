@@ -31,12 +31,6 @@ export type GateClassRow = {
    *  what the steward checks the board by the gate against. */
   pattern_id?: string | null;
   pattern_name?: string | null;
-  /** The association’s class-procedure note for this show’s zone, where it has
-   *  one. APHA Zones 12-14 run equitation and horsemanship individually from
-   *  the gate with no rail work — a different class than the same class in
-   *  Zone 3, and the steward needs it before the class starts. Computed by the
-   *  backend so the wording lives in one place. */
-  procedure_note?: string | null;
 };
 
 type GateEntry = {
@@ -596,7 +590,7 @@ export default function GatePanel({ showId, classes: initialClasses }: { showId:
                     type="button"
                     onClick={drawOrder}
                     disabled={busy}
-                    title="Draw the order of go at random (APHA SC-185.I). You can still drag afterwards."
+                    title="Draw the order of go at random. You can still drag afterwards."
                     className="text-xs underline disabled:opacity-50"
                     style={{ color: 'var(--accent)' }}
                   >
@@ -640,14 +634,6 @@ export default function GatePanel({ showId, classes: initialClasses }: { showId:
                   </a>
                 )}
               </div>
-            )}
-            {selectedClass.procedure_note && (
-              <p
-                className="text-xs mb-3 rounded px-2 py-1.5"
-                style={{ backgroundColor: 'var(--warning-bg)', color: 'var(--warning)', border: '1px solid var(--warning-border)' }}
-              >
-                ⚠ {selectedClass.procedure_note}
-              </p>
             )}
             <p className="text-xs mb-3" style={{ color: 'var(--muted)' }}>
               {counts.entries === 0

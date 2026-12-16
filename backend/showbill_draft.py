@@ -305,9 +305,14 @@ def draft_from_read(
         "start_date": start_date,
         "end_date": end_date,
         "entry_deadline": entry_deadline,
-        "apha_show_number": _cut(show_x.get("apha_show_number"), 50),
-        "aqha_show_number": _cut(show_x.get("aqha_show_number"), 50),
-        "apha_zone": show_x.get("apha_zone"),
+        # Generic names since migration 225; a read stored before then carries
+        # APHA's and AQHA's.
+        "show_number": _cut(
+            show_x.get("show_number") or show_x.get("apha_show_number") or show_x.get("aqha_show_number"), 50
+        ),
+        "region": _cut(
+            show_x.get("region") or (str(show_x["apha_zone"]) if show_x.get("apha_zone") else None), 50
+        ),
         "shavings_ban_outside": bool(show_x.get("shavings_ban_outside")),
         # A bill that says nothing about a Coggins is not saying "no": the
         # column's own default, and every show's, is that one is required.

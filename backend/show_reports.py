@@ -162,7 +162,7 @@ def _results(record: dict) -> dict:
             "member_number": _dash(entry["member_number"]),
             "horse": _dash(_horse(entry)),
             "registration_number": _dash(entry["registration_number"]),
-            "division": _dash(entry["apha_division_label"]),
+            "division": _dash(entry["division_label"]),
         })
     rows.sort(key=lambda r: r["_sort"])
     for row in rows:
@@ -233,7 +233,7 @@ def _entry_cards(record: dict) -> dict:
             "registration_number": _dash(entry["registration_number"]),
             "class_number": cls.get("class_number", "—"),
             "class_name": cls.get("class_name", "—"),
-            "division": _dash(entry["apha_division_label"]),
+            "division": _dash(entry["division_label"]),
             "relationship": _dash(entry["relationship_to_owner"]),
             "fee_cents": cls.get("entry_fee_cents", 0),
             "status": "Withdrawn" if entry["status"] == "WITHDRAWN" else "Entered",
@@ -397,11 +397,10 @@ def _class_summary(record: dict) -> dict:
 def _compliance(record: dict) -> dict:
     """What is on file for each exhibitor, and what is not.
 
-    **This never changes a placing, and that is the point.** AM-300.E.4 says an
-    exhibitor who fails the ownership requirement "will lose any APHA points
-    earned but will maintain placings", and everyone else's placings are
-    explicitly unchanged. So this is a sheet the office forwards to the
-    association, never an input that recomputes a class.
+    **This never changes a placing, and that is the point.** What an
+    association does about a missing membership or relationship is its own
+    rule book's to say, and GaitDesk enforces none. So this is a sheet the
+    office forwards, never an input that recomputes a class.
 
     Nothing here is verified by the app. A membership number is what somebody
     typed; an attestation is what somebody declared. The one column that records
@@ -483,9 +482,9 @@ def _compliance(record: dict) -> dict:
 def _attestations(record: dict) -> dict:
     """Every eligibility declaration made at entry, with its exact wording.
 
-    The statement is quoted in full rather than referenced. APHA revises its
-    Novice limits, and a report that named the rule instead of the words would
-    silently restate what somebody agreed to two seasons ago — the same reason
+    The statement is quoted in full rather than referenced. The organizer may
+    reword a division's statement, and a report that named the rule instead of
+    the words would silently restate what somebody agreed to -- the same reason
     the row stores its own copy (migration 118).
     """
     rows = []
@@ -497,23 +496,22 @@ def _attestations(record: dict) -> dict:
                 "exhibitor": entry["exhibitor_name"],
                 "horse": _dash(entry["horse_name"]),
                 "class_number": cls.get("class_number", "—"),
-                "division": _dash(entry["apha_division_label"]),
+                "division": _dash(entry["division_label"]),
                 "declared_by": _dash(attestation["attested_by_name"]),
                 "declared_at": _dash(attestation["attested_at"]),
                 "statement": attestation["statement"],
             })
     notes = [
         "The wording is the copy stored with each declaration, not a lookup. "
-        "APHA revises its Novice limits, and quoting the current rule would "
-        "misstate what somebody agreed to in an earlier season.",
-        "These are declarations, not checks. The rule book puts eligibility on "
-        "the exhibitor and the burden of proof on whoever protests; the app "
-        "holds no points or earnings database and never will.",
+        "A division's statement may be reworded, and quoting the current one "
+        "would misstate what somebody agreed to earlier.",
+        "These are declarations, not checks: GaitDesk holds no points or "
+        "earnings records to check them against.",
     ]
     if not rows:
         notes = [
-            "No eligibility declarations were made. They are asked for on Novice "
-            "Amateur and Novice Youth entries (AM-205, YP-255.A.1)."
+            "No eligibility declarations were made. They are asked for in the "
+            "divisions whose show rules include a signed statement."
         ]
     return {
         "columns": [

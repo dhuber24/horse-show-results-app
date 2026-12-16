@@ -35,6 +35,23 @@ const POINT_SYSTEMS_TILE: AdminSection = {
   icon: 'P',
 };
 
+// An organization's own divisions and events, and the rules it applies at its
+// shows (migration 225; pages of their own since 2026-12-15). Beneath Venues
+// for a show manager; a secretary, who has no Venues, gets them in its place.
+const DIVISIONS_EVENTS_TILE: AdminSection = {
+  href: '/admin/divisions-events',
+  title: 'Divisions & Events',
+  description: 'The divisions and events your shows run: type them in or upload a CSV file. Every new show starts with them.',
+  icon: 'D',
+};
+
+const SHOW_RULES_TILE: AdminSection = {
+  href: '/admin/show-rules',
+  title: 'Show Rules',
+  description: 'The rules GaitDesk applies at your shows. Every new show starts with a copy, and each show can change its own.',
+  icon: 'R',
+};
+
 const adminTiles: AdminSection[] = [
   { href: '/admin/shows', title: 'Shows', description: 'Create, edit, and manage horse shows, classes, and entries.', icon: 'T' },
   { href: '/admin/venues', title: 'Venues', description: 'Add and update venues where shows are held.', icon: 'V' },
@@ -53,6 +70,8 @@ const adminTiles: AdminSection[] = [
 
 const showSecretaryTiles: AdminSection[] = [
   { href: '/admin/shows', title: 'My Shows', description: 'Create and manage the shows you own.', icon: 'T' },
+  DIVISIONS_EVENTS_TILE,
+  SHOW_RULES_TILE,
   { href: '/admin/circuits', title: 'Season Circuits', description: 'Add your shows together for a season high point.', icon: 'O' },
   POINT_SYSTEMS_TILE,
   MY_COMPANY_TILE,
@@ -61,6 +80,8 @@ const showSecretaryTiles: AdminSection[] = [
 const showManagerTiles: AdminSection[] = [
   { href: '/admin/shows', title: 'My Shows', description: 'Create and manage the shows you run.', icon: 'T' },
   { href: '/admin/venues', title: 'Venues', description: 'The places your organization holds shows: pick from the venues in GaitDesk, or create a new one.', icon: 'V' },
+  DIVISIONS_EVENTS_TILE,
+  SHOW_RULES_TILE,
   { href: '/admin/circuits', title: 'Season Circuits', description: 'Add your shows together for a season high point.', icon: 'O' },
   POINT_SYSTEMS_TILE,
   MY_COMPANY_TILE,

@@ -24,9 +24,12 @@ export type ExtractedShow = {
   end_date: string | null;
   entry_deadline: string | null;
   breed_association: string | null;
-  apha_show_number: string | null;
-  aqha_show_number: string | null;
-  apha_zone: number | null;
+  /** The association's number for the show and its region, as the bill
+   *  prints them (migration 225). A read from before then carried
+   *  `apha_show_number` / `aqha_show_number` / `apha_zone`, which the backend
+   *  reads under these names. */
+  show_number?: string | null;
+  region?: string | null;
   venue_name: string | null;
   venue_address: string | null;
   venue_city: string | null;

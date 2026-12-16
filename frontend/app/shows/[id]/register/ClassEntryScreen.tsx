@@ -617,7 +617,6 @@ export default function ClassEntryScreen({
                 {classEntryOpen && (
                   <AddClassEntry
                     showId={showId}
-                    showTypeCode={show.show_type_code}
                     classes={classes}
                     horses={horses}
                     existingEntries={existing_entries}

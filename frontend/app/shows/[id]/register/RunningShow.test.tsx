@@ -85,7 +85,7 @@ function preview(open: boolean, signup: Signup | null = null): PreviewData {
     },
     exhibitor: { id: 'e1', full_name: 'Ann Rider' },
     classes: [],
-    horses: [{ id: 'h1', name: 'Dusty', is_solid_paint_bred: false, owns_horse: true }],
+    horses: [{ id: 'h1', name: 'Dusty', owns_horse: true }],
     existing_entries: [],
     bill: {
       class_lines: [],

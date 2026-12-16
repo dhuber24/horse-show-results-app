@@ -357,6 +357,8 @@ class PersonCertificationOut(BaseModel):
     association_code: str
     association_name: str
     secretary_id_number: Optional[str] = None
+    # When they completed this body's course for show staff (migration 225).
+    completed_on: Optional[date] = None
 
 
 class ShowWorkedOut(BaseModel):
@@ -386,14 +388,15 @@ class PersonOut(BaseModel):
     is_me: bool = False
     # What they said about themselves on their profile.
     certifications: list[PersonCertificationOut] = Field(default_factory=list)
-    aqha_workshop_completed_on: Optional[date] = None
     card: PersonCardOut = Field(default_factory=PersonCardOut)
     shows: list[ShowWorkedOut] = Field(default_factory=list)
 
 
 class ShowDefaultsBody(BaseModel):
-    """What a new show of the company's starts with (migration 217)."""
-    back_number_per: Literal["exhibitor", "horse", "pair"] = "exhibitor"
+    """What a new show of the company's starts with (migration 217), as the
+    Show Settings tab saves it. Back numbers and the membership and papers
+    checks moved to the Show Rules page (migration 225): they are on
+    `ShowDefaultsOut`, and an older page that still sends them here is ignored."""
     # None: no default, so Step 1 asks.
     self_entry_closes: Optional[Literal["class_start", "office_only", "on_date"]] = None
     self_entry_days_before: Optional[int] = Field(default=None, ge=0, le=365)
@@ -405,9 +408,7 @@ class ShowDefaultsBody(BaseModel):
     vaccination_valid_days: int = Field(default=365, ge=1, le=3650)
     vaccination_notes: Optional[str] = Field(default=None, max_length=2000)
     requires_physical_document_check: bool = True
-    requires_membership_card_check: bool = True
     requires_horse_age_check: bool = True
-    requires_registration_papers_check: bool = True
     shavings_ban_outside: bool = False
     stall_per_horse_required: bool = False
     stall_inspection_required: bool = False
@@ -432,14 +433,30 @@ class ShowDefaultsBody(BaseModel):
         return self
 
 
+#: What the Show Rules page sets on the same row (`routers/company_show_rules.py`).
+SHOW_RULE_DEFAULT_FIELDS = (
+    "back_number_per",
+    "requires_membership_card_check",
+    "requires_registration_papers_check",
+    "places_required",
+    "ties_must_be_broken",
+)
+
+
 class ShowDefaultsOut(ShowDefaultsBody):
+    back_number_per: Literal["exhibitor", "horse", "pair"] = "exhibitor"
+    requires_membership_card_check: bool = True
+    requires_registration_papers_check: bool = True
+    places_required: Optional[int] = None
+    ties_must_be_broken: bool = False
     # False until the company first saves: these are then the app's own.
     saved: bool = False
     updated_at: Optional[datetime] = None
     updated_by_name: Optional[str] = None
 
 
-SHOW_DEFAULT_FIELDS = tuple(ShowDefaultsBody.model_fields)
+SHOW_SETTINGS_FIELDS = tuple(ShowDefaultsBody.model_fields)
+SHOW_DEFAULT_FIELDS = SHOW_SETTINGS_FIELDS + SHOW_RULE_DEFAULT_FIELDS
 
 MyCompanyOut.model_rebuild()
 
@@ -1015,10 +1032,10 @@ async def _person_out(db: AsyncSession, company: ShowCompany, user_id: UUID, cal
             association_code=c.association.code,
             association_name=c.association.name,
             secretary_id_number=c.secretary_id_number,
+            completed_on=c.completed_on,
         )
         for c in sorted((c for c in certs if c.association is not None), key=lambda c: c.association.name)
     ]
-    workshop = user.aqha_management_workshop_completed_at
 
     joined = row.created_at.date() if kind == "staff" and row.created_at else None
     return PersonOut(
@@ -1032,7 +1049,6 @@ async def _person_out(db: AsyncSession, company: ShowCompany, user_id: UUID, cal
         on_gaitdesk_since=user.created_at,
         is_me=user.id == caller,
         certifications=certifications,
-        aqha_workshop_completed_on=workshop,
         card=card,
         shows=await _shows_worked(db, company.id, user_id, joined),
     )

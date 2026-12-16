@@ -18,9 +18,9 @@ from uuid import uuid4
 import pytest
 
 from placings import best_placing, is_placed, place_key, placed_only, reported_outcome
-from routers.results import placing_shortfall, rank_card, unresolved_ties
-from rules import get_rules
-from rules.apha import PUBLISHED_PLACES
+from routers.results import placing_shortfall, rank_card, ties_must_be_broken, unresolved_ties
+
+PUBLISHED_PLACES = 7  # a show's own Judging & Results answer (migration 225)
 
 
 def row(place=None, score=None, outcome="placed", judge_id=None, tiebreak=None, entry_id=None):
@@ -198,22 +198,25 @@ def test_a_broken_tie_never_reaches_the_publish_gate():
     assert unresolved_ties(rows) == []
 
 
-# ── Which associations ask ────────────────────────────────────────────────────
+# ── Whether the show asks (Show Rules, Judging & Results) ─────────────────────
 
-def test_an_open_show_may_post_a_shared_place():
-    """Nobody to answer to, and an open jackpot may well pay two thirds."""
-    assert get_rules("OPEN").ties_must_be_broken(SimpleNamespace(score_type="pattern")) is False
-
-
-def test_apha_requires_a_scored_tie_to_be_broken():
-    assert get_rules("APHA").ties_must_be_broken(SimpleNamespace(score_type="pattern")) is True
-    assert get_rules("APHA").ties_must_be_broken(SimpleNamespace(score_type="time")) is True
+def test_a_show_that_has_not_said_may_post_a_shared_place():
+    """Off by default: an open jackpot may well pay two thirds."""
+    show = SimpleNamespace(ties_must_be_broken=False)
+    assert ties_must_be_broken(show, SimpleNamespace(score_type="pattern")) is False
 
 
-def test_apha_leaves_a_placement_class_tie_alone():
+def test_a_show_that_says_requires_a_scored_tie_to_be_broken():
+    show = SimpleNamespace(ties_must_be_broken=True)
+    assert ties_must_be_broken(show, SimpleNamespace(score_type="pattern")) is True
+    assert ties_must_be_broken(show, SimpleNamespace(score_type="time")) is True
+
+
+def test_a_placement_class_tie_is_left_alone():
     """That one the scribe ticked deliberately, recording what the judge already
     decided on paper. A scored tie is one the app derived from two numbers."""
-    assert get_rules("APHA").ties_must_be_broken(SimpleNamespace(score_type="placement")) is False
+    show = SimpleNamespace(ties_must_be_broken=True)
+    assert ties_must_be_broken(show, SimpleNamespace(score_type="placement")) is False
 
 
 # ── Placing depth, against entries that could not be placed ───────────────────
