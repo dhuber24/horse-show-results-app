@@ -70,6 +70,7 @@ REQUIREMENT_COLUMNS = (
     "requires_relationship_to_owner",
     "attestation_text",
     "required_card",
+    "rider_statuses",
 )
 
 

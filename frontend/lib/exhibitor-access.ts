@@ -28,6 +28,8 @@ export interface ExhibitorRecord {
   id: string;
   full_name: string;
   date_of_birth: string | null;
+  /** Youth, Amateur/Non-Pro or Open (migration 229), or null. */
+  rider_status?: string | null;
   phone: string | null;
   address: string | null;
   city: string | null;

@@ -51,6 +51,7 @@ from models import (
     ShowWaiverSignature,
 )
 from exhibitor_profile import missing_blocking, profile_checklist
+from rider_status import show_limits_status
 from placings import is_placed, place_key
 from self_entry import SELF_ENTRY_STATUSES, signup_open
 from routers.futurities import load_billable_futurities
@@ -221,6 +222,7 @@ async def _started_registrations(exhibitor: Exhibitor, db: AsyncSession) -> list
             associations=await membership_associations(show, db),
             registered_association_ids=held,
             as_of=show.start_date,
+            rider_status_required=await show_limits_status(db, show.id),
         )
         next_step = resume_step(checklist, horse_count, offers_lodging(show.fees or []))
         out.append(

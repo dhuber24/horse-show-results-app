@@ -54,6 +54,7 @@ from routers.shows import _assert_show_access
 from attestations import build_attestations
 from division_requirements import entry_issues, load_cards, wants_statement
 from division_ages import desk_age_breach
+from rider_status import desk_status_breach
 
 router = APIRouter(prefix="/shows/{show_id}/classes/{class_id}/entries", tags=["Entries"])
 
@@ -211,7 +212,8 @@ async def create_entry(
 
     # The show's own Horses & Riders rules (migration 210): horses per rider
     # and riders per horse -- and the ages of the class's division, where the
-    # organizer typed any (`division_ages.py`). They refuse -- but this is the
+    # organizer typed any (`division_ages.py`), and the rider statuses it lets
+    # in (`rider_status.py`). They refuse -- but this is the
     # office, which may make an exception to its own rule: the refusal says
     # whether it may, and the desk sends `override_horse_rules` to enter anyway.
     horse_rules = await EntryRules.load(db, show, [class_])
@@ -228,6 +230,9 @@ async def create_entry(
     age = await desk_age_breach(db, show, class_, exhibitor, x_user_role)
     if age is not None:
         breaches.append(age)
+    status = await desk_status_breach(db, show, class_, exhibitor, x_user_role)
+    if status is not None:
+        breaches.append(status)
     if body.override_horse_rules:
         breaches = [b for b in breaches if not b.overridable]
     if breaches:

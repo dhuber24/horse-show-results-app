@@ -13,6 +13,7 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 | A show's Entry Requirements endpoints | `backend/routers/show_entry_requirements.py` |
 | What an entry in a division needs, at entry time | `backend/division_requirements.py` |
 | A division's rider ages, as a requirement | `backend/division_ages.py` |
+| A rider's status, and the divisions that let in only some | `backend/rider_status.py`, `frontend/lib/rider-status.ts` |
 | Horses & Riders, enforced at both entry doors | `backend/horse_rider_rules.py`, `backend/routers/horse_rider_rules.py` |
 | Places required and ties, when a class is posted | `backend/routers/results.py` (`required_places`, `ties_must_be_broken`, `placing_shortfall`) |
 | The organization's two pages | `frontend/app/admin/divisions-events/`, `frontend/app/admin/show-rules/`, and what they share in `frontend/app/admin/_lib/` |
@@ -32,6 +33,7 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 | Horses & Riders | Who a back number belongs to | `shows.back_number_per` | Numbers the show's exhibitors, horses or pairs |
 | Entry Requirements | Membership cards, registration papers | `shows.requires_membership_card_check`, `requires_registration_papers_check` | The desk checks them in person, and GaitDesk flags a missing membership number or horse registration for the bodies the show runs under (`horse_eligibility.py`) |
 | Entry Requirements | Rider ages, per division, and how a rider's age is counted | `divisions.age_min`/`age_max` (typed on Divisions & Events), `divisions.age_as_of` and, for a chosen date, `age_date_month`/`age_date_day`/`age_date_year_before` | **Refuses** a rider outside the ages, or with no date of birth, as Horses & Riders does; the desk may enter anyway. Both class lists grey such a class out beforehand |
+| Entry Requirements | Rider status, per division: which of Youth, Amateur/Non-Pro and Open may enter | `divisions.rider_statuses` (migration 229; NULL is every status), checked against the rider's `exhibitors.rider_status` as the show reads it | **Refuses** a rider whose status is not let in, or with none on file, as the ages do; the desk may enter anyway. Both class lists grey such a class out beforehand |
 | Entry Requirements | Relationship to the horse's owner, per division | `divisions.requires_relationship_to_owner` | Asked at entry; **flagged** when missing |
 | Entry Requirements | A signed statement, per division | `divisions.attestation_text` (the organizer's own words) | Ticked at entry and recorded (`entry_attestations`, kind `division_statement`); **flagged** when not signed; never verified |
 | Entry Requirements | A competition card of a named kind, per division | `divisions.required_card` ("Amateur") | **Flagged** unless the exhibitor has a current card of that kind on file |
@@ -39,7 +41,7 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 | Judging & Results | Ties must be broken | `shows.ties_must_be_broken` | Refuses posting a pattern or timed class with an unbroken tie for a place |
 
 - **Every rule is off until set, and reads "Off — managed outside GaitDesk".** The one exception is the membership and papers checks, on by default as they were before (migration 160), and Horses & Riders, whose off answer keeps the user's own wording, *No Rules (default) - Nothing will be enforced by GaitDesk*. Places Required reads *Off — a class is posted with however many places the judge gives.*, and Ties *Off — a tie may stand when the class is posted.*
-- **Entry Requirements flag; they never refuse** ("fill in, don't gate"). The issues ride back on the entry as `association_warnings`, which both entry screens already show. Horses & Riders and Judging & Results are the rules that refuse, as they did before — and a division's rider ages, below.
+- **Entry Requirements flag; they never refuse** ("fill in, don't gate"). The issues ride back on the entry as `association_warnings`, which both entry screens already show. Horses & Riders and Judging & Results are the rules that refuse, as they did before — and a division's rider ages and rider statuses, below.
 - **A card kind is free text, matched ignoring case, spaces and punctuation** (`card_kind_key`): "Novice Amateur" and "novice amateur" are one card. A card filed before migration 225 carries an upper-case code ("NOVICE_AMATEUR"), which reads as words (`card_kind_label`).
 - **A statement is one kind, whatever its words**: `division_statement`. An entry in a class whose division asks for one ticks one box per distinct statement. `novice_eligibility` stays valid for the rows signed before.
 
@@ -87,6 +89,22 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 - **Only the entry's own rider is checked.** A team class's other riders are named later (`teams.py`) and are not.
 - **Entries already made are not re-checked**, when ages are typed or changed later.
 - **The organization's counting comes with its rules**: `age_as_of` and the chosen day are copied with the other per-division requirements, even onto a show whose ages came from its bill.
+
+## Rider status
+
+**Every rider is Youth, Amateur/Non-Pro or Open, and each division may say which of them may enter** (the owner's request, 2026-12-17; migration 229). The owner's example: an Open rider cannot enter an Amateur class.
+
+- **One status per rider, never two**, picked as three radio buttons on the profile's Account tab (*Rider Status*) and on a registration's details step: `youth`, `amateur` (said *Amateur/Non-Pro*, one status under both names shows use) and `open`, or NULL for not given.
+- **A show reads its own copy first.** `rider_status` is one of the details step's fields (`registration_profile.DETAIL_FIELDS`), so a show's registration holds its own answer once that step is changed there, as it does a date of birth: a rider who turns professional changes it for the shows ahead without rewriting the past. The desk reads and writes the show's copy too.
+- **Which statuses may enter is the organizer's, per division**, on the Entry Requirements tab under *Rider Status*: a row for every division, a box for each status. All three ticked, the default, is every rider and saves as NULL; untick Open on the Amateur division to keep Open riders out. A division with none ticked cannot save (the page and `normalize_statuses` both refuse it, and so does the CHECK).
+- **GaitDesk never guesses it from a division's name.** The names are each organization's own: an "Amateur" division with all three boxes ticked checks nothing.
+- **It refuses at both entry doors, as rider ages do**, in the same refusal (`HORSE_RIDER_RULE`, `rule` `rider_status`): *Class 12 (Amateur Trail) is in the Amateur division, for Amateur/Non-Pro riders. Your rider status is Open.* The desk is told the rider's name (*Sam Reed's rider status is Open.*) and may *Enter anyway* (`override_horse_rules`).
+- **Both class lists grey such a class out beforehand**, with the same reason: online it cannot be ticked (`status_refusal` on the registration preview); at the desk it stays tickable, the reason ending *The office may still enter them.* (`status_rule` on each desk class, checked in the browser by `statusMismatch`).
+- **A rider with no status on file is refused a division that limits it.** The registration's details step asks for one wherever a division at the show lets in only some statuses (the checklist's `rider_status` row is blocking there, `show_limits_status`), so an exhibitor cannot sign up without one; elsewhere it is asked and may be left. The desk takes one on *New exhibitor* and the *Contact* form, and the Contact panel shows it as *Status*.
+- **The office reads none for an account it may not read** (`exhibitor_reach.hidden_at_show`), so a refusal never tells it a status it could not see.
+- **Only the entry's own rider is checked**, and **entries already made are not re-checked**, as with ages.
+- **An organization's answer is copied onto its new shows** with the other per-division requirements (`REQUIREMENT_COLUMNS`), and matched by name onto a show whose divisions came from its bill.
+- **A form from before migration 229 leaves the answers alone**: a details save without `rider_status` keeps the show's, and an Entry Requirements save without `rider_statuses` keeps each division's.
 
 ## Where the rules are set
 

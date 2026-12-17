@@ -54,7 +54,8 @@ from routers.horse_rider_rules import (
     conflict_problem,
 )
 from routers.my_company import _caller, _commit, _my_company, _name_of
-from schemas import ScoreType
+from rider_status import allowed_statuses, normalize_statuses
+from schemas import RiderStatus, ScoreType
 
 router = APIRouter(
     prefix="/my-company",
@@ -72,18 +73,23 @@ def _refuse(status: int, code: str, message: str) -> HTTPException:
 
 
 def age_rule_out(division) -> dict:
-    """How a division counts a rider's age, as both Entry Requirements tabs send it."""
+    """How a division counts a rider's age, and which rider statuses it lets in
+    (`rider_status`: None for every one), as both Entry Requirements tabs send
+    them."""
     return {
         "age_as_of": division.age_as_of,
         "age_date_month": division.age_date_month,
         "age_date_day": division.age_date_day,
         "age_date_year_before": bool(division.age_date_year_before),
+        "rider_statuses": list(allowed_statuses(division) or ()) or None,
     }
 
 
 def set_age_rule(division, item) -> None:
-    """Write what a save says of how a division counts a rider's age; a part
-    left out keeps the division's own."""
+    """Write what a save says of how a division counts a rider's age, and of
+    the rider statuses it lets in; a part left out keeps the division's own."""
+    if "rider_statuses" in item.model_fields_set:
+        division.rider_statuses = item.rider_statuses
     if item.age_as_of is not None:
         division.age_as_of = item.age_as_of
     if item.age_date_month is not None:
@@ -181,11 +187,20 @@ class DivisionRequirementsIn(BaseModel):
     requires_relationship_to_owner: bool = False
     attestation_text: Optional[str] = Field(default=None, max_length=MAX_STATEMENT)
     required_card: Optional[str] = Field(default=None, max_length=MAX_KIND_LENGTH)
+    # The rider statuses that may enter (`rider_status`): all three, or null,
+    # for every one. Left out, the division keeps its own -- a page from before
+    # migration 229 sends none. An empty list is refused.
+    rider_statuses: Optional[list[RiderStatus]] = Field(default=None, max_length=3)
 
     @field_validator("attestation_text", "required_card")
     @classmethod
     def blank(cls, value):
         return blank_to_none(value)
+
+    @field_validator("rider_statuses")
+    @classmethod
+    def _statuses(cls, value):
+        return normalize_statuses(value)
 
     @model_validator(mode="after")
     def _a_real_day(self):

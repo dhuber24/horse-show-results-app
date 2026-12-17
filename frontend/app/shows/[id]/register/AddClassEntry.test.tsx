@@ -91,3 +91,24 @@ describe("a class the rider's entries rule out", () => {
     expect(screen.getByText(conflict)).toBeTruthy();
   });
 });
+
+// A class whose division does not let in this rider's status (`status_refusal`,
+// `backend/rider_status.py`, migration 229) is greyed out the same way.
+describe("a class closed to the rider's status", () => {
+  it('is listed greyed out with the reason, and cannot be ticked', () => {
+    const reason = 'The Amateur division is for Amateur/Non-Pro riders. Your rider status is Open.';
+    render(
+      <AddClassEntry
+        showId="s1"
+        classes={[cls('c-am', '12', 'Amateur Trail', { status_refusal: reason }), cls('c-open', '4', 'Open Trail')]}
+        horses={[{ id: 'h1', name: 'Dusty' }]}
+        existingEntries={[]}
+        onAdded={jest.fn()}
+      />,
+    );
+    const amateur = screen.getByRole('checkbox', { name: /Amateur Trail/ }) as HTMLInputElement;
+    expect(amateur.disabled).toBe(true);
+    expect(screen.getByText(reason)).toBeTruthy();
+    expect((screen.getByRole('checkbox', { name: /Open Trail/ }) as HTMLInputElement).disabled).toBe(false);
+  });
+});

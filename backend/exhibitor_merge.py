@@ -68,6 +68,7 @@ from models import (
     SidePotPayout,
     User,
 )
+from rider_status import status_label
 from stall_groups import tidy_groups
 
 # Profile columns an office record may hold and an account record may not, or
@@ -82,6 +83,7 @@ _PROFILE_FIELDS = (
     "state",
     "zip",
     "date_of_birth",
+    "rider_status",
     "emergency_contact_name",
     "emergency_contact_phone",
     "parent_guardian_name",
@@ -386,6 +388,7 @@ _PROFILE_LABELS = {
     "state": "State",
     "zip": "ZIP",
     "date_of_birth": "Date of birth",
+    "rider_status": "Rider status",
     "emergency_contact_name": "Emergency contact",
     "emergency_contact_phone": "Emergency contact phone",
     "parent_guardian_name": "Parent or guardian",
@@ -421,7 +424,9 @@ def _same(field: str, a, b) -> bool:
     return a == b
 
 
-def _shown(value) -> str:
+def _shown(value, field: str = "") -> str:
+    if field == "rider_status":
+        return status_label(value) or str(value)
     return value.isoformat() if isinstance(value, date) else str(value)
 
 
@@ -442,8 +447,8 @@ def field_conflicts(
             "key": f"{prefix}{field}",
             "label": label,
             "context": context,
-            "kept_value": _shown(a),
-            "other_value": _shown(b),
+            "kept_value": _shown(a, field),
+            "other_value": _shown(b, field),
         })
     return found
 

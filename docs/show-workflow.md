@@ -375,7 +375,7 @@ Someone browsing shows before they have an account sees the same `/shows/[id]` a
 
 Exhibitors register themselves for a show that is `PUBLISHED`, in **three stages, in order**:
 
-1. **Your profile** — contact details, date of birth, an emergency contact, a parent or guardian when the exhibitor is under 18, and one horse. The office used to reach a stall chart before it had somebody's telephone number, and nobody goes back afterwards to fill that in.
+1. **Your profile** — contact details, date of birth, a rider status where the show's divisions let in only some, an emergency contact, a parent or guardian when the exhibitor is under 18, and one horse. The office used to reach a stall chart before it had somebody's telephone number, and nobody goes back afterwards to fill that in.
 2. **Sign-up** — creates the `show_entries` row. At a show that sells stalls, shavings or camping this is the **Stalls, shavings & camping** step, which captures what the office needs to run the grounds. At a show that sells none of them — its Lodging step skipped or left empty (`billing.offers_lodging`) — **there is no such step**: the horses step's *Sign up & continue* sends the same `PUT /signup` with nothing booked, because there is nothing to ask.
 3. **Classes & back number** — on **a page of its own**, `/shows/[id]/register/classes`, one class at a time on the show office's own entry form.
 
@@ -394,6 +394,7 @@ The screen locks the section rather than doing the refusing, so nobody fills in 
 | --- | --- | --- |
 | Name, date of birth, phone, mailing address, emergency contact | Yes | Facts only the exhibitor holds, typed in a minute, and a show office with none of them has nothing to work with. The date of birth is on the list because the youth divisions are decided by it (YP-075) and a missing one is found out at the gate. |
 | Parent / guardian, name and phone | Yes, **for a minor only** | Somebody under 18 on the show's first day cannot sign for themselves, and the office needs an adult to ring who is answerable for them. Both halves, like the emergency contact. The row exists only once a date of birth says the exhibitor is a minor — real age on the day, birthday included, not YP-075's 1 January age — so an adult is never asked and an unknown age is already stopped on the date-of-birth row. `ProfileStep` marks the two boxes required as the date is typed (`lib/minor.ts`, mirroring `exhibitor_profile.is_minor`). |
+| Rider status (Youth, Amateur/Non-Pro or Open) | Yes, **only where a division at the show lets in only some** | Without one every such class is refused, so it is asked before sign-up there. Elsewhere it is asked and may be left. See [design/show-rules.md](design/show-rules.md#rider-status). |
 | At least one horse | Yes | You enter classes on a horse from your profile. |
 | Association memberships | **No** | A membership number is a claim the desk verifies against a card (`show_verifications`), and one can be bought at the counter. Prompted prominently, never refused over. The row is **omitted entirely** when the show has no breed or club affiliation — an item that can never be ticked is one people learn to scroll past. |
 

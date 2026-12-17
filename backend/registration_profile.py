@@ -49,11 +49,13 @@ from models import (
     ShowRegistrationProfile,
 )
 
-#: The contact details, date of birth and emergency contact the details step
-#: asks for. `full_name` is not here on purpose: it belongs to the account and
-#: prints on everything, and the details step never had a box for it.
+#: The contact details, date of birth, rider status (migration 229) and
+#: emergency contact the details step asks for. `full_name` is not here on
+#: purpose: it belongs to the account and prints on everything, and the details
+#: step never had a box for it.
 DETAIL_FIELDS = (
     "date_of_birth",
+    "rider_status",
     "phone",
     "address",
     "city",

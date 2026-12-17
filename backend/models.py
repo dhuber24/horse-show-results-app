@@ -635,6 +635,15 @@ class Discipline(Base):
 
 
 #: A division's age date is a real day of the year (Feb 29 allowed): migration 225.
+#: A rider's status (migration 229): `rider_status.py`. One CHECK for the
+#: rider's own answer and the show's copy of it; one for the statuses a
+#: division lets in -- NULL is every status, and an empty list is refused.
+RIDER_STATUS_CHECK = "rider_status IS NULL OR rider_status IN ('youth', 'amateur', 'open')"
+RIDER_STATUSES_CHECK = (
+    "rider_statuses IS NULL OR (cardinality(rider_statuses) > 0 "
+    "AND rider_statuses <@ ARRAY['youth', 'amateur', 'open']::TEXT[])"
+)
+
 AGE_DATE_CHECK = (
     "age_date_month BETWEEN 1 AND 12 AND age_date_day BETWEEN 1 AND "
     "CASE WHEN age_date_month = 2 THEN 29 WHEN age_date_month IN (4, 6, 9, 11) THEN 30 ELSE 31 END"
@@ -672,6 +681,10 @@ class Division(Base):
     requires_relationship_to_owner = Column(Boolean, nullable=False, server_default="false", default=False)
     attestation_text = Column(Text, nullable=True)
     required_card = Column(Text, nullable=True)
+    # Which rider statuses may enter (migration 229, `rider_status.py`): a
+    # list of 'youth', 'amateur', 'open', or NULL for every status. Refuses,
+    # as the ages do.
+    rider_statuses = Column(ARRAY(Text), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("show_id", "name", name="uq_divisions_show_name"),
@@ -682,6 +695,7 @@ class Division(Base):
         ),
         CheckConstraint("age_as_of IN ('date', 'calendar_year', 'show_day')", name="ck_divisions_age_as_of"),
         CheckConstraint(AGE_DATE_CHECK, name="ck_divisions_age_date"),
+        CheckConstraint(RIDER_STATUSES_CHECK, name="ck_divisions_rider_statuses"),
     )
 
     show = relationship("Show", back_populates="divisions")
@@ -1490,6 +1504,10 @@ class Exhibitor(Base):
     amateur_card_expiry = Column(Date, nullable=True)
     amateur_novice_codes = Column(Text, nullable=True)
     date_of_birth = Column(Date, nullable=True)
+    # Youth, Amateur/Non-Pro or Open (migration 229): 'youth', 'amateur',
+    # 'open', or NULL for not given. The rider's own answer; a division may
+    # let in only some (`rider_status.py`). A show reads its copy first.
+    rider_status = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)
     address = Column(Text, nullable=True)
     city = Column(Text, nullable=True)
@@ -1500,6 +1518,8 @@ class Exhibitor(Base):
     parent_guardian_name = Column(Text, nullable=True)
     parent_guardian_phone = Column(Text, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+
+    __table_args__ = (CheckConstraint(RIDER_STATUS_CHECK, name="ck_exhibitors_rider_status"),)
 
     user = relationship("User", back_populates="exhibitor", foreign_keys=[user_id])
     entries = relationship("Entry", back_populates="exhibitor")
@@ -2147,6 +2167,7 @@ class CompanyDivision(Base):
     requires_relationship_to_owner = Column(Boolean, nullable=False, server_default="false", default=False)
     attestation_text = Column(Text, nullable=True)
     required_card = Column(Text, nullable=True)
+    rider_statuses = Column(ARRAY(Text), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
@@ -2160,6 +2181,7 @@ class CompanyDivision(Base):
             "age_as_of IN ('date', 'calendar_year', 'show_day')", name="ck_company_divisions_age_as_of"
         ),
         CheckConstraint(AGE_DATE_CHECK, name="ck_company_divisions_age_date"),
+        CheckConstraint(RIDER_STATUSES_CHECK, name="ck_company_divisions_rider_statuses"),
     )
 
 
@@ -3547,6 +3569,7 @@ class ShowRegistrationProfile(Base):
     )
     details_saved_at = Column(TIMESTAMP(timezone=True), nullable=True)
     date_of_birth = Column(Date, nullable=True)
+    rider_status = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)
     address = Column(Text, nullable=True)
     city = Column(Text, nullable=True)
@@ -3560,7 +3583,10 @@ class ShowRegistrationProfile(Base):
     horses_saved_at = Column(TIMESTAMP(timezone=True), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
-    __table_args__ = (UniqueConstraint("show_id", "exhibitor_id"),)
+    __table_args__ = (
+        UniqueConstraint("show_id", "exhibitor_id"),
+        CheckConstraint(RIDER_STATUS_CHECK, name="ck_show_registration_profiles_rider_status"),
+    )
 
     horses = relationship(
         "ShowRegistrationHorse", back_populates="registration", cascade="all, delete-orphan"

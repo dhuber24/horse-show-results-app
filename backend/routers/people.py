@@ -1719,7 +1719,7 @@ async def get_exhibitor(exhibitor_id: UUID, db: AsyncSession = Depends(get_db)):
     return exhibitor
 
 _EXHIBITOR_SELF_SERVICE_FIELDS = {
-    'date_of_birth', 'phone', 'address', 'city', 'state', 'zip',
+    'date_of_birth', 'rider_status', 'phone', 'address', 'city', 'state', 'zip',
     'emergency_contact_name', 'emergency_contact_phone',
     'parent_guardian_name', 'parent_guardian_phone',
 }

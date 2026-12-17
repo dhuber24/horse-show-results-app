@@ -48,6 +48,7 @@ const division = (id: string, name: string) => ({
   requires_relationship_to_owner: false,
   attestation_text: null,
   required_card: null,
+  rider_statuses: null,
 });
 
 const WITH_LISTS: CompanyShowRules = {

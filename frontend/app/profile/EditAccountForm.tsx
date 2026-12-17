@@ -2,11 +2,15 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import RiderStatusRadios from '@/components/RiderStatusRadios';
+import { isRiderStatus, type RiderStatus } from '@/lib/rider-status';
 
 interface User { first_name: string; last_name: string; full_name: string; email: string; created_at: string; }
 interface Exhibitor {
   id: string;
   date_of_birth: string | null;
+  /** Youth, Amateur/Non-Pro or Open (migration 229), or null for not given. */
+  rider_status?: string | null;
   phone: string | null;
   address: string | null;
   city: string | null;
@@ -43,6 +47,10 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
   );
 }
 
+function savedStatus(value: string | null | undefined): RiderStatus | '' {
+  return isRiderStatus(value) ? value : '';
+}
+
 export default function EditAccountForm({ user, exhibitor }: Props) {
   const router = useRouter();
 
@@ -50,6 +58,7 @@ export default function EditAccountForm({ user, exhibitor }: Props) {
   const [currentPassword, setCurrentPassword] = useState('');
   const [exForm, setExForm] = useState({
     date_of_birth: exhibitor?.date_of_birth ?? '',
+    rider_status: savedStatus(exhibitor?.rider_status),
     phone: exhibitor?.phone ?? '',
     address: exhibitor?.address ?? '',
     city: exhibitor?.city ?? '',
@@ -100,6 +109,7 @@ export default function EditAccountForm({ user, exhibitor }: Props) {
     if (exhibitor) {
       const exBody: Record<string, string | null> = {
         date_of_birth: exForm.date_of_birth || null,
+        rider_status: exForm.rider_status || null,
         phone: exForm.phone.trim() || null,
         address: exForm.address.trim() || null,
         city: exForm.city.trim() || null,
@@ -217,6 +227,23 @@ export default function EditAccountForm({ user, exhibitor }: Props) {
                 </Field>
               </div>
             </div>
+          </div>
+
+          {/* Rider status (migration 229): one of three. A show's divisions
+              may let in only some, so an Open rider is kept out of an
+              Amateur class. Each show keeps its own copy once changed there. */}
+          <div className="space-y-2 border-t pt-4" style={{ borderColor: 'var(--bg-subtle)' }}>
+            <SectionHeading>Rider Status</SectionHeading>
+            <RiderStatusRadios
+              id="profile-rider-status"
+              name="rider_status"
+              value={exForm.rider_status}
+              onChange={(value) => setExForm((p) => ({ ...p, rider_status: value }))}
+            />
+            <p className="text-xs" style={{ color: 'var(--text-dimmed)' }}>
+              Pick one. A show&apos;s divisions may let in only some — an Open rider cannot enter an Amateur/Non-Pro
+              division where the show says so.
+            </p>
           </div>
 
           {/* Emergency Contact */}

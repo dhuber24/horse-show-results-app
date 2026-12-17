@@ -371,6 +371,8 @@ def _build_contact(exhibitor) -> dict:
         # office types it in; a division's rider ages are checked against it.
         # Not a way to reach anybody, so not in `has_any` below.
         "date_of_birth": exhibitor.date_of_birth,
+        # The same for a division's rider statuses (`rider_status`).
+        "rider_status": getattr(exhibitor, "rider_status", None),
     }
     # One definition of "there is nothing here", so the screen's empty state and
     # any future count cannot disagree about it.
@@ -1169,9 +1171,10 @@ async def set_contact(
     somebody the office reaches another way -- so every field is optional and a
     blank clears it.
 
-    Telephone, postal address, a youth exhibitor's guardian and the date of
+    Telephone, postal address, a youth exhibitor's guardian, the date of
     birth -- what a division's rider ages are checked against (`division_ages`)
-    -- go to this show's copy of the exhibitor's details, never to the profile
+    -- and the rider status -- what its rider statuses are (`rider_status`) --
+    go to this show's copy of the exhibitor's details, never to the profile
     (migration 145), exactly as the emergency contact beside them does. The email is the
     one field the copy does not hold: it is `exhibitors.email`, the address the
     office takes at the counter (migration 140) and which only the office
@@ -1197,9 +1200,12 @@ async def set_contact(
     ).scalar_one()
 
     sent = body.model_dump(exclude_unset=True)
-    # The one field that is not text: already a date, or None to clear it.
+    # The fields that are not free text: a date, and a rider status already
+    # checked against the three -- or None to clear either.
     born_sent = "date_of_birth" in sent
     born = sent.pop("date_of_birth", None)
+    status_sent = "rider_status" in sent
+    status = sent.pop("rider_status", None)
     values = {key: (value or "").strip() or None for key, value in sent.items()}
 
     if "email" in values:
@@ -1213,6 +1219,8 @@ async def set_contact(
     }
     if born_sent:
         copy_values["date_of_birth"] = born
+    if status_sent:
+        copy_values["rider_status"] = status
     copy = await load_copy(show_id, exhibitor_id, db)
     if copy_values:
         copy = await get_or_create_copy(show_id, exhibitor_id, db)

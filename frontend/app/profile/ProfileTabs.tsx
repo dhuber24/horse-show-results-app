@@ -26,6 +26,7 @@ interface TrainerHorse {
 interface Exhibitor {
   id: string;
   date_of_birth: string | null;
+  rider_status?: string | null;
   phone: string | null;
   address: string | null;
   city: string | null;

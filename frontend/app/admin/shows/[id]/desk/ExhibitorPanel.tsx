@@ -36,6 +36,7 @@ import { formatMoney } from '@/lib/financials';
 import { isTeamClass, riderLabel, teamShortLabel, teamSizeLabel, type TeamSeat } from '@/lib/teams';
 import type { BillClassLine } from '@/lib/my-shows';
 import { stallCheckText } from '@/lib/stall-periods';
+import { riderStatusLabel } from '@/lib/rider-status';
 
 /** The subject of a paperwork sign-off, as the backend wants it posted. */
 type Subject = {
@@ -304,6 +305,9 @@ function ContactDetails({
   // Not a way to reach them, so not in `has_any`, but where the office looks
   // for it: a division's rider ages are checked against it.
   const born = contact?.date_of_birth ? <ContactLine label="Born">{bornOn(contact.date_of_birth)}</ContactLine> : null;
+  // The same for a division's rider statuses (migration 229).
+  const statusLabel = riderStatusLabel(contact?.rider_status);
+  const riderStatus = statusLabel ? <ContactLine label="Status">{statusLabel} rider</ContactLine> : null;
 
   if (!contact?.has_any) {
     return (
@@ -312,6 +316,7 @@ function ContactDetails({
           No email, telephone number or address on file. None of it is required.
         </p>
         {born}
+        {riderStatus}
       </div>
     );
   }
@@ -396,6 +401,7 @@ function ContactDetails({
       )}
 
       {born}
+      {riderStatus}
 
       <p className="text-xs pt-1" style={{ color: COLORS.muted }}>
         {name}&rsquo;s details as this show holds them. The emergency contact is in Paperwork

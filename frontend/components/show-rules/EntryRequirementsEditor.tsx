@@ -5,6 +5,7 @@ import FoldingSection from '@/components/FoldingSection';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
 import { COMMON_CARD_KINDS, MAX_CARD_KIND_LENGTH } from '@/lib/competition-cards';
 import { ageText } from '@/lib/division-label';
+import { allowedStatuses, RIDER_STATUSES, RIDER_STATUS_LABELS, type RiderStatus } from '@/lib/rider-status';
 import {
   AGE_BASES,
   AGE_BASIS_LABELS,
@@ -19,6 +20,7 @@ import {
   MAX_STATEMENT_LENGTH,
   OFF,
   requirementParts,
+  statusesSummary,
   type AgeBasis,
   type AgeRule,
   type DivisionRequirement,
@@ -43,6 +45,9 @@ import { SaveRow, type RulesOwner } from './parts';
  *   choose" is picked on a calendar of the show's year and the year before it --
  *   on the organization's page, of an example show year, since each show reads
  *   the same day in its own year.
+ * - **Rider status**, which refuses as the ages do (`backend/rider_status.py`,
+ *   migration 229): which of Youth, Amateur/Non-Pro and Open may enter each
+ *   division. All three ticked, the default, is every rider and saves as null.
  * - **Per division**: the rider's relationship to the horse's owner, a signed
  *   statement in the organizer's own words, and a competition card of a kind
  *   the organizer names ("Amateur").
@@ -59,6 +64,8 @@ type DivisionDraft = {
   statement: string;
   cardOn: boolean;
   card: string;
+  /** The rider statuses ticked as able to enter; all three is every rider. */
+  statuses: RiderStatus[];
 };
 type Draft = { membership: boolean; papers: boolean; divisions: Record<string, DivisionDraft> };
 
@@ -75,6 +82,8 @@ export type EntryRequirementsBody = {
     requires_relationship_to_owner: boolean;
     attestation_text: string | null;
     required_card: string | null;
+    /** Null is every status. */
+    rider_statuses: RiderStatus[] | null;
   }[];
 };
 
@@ -101,6 +110,7 @@ function draftOf(req: EntryRequirements): Draft {
           statement: d.attestation_text ?? '',
           cardOn: Boolean(d.required_card?.trim()),
           card: d.required_card ?? '',
+          statuses: allowedStatuses(d.rider_statuses) ?? [...RIDER_STATUSES],
         },
       ]),
     ),
@@ -115,10 +125,12 @@ const EMPTY: DivisionDraft = {
   statement: '',
   cardOn: false,
   card: '',
+  statuses: [...RIDER_STATUSES],
 };
 
 const DESK = 'desk';
 const AGES = 'ages';
+const STATUSES = 'statuses';
 const DIVISIONS = 'divisions';
 
 /** How a division's draft counts a rider's age; its saved day where the
@@ -146,6 +158,12 @@ function requestOf(
         id: d.id,
         section: AGES,
       };
+    if (dd.statuses.length === 0)
+      return {
+        problem: `${d.label}: tick at least one rider status that may enter it — all three for every rider.`,
+        id: d.id,
+        section: STATUSES,
+      };
     if (dd.statementOn && !statement)
       return {
         problem: `${d.label}: type the statement exhibitors sign, or untick it.`,
@@ -167,6 +185,7 @@ function requestOf(
       requires_relationship_to_owner: dd.relationship,
       attestation_text: dd.statementOn ? statement : null,
       required_card: dd.cardOn ? card : null,
+      rider_statuses: allowedStatuses(dd.statuses),
     });
   }
   return {
@@ -191,6 +210,7 @@ function sendable(draft: Draft, req: EntryRequirements): string {
         dd.relationship,
         dd.statementOn && dd.statement.trim(),
         dd.cardOn && dd.card.trim(),
+        RIDER_STATUSES.filter((status) => dd.statuses.includes(status)).join(),
       ];
     }),
   });
@@ -238,7 +258,7 @@ export default function EntryRequirementsEditor({
       setReq(next);
       setDraft(nextDraft);
       setDone(true);
-      setFolded({ [DESK]: true, [AGES]: true, [DIVISIONS]: true });
+      setFolded({ [DESK]: true, [AGES]: true, [STATUSES]: true, [DIVISIONS]: true });
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not save these requirements.');
@@ -430,6 +450,71 @@ export default function EntryRequirementsEditor({
                 A division with no rider ages is open to every age, and is not listed here.
               </p>
             )}
+          </div>
+        )}
+      </FoldingSection>
+
+      <FoldingSection
+        title="Rider Status"
+        hint="Which riders may enter each division: Youth, Amateur/Non-Pro or Open, as each rider says on their profile. A rider whose status is not ticked cannot enter the division's classes online, and the desk is stopped unless the office enters them anyway. So is a rider with no status on file. All three ticked is every rider."
+        summary={statusesSummary(
+          req.divisions.map((d) => ({ rider_statuses: (draft.divisions[d.id] ?? EMPTY).statuses })),
+        )}
+        open={!folded[STATUSES]}
+        onToggle={toggle(STATUSES)}
+      >
+        {req.divisions.length === 0 ? (
+          <p className="text-sm" style={{ color: 'var(--muted)' }}>
+            No divisions to set yet.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="text-sm w-full">
+              <thead>
+                <tr className="text-xs text-left" style={{ color: 'var(--muted)' }}>
+                  <th className={`${cell} font-normal`}>Division</th>
+                  {RIDER_STATUSES.map((status) => (
+                    <th key={status} className={`${cell} font-normal`}>
+                      {RIDER_STATUS_LABELS[status]}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {req.divisions.map((d) => {
+                  const dd = draft.divisions[d.id] ?? EMPTY;
+                  const nobody = badId === d.id && dd.statuses.length === 0;
+                  return (
+                    <tr key={d.id} className="border-t" style={{ borderColor: 'var(--bg-subtle)' }}>
+                      <td className={cell} style={{ color: nobody ? 'var(--error)' : 'var(--foreground)' }}>
+                        {d.label}
+                      </td>
+                      {RIDER_STATUSES.map((status) => (
+                        <td key={status} className={cell}>
+                          <input
+                            type="checkbox"
+                            checked={dd.statuses.includes(status)}
+                            onChange={(e) =>
+                              setDivision(d.id, {
+                                statuses: RIDER_STATUSES.filter((s) =>
+                                  s === status ? e.target.checked : dd.statuses.includes(s),
+                                ),
+                              })
+                            }
+                            aria-label={`${d.label}: ${RIDER_STATUS_LABELS[status]} riders may enter`}
+                            aria-invalid={nobody || undefined}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            <p className="text-xs mt-2" style={{ color: 'var(--muted)' }}>
+              GaitDesk goes by these boxes, never by a division&apos;s name: untick Open on an Amateur division to keep
+              Open riders out of it.
+            </p>
           </div>
         )}
       </FoldingSection>

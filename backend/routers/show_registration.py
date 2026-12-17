@@ -66,7 +66,7 @@ from uuid import UUID
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -165,6 +165,7 @@ from routers.futurities import load_billable_futurities, missing_horse_details
 from routers.people import _exhibitor_reg_out, _member_number, _require_expiry_for_breed
 from routers.horse_documents import health_by_horse
 from division_ages import age_breach, age_reason
+from rider_status import limits_status, show_limits_status, status_breach, status_reason
 from division_requirements import (
     RELATIONSHIP_OPTIONS,
     entry_issues,
@@ -221,8 +222,10 @@ from schemas import (
     EntryOut,
     ExhibitorRegistrationCreate,
     ExhibitorRegistrationUpdate,
+    RiderStatus,
     StallCheckOut,
     TeamReplace,
+    blank_status,
 )
 from club_points import save_team_clubs, seat_clubs_for
 from teams import (
@@ -576,6 +579,8 @@ async def _profile_status(
         # to be answerable for them, and a birthday the week before the show
         # means they sign for themselves.
         as_of=show.start_date,
+        # Asked before sign-up where a division lets in only some statuses.
+        rider_status_required=await show_limits_status(db, show.id),
     )
     missing = missing_blocking(checklist)
     return {
@@ -1073,6 +1078,9 @@ class RegistrationDetailsBody(BaseModel):
     would be one it could never have been prefilled with."""
 
     date_of_birth: Optional[date] = None
+    # Left out, the show's answer stands: a form from before migration 229
+    # sends none, and must not clear one.
+    rider_status: Optional[RiderStatus] = None
     phone: Optional[str] = Field(default=None, max_length=30)
     address: Optional[str] = Field(default=None, max_length=200)
     city: Optional[str] = Field(default=None, max_length=100)
@@ -1082,6 +1090,8 @@ class RegistrationDetailsBody(BaseModel):
     emergency_contact_phone: Optional[str] = Field(default=None, max_length=30)
     parent_guardian_name: Optional[str] = Field(default=None, max_length=200)
     parent_guardian_phone: Optional[str] = Field(default=None, max_length=30)
+
+    _blank_status = field_validator("rider_status", mode="before")(blank_status)
 
 
 def _check_internal_key(x_api_key: str) -> None:
@@ -1111,6 +1121,8 @@ async def save_registration_details(
     values = body.model_dump()
 
     copy = await load_copy(show.id, exhibitor.id, db)
+    if "rider_status" not in body.model_fields_set:
+        values["rider_status"] = ShowExhibitorView(exhibitor, copy).rider_status
     if owns_details(copy) or not details_match(values, exhibitor):
         copy = copy or await get_or_create_copy(show.id, exhibitor.id, db)
         take_details(copy, exhibitor)
@@ -2039,6 +2051,12 @@ async def preview_registration(
                 # to count from (`division_ages`) -- or None. The picker greys
                 # the class out with it; the POST refuses the same entry.
                 "age_refusal": age_reason(c.division, view.date_of_birth, show.start_date),
+                # The same for a division that lets in only some rider
+                # statuses (`rider_status`): this rider's is not one of them,
+                # or they have none. Greyed out and refused alike.
+                "status_refusal": (
+                    status_reason(c.division, view.rider_status) if limits_status(c.division) else None
+                ),
                 # A class this rider's entries rule out under the show's class
                 # conflicts (migration 228) -- those that follow the rider; one
                 # that follows a horse waits for the horse, at the POST.
@@ -2435,6 +2453,16 @@ async def register_for_show(
         age = age_breach(cls.division, date_of_birth, show.start_date, class_label=class_label(cls), you=True)
         if age is not None:
             breaches.append(age)
+        # And the rider statuses it lets in, where it lets in only some.
+        if limits_status(cls.division):
+            status = status_breach(
+                cls.division,
+                ShowExhibitorView(exhibitor, copy).rider_status,
+                class_label=class_label(cls),
+                you=True,
+            )
+            if status is not None:
+                breaches.append(status)
         if breaches:
             raise horse_rider_refusal(cls.id, breaches, desk=False)
 

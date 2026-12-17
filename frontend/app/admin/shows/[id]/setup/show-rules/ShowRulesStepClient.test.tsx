@@ -54,6 +54,7 @@ const ENTRY: EntryRequirements = {
       requires_relationship_to_owner: false,
       attestation_text: null,
       required_card: null,
+      rider_statuses: null,
     },
   ],
 };
@@ -142,6 +143,7 @@ describe('ShowRulesStepClient', () => {
         requires_relationship_to_owner: true,
         attestation_text: null,
         required_card: null,
+        rider_statuses: null,
       },
     ]);
   });

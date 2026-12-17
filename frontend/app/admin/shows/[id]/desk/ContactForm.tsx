@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { todayIso } from '@/lib/minor';
+import { isRiderStatus, RIDER_STATUSES, RIDER_STATUS_LABELS } from '@/lib/rider-status';
 import { COLORS, type ExhibitorContact } from './types';
 
 /** The fields `PATCH /shows/{id}/exhibitors/{id}/contact` takes. */
@@ -16,6 +17,8 @@ export type ContactValues = {
   guardian_phone: string;
   /** "2012-04-03", or "" for none. */
   date_of_birth: string;
+  /** `youth`, `amateur` or `open` (migration 229), or "" for none. */
+  rider_status: string;
 };
 
 /** What the form opens with. The email box is the office's own address: for an
@@ -24,6 +27,7 @@ export type ContactValues = {
  *  with is not the office's to change. */
 function initialValues(contact: ExhibitorContact | undefined): ContactValues {
   const hasAccount = contact?.email_source === 'account';
+  const status = contact?.rider_status;
   return {
     email: (hasAccount ? contact?.office_email : contact?.email) ?? '',
     phone: contact?.phone ?? '',
@@ -34,6 +38,7 @@ function initialValues(contact: ExhibitorContact | undefined): ContactValues {
     guardian_name: contact?.guardian_name ?? '',
     guardian_phone: contact?.guardian_phone ?? '',
     date_of_birth: contact?.date_of_birth ?? '',
+    rider_status: isRiderStatus(status) ? status : '',
   };
 }
 
@@ -65,7 +70,8 @@ function Field({
 
 /**
  * The office typing in how to reach somebody, over the counter -- and their
- * date of birth, which a division's rider ages are checked against.
+ * date of birth and rider status, which a division's rider ages and rider
+ * statuses are checked against.
  *
  * Nothing here is required — an exhibitor with no telephone is somebody the
  * office reaches another way, not paperwork anybody owes — so every box may be
@@ -88,7 +94,7 @@ export default function ContactForm({
   const [values, setValues] = useState(start);
   const accountEmail = contact?.email_source === 'account' ? contact.email : null;
 
-  const set = (key: keyof ContactValues) => (e: React.ChangeEvent<HTMLInputElement>) =>
+  const set = (key: keyof ContactValues) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) =>
     setValues((prev) => ({ ...prev, [key]: e.target.value }));
 
   const changes = (Object.keys(values) as (keyof ContactValues)[]).reduce<Partial<ContactValues>>(
@@ -179,8 +185,9 @@ export default function ContactForm({
         </Field>
       </div>
 
-      {/* Checked against a division's rider ages (`backend/division_ages.py`):
-          a rider with none on file is refused a division with ages. */}
+      {/* Checked against a division's rider ages (`backend/division_ages.py`)
+          and rider statuses (`backend/rider_status.py`): a rider with none on
+          file is refused a division that asks. */}
       <div className="grid gap-2 sm:grid-cols-2">
         <Field label="Date of birth (optional)">
           <input
@@ -193,10 +200,20 @@ export default function ContactForm({
             style={inputStyle}
           />
         </Field>
-        <p className="text-xs self-end pb-1.5" style={{ color: COLORS.muted }}>
-          Checked against a division&apos;s rider ages.
-        </p>
+        <Field label="Rider status (optional)">
+          <select value={values.rider_status} onChange={set('rider_status')} className={inputClass} style={inputStyle}>
+            <option value="">Not given</option>
+            {RIDER_STATUSES.map((status) => (
+              <option key={status} value={status}>
+                {RIDER_STATUS_LABELS[status]}
+              </option>
+            ))}
+          </select>
+        </Field>
       </div>
+      <p className="text-xs -mt-1" style={{ color: COLORS.muted }}>
+        Checked against a division&apos;s rider ages and the rider statuses it lets in.
+      </p>
 
       <div className="flex flex-wrap items-center gap-2">
         <button

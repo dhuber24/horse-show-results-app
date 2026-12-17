@@ -3138,12 +3138,23 @@ class StaffCertificationsReplace(BaseModel):
 
 # ── Exhibitors ────────────────────────────────────────────────────────────────
 
+#: A rider's status (migration 229, `rider_status.py`): Youth, Amateur/Non-Pro
+#: or Open. None is not given.
+RiderStatus = Literal["youth", "amateur", "open"]
+
+
+def blank_status(value):
+    """A rider status left unpicked arrives as "": none."""
+    return None if isinstance(value, str) and not value.strip() else value
+
+
 class ExhibitorCreate(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
     amateur_card_number: Optional[str] = Field(default=None, max_length=50)
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = Field(default=None, max_length=200)
     date_of_birth: Optional[date] = None
+    rider_status: Optional[RiderStatus] = None
     phone: Optional[str] = Field(default=None, max_length=30)
     address: Optional[str] = Field(default=None, max_length=200)
     city: Optional[str] = Field(default=None, max_length=100)
@@ -3154,12 +3165,15 @@ class ExhibitorCreate(BaseModel):
     parent_guardian_name: Optional[str] = Field(default=None, max_length=200)
     parent_guardian_phone: Optional[str] = Field(default=None, max_length=30)
 
+    _blank_status = field_validator("rider_status", mode="before")(blank_status)
+
 class ExhibitorUpdate(BaseModel):
     full_name: Optional[str] = Field(default=None, max_length=200)
     amateur_card_number: Optional[str] = Field(default=None, max_length=50)
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = Field(default=None, max_length=200)
     date_of_birth: Optional[date] = None
+    rider_status: Optional[RiderStatus] = None
     phone: Optional[str] = Field(default=None, max_length=30)
     address: Optional[str] = Field(default=None, max_length=200)
     city: Optional[str] = Field(default=None, max_length=100)
@@ -3169,6 +3183,8 @@ class ExhibitorUpdate(BaseModel):
     emergency_contact_phone: Optional[str] = Field(default=None, max_length=30)
     parent_guardian_name: Optional[str] = Field(default=None, max_length=200)
     parent_guardian_phone: Optional[str] = Field(default=None, max_length=30)
+
+    _blank_status = field_validator("rider_status", mode="before")(blank_status)
 
 class ExhibitorOut(BaseModel):
     id: UUID
@@ -3178,6 +3194,7 @@ class ExhibitorOut(BaseModel):
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = None
     date_of_birth: Optional[date] = None
+    rider_status: Optional[RiderStatus] = None
     phone: Optional[str] = None
     address: Optional[str] = None
     city: Optional[str] = None
@@ -3314,6 +3331,9 @@ class ShowDeskExhibitorCreate(BaseModel):
     # walk-up typed in without one cannot be entered in a division with ages
     # unless the office enters them anyway.
     date_of_birth: Optional[date] = None
+    # What a division's rider statuses are checked against (`rider_status`),
+    # as the date of birth is against its ages.
+    rider_status: Optional[RiderStatus] = None
     # An email already on file is answered with `409 EMAIL_ON_FILE` naming the
     # records it belongs to. Set once staff have said this is somebody else --
     # a youth entered under a parent's address is the ordinary case.
@@ -3321,6 +3341,7 @@ class ShowDeskExhibitorCreate(BaseModel):
 
     _blank_born = field_validator("date_of_birth", mode="before")(blank_date)
     _born = field_validator("date_of_birth")(checked_date_of_birth)
+    _blank_status = field_validator("rider_status", mode="before")(blank_status)
 
 
 # ── Entries ────────────────────────────────────────────────────────────────────
@@ -3709,6 +3730,8 @@ class ExhibitorContactOut(BaseModel):
     # desk's Contact form is where the office types it in, for a division's
     # rider ages to be checked against (`division_ages`).
     date_of_birth: Optional[date] = None
+    # The same, for a division's rider statuses (`rider_status`).
+    rider_status: Optional[RiderStatus] = None
     has_any: bool = False
 
 
@@ -3730,9 +3753,11 @@ class ExhibitorContactUpdate(BaseModel):
     guardian_phone: Optional[str] = Field(default=None, max_length=30)
     # Written to the show's copy with the rest; sent blank, it is cleared.
     date_of_birth: Optional[date] = None
+    rider_status: Optional[RiderStatus] = None
 
     _blank_born = field_validator("date_of_birth", mode="before")(blank_date)
     _born = field_validator("date_of_birth")(checked_date_of_birth)
+    _blank_status = field_validator("rider_status", mode="before")(blank_status)
 
 
 class VerificationExhibitorOut(BaseModel):
@@ -4676,6 +4701,7 @@ class ExhibitorCreateWithUser(BaseModel):
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = Field(default=None, max_length=200)
     date_of_birth: Optional[date] = None
+    rider_status: Optional[RiderStatus] = None
     phone: Optional[str] = Field(default=None, max_length=30)
     address: Optional[str] = Field(default=None, max_length=200)
     city: Optional[str] = Field(default=None, max_length=100)
@@ -4685,6 +4711,8 @@ class ExhibitorCreateWithUser(BaseModel):
     emergency_contact_phone: Optional[str] = Field(default=None, max_length=30)
     parent_guardian_name: Optional[str] = Field(default=None, max_length=200)
     parent_guardian_phone: Optional[str] = Field(default=None, max_length=30)
+
+    _blank_status = field_validator("rider_status", mode="before")(blank_status)
 
 
 # ── Side Pots ──────────────────────────────────────────────────────────────────
@@ -5856,6 +5884,14 @@ class ShowDeskAgeRuleOut(BaseModel):
     words: str
 
 
+class ShowDeskStatusRuleOut(BaseModel):
+    """The rider statuses a division lets in (`rider_status.status_limits`)."""
+
+    allowed: list[RiderStatus]
+    # "for Amateur/Non-Pro riders" -- the reason under a greyed-out class.
+    words: str
+
+
 class ShowDeskClassOut(BaseModel):
     """A class as the desk's entry picker needs it."""
 
@@ -5878,6 +5914,9 @@ class ShowDeskClassOut(BaseModel):
     # class its rider is outside; None for a division without ages. The desk may
     # still enter them anyway.
     age_rule: Optional[ShowDeskAgeRuleOut] = None
+    # The rider statuses its division lets in (`rider_status`), for the same;
+    # None for a division open to every status.
+    status_rule: Optional[ShowDeskStatusRuleOut] = None
     entry_count: int = 0
     # Ridden by a team of this many riders (migration 192); None for one rider.
     team_size: Optional[int] = None
