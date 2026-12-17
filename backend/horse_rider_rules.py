@@ -7,11 +7,12 @@ Two rules, each answered the same four ways:
 * **Riders per horse** -- the most different riders who may show one horse.
 
 Each is either no rule (the default), or a number set **by division**, **by
-event** (discipline), or **by division and event**. The choice is also where
+event** (discipline), **by division and event**, or **for the whole show**
+(migration 228). The choice is also where
 the number is counted: "by division" counts every class of that division at
 the show, "by event" every class of that discipline whatever its division,
 "by division and event" the classes of that discipline in that division --
-usually a single class. Under the choice, **one number applies to all of
+usually a single class; "the whole show" every class. Under the choice, **one number applies to all of
 them**, or there is **a different number for each** (migration 214); a
 division or event with no number has no limit.
 
@@ -23,6 +24,17 @@ horse once in a class. "Riders per horse" counts riders across classes, and in
 such a class within it. And as before: an individually worked class (pattern
 or timed) takes several horses from one rider, a rail class one
 (`rides_several_horses`).
+
+Two more rules came with migration 228 (the owner's answers, 2026-12-16):
+
+* **Classes per horse** -- the most classes one horse goes in, whoever rides
+  it: on one show day (each class's date) and over the whole show. Every go
+  counts, so a horse two riders share in one class goes twice.
+* **Classes that conflict** -- "not both group A and group B", for the same
+  rider, the same horse, or the same rider on the same horse. Both ways:
+  whichever is entered first rules out the other. A group is a set of
+  divisions and events, a class being in it when its division or its event
+  is listed; group B may instead be every class not in group A.
 
 **Team classes are not counted**: their riders are a team, under `teams.py`.
 **"Unassigned"** -- the importer's placeholder division and discipline -- is no
@@ -41,7 +53,8 @@ here names an association -- the numbers are the office's.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import Iterable, Mapping, Optional, Sequence
 from uuid import UUID
 
@@ -51,7 +64,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from class_numbers import class_label
 from division_names import division_label
-from models import Class, Discipline, Division, Entry, Exhibitor, Horse
+from models import Class, ClassConflictRule, Discipline, Division, Entry, Exhibitor, Horse
 from teams import is_team_class
 
 #: The two rules.
@@ -64,7 +77,15 @@ NONE = "none"
 BY_DIVISION = "division"
 BY_DISCIPLINE = "discipline"
 BY_BOTH = "division_discipline"
-MODES = (NONE, BY_DIVISION, BY_DISCIPLINE, BY_BOTH)
+BY_SHOW = "show"
+MODES = (NONE, BY_DIVISION, BY_DISCIPLINE, BY_BOTH, BY_SHOW)
+
+#: The most classes one horse goes in (migration 228), and what a refusal names.
+CLASSES_PER_HORSE_DAY = "classes_per_horse_day"
+CLASSES_PER_HORSE_SHOW = "classes_per_horse_show"
+#: Classes that conflict (migration 228): who the rule follows.
+CLASS_CONFLICT = "class_conflict"
+APPLIES_TO = ("rider", "horse", "pair")
 
 #: The CHECK's bounds on a number.
 MIN_COUNT, MAX_COUNT = 1, 99
@@ -75,8 +96,44 @@ REFUSAL_CODE = "HORSE_RIDER_RULE"
 #: discipline. Neither is a thing to count by.
 UNASSIGNED = "Unassigned"
 
-#: Scope = (division_id, discipline_id), None on the side the mode ignores.
+#: Scope = (division_id, discipline_id), None on the side the mode ignores --
+#: both for the whole show.
 Scope = tuple[Optional[UUID], Optional[UUID]]
+
+
+@dataclass(frozen=True)
+class Conflict:
+    """One "not both" rule, as the check reads it: its two groups, who it
+    follows, and each group in words for the refusals."""
+
+    applies_to: str
+    a_divisions: frozenset = frozenset()
+    a_disciplines: frozenset = frozenset()
+    b_divisions: frozenset = frozenset()
+    b_disciplines: frozenset = frozenset()
+    #: Group B is every class not in group A.
+    b_every_other: bool = False
+    a_words: str = ""
+    b_words: str = ""
+
+    def in_a(self, division_id: Optional[UUID], discipline_id: Optional[UUID]) -> bool:
+        return (division_id is not None and division_id in self.a_divisions) or (
+            discipline_id is not None and discipline_id in self.a_disciplines
+        )
+
+    def in_b(self, division_id: Optional[UUID], discipline_id: Optional[UUID]) -> bool:
+        if self.b_every_other:
+            return not self.in_a(division_id, discipline_id)
+        return (division_id is not None and division_id in self.b_divisions) or (
+            discipline_id is not None and discipline_id in self.b_disciplines
+        )
+
+    @property
+    def active(self) -> bool:
+        """A group emptied -- its divisions and events deleted -- leaves no rule."""
+        return bool(self.a_divisions or self.a_disciplines) and (
+            self.b_every_other or bool(self.b_divisions or self.b_disciplines)
+        )
 
 
 @dataclass(frozen=True)
@@ -93,6 +150,22 @@ class Rules:
     #: (rule, division_id, discipline_id) -> number. Kept for every mode, so
     #: changing the answer and back brings the numbers back.
     limits: Mapping[tuple[str, Optional[UUID], Optional[UUID]], int] = field(default_factory=dict)
+    #: The most classes one horse goes in, a day and for the show (None: no limit).
+    classes_per_horse_day: Optional[int] = None
+    classes_per_horse_show: Optional[int] = None
+    #: The show's class conflicts (`load_conflicts`); `show_rules` leaves them out.
+    conflicts: tuple = ()
+
+    @property
+    def reads_whole_show(self) -> bool:
+        """Whether a check needs every live entry at the show, not only those
+        in the class's division and event."""
+        return (
+            BY_SHOW in (self.horses_per_rider, self.riders_per_horse)
+            or self.classes_per_horse_day is not None
+            or self.classes_per_horse_show is not None
+            or bool(self.conflicts)
+        )
 
     def mode(self, rule: str) -> str:
         return self.horses_per_rider if rule == HORSES_PER_RIDER else self.riders_per_horse
@@ -107,6 +180,11 @@ class Rules:
             scope = (None, discipline_id)
         elif mode == BY_BOTH and division_id is not None and discipline_id is not None:
             scope = (division_id, discipline_id)
+        elif mode == BY_SHOW:
+            # One number for the whole show: "a number for each" has nothing to
+            # be each of.
+            number = self.counts.get(rule)
+            return ((None, None), number) if number is not None else None
         else:
             return None
         number = self.limits.get((rule, *scope)) if rule in self.each else self.counts.get(rule)
@@ -130,6 +208,8 @@ def rules_from_row(row, limits: Iterable = ()) -> Rules:
         each=frozenset(rule for rule in RULES if getattr(row, f"{rule}_each", False)),
         horse_more_than_once=bool(getattr(row, "horse_more_than_once", False)),
         limits={(l.rule, l.division_id, l.discipline_id): l.max_count for l in limits},
+        classes_per_horse_day=getattr(row, "classes_per_horse_day", None),
+        classes_per_horse_show=getattr(row, "classes_per_horse_show", None),
     )
 
 
@@ -151,6 +231,8 @@ def rules_summary(show) -> Optional[dict]:
         HORSES_PER_RIDER: row.horses_per_rider,
         RIDERS_PER_HORSE: row.riders_per_horse,
         "horse_more_than_once": bool(row.horse_more_than_once),
+        CLASSES_PER_HORSE_DAY: row.classes_per_horse_day,
+        CLASSES_PER_HORSE_SHOW: row.classes_per_horse_show,
     }
 
 
@@ -195,6 +277,8 @@ class ClassFacts:
     #: Ticked on the step as a class a horse may be in more than once
     #: (migration 213); it counts only while the show's box is on.
     horse_more_than_once: bool = False
+    #: The class's day, for classes per horse per day.
+    class_date: Optional[date] = None
 
 
 @dataclass(frozen=True)
@@ -209,6 +293,7 @@ class EntryFacts:
     team: bool = False
     rider_name: str = ""
     horse_name: str = ""
+    class_date: Optional[date] = None
 
 
 @dataclass(frozen=True)
@@ -223,9 +308,15 @@ def _count(n: int, noun: str) -> str:
     return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
 
 
+def _classes(n: int) -> str:
+    return "1 class" if n == 1 else f"{n} classes"
+
+
 def _where(scope: Scope, cls: ClassFacts) -> str:
     """Where a scope is counted, in words."""
     division, discipline = scope
+    if division is None and discipline is None:
+        return "the whole show"
     if division is not None and discipline is not None:
         return f"{cls.discipline_name or 'this event'} in the {cls.division_label or 'same'} division"
     if division is not None:
@@ -280,26 +371,124 @@ def check_entry(rules: Rules, cls: ClassFacts, new: EntryFacts, entries: Iterabl
         horses = {e.horse_id for e in entries if e.exhibitor_id == new.exhibitor_id and _in_scope(e, scope)}
         if new.horse_id not in horses and len(horses) >= number:
             where = _where(scope, cls)
-            out.append(
-                Breach(
-                    HORSES_PER_RIDER,
-                    f"{already} {_count(len(horses), 'horse')} in {where}. At this show a rider may show "
-                    f"up to {_count(number, 'horse')} in {where}.",
-                )
+            message = (
+                f"{already} {_count(len(horses), 'horse')} at this show. A rider may show up to "
+                f"{_count(number, 'horse')} at this show."
+                if scope == (None, None)
+                else f"{already} {_count(len(horses), 'horse')} in {where}. At this show a rider may show "
+                f"up to {_count(number, 'horse')} in {where}."
             )
+            out.append(Breach(HORSES_PER_RIDER, message))
     found = rules.limit(RIDERS_PER_HORSE, cls.division_id, cls.discipline_id)
     if found is not None and new.horse_id is not None:
         scope, number = found
         riders = {e.exhibitor_id for e in entries if e.horse_id == new.horse_id and _in_scope(e, scope)}
         if new.exhibitor_id not in riders and len(riders) >= number:
             where = _where(scope, cls)
+            message = (
+                f"{horse} is already shown by {_count(len(riders), 'rider')} at this show. A horse may be "
+                f"shown by up to {_count(number, 'rider')} at this show."
+                if scope == (None, None)
+                else f"{horse} is already shown by {_count(len(riders), 'rider')} in {where}. At this show "
+                f"a horse may be shown by up to {_count(number, 'rider')} in {where}."
+            )
+            out.append(Breach(RIDERS_PER_HORSE, message))
+    if new.horse_id is not None:
+        out.extend(_workload_breaches(rules, cls, new, entries, horse))
+    out.extend(conflict_breaches(rules, cls, new, entries, you=you))
+    return out
+
+
+def _day(value: date) -> str:
+    return f"{value:%A}, {value:%B} {value.day}"
+
+
+def _workload_breaches(rules: Rules, cls: ClassFacts, new: EntryFacts, entries: list[EntryFacts], horse: str) -> list[Breach]:
+    """The most classes one horse goes in, whoever rides it. Every live entry
+    of the horse is a class it goes in -- twice in one class it goes twice."""
+    out: list[Breach] = []
+    mine = [e for e in entries if e.horse_id == new.horse_id]
+    number = rules.classes_per_horse_day
+    if number is not None and cls.class_date is not None:
+        that_day = sum(1 for e in mine if e.class_date == cls.class_date)
+        if that_day >= number:
             out.append(
                 Breach(
-                    RIDERS_PER_HORSE,
-                    f"{horse} is already shown by {_count(len(riders), 'rider')} in {where}. At this show "
-                    f"a horse may be shown by up to {_count(number, 'rider')} in {where}.",
+                    CLASSES_PER_HORSE_DAY,
+                    f"{horse} is already entered in {_classes(that_day)} on "
+                    f"{_day(cls.class_date)}. At this show a horse may go in up to "
+                    f"{_classes(number)} a day.",
                 )
             )
+    number = rules.classes_per_horse_show
+    if number is not None and len(mine) >= number:
+        out.append(
+            Breach(
+                CLASSES_PER_HORSE_SHOW,
+                f"{horse} is already entered in {_classes(len(mine))} at this "
+                f"show. A horse may go in up to {_classes(number)} at this show.",
+            )
+        )
+    return out
+
+
+def _same(conflict: Conflict, new: EntryFacts, e: EntryFacts) -> bool:
+    """Whether an entry is the same rider, horse or pair the conflict follows."""
+    if conflict.applies_to == "rider":
+        return e.exhibitor_id == new.exhibitor_id
+    if new.horse_id is None:
+        return False
+    if conflict.applies_to == "horse":
+        return e.horse_id == new.horse_id
+    return e.exhibitor_id == new.exhibitor_id and e.horse_id == new.horse_id
+
+
+def conflict_breaches(
+    rules: Rules, cls: ClassFacts, new: EntryFacts, entries: Iterable[EntryFacts], *, you: bool
+) -> list[Breach]:
+    """Every class conflict entering `new` in `cls` breaks: an entry of the
+    same rider, horse or pair already in the other group. Team classes are
+    not counted. A new entry with no horse is checked for the rider's
+    conflicts alone -- what the class list greys out before a horse is picked."""
+    if cls.team:
+        return []
+    out: list[Breach] = []
+    entries = [e for e in entries if not e.team and e.class_id != cls.id]
+    horse = new.horse_name or "this horse"
+    who = "You" if you else (new.rider_name or "This exhibitor")
+    for conflict in rules.conflicts:
+        if not conflict.active:
+            continue
+        here_a = conflict.in_a(cls.division_id, cls.discipline_id)
+        here_b = conflict.in_b(cls.division_id, cls.discipline_id)
+        if not (here_a or here_b):
+            continue
+        clash = None
+        for e in entries:
+            if not _same(conflict, new, e):
+                continue
+            if here_a and conflict.in_b(e.division_id, e.discipline_id):
+                clash = "b"
+                break
+            if here_b and conflict.in_a(e.division_id, e.discipline_id):
+                clash = "a"
+                break
+        if clash is None:
+            continue
+        if clash == "a":
+            there = conflict.a_words
+        else:
+            there = f"a class other than {conflict.a_words}" if conflict.b_every_other else conflict.b_words
+        if conflict.applies_to == "rider":
+            already = "You are" if you else f"{who} is"
+            message = f"{already} already entered in {there}."
+        elif conflict.applies_to == "horse":
+            message = f"{horse[:1].upper() + horse[1:]} is already entered in {there}."
+        else:
+            already = "You already show" if you else f"{who} already shows"
+            message = f"{already} {horse} in {there}."
+        message += f" At this show {conflict_sentence(conflict)}"
+        out.append(Breach(CLASS_CONFLICT, message))
     return out
 
 
@@ -368,8 +557,109 @@ async def class_facts(db: AsyncSession, classes: Iterable) -> dict[UUID, ClassFa
             discipline_id=c.discipline_id if discipline and discipline != UNASSIGNED else None,
             discipline_name=discipline if discipline != UNASSIGNED else None,
             horse_more_than_once=bool(getattr(c, "horse_more_than_once", False)),
+            class_date=getattr(c, "class_date", None),
         )
     return out
+
+
+def _or(names: Sequence[str]) -> str:
+    names = list(names)
+    if len(names) <= 1:
+        return "".join(names)
+    return ", ".join(names[:-1]) + " or " + names[-1]
+
+
+_AN_EXCEPTIONS = ("uni", "use", "usu", "uti", "eu", "one", "once")
+
+
+def _article(word: str) -> str:
+    """ "a" or "an" before a name, by its first sound as near as letters tell:
+    "an Amateur", "a Youth", "a Utility", "an 18 & Over"."""
+    lower = word.lower()
+    if re.match(r"(8|11|18)(\D|$)", lower):
+        return "an"
+    if lower[:1] in ("a", "e", "i", "o", "u") and not lower.startswith(_AN_EXCEPTIONS):
+        return "an"
+    return "a"
+
+
+def group_words(division_names: Sequence[str], discipline_names: Sequence[str]) -> str:
+    """A conflict's group as a kind of class: "a Walk-Trot class", "an Amateur,
+    Youth or Trail class" -- divisions first, then events. A class is in the
+    group when its division or its event is named."""
+    names = [*division_names, *discipline_names]
+    if not names:
+        return ""
+    return f"{_article(names[0])} {_or(names)} class"
+
+
+def conflict_sentence(conflict: "Conflict") -> str:
+    """A conflict in one sentence, as the Show Rules editor words it: "the same
+    rider cannot enter both a W/T class and a Western Pleasure class." """
+    a = conflict.a_words
+    b = "any other class" if conflict.b_every_other else conflict.b_words
+    if conflict.applies_to == "horse":
+        return f"the same horse cannot be shown in both {a} and {b}, whoever rides it."
+    if conflict.applies_to == "pair":
+        return f"the same rider cannot show the same horse in both {a} and {b}."
+    return f"the same rider cannot enter both {a} and {b}."
+
+
+def conflicts_from_rows(rows: Iterable, division_names: Mapping[UUID, str], discipline_names: Mapping[UUID, str]) -> tuple:
+    """`Conflict`s from a show's `ClassConflictRule` rows and the names of
+    their divisions and events, in the order the office set them."""
+    out = []
+    for row in sorted(rows, key=lambda r: r.sort_order or 0):
+        sides: dict = {"a": (set(), set()), "b": (set(), set())}
+        for m in row.members:
+            divisions, disciplines = sides.get(m.side, (set(), set()))
+            if m.division_id is not None:
+                divisions.add(m.division_id)
+            if m.discipline_id is not None:
+                disciplines.add(m.discipline_id)
+
+        def words(side):
+            divisions, disciplines = sides[side]
+            return group_words(
+                sorted(division_names[d] for d in divisions if d in division_names),
+                sorted(discipline_names[d] for d in disciplines if d in discipline_names),
+            )
+
+        out.append(
+            Conflict(
+                applies_to=row.applies_to,
+                a_divisions=frozenset(sides["a"][0]),
+                a_disciplines=frozenset(sides["a"][1]),
+                b_divisions=frozenset() if row.b_every_other else frozenset(sides["b"][0]),
+                b_disciplines=frozenset() if row.b_every_other else frozenset(sides["b"][1]),
+                b_every_other=bool(row.b_every_other),
+                a_words=words("a"),
+                b_words="" if row.b_every_other else words("b"),
+            )
+        )
+    return tuple(out)
+
+
+async def load_conflicts(db: AsyncSession, show_id: UUID) -> tuple:
+    """The show's class conflicts, with their groups' names."""
+    rows = (
+        await db.execute(select(ClassConflictRule).where(ClassConflictRule.show_id == show_id))
+    ).scalars().all()
+    if not rows:
+        return ()
+    division_ids = {m.division_id for r in rows for m in r.members if m.division_id is not None}
+    discipline_ids = {m.discipline_id for r in rows for m in r.members if m.discipline_id is not None}
+    division_names: dict = {}
+    if division_ids:
+        division_names = dict(
+            (await db.execute(select(Division.id, Division.name).where(Division.id.in_(division_ids)))).all()
+        )
+    return conflicts_from_rows(rows, division_names, await discipline_names(db, discipline_ids))
+
+
+async def full_rules(db: AsyncSession, show) -> Rules:
+    """`show_rules` with the show's class conflicts read in too."""
+    return replace(show_rules(show), conflicts=await load_conflicts(db, show.id))
 
 
 class EntryRules:
@@ -388,10 +678,12 @@ class EntryRules:
     @classmethod
     async def load(cls, db: AsyncSession, show, classes: Iterable) -> "EntryRules":
         classes = list(classes)
-        rules = show_rules(show)
+        rules = await full_rules(db, show)
         facts = await class_facts(db, classes)
         entries: list[EntryFacts] = []
         if facts:
+            # Entries in the classes, their divisions and their events -- or,
+            # where a rule counts across the show, every live entry there.
             scope = [Class.id.in_(list(facts))]
             division_ids = {f.division_id for f in facts.values() if f.division_id is not None}
             discipline_ids = {f.discipline_id for f in facts.values() if f.discipline_id is not None}
@@ -409,13 +701,20 @@ class EntryRules:
                     Class.team_size,
                     Exhibitor.full_name,
                     Horse.name,
+                    Class.class_date,
                 )
                 .join(Class, Class.id == Entry.class_id)
                 .join(Exhibitor, Exhibitor.id == Entry.exhibitor_id)
                 .outerjoin(Horse, Horse.id == Entry.horse_id)
-                .where(Class.show_id == show.id, Entry.status != "WITHDRAWN", or_(*scope))
+                .where(
+                    Class.show_id == show.id,
+                    Entry.status != "WITHDRAWN",
+                    *([] if rules.reads_whole_show else [or_(*scope)]),
+                )
             )
-            for class_id, exhibitor_id, horse_id, division_id, discipline_id, team_size, rider, horse in rows.all():
+            for (
+                class_id, exhibitor_id, horse_id, division_id, discipline_id, team_size, rider, horse, class_date
+            ) in rows.all():
                 entries.append(
                     EntryFacts(
                         class_id=class_id,
@@ -426,6 +725,7 @@ class EntryRules:
                         team=bool(team_size and team_size >= 2),
                         rider_name=rider or "",
                         horse_name=horse or "",
+                        class_date=class_date,
                     )
                 )
         return cls(rules, facts, entries)
@@ -443,6 +743,7 @@ class EntryRules:
             team=f.team,
             rider_name=rider_name,
             horse_name=horse_name,
+            class_date=f.class_date,
         )
 
     def check(self, new: EntryFacts, *, you: bool) -> list[Breach]:

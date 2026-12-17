@@ -87,6 +87,8 @@ def company_rules(**over):
         riders_per_horse_each=False,
         riders_per_horse_count=None,
         horse_more_than_once=True,
+        classes_per_horse_day=None,
+        classes_per_horse_show=None,
     )
     values.update(over)
     return SimpleNamespace(**values)

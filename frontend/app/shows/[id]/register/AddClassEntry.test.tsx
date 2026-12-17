@@ -70,3 +70,24 @@ describe("a class outside the rider's ages", () => {
     expect((screen.getByRole('checkbox', { name: /Youth Trail/ }) as HTMLInputElement).disabled).toBe(false);
   });
 });
+
+// A class this rider's entries rule out under the show's class conflicts
+// (`conflict_refusal`, migration 228) is greyed out the same way.
+describe("a class the rider's entries rule out", () => {
+  it('is listed greyed out with the reason, and cannot be ticked', () => {
+    const conflict =
+      'You are already entered in a Walk-Trot class. At this show the same rider cannot enter both a Walk-Trot class and any other class.';
+    render(
+      <AddClassEntry
+        showId="s1"
+        classes={[cls('c-lope', '7', 'Youth Western Pleasure', { conflict_refusal: conflict })]}
+        horses={[{ id: 'h1', name: 'Dusty' }]}
+        existingEntries={[]}
+        onAdded={jest.fn()}
+      />,
+    );
+    const lope = screen.getByRole('checkbox', { name: /Youth Western Pleasure/ }) as HTMLInputElement;
+    expect(lope.disabled).toBe(true);
+    expect(screen.getByText(conflict)).toBeTruthy();
+  });
+});

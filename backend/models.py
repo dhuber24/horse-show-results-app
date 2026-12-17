@@ -718,15 +718,19 @@ class HorseRiderRules(Base):
     # (`Class.horse_more_than_once`) -- a fun class two riders share a horse in
     # (migration 213). The ticks are kept while this is off.
     horse_more_than_once = Column(Boolean, nullable=False, server_default="false")
+    # The most classes one horse goes in, whoever rides it: on one show day (by
+    # each class's date) and over the whole show (migration 228). NULL: no limit.
+    classes_per_horse_day = Column(SmallInteger, nullable=True)
+    classes_per_horse_show = Column(SmallInteger, nullable=True)
     updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (
         CheckConstraint(
-            "horses_per_rider IN ('none', 'division', 'discipline', 'division_discipline')",
+            "horses_per_rider IN ('none', 'division', 'discipline', 'division_discipline', 'show')",
             name="ck_horse_rider_rules_horses_per_rider",
         ),
         CheckConstraint(
-            "riders_per_horse IN ('none', 'division', 'discipline', 'division_discipline')",
+            "riders_per_horse IN ('none', 'division', 'discipline', 'division_discipline', 'show')",
             name="ck_horse_rider_rules_riders_per_horse",
         ),
         CheckConstraint(
@@ -736,6 +740,14 @@ class HorseRiderRules(Base):
         CheckConstraint(
             "riders_per_horse_count IS NULL OR riders_per_horse_count BETWEEN 1 AND 99",
             name="ck_horse_rider_rules_riders_per_horse_count",
+        ),
+        CheckConstraint(
+            "classes_per_horse_day IS NULL OR classes_per_horse_day BETWEEN 1 AND 99",
+            name="ck_horse_rider_rules_classes_per_horse_day",
+        ),
+        CheckConstraint(
+            "classes_per_horse_show IS NULL OR classes_per_horse_show BETWEEN 1 AND 99",
+            name="ck_horse_rider_rules_classes_per_horse_show",
         ),
     )
 
@@ -774,6 +786,55 @@ class HorseRiderLimit(Base):
         ),
     )
 
+
+class ClassConflictRule(Base):
+    """Classes that conflict at a show (migration 228): an entry in group A
+    rules out group B, and one in B rules out A -- for the same rider, the same
+    horse, or the same rider on the same horse (`applies_to`). Each group is a
+    set of divisions and events (`ClassConflictMember`); with `b_every_other`
+    group B is every class not in group A. `horse_rider_rules.py` checks it."""
+
+    __tablename__ = "class_conflict_rules"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    show_id = Column(UUID(as_uuid=True), ForeignKey("shows.id", ondelete="CASCADE"), nullable=False, index=True)
+    applies_to = Column(Text, nullable=False, server_default="rider", default="rider")
+    b_every_other = Column(Boolean, nullable=False, server_default="false", default=False)
+    sort_order = Column(Integer, nullable=False, server_default="0", default=0)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+    members = relationship(
+        "ClassConflictMember", cascade="all, delete-orphan", passive_deletes=True, lazy="selectin"
+    )
+
+    __table_args__ = (
+        CheckConstraint("applies_to IN ('rider', 'horse', 'pair')", name="ck_class_conflict_rules_applies_to"),
+    )
+
+
+class ClassConflictMember(Base):
+    """One division or one event in a group of a `ClassConflictRule`."""
+
+    __tablename__ = "class_conflict_members"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    rule_id = Column(UUID(as_uuid=True), ForeignKey("class_conflict_rules.id", ondelete="CASCADE"), nullable=False)
+    side = Column(Text, nullable=False)
+    division_id = Column(UUID(as_uuid=True), ForeignKey("divisions.id", ondelete="CASCADE"), nullable=True)
+    discipline_id = Column(UUID(as_uuid=True), ForeignKey("disciplines.id", ondelete="CASCADE"), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("side IN ('a', 'b')", name="ck_class_conflict_members_side"),
+        CheckConstraint("(division_id IS NULL) <> (discipline_id IS NULL)", name="ck_class_conflict_members_one"),
+        Index(
+            "uq_class_conflict_members",
+            "rule_id",
+            "side",
+            text("COALESCE(division_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            text("COALESCE(discipline_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            unique=True,
+        ),
+    )
 
 class StandardRing(Base):
     __tablename__ = "standard_rings"
@@ -2133,15 +2194,19 @@ class CompanyHorseRiderRules(Base):
     riders_per_horse_each = Column(Boolean, nullable=False, server_default="false")
     riders_per_horse_count = Column(SmallInteger, nullable=True)
     horse_more_than_once = Column(Boolean, nullable=False, server_default="false")
+    # The most classes one horse goes in, whoever rides it: on one show day (by
+    # each class's date) and over the whole show (migration 228). NULL: no limit.
+    classes_per_horse_day = Column(SmallInteger, nullable=True)
+    classes_per_horse_show = Column(SmallInteger, nullable=True)
     updated_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())
 
     __table_args__ = (
         CheckConstraint(
-            "horses_per_rider IN ('none', 'division', 'discipline', 'division_discipline')",
+            "horses_per_rider IN ('none', 'division', 'discipline', 'division_discipline', 'show')",
             name="ck_company_horse_rider_rules_horses_per_rider",
         ),
         CheckConstraint(
-            "riders_per_horse IN ('none', 'division', 'discipline', 'division_discipline')",
+            "riders_per_horse IN ('none', 'division', 'discipline', 'division_discipline', 'show')",
             name="ck_company_horse_rider_rules_riders_per_horse",
         ),
         CheckConstraint(
@@ -2151,6 +2216,14 @@ class CompanyHorseRiderRules(Base):
         CheckConstraint(
             "riders_per_horse_count IS NULL OR riders_per_horse_count BETWEEN 1 AND 99",
             name="ck_company_horse_rider_rules_riders_per_horse_count",
+        ),
+        CheckConstraint(
+            "classes_per_horse_day IS NULL OR classes_per_horse_day BETWEEN 1 AND 99",
+            name="ck_company_horse_rider_rules_classes_per_horse_day",
+        ),
+        CheckConstraint(
+            "classes_per_horse_show IS NULL OR classes_per_horse_show BETWEEN 1 AND 99",
+            name="ck_company_horse_rider_rules_classes_per_horse_show",
         ),
     )
 
@@ -2191,6 +2264,67 @@ class CompanyHorseRiderLimit(Base):
         ),
     )
 
+
+class CompanyClassConflictRule(Base):
+    """An organization's default class conflict (migration 228): the shape of
+    `ClassConflictRule`, its groups keyed to the organization's own lists, and
+    copied onto each new show."""
+
+    __tablename__ = "company_class_conflict_rules"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id = Column(
+        UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    applies_to = Column(Text, nullable=False, server_default="rider", default="rider")
+    b_every_other = Column(Boolean, nullable=False, server_default="false", default=False)
+    sort_order = Column(Integer, nullable=False, server_default="0", default=0)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+    members = relationship(
+        "CompanyClassConflictMember", cascade="all, delete-orphan", passive_deletes=True, lazy="selectin"
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "applies_to IN ('rider', 'horse', 'pair')", name="ck_company_class_conflict_rules_applies_to"
+        ),
+    )
+
+
+class CompanyClassConflictMember(Base):
+    """One of the organization's divisions or events in a group of a
+    `CompanyClassConflictRule`."""
+
+    __tablename__ = "company_class_conflict_members"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    rule_id = Column(
+        UUID(as_uuid=True), ForeignKey("company_class_conflict_rules.id", ondelete="CASCADE"), nullable=False
+    )
+    side = Column(Text, nullable=False)
+    company_division_id = Column(
+        UUID(as_uuid=True), ForeignKey("company_divisions.id", ondelete="CASCADE"), nullable=True
+    )
+    company_discipline_id = Column(
+        UUID(as_uuid=True), ForeignKey("company_disciplines.id", ondelete="CASCADE"), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("side IN ('a', 'b')", name="ck_company_class_conflict_members_side"),
+        CheckConstraint(
+            "(company_division_id IS NULL) <> (company_discipline_id IS NULL)",
+            name="ck_company_class_conflict_members_one",
+        ),
+        Index(
+            "uq_company_class_conflict_members",
+            "rule_id",
+            "side",
+            text("COALESCE(company_division_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            text("COALESCE(company_discipline_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            unique=True,
+        ),
+    )
 
 class ShowCompanyMember(Base):
     """An account that works for a show company. Many to many -- a freelance

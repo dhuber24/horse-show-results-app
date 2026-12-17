@@ -129,13 +129,15 @@ from billing import (
 from database import get_db
 from class_numbers import class_label
 from horse_rider_rules import (
+    EntryFacts,
     EntryRules,
     class_facts,
+    conflict_breaches,
     discipline_names,
+    full_rules,
     picker_limits,
     refusal as horse_rider_refusal,
     rides_several_horses,
-    show_rules,
 )
 from dependencies import INTERNAL_API_KEY, require_authenticated, safe_uuid
 from models import (
@@ -1819,7 +1821,7 @@ async def preview_registration(
     # `horse_rider_rules` answers the POST holds the exhibitor to.
     preview_disciplines = await discipline_names(db, (c.discipline_id for c in classes))
     preview_facts = await class_facts(db, classes)
-    preview_rules = show_rules(show)
+    preview_rules = await full_rules(db, show)
 
     # The horses on this show's registration -- the profile's until the horses
     # step is changed here, its own rows after (migration 145) -- with the
@@ -1882,6 +1884,34 @@ async def preview_registration(
         .where(Class.show_id == show_id, Entry.exhibitor_id == exhibitor.id)
     )
     existing = existing_result.scalars().all()
+
+    # The rider's live entries as the class conflicts read them (migration
+    # 228), so a class one of them rules out is greyed out before it is ticked.
+    rider_entries = [
+        EntryFacts(
+            class_id=e.class_id,
+            exhibitor_id=exhibitor.id,
+            horse_id=e.horse_id,
+            division_id=e.class_.division_id,
+            discipline_id=e.class_.discipline_id,
+            team=is_team_class(e.class_),
+            class_date=e.class_.class_date,
+        )
+        for e in existing
+        if e.status != "WITHDRAWN" and e.class_ is not None
+    ]
+
+    def conflict_reason(c) -> Optional[str]:
+        if not preview_rules.conflicts:
+            return None
+        breaches = conflict_breaches(
+            preview_rules,
+            preview_facts[c.id],
+            EntryFacts(class_id=c.id, exhibitor_id=exhibitor.id, horse_id=None),
+            rider_entries,
+            you=True,
+        )
+        return breaches[0].message if breaches else None
 
     # The clubs team seats ride for, where not the rider's primary (migration 193).
     seat_clubs = await seat_clubs_for(db, [e.id for e in existing])
@@ -2009,6 +2039,10 @@ async def preview_registration(
                 # to count from (`division_ages`) -- or None. The picker greys
                 # the class out with it; the POST refuses the same entry.
                 "age_refusal": age_reason(c.division, view.date_of_birth, show.start_date),
+                # A class this rider's entries rule out under the show's class
+                # conflicts (migration 228) -- those that follow the rider; one
+                # that follows a horse waits for the horse, at the POST.
+                "conflict_refusal": conflict_reason(c),
                 # Which clubs sanction this class, and what that adds to the
                 # entry — not every class at a sanctioned show carries a
                 # sanction fee (migration 113).

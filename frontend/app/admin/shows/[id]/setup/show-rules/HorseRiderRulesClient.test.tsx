@@ -63,6 +63,9 @@ const BODY = {
   limits: [],
   horse_more_than_once: false,
   horse_more_than_once_classes: [],
+  classes_per_horse_day: null,
+  classes_per_horse_show: null,
+  conflicts: [],
 };
 
 type Put = { url: string; body: Record<string, unknown> };
@@ -409,5 +412,121 @@ describe('HorseRiderRulesClient', () => {
     expect(puts.map((p) => p.url)).toEqual(['/api/shows/s1', '/api/shows/s1/horse-rider-rules']);
     expect(puts[0].body).toEqual({ back_number_per: 'pair' });
     expect(puts[1].body).toEqual(BODY);
+  });
+
+  // ── Migration 228 ──────────────────────────────────────────────────────────
+
+  it('sets one number of horses per rider for the whole show', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
+    await user.click(screen.getByLabelText(/^Number of Horses per Rider for the Whole Show/));
+    // One number: there is no "a different number for each" to choose.
+    expect(screen.queryByLabelText(/depends on/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Horses per rider: enter a number for the whole show, or choose No Rules.',
+    );
+    await user.type(screen.getByLabelText('Horses per rider for the whole show'), '3');
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts[0].body).toEqual({ ...BODY, horses_per_rider: 'show', horses_per_rider_count: 3 });
+  });
+
+  it('sets the most classes one horse goes in, a day and for the show; blank is no limit', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
+    expect(screen.getAllByPlaceholderText('No limit')).toHaveLength(2);
+    await user.type(screen.getByLabelText('Most classes one horse goes in on one day'), '4');
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts[0].body).toEqual({ ...BODY, classes_per_horse_day: 4 });
+  });
+
+  it('refuses a classes-per-horse number that is not 1 to 99', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
+    await user.type(screen.getByLabelText('Most classes one horse goes in at this show'), '100');
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toMatch(/1 to 99/);
+  });
+
+  it('adds a class conflict between two groups, for a horse', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
+    await user.click(screen.getByRole('button', { name: 'Add a rule' }));
+    await user.click(screen.getByLabelText('Rule 1, first group: Jr. (11-13)'));
+    // The second group is still empty: not saved.
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts).toHaveLength(0);
+    expect(screen.getByRole('alert').textContent).toMatch(/rule 1: choose a division or event for the second group/);
+    await user.click(screen.getByLabelText('Rule 1, second group: Barrel Racing'));
+    await user.click(screen.getByLabelText('The same horse, whoever rides it'));
+    expect(
+      screen.getByText(
+        'Rule 1: The same horse cannot be shown in both a Jr. class and a Barrel Racing class, whoever rides it',
+      ),
+    ).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts[0].body).toEqual({
+      ...BODY,
+      conflicts: [
+        {
+          applies_to: 'horse',
+          a_division_ids: ['d-jr'],
+          a_discipline_ids: [],
+          b_every_other: false,
+          b_division_ids: [],
+          b_discipline_ids: ['e-barrels'],
+        },
+      ],
+    });
+  });
+
+  it('a conflict with every other class sends no second group, and a division may not be in both', async () => {
+    const user = userEvent.setup();
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={RULES} />);
+    await user.click(screen.getByRole('button', { name: 'Add a rule' }));
+    await user.click(screen.getByLabelText('Rule 1, first group: Sr.'));
+    await user.click(screen.getByLabelText('Rule 1, second group: Sr.'));
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(screen.getByRole('alert').textContent).toMatch(/can't be in both groups/);
+    await user.click(screen.getByLabelText('Every other class'));
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts[0].body).toEqual({
+      ...BODY,
+      conflicts: [
+        {
+          applies_to: 'rider',
+          a_division_ids: ['d-sr'],
+          a_discipline_ids: [],
+          b_every_other: true,
+          b_division_ids: [],
+          b_discipline_ids: [],
+        },
+      ],
+    });
+  });
+
+  it('removes a conflict', async () => {
+    const user = userEvent.setup();
+    const initial = {
+      ...RULES,
+      answered: true,
+      conflicts: [
+        {
+          applies_to: 'rider' as const,
+          a_division_ids: ['d-jr'],
+          a_discipline_ids: [],
+          b_every_other: true,
+          b_division_ids: [],
+          b_discipline_ids: [],
+        },
+      ],
+    };
+    render(<HorseRiderRulesClient showId="s1" backNumberPer="exhibitor" initial={initial} />);
+    expect(screen.getByText('Rule 1: The same rider cannot enter both a Jr. class and any other class')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    expect(puts[0].body.conflicts).toEqual([]);
   });
 });

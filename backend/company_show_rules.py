@@ -33,6 +33,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from division_names import division_key
 from models import (
+    ClassConflictMember,
+    ClassConflictRule,
+    CompanyClassConflictRule,
     CompanyDiscipline,
     CompanyDivision,
     CompanyHorseRiderLimit,
@@ -52,6 +55,8 @@ RULE_COLUMNS = (
     "riders_per_horse_each",
     "riders_per_horse_count",
     "horse_more_than_once",
+    "classes_per_horse_day",
+    "classes_per_horse_show",
 )
 
 #: What an entry in a division needs, on both the show's row and the organization's
@@ -135,7 +140,11 @@ async def adopt_company_rules(
     * Every Horses & Riders number keyed on a matching division, event or
       pair, where the show has no number there yet.
     * With `rules_too`, the organization's Horses & Riders answers, where the
-      show has none of its own yet -- a show made on Step 1 or from a bill.
+      show has none of its own yet -- a show made on Step 1 or from a bill --
+      and its class conflicts (migration 228), each group keeping the
+      divisions and events whose names match. A conflict left with an empty
+      group is not copied. A division added later joins no conflict: which
+      group it belongs in is the office's to say.
 
     Flushes; the caller commits.
     """
@@ -166,6 +175,13 @@ async def adopt_company_rules(
         await db.execute(select(HorseRiderLimit).where(HorseRiderLimit.show_id == show.id))
     ).scalars().all() if company_limits else []
     show_has_rules = (await db.get(HorseRiderRules, show.id)) is not None if rules_too else True
+    company_conflicts = (
+        await db.execute(
+            select(CompanyClassConflictRule)
+            .where(CompanyClassConflictRule.company_id == company_id)
+            .order_by(CompanyClassConflictRule.sort_order, CompanyClassConflictRule.created_at)
+        )
+    ).scalars().all() if rules_too and not show_has_rules else []
 
     db.add_all(apply_company_rules(
         show_id=show.id,
@@ -180,6 +196,7 @@ async def adopt_company_rules(
         new_division_ids=new_divisions,
         new_discipline_ids=new_disciplines,
         rules_too=rules_too,
+        company_conflicts=company_conflicts,
     ))
     await db.flush()
 
@@ -198,6 +215,7 @@ def apply_company_rules(
     new_division_ids,
     new_discipline_ids,
     rules_too: bool,
+    company_conflicts=(),
 ) -> list:
     """`adopt_company_rules` without the database: sets the new divisions' ages
     and requirements in place, and answers the rows to add -- the show's
@@ -236,6 +254,30 @@ def apply_company_rules(
             show_id=show_id,
             **{column: getattr(company_rules, column) for column in RULE_COLUMNS},
         ))
+
+    # The class conflicts, with the answers: each member whose name matches.
+    if rules_too and not show_has_rules:
+        for order, conflict in enumerate(company_conflicts):
+            members = []
+            for m in conflict.members:
+                if m.side == "b" and conflict.b_every_other:
+                    continue
+                if m.company_division_id is not None and m.company_division_id in division_map:
+                    members.append(ClassConflictMember(side=m.side, division_id=division_map[m.company_division_id].id))
+                elif m.company_discipline_id is not None and m.company_discipline_id in discipline_map:
+                    members.append(
+                        ClassConflictMember(side=m.side, discipline_id=discipline_map[m.company_discipline_id].id)
+                    )
+            sides = {m.side for m in members}
+            if "a" not in sides or ("b" not in sides and not conflict.b_every_other):
+                continue
+            added.append(ClassConflictRule(
+                show_id=show_id,
+                applies_to=conflict.applies_to,
+                b_every_other=bool(conflict.b_every_other),
+                sort_order=order,
+                members=members,
+            ))
 
     # The numbers keyed on a division, event or pair just made.
     existing = {(l.rule, l.division_id, l.discipline_id) for l in existing_limits}

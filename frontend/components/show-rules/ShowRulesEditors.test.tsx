@@ -12,13 +12,17 @@ import JudgingEditor from './JudgingEditor';
 const render = (ui: ReactElement) => renderDom(<LayoutModeProvider layout="desktop">{ui}</LayoutModeProvider>);
 const SAVE = /^save$/i;
 
+const PLACES_OFF = 'Off — a class is posted with however many places the judge gives.';
+
 describe('JudgingEditor', () => {
   const OFF: Judging = { places_required: null, ties_must_be_broken: false };
 
-  it('starts with both rules off, managed outside GaitDesk, and nothing to save', () => {
+  it('starts with both rules off and nothing to save', () => {
     render(<JudgingEditor owner="show" initial={OFF} onSave={async (body) => body} />);
-    const off = screen.getAllByLabelText(/^Off — managed outside GaitDesk/) as HTMLInputElement[];
-    expect(off).toHaveLength(2);
+    const off = [
+      screen.getByLabelText(PLACES_OFF),
+      screen.getByLabelText('Off — a tie may stand when the class is posted.'),
+    ] as HTMLInputElement[];
     expect(off.every((radio) => radio.checked)).toBe(true);
     expect((screen.getByRole('button', { name: SAVE }) as HTMLButtonElement).disabled).toBe(true);
   });
@@ -51,7 +55,7 @@ describe('JudgingEditor', () => {
     const user = userEvent.setup();
     const onSave = jest.fn(async (body: Judging) => body);
     render(<JudgingEditor owner="show" initial={{ places_required: 7, ties_must_be_broken: true }} onSave={onSave} />);
-    const [placesOff] = screen.getAllByLabelText(/^Off — managed outside GaitDesk/);
+    const placesOff = screen.getByLabelText(PLACES_OFF);
     await user.click(placesOff);
     await user.click(screen.getByRole('button', { name: SAVE }));
     expect(onSave).toHaveBeenCalledWith({ places_required: null, ties_must_be_broken: true });
@@ -322,11 +326,6 @@ describe('EntryRequirementsEditor', () => {
     expect(
       screen.getByText(
         `For a show in ${year}, a rider's age on December 1, ${year - 1} is their age for all of ${year}.`,
-      ),
-    ).toBeTruthy();
-    expect(
-      screen.getByText(
-        `The dates are shown for a show in ${year}. Each of your shows counts on the same day of its own year, or of the year before it.`,
       ),
     ).toBeTruthy();
   });

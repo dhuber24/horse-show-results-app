@@ -18,6 +18,7 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 | The organization's two pages | `frontend/app/admin/divisions-events/`, `frontend/app/admin/show-rules/`, and what they share in `frontend/app/admin/_lib/` |
 | A list from a CSV file, and the templates | `frontend/lib/list-csv.ts`, `frontend/components/show-rules/ListCsvUpload.tsx` |
 | The show's step | `frontend/app/admin/shows/[id]/setup/show-rules/` |
+| Classes per Horse and Classes That Conflict, in the editor | `frontend/components/show-rules/HorseLimitsSections.tsx` |
 | The editors both share | `frontend/components/show-rules/`, `ListsEditor` in `setup/divisions-events/DivisionsEventsClient.tsx`, `HorseRiderRulesEditor` in `setup/show-rules/HorseRiderRulesClient.tsx` |
 | Types and lines | `frontend/lib/show-rules.ts` |
 
@@ -25,7 +26,9 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 
 | Tab | Rule | Where it lives | What it does |
 | --- | --- | --- | --- |
-| Horses & Riders | Horses per rider, riders per horse, a horse more than once in some classes | `horse_rider_rules`, `horse_rider_limits` (migrations 210, 213–214) | **Refuses** an online entry; the desk may enter anyway (`HORSE_RIDER_RULE`, `overridable`) |
+| Horses & Riders | Horses per rider, riders per horse — by division, event, both, or for the whole show (228) — and a horse more than once in some classes | `horse_rider_rules`, `horse_rider_limits` (migrations 210, 213–214, 228) | **Refuses** an online entry; the desk may enter anyway (`HORSE_RIDER_RULE`, `overridable`) |
+| Horses & Riders | Classes per horse, a day and for the show | `horse_rider_rules.classes_per_horse_day`, `classes_per_horse_show` (migration 228) | **Refuses**, as above |
+| Horses & Riders | Classes that conflict | `class_conflict_rules`, `class_conflict_members` (migration 228) | **Refuses**, as above. Online a class the rider's entries rule out is greyed out beforehand |
 | Horses & Riders | Who a back number belongs to | `shows.back_number_per` | Numbers the show's exhibitors, horses or pairs |
 | Entry Requirements | Membership cards, registration papers | `shows.requires_membership_card_check`, `requires_registration_papers_check` | The desk checks them in person, and GaitDesk flags a missing membership number or horse registration for the bodies the show runs under (`horse_eligibility.py`) |
 | Entry Requirements | Rider ages, per division, and how a rider's age is counted | `divisions.age_min`/`age_max` (typed on Divisions & Events), `divisions.age_as_of` and, for a chosen date, `age_date_month`/`age_date_day`/`age_date_year_before` | **Refuses** a rider outside the ages, or with no date of birth, as Horses & Riders does; the desk may enter anyway. Both class lists grey such a class out beforehand |
@@ -35,10 +38,26 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 | Judging & Results | Places required before a class is posted | `shows.places_required` (1–20, NULL off) | Refuses posting a class short of that depth, capped per card by what the card could place |
 | Judging & Results | Ties must be broken | `shows.ties_must_be_broken` | Refuses posting a pattern or timed class with an unbroken tie for a place |
 
-- **Every rule is off until set, and reads "Off — managed outside GaitDesk".** The one exception is the membership and papers checks, on by default as they were before (migration 160), and Horses & Riders, whose off answer keeps the user's own wording, *No Rules (default) - Nothing will be enforced by GaitDesk*.
+- **Every rule is off until set, and reads "Off — managed outside GaitDesk".** The one exception is the membership and papers checks, on by default as they were before (migration 160), and Horses & Riders, whose off answer keeps the user's own wording, *No Rules (default) - Nothing will be enforced by GaitDesk*. Places Required reads *Off — a class is posted with however many places the judge gives.*, and Ties *Off — a tie may stand when the class is posted.*
 - **Entry Requirements flag; they never refuse** ("fill in, don't gate"). The issues ride back on the entry as `association_warnings`, which both entry screens already show. Horses & Riders and Judging & Results are the rules that refuse, as they did before — and a division's rider ages, below.
 - **A card kind is free text, matched ignoring case, spaces and punctuation** (`card_kind_key`): "Novice Amateur" and "novice amateur" are one card. A card filed before migration 225 carries an upper-case code ("NOVICE_AMATEUR"), which reads as words (`card_kind_label`).
 - **A statement is one kind, whatever its words**: `division_statement`. An entry in a class whose division asks for one ticks one box per distinct statement. `novice_eligibility` stays valid for the rows signed before.
+
+## Whole-show limits, classes per horse, and classes that conflict
+
+**Gaps 1 to 3 of the rules review, built 2026-12-16 on the owner's answers** (migration 228). All three are on the Horses & Riders tab, the organization's and each show's, and refuse as the other Horses & Riders rules do (`backend/horse_rider_rules.py`).
+
+- **Horses per rider and riders per horse take a fifth answer, for the whole show** (`show`): one number counted across every class, "3 horses for the week". It has no "a different number for each".
+- **Classes per horse are two numbers, blank for no limit**: the most classes one horse goes in on one day (each class's `class_date`) and at the show. Whoever rides counts, and every go counts: a horse two riders share in one class goes twice.
+- **A class conflict is "not both group A and group B"**, for the same rider, the same horse, or the same rider on the same horse (`applies_to`). **It works both ways** (the owner's choice): whichever class is entered first rules out the other.
+- **A conflict reads as one sentence, the same in the editor and the refusal** (`conflict_sentence`, the editor's `conflictLine`; the owner's wording, 2026-12-17): *The same rider cannot enter both a W/T class and a Western Pleasure class.* A group is a kind of class (`group_words`: *an Amateur, Youth or Trail class*, divisions first, "a" or "an" by the first letters), and the editor asks in that order: *For* whom, then the first group, then the second.
+- **A group is divisions and events** (the owner's choice, so the organization's page, which has no classes, can set one): a class is in it when its division or its event is listed. "Western Pleasure *in* Youth only" cannot be said.
+- **Group B may be every other class** (`b_every_other`): "walk-trot riders in no other class" is one rule, with no list of the rest.
+- **A division or event cannot be in both groups, and each group needs one** (`conflict_problem`, the same refusals in the editor's `conflictsProblem`). A group emptied later — its divisions and events deleted — leaves the rule doing nothing.
+- **Team classes are not counted** by either rule, as by the other Horses & Riders rules.
+- **Online, a class the rider's own entries rule out is greyed out with the reason** (`conflict_refusal` on the registration preview), as an age is. Only conflicts that follow the rider: one that follows a horse waits for the horse, at the entry.
+- **The check reads every live entry at the show** where one of these rules is on (`Rules.reads_whole_show`), not only the class's division and event.
+- **An organization's conflicts are copied onto a new show with its answers** (Step 1 or a bill), each member whose name matches. One left with an empty group is not copied. A division added to a show later joins no conflict: which group it belongs in is the office's to say.
 
 ## Rider ages
 
@@ -97,7 +116,7 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 
 **Copied, never read live** — as the show defaults of migration 217 are. Changing an organization's rules changes no show that exists.
 
-- **A show made on Step 1** gets the organization's divisions and events (`copy_lists_to_new_show`), with every rule that points at them: per-division requirements, the Horses & Riders rules and their numbers (through an id map), back numbers, the desk checks and Judging & Results.
+- **A show made on Step 1** gets the organization's divisions and events (`copy_lists_to_new_show`), with every rule that points at them: per-division requirements, the Horses & Riders rules and their numbers (through an id map), classes per horse and the class conflicts (migration 228), back numbers, the desk checks and Judging & Results.
 - **A show made from a show bill** keeps the bill's divisions and events. The organization's rules attach wherever a name matches (`adopt_company_rules`), case and punctuation folded as `division_names.division_key` folds them.
 - **A division or event added later** on the show's Divisions & Events step picks up the organization's rules for it when its name matches (`adopt_for_show_id`). Only rows just made are touched: an option the office cleared on an existing division is never put back.
 
@@ -110,7 +129,7 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 | APHA placing depth (7) and broken ties | `places_required`, `ties_must_be_broken`; migration 225 set 7 and on for shows of type APHA |
 | APHA Novice declaration, relationship divisions, card divisions | Per-division statement, relationship and card, the organizer's own |
 | Horse caps (5 working horses, 2 Longe Line) | Horses & Riders |
-| Youth and horse age checks, walk-trot horse sharing | A division's rider ages, as a requirement (2026-12-15); horse ages and cross-class rules are follow-up work |
+| Youth and horse age checks, walk-trot horse sharing | A division's rider ages, as a requirement (2026-12-15); classes that conflict (2026-12-16) for walk-trot and the like. Horse ages are follow-up work |
 | Readiness panels (`/apha-validation`, `/aqha-validation`), show minimums, show categories and judge counts, zone notes, the symbol-system guidance, the results-due calendar | Nothing. Results filing is the office's |
 | `/apha-export` | `GET /shows/{id}/association-export?association=CODE`, for any body the show runs under, behind `ASSOCIATION_EXPORT` |
 | `apha_show_number`, `aqha_show_number`, `apha_zone` | `shows.show_number`, `shows.region` |

@@ -22,7 +22,7 @@
  *   whether ties must be broken.
  */
 import type { BackNumberPer } from '@/lib/back-numbers';
-import type { RuleMode, RuleName } from '@/lib/horse-rider-rules';
+import type { ClassConflict, RuleMode, RuleName } from '@/lib/horse-rider-rules';
 
 /** What every rule reads when it is not set. */
 export const OFF = 'Off — managed outside GaitDesk';
@@ -193,6 +193,11 @@ export type CompanyShowRules = {
     riders_per_horse_count: number | null;
     horse_more_than_once: boolean;
     limits: CompanyLimit[];
+    /** The most classes one horse goes in (migration 228); null, no limit. */
+    classes_per_horse_day: number | null;
+    classes_per_horse_show: number | null;
+    /** Classes that conflict, keyed to the organization's own lists. */
+    conflicts: ClassConflict[];
   };
   entry_requirements: {
     requires_membership_card_check: boolean;

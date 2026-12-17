@@ -31,8 +31,10 @@ from database import get_db
 from dependencies import require_admin_or_show_admin
 from division_ages import valid_day
 from division_names import division_key, division_label
-from horse_rider_rules import MAX_COUNT, MIN_COUNT, NONE
+from horse_rider_rules import BY_SHOW, MAX_COUNT, MIN_COUNT, NONE
 from models import (
+    CompanyClassConflictMember,
+    CompanyClassConflictRule,
     CompanyDiscipline,
     CompanyDivision,
     CompanyHorseRiderLimit,
@@ -41,7 +43,16 @@ from models import (
     StandardDiscipline,
 )
 from routers.disciplines import _infer_score_type
-from routers.horse_rider_rules import _NOUNS, LimitIn, Mode
+from routers.horse_rider_rules import (
+    _NOUNS,
+    MAX_CONFLICTS,
+    ConflictIn,
+    LimitIn,
+    Mode,
+    conflict_members,
+    conflict_out,
+    conflict_problem,
+)
 from routers.my_company import _caller, _commit, _my_company, _name_of
 from schemas import ScoreType
 
@@ -146,6 +157,12 @@ class HorsesRidersIn(BaseModel):
     limits: list[CompanyLimitIn] = Field(default_factory=list, max_length=5000)
     # Only the box: which classes it applies to is each show's own.
     horse_more_than_once: bool = False
+    # The most classes one horse goes in, and the classes that conflict, keyed
+    # to the organization's own lists (migration 228). None keeps the
+    # organization's conflicts as they are.
+    classes_per_horse_day: Optional[int] = Field(default=None, ge=MIN_COUNT, le=MAX_COUNT)
+    classes_per_horse_show: Optional[int] = Field(default=None, ge=MIN_COUNT, le=MAX_COUNT)
+    conflicts: Optional[list[ConflictIn]] = Field(default=None, max_length=MAX_CONFLICTS)
 
 
 #: How a division counts a rider's age against its ages -- `division_ages.py`.
@@ -215,6 +232,14 @@ async def _page(db: AsyncSession, company_id: UUID) -> dict:
         )
     ).scalars().all()
     defaults = await db.get(ShowCompanyShowDefaults, company_id, populate_existing=True)
+    conflicts = (
+        await db.execute(
+            select(CompanyClassConflictRule)
+            .where(CompanyClassConflictRule.company_id == company_id)
+            .order_by(CompanyClassConflictRule.sort_order, CompanyClassConflictRule.created_at)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().all()
 
     def label(d):
         return division_label(d.name, d.age_min, d.age_max)
@@ -248,6 +273,9 @@ async def _page(db: AsyncSession, company_id: UUID) -> dict:
             "riders_per_horse_each": bool(rules.riders_per_horse_each) if rules else False,
             "riders_per_horse_count": rules.riders_per_horse_count if rules else None,
             "horse_more_than_once": bool(rules.horse_more_than_once) if rules else False,
+            "classes_per_horse_day": rules.classes_per_horse_day if rules else None,
+            "classes_per_horse_show": rules.classes_per_horse_show if rules else None,
+            "conflicts": [conflict_out(c, "company_division_id", "company_discipline_id") for c in conflicts],
             "limits": [
                 {
                     "rule": l.rule,
@@ -385,7 +413,7 @@ def _missing_number(body: HorsesRidersIn, division_ids: list[UUID], discipline_i
         mode = getattr(body, rule)
         if mode == NONE:
             continue
-        if not getattr(body, f"{rule}_each"):
+        if mode == BY_SHOW or not getattr(body, f"{rule}_each"):
             if getattr(body, f"{rule}_count") is None:
                 return f"{noun}: enter a number, or choose No Rules."
             continue
@@ -428,6 +456,10 @@ async def put_horses_riders(
     missing = _missing_number(body, division_ids, discipline_ids)
     if missing:
         raise _refuse(422, "MISSING_NUMBER", missing)
+    if body.conflicts is not None:
+        problem = conflict_problem(body.conflicts, set(division_ids), set(discipline_ids), "this organization's lists")
+        if problem:
+            raise _refuse(422, *problem)
 
     rules = await db.get(CompanyHorseRiderRules, company_id)
     if rules is None:
@@ -435,6 +467,21 @@ async def put_horses_riders(
         db.add(rules)
     for column in RULE_COLUMNS:
         setattr(rules, column, getattr(body, column))
+    if body.conflicts is not None:
+        await db.execute(delete(CompanyClassConflictRule).where(CompanyClassConflictRule.company_id == company_id))
+        for order, c in enumerate(body.conflicts):
+            db.add(CompanyClassConflictRule(
+                company_id=company_id,
+                applies_to=c.applies_to,
+                b_every_other=c.b_every_other,
+                sort_order=order,
+                members=[
+                    CompanyClassConflictMember(
+                        side=side, company_division_id=division, company_discipline_id=discipline
+                    )
+                    for side, division, discipline in conflict_members(c)
+                ],
+            ))
     await db.execute(delete(CompanyHorseRiderLimit).where(CompanyHorseRiderLimit.company_id == company_id))
     for limit in body.limits:
         db.add(CompanyHorseRiderLimit(

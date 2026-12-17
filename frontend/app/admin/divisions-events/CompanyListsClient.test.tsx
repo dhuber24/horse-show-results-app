@@ -22,6 +22,9 @@ const EMPTY: CompanyShowRules = {
     riders_per_horse_each: false,
     riders_per_horse_count: null,
     horse_more_than_once: false,
+    classes_per_horse_day: null,
+    classes_per_horse_show: null,
+    conflicts: [],
     limits: [],
   },
   entry_requirements: {

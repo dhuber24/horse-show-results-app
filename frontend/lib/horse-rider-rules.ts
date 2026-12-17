@@ -34,13 +34,35 @@ export function ridesSeveralHorses(c: ClassLike): boolean {
   return individual || c.score_type === 'pattern';
 }
 
-/** How a rule is answered: no rule, or a number by division, by event, or both. */
-export type RuleMode = 'none' | 'division' | 'discipline' | 'division_discipline';
+/** How a rule is answered: no rule, or a number by division, by event, by
+ *  both, or for the whole show (migration 228). */
+export type RuleMode = 'none' | 'division' | 'discipline' | 'division_discipline' | 'show';
 export type RuleName = 'horses_per_rider' | 'riders_per_horse';
 
 /** The two answers, as the show payload carries them (`horse_rider_rules`),
  *  and whether some classes take a horse more than once (migration 213). */
-export type HorseRiderSummary = Record<RuleName, RuleMode> & { horse_more_than_once?: boolean };
+export type HorseRiderSummary = Record<RuleName, RuleMode> & {
+  horse_more_than_once?: boolean;
+  /** The most classes one horse goes in, a day and for the show (migration 228). */
+  classes_per_horse_day?: number | null;
+  classes_per_horse_show?: number | null;
+};
+
+/** Who a class conflict follows (migration 228). */
+export type ConflictAppliesTo = 'rider' | 'horse' | 'pair';
+
+/** Classes that conflict: not both group A and group B, for the same rider,
+ *  horse, or rider on the same horse. Each group is divisions and events;
+ *  `b_every_other` makes group B every class not in A. The ids are a show's,
+ *  or an organization's own on its Show Rules page. */
+export type ClassConflict = {
+  applies_to: ConflictAppliesTo;
+  a_division_ids: string[];
+  a_discipline_ids: string[];
+  b_every_other: boolean;
+  b_division_ids: string[];
+  b_discipline_ids: string[];
+};
 
 /** A refusal from an entry door under these rules -- or a division's ages
  *  (`backend/division_ages.py`), which refuse the same way -- and whether the
@@ -58,6 +80,7 @@ const BY: Record<Exclude<RuleMode, 'none'>, string> = {
   division: 'by division',
   discipline: 'by event',
   division_discipline: 'by division and event',
+  show: 'for the whole show',
 };
 
 /** The Show Rules step's line on the setup checklist: its Horses & Riders
@@ -69,5 +92,9 @@ export function rulesHint(rules: HorseRiderSummary | null, judging: Judging | nu
   const part = (mode: RuleMode, what: string) => (mode === 'none' ? `no ${what} rule` : `${what} ${BY[mode]}`);
   const text = `${part(rules.horses_per_rider, 'horses per rider')}; ${part(rules.riders_per_horse, 'riders per horse')}.`;
   const again = rules.horse_more_than_once ? ' A horse may go more than once in some classes.' : '';
-  return text.charAt(0).toUpperCase() + text.slice(1) + again + judged;
+  const day = rules.classes_per_horse_day;
+  const show = rules.classes_per_horse_show;
+  const most = [day != null ? `${day} a day` : null, show != null ? `${show} for the show` : null].filter(Boolean);
+  const workload = most.length > 0 ? ` A horse goes in at most ${most.join(' and ')} classes.` : '';
+  return text.charAt(0).toUpperCase() + text.slice(1) + again + workload + judged;
 }

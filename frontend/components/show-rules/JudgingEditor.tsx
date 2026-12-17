@@ -6,7 +6,13 @@ import {
   useRegisterStepAutosave,
   useRegisterUnsavedChanges,
 } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
-import { MAX_PLACES_REQUIRED, OFF, type Judging } from '@/lib/show-rules';
+import { MAX_PLACES_REQUIRED, type Judging } from '@/lib/show-rules';
+
+/** What Places Required reads when it is off. */
+const PLACES_OFF = 'Off — a class is posted with however many places the judge gives.';
+
+/** What Ties reads when it is off. */
+const TIES_OFF = 'Off — a tie may stand when the class is posted.';
 import { SaveRow, type RulesOwner } from './parts';
 
 /**
@@ -112,7 +118,7 @@ export default function JudgingEditor({
   const n = placesOf(draft.places);
   const badPlaces = draft.placesOn && (n == null || Number.isNaN(n)) && error != null;
   const placesSummary = !draft.placesOn
-    ? OFF
+    ? PLACES_OFF
     : n == null
       ? 'On — no number yet'
       : Number.isNaN(n)
@@ -138,12 +144,7 @@ export default function JudgingEditor({
               checked={!draft.placesOn}
               onChange={() => set({ placesOn: false })}
             />
-            <span>
-              {OFF}
-              <span className="block text-xs" style={{ color: 'var(--muted)' }}>
-                A class is posted with however many places the judge gives.
-              </span>
-            </span>
+            <span>{PLACES_OFF}</span>
           </label>
           <div className="flex items-center gap-2 flex-wrap text-sm" style={{ color: 'var(--foreground)' }}>
             <label className="flex items-center gap-2">
@@ -181,7 +182,7 @@ export default function JudgingEditor({
       <FoldingSection
         title="Ties"
         hint="In pattern and timed classes, two equal scores or times make a tie."
-        summary={draft.ties ? 'Ties must be broken before a class is posted' : OFF}
+        summary={draft.ties ? 'Ties must be broken before a class is posted' : TIES_OFF}
         open={!folded[TIES]}
         onToggle={toggle(TIES)}
       >
@@ -195,12 +196,7 @@ export default function JudgingEditor({
               checked={!draft.ties}
               onChange={() => set({ ties: false })}
             />
-            <span>
-              {OFF}
-              <span className="block text-xs" style={{ color: 'var(--muted)' }}>
-                A tie may stand when the class is posted.
-              </span>
-            </span>
+            <span>{TIES_OFF}</span>
           </label>
           <label className="flex items-start gap-2 text-sm" style={{ color: 'var(--foreground)' }}>
             <input

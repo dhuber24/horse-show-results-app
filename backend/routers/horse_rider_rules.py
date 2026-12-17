@@ -13,14 +13,98 @@ from class_numbers import class_label
 from database import get_db
 from dependencies import require_admin_or_show_admin
 from division_names import division_label
-from horse_rider_rules import MAX_COUNT, MIN_COUNT, NONE, UNASSIGNED
-from models import Class, Discipline, Division, HorseRiderLimit, HorseRiderRules, Show
+from horse_rider_rules import BY_SHOW, MAX_COUNT, MIN_COUNT, NONE, UNASSIGNED
+from models import (
+    Class,
+    ClassConflictMember,
+    ClassConflictRule,
+    Discipline,
+    Division,
+    HorseRiderLimit,
+    HorseRiderRules,
+    Show,
+)
 from routers.shows import _assert_show_access
 from teams import is_team_class
 
 router = APIRouter(tags=["Horses & Riders"])
 
-Mode = Literal["none", "division", "discipline", "division_discipline"]
+Mode = Literal["none", "division", "discipline", "division_discipline", "show"]
+AppliesTo = Literal["rider", "horse", "pair"]
+
+#: The most class conflicts one show or organization keeps.
+MAX_CONFLICTS = 50
+
+
+class ConflictIn(BaseModel):
+    """Classes that conflict (migration 228): not both group A and group B,
+    for the same rider, horse, or rider on the same horse. Each group is
+    divisions and events; `b_every_other` makes group B every class not in A."""
+
+    applies_to: AppliesTo = "rider"
+    a_division_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    a_discipline_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    b_every_other: bool = False
+    b_division_ids: list[UUID] = Field(default_factory=list, max_length=500)
+    b_discipline_ids: list[UUID] = Field(default_factory=list, max_length=500)
+
+
+def conflict_problem(conflicts: list[ConflictIn], division_ids: set, discipline_ids: set, where: str) -> Optional[tuple[str, str]]:
+    """Why these conflicts cannot be saved -- (code, message) -- or None."""
+    for number, c in enumerate(conflicts, start=1):
+        a = set(c.a_division_ids) | set(c.a_discipline_ids)
+        b = set() if c.b_every_other else set(c.b_division_ids) | set(c.b_discipline_ids)
+        if not a:
+            return "CONFLICT_GROUP_EMPTY", f"Classes that conflict, rule {number}: choose a division or event for the first group."
+        if not c.b_every_other and not b:
+            return (
+                "CONFLICT_GROUP_EMPTY",
+                f"Classes that conflict, rule {number}: choose a division or event for the second group, or every other class.",
+            )
+        if a & b:
+            return (
+                "CONFLICT_GROUP_OVERLAP",
+                f"Classes that conflict, rule {number}: a division or event can't be in both groups.",
+            )
+        divisions = set(c.a_division_ids) | (set() if c.b_every_other else set(c.b_division_ids))
+        disciplines = set(c.a_discipline_ids) | (set() if c.b_every_other else set(c.b_discipline_ids))
+        if not divisions <= division_ids or not disciplines <= discipline_ids:
+            return "UNKNOWN_SCOPE", f"One of those divisions or events is not on {where}."
+    return None
+
+
+def conflict_out(rule, division_key: str = "division_id", discipline_key: str = "discipline_id") -> dict:
+    """A conflict as both Horses & Riders tabs send it."""
+    def ids(side: str, key: str) -> list[str]:
+        return sorted(str(getattr(m, key)) for m in rule.members if m.side == side and getattr(m, key) is not None)
+
+    return {
+        "applies_to": rule.applies_to,
+        "a_division_ids": ids("a", division_key),
+        "a_discipline_ids": ids("a", discipline_key),
+        "b_every_other": bool(rule.b_every_other),
+        "b_division_ids": [] if rule.b_every_other else ids("b", division_key),
+        "b_discipline_ids": [] if rule.b_every_other else ids("b", discipline_key),
+    }
+
+
+def conflict_members(c: ConflictIn) -> list[tuple[str, Optional[UUID], Optional[UUID]]]:
+    """(side, division_id, discipline_id) for each member of a conflict, each once."""
+    out: list = []
+    seen: set = set()
+    sides = [("a", c.a_division_ids, c.a_discipline_ids)]
+    if not c.b_every_other:
+        sides.append(("b", c.b_division_ids, c.b_discipline_ids))
+    for side, divisions, disciplines in sides:
+        for d in divisions:
+            if (side, d, None) not in seen:
+                seen.add((side, d, None))
+                out.append((side, d, None))
+        for d in disciplines:
+            if (side, None, d) not in seen:
+                seen.add((side, None, d))
+                out.append((side, None, d))
+    return out
 
 
 class LimitIn(BaseModel):
@@ -48,6 +132,12 @@ class HorseRiderRulesIn(BaseModel):
     # leaves the ticks as they are.
     horse_more_than_once: bool = False
     horse_more_than_once_classes: Optional[list[UUID]] = Field(default=None, max_length=5000)
+    # The most classes one horse goes in (migration 228): None, no limit.
+    classes_per_horse_day: Optional[int] = Field(default=None, ge=MIN_COUNT, le=MAX_COUNT)
+    classes_per_horse_show: Optional[int] = Field(default=None, ge=MIN_COUNT, le=MAX_COUNT)
+    # Classes that conflict (migration 228), the whole list. None leaves the
+    # show's as they are.
+    conflicts: Optional[list[ConflictIn]] = Field(default=None, max_length=MAX_CONFLICTS)
 
 
 def _refuse(status: int, code: str, message: str) -> HTTPException:
@@ -88,10 +178,18 @@ async def _load(db: AsyncSession, show_id: UUID):
             .execution_options(populate_existing=True)
         )
     ).scalars().all()
-    return show, list(classes), list(divisions), list(disciplines), rules, list(limits)
+    conflicts = (
+        await db.execute(
+            select(ClassConflictRule)
+            .where(ClassConflictRule.show_id == show_id)
+            .order_by(ClassConflictRule.sort_order, ClassConflictRule.created_at)
+            .execution_options(populate_existing=True)
+        )
+    ).scalars().all()
+    return show, list(classes), list(divisions), list(disciplines), rules, list(limits), list(conflicts)
 
 
-def _rules_out(show, classes, divisions, disciplines, rules, limits) -> dict:
+def _rules_out(show, classes, divisions, disciplines, rules, limits, conflicts=()) -> dict:
     """The step's view: the two answers, the numbers, and the divisions,
     events and event-within-division pairs a class runs in -- the only places a
     number can be set. Team classes are counted under their own rules, and
@@ -125,6 +223,14 @@ def _rules_out(show, classes, divisions, disciplines, rules, limits) -> dict:
         "riders_per_horse_each": bool(rules.riders_per_horse_each) if rules else False,
         "riders_per_horse_count": rules.riders_per_horse_count if rules else None,
         "horse_more_than_once": bool(rules.horse_more_than_once) if rules else False,
+        "classes_per_horse_day": rules.classes_per_horse_day if rules else None,
+        "classes_per_horse_show": rules.classes_per_horse_show if rules else None,
+        "conflicts": [conflict_out(c) for c in conflicts],
+        # Every division and event the conflicts may name, classes or not.
+        "all_divisions": [
+            {"id": str(d.id), "name": d.name, "label": label(d)} for d in divisions if d.name != UNASSIGNED
+        ],
+        "all_disciplines": [{"id": str(d.id), "name": d.name} for d in disciplines if d.name != UNASSIGNED],
         "limits": [
             {
                 "rule": l.rule,
@@ -189,6 +295,10 @@ def _missing_number(body: HorseRiderRulesIn, out: dict) -> Optional[str]:
         mode = getattr(body, rule)
         if mode == NONE:
             continue
+        if mode == BY_SHOW:
+            if getattr(body, f"{rule}_count") is None:
+                return f"{noun}: enter a number for the whole show, or choose No Rules."
+            continue
         key, all_of, each = _PLACES[mode]
         if not getattr(body, f"{rule}_each"):
             if getattr(body, f"{rule}_count") is None:
@@ -242,7 +352,7 @@ async def put_horse_rider_rules(
     to when entering, not a reason to scratch anybody.
     """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    show, classes, divisions, disciplines, rules, limits = await _load(db, show_id)
+    show, classes, divisions, disciplines, rules, limits, conflicts = await _load(db, show_id)
 
     class_ids = {c.id for c in classes}
     if body.horse_more_than_once_classes is not None and not set(body.horse_more_than_once_classes) <= class_ids:
@@ -265,6 +375,15 @@ async def put_horse_rider_rules(
     missing = _missing_number(body, _rules_out(show, classes, divisions, disciplines, rules, limits))
     if missing:
         raise _refuse(422, "MISSING_NUMBER", missing)
+    if body.conflicts is not None:
+        problem = conflict_problem(
+            body.conflicts,
+            {d.id for d in divisions if d.name != UNASSIGNED},
+            {d.id for d in disciplines if d.name != UNASSIGNED},
+            "this show",
+        )
+        if problem:
+            raise _refuse(422, *problem)
 
     if rules is None:
         rules = HorseRiderRules(show_id=show_id)
@@ -276,6 +395,23 @@ async def put_horse_rider_rules(
     rules.riders_per_horse_each = body.riders_per_horse_each
     rules.riders_per_horse_count = body.riders_per_horse_count
     rules.horse_more_than_once = body.horse_more_than_once
+    rules.classes_per_horse_day = body.classes_per_horse_day
+    rules.classes_per_horse_show = body.classes_per_horse_show
+    if body.conflicts is not None:
+        await db.execute(delete(ClassConflictRule).where(ClassConflictRule.show_id == show_id))
+        for order, c in enumerate(body.conflicts):
+            db.add(
+                ClassConflictRule(
+                    show_id=show_id,
+                    applies_to=c.applies_to,
+                    b_every_other=c.b_every_other,
+                    sort_order=order,
+                    members=[
+                        ClassConflictMember(side=side, division_id=division, discipline_id=discipline)
+                        for side, division, discipline in conflict_members(c)
+                    ],
+                )
+            )
     if body.horse_more_than_once_classes is not None:
         ticked = set(body.horse_more_than_once_classes)
         for cls in classes:

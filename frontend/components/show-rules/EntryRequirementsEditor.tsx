@@ -425,21 +425,6 @@ export default function EntryRequirementsEditor({
                 })}
               </tbody>
             </table>
-            <ul className="text-xs mt-2 space-y-0.5 list-disc pl-5" style={{ color: 'var(--muted)' }}>
-              <li>
-                A date you choose: a rider&apos;s age on that date is their age for the whole of the show&apos;s year.
-                Choose a date in the year before the show to set the ages for the show&apos;s year: December 1,{' '}
-                {year - 1} sets each rider&apos;s age for all of {year}.
-              </li>
-              <li>The age they turn: the show&apos;s year less the year they were born, whatever their birthday.</li>
-              <li>The show&apos;s first day: their actual age that day, the same for the whole show.</li>
-              {owner === 'organization' && (
-                <li>
-                  The dates are shown for a show in {year}. Each of your shows counts on the same day of its own year,
-                  or of the year before it.
-                </li>
-              )}
-            </ul>
             {aged.length < req.divisions.length && (
               <p className="text-xs mt-2" style={{ color: 'var(--muted)' }}>
                 A division with no rider ages is open to every age, and is not listed here.

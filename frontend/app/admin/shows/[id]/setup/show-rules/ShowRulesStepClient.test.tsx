@@ -19,6 +19,7 @@ const render = (ui: ReactElement) =>
     </LayoutModeProvider>,
   );
 const SAVE = /^save$/i;
+const PLACES_OFF = 'Off — a class is posted with however many places the judge gives.';
 
 const RULES: HorseRiderRules = {
   answered: true,
@@ -111,7 +112,7 @@ describe('ShowRulesStepClient', () => {
     const user = userEvent.setup();
     draw('judging');
     expect((screen.getByLabelText('Places each judge must give') as HTMLInputElement).value).toBe('7');
-    const [placesOff] = screen.getAllByLabelText(/^Off — managed outside GaitDesk/);
+    const placesOff = screen.getByLabelText(PLACES_OFF);
     await user.click(placesOff);
     await user.click(screen.getByRole('button', { name: SAVE }));
     await waitFor(() => expect(calls).toHaveLength(1));
@@ -148,13 +149,13 @@ describe('ShowRulesStepClient', () => {
   it('keeps what a tab saved when it is opened again', async () => {
     const user = userEvent.setup();
     draw('judging');
-    const [placesOff] = screen.getAllByLabelText(/^Off — managed outside GaitDesk/);
+    const placesOff = screen.getByLabelText(PLACES_OFF);
     await user.click(placesOff);
     await user.click(screen.getByRole('button', { name: SAVE }));
     await screen.findByText('Saved.');
     await user.click(screen.getByRole('tab', { name: 'Horses & Riders' }));
     await user.click(screen.getByRole('tab', { name: 'Judging & Results' }));
-    const [off] = screen.getAllByLabelText(/^Off — managed outside GaitDesk/) as HTMLInputElement[];
+    const off = screen.getByLabelText(PLACES_OFF) as HTMLInputElement;
     expect(off.checked).toBe(true);
   });
 });

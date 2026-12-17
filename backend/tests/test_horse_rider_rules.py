@@ -323,6 +323,8 @@ def test_show_rules_and_summary():
         riders_per_horse_each=False,
         riders_per_horse_count=4,
         horse_more_than_once=True,
+        classes_per_horse_day=None,
+        classes_per_horse_show=6,
     )
     limits = [SimpleNamespace(rule=HORSES_PER_RIDER, division_id=JR, discipline_id=None, max_count=2)]
     show = SimpleNamespace(horse_rider_rules=row, horse_rider_limits=limits)
@@ -333,7 +335,10 @@ def test_show_rules_and_summary():
         "horses_per_rider": "division",
         "riders_per_horse": "discipline",
         "horse_more_than_once": True,
+        "classes_per_horse_day": None,
+        "classes_per_horse_show": 6,
     }
+    assert show_rules(show).classes_per_horse_show == 6
     bare = SimpleNamespace(horse_rider_rules=None, horse_rider_limits=[])
     assert show_rules(bare) == NO_RULES and rules_summary(bare) is None
 
@@ -405,6 +410,8 @@ def test_rules_out_lists_where_a_number_can_go():
         riders_per_horse_each=False,
         riders_per_horse_count=3,
         horse_more_than_once=True,
+        classes_per_horse_day=None,
+        classes_per_horse_show=None,
     )
     limits = [SimpleNamespace(rule=HORSES_PER_RIDER, division_id=JR, discipline_id=None, max_count=2)]
     answered = _rules_out(SimpleNamespace(), classes, divisions, disciplines, row, limits)

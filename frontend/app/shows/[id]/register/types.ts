@@ -59,6 +59,10 @@ export type PreviewClass = {
    *  (`backend/division_ages.py`). The list greys the class out with it; the
    *  POST refuses the same entry. Null or absent: open to them. */
   age_refusal?: string | null;
+  /** Why this rider's entries rule it out under the show's class conflicts
+   *  (migration 228) — those that follow the rider; one that follows a horse
+   *  waits for the POST. Greyed out like `age_refusal`. */
+  conflict_refusal?: string | null;
   sanctioning_codes: string[];
   sanction_cents: number;
   /** The show's own per-class fees one entry here would be charged — a "$5

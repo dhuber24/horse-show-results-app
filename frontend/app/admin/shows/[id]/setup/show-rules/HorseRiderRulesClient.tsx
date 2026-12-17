@@ -7,7 +7,15 @@ import BackNumberQuestion, { backNumberLabel, type BackNumberPer } from '@/compo
 import FoldingSection from '@/components/FoldingSection';
 import type { RulesOwner } from '@/components/show-rules/parts';
 import { errorMessage } from '@/lib/api-error';
-import type { RuleMode, RuleName } from '@/lib/horse-rider-rules';
+import type { ClassConflict, RuleMode, RuleName } from '@/lib/horse-rider-rules';
+import {
+  ConflictsSection,
+  WorkloadSection,
+  conflictBody,
+  conflictsProblem,
+  workloadRequest,
+  type Workload,
+} from '@/components/show-rules/HorseLimitsSections';
 import { useTapOrClick } from '@/components/LayoutMode';
 
 /**
@@ -38,6 +46,11 @@ import { useTapOrClick } from '@/components/LayoutMode';
  * classes, and a number per division per event may be left blank — the
  * organization's lists do not say which events run in which divisions, so a
  * blank pair has no limit. Its back number rides with the rules in one save.
+ *
+ * **Three more rules came with migration 228**: a fifth answer to each rule,
+ * a number for the whole show; Classes per Horse, the most classes one horse
+ * goes in a day and for the show; and Classes That Conflict, "not both group A
+ * and group B" for a rider, a horse or a pair (`HorseLimitsSections.tsx`).
  */
 
 const COLORS = {
@@ -88,6 +101,15 @@ export type HorseRiderRules = {
   riders_per_horse_count: number | null;
   /** The box: a horse more than once in the classes ticked (migration 213). */
   horse_more_than_once: boolean;
+  /** The most classes one horse goes in (migration 228); null, no limit. */
+  classes_per_horse_day?: number | null;
+  classes_per_horse_show?: number | null;
+  /** Classes that conflict (migration 228). */
+  conflicts?: ClassConflict[];
+  /** Every division and event a conflict may name, classes or not — a show's.
+   *  An organization's are its `divisions` and `disciplines`. */
+  all_divisions?: Division[];
+  all_disciplines?: Discipline[];
   limits: Limit[];
   divisions: Division[];
   disciplines: Discipline[];
@@ -108,6 +130,9 @@ type Draft = {
   horseAgain: boolean;
   /** The classes ticked under it, sorted — kept while the box is off. */
   againClassIds: string[];
+  /** The most classes one horse goes in, as typed: blank is no limit. */
+  workload: Workload;
+  conflicts: ClassConflict[];
 };
 
 const RULES: RuleName[] = ['horses_per_rider', 'riders_per_horse'];
@@ -117,6 +142,10 @@ const RULES: RuleName[] = ['horses_per_rider', 'riders_per_horse'];
 const AGAIN_LIST = 'horse_more_than_once';
 /** The `folded` key of the back numbers box. */
 const BACK_CARD = 'back_numbers';
+/** The `folded` keys of the Classes per Horse and Classes That Conflict boxes:
+ *  the first part of their problems' keys. */
+const WORKLOAD_CARD = 'workload';
+const CONFLICTS_CARD = 'conflicts';
 
 const keyOf = (rule: RuleName, divisionId: string | null, disciplineId: string | null) =>
   `${rule}|${divisionId ?? ''}|${disciplineId ?? ''}`;
@@ -145,6 +174,11 @@ function draftOf(rules: HorseRiderRules): Draft {
       .filter((c) => c.horse_more_than_once)
       .map((c) => c.id)
       .sort(),
+    workload: {
+      day: rules.classes_per_horse_day == null ? '' : String(rules.classes_per_horse_day),
+      show: rules.classes_per_horse_show == null ? '' : String(rules.classes_per_horse_show),
+    },
+    conflicts: rules.conflicts ?? [],
   };
 }
 
@@ -172,6 +206,7 @@ const COUNT_KEY = (rule: RuleName) => `${rule}|count`;
 
 /** The boxes a choice's list for a number each holds. */
 function listKeysOf(rule: RuleName, mode: Exclude<RuleMode, 'none'>, rules: HorseRiderRules): string[] {
+  if (mode === 'show') return [];
   if (mode === 'division') return rules.divisions.map((d) => keyOf(rule, d.id, null));
   if (mode === 'discipline') return rules.disciplines.map((d) => keyOf(rule, null, d.id));
   return rules.pairs.map((p) => keyOf(rule, p.division_id, p.discipline_id));
@@ -190,7 +225,8 @@ function requestOf(
   for (const rule of RULES) {
     const mode = draft.modes[rule];
     if (mode === 'none') continue;
-    if (!draft.each[rule]) {
+    // The whole show has one number, whatever "a number for each" says.
+    if (!draft.each[rule] || mode === 'show') {
       if (count(draft.counts[rule]) == null)
         return {
           problem: NO_NUMBER(rule, PLACES[mode].all),
@@ -228,10 +264,15 @@ function requestOf(
   for (const rule of RULES) {
     const n = count(draft.counts[rule]);
     if (n != null && Number.isNaN(n)) {
-      if (draft.modes[rule] !== 'none' && !draft.each[rule]) return { problem: NOT_A_NUMBER, key: COUNT_KEY(rule) };
+      if (draft.modes[rule] !== 'none' && (!draft.each[rule] || draft.modes[rule] === 'show'))
+        return { problem: NOT_A_NUMBER, key: COUNT_KEY(rule) };
       counts[rule] = null;
     } else counts[rule] = n;
   }
+  const workload = workloadRequest(draft.workload);
+  if ('problem' in workload) return workload;
+  const conflictProblem = conflictsProblem(draft.conflicts);
+  if (conflictProblem) return conflictProblem;
   return {
     body: {
       horses_per_rider: draft.modes.horses_per_rider,
@@ -243,6 +284,9 @@ function requestOf(
       limits,
       horse_more_than_once: draft.horseAgain,
       horse_more_than_once_classes: draft.againClassIds,
+      classes_per_horse_day: workload.day,
+      classes_per_horse_show: workload.show,
+      conflicts: draft.conflicts.map(conflictBody),
     },
   };
 }
@@ -387,6 +431,7 @@ const PLACES: Record<Exclude<RuleMode, 'none'>, { all: string; each: string }> =
     all: 'all divisions and event types/disciplines',
     each: 'each division and event type/discipline',
   },
+  show: { all: 'the whole show', each: 'the whole show' },
 };
 
 const classes = (n: number) => `${n} class${n === 1 ? '' : 'es'}`;
@@ -558,6 +603,7 @@ function RuleSection({
     division: listKeysOf(rule, 'division', rules),
     discipline: listKeysOf(rule, 'discipline', rules),
     division_discipline: listKeysOf(rule, 'division_discipline', rules),
+    show: [],
   };
   const listKey = (m: RuleMode) => `${rule}:${m}`;
   // An organization's pairs are every division under every event: a blank one
@@ -735,13 +781,34 @@ function RuleSection({
         : `Number of ${noun} per Division and Event Type/Discipline`,
       more: numbers('division_discipline', pairList),
     },
+    {
+      value: 'show',
+      label: `Number of ${noun} for the Whole Show`,
+      detail: 'Counted across every class, whatever its division or event.',
+      more: (
+        <div className="flex items-center gap-3 text-sm">
+          <span style={{ color: COLORS.text }}>
+            {horses
+              ? `Max number of horses one rider may show at ${owner === 'organization' ? 'a' : 'this'} show:`
+              : `Max number of riders who may show one horse at ${owner === 'organization' ? 'a' : 'this'} show:`}
+          </span>
+          <NumberBox
+            id={`${rule}-show-count`}
+            value={draft.counts[rule]}
+            onChange={setCount}
+            aria={`${aria} for the whole show`}
+            flagBlank={flagBlank}
+          />
+        </div>
+      ),
+    },
   ];
 
   // Folded, the choice and its number: "… per Division — 3 for all divisions".
   const chosen = options.find((o) => o.value === mode) ?? options[0];
   let summary = chosen.label;
   if (mode !== 'none') {
-    if (draft.each[rule]) {
+    if (draft.each[rule] && mode !== 'show') {
       summary += ` — a different number for ${PLACES[mode].each}, ${setInList(listKeys[mode])} set`;
     } else {
       const n = count(draft.counts[rule]);
@@ -943,7 +1010,9 @@ export function HorseRiderRulesEditor({
       }
       setSaved(true);
       // Saved, every box folds to its one line (`FoldingSection`).
-      setFolded(Object.fromEntries([BACK_CARD, AGAIN_LIST, ...RULES].map((key) => [key, true])));
+      setFolded(
+        Object.fromEntries([BACK_CARD, AGAIN_LIST, ...RULES, WORKLOAD_CARD, CONFLICTS_CARD].map((key) => [key, true])),
+      );
       persist.afterSave?.();
       return true;
     } catch (e) {
@@ -997,6 +1066,16 @@ export function HorseRiderRulesEditor({
     setDraft((prev) => ({ ...prev, horseAgain: value }));
     // Ticking the box with no classes ticked yet opens the list to tick them in.
     if (value && draft.againClassIds.length === 0) setOpen(AGAIN_LIST, true);
+    setSaved(false);
+    setError(null);
+  };
+  const setWorkload = (workload: Workload) => {
+    setDraft((prev) => ({ ...prev, workload }));
+    setSaved(false);
+    setError(null);
+  };
+  const setConflicts = (conflicts: ClassConflict[]) => {
+    setDraft((prev) => ({ ...prev, conflicts }));
     setSaved(false);
     setError(null);
   };
@@ -1079,6 +1158,24 @@ export function HorseRiderRulesEditor({
           flagBlank={flagBlank}
         />
       ))}
+
+      <WorkloadSection
+        owner={owner}
+        workload={draft.workload}
+        onChange={setWorkload}
+        open={!folded[WORKLOAD_CARD]}
+        onToggle={toggleCard(WORKLOAD_CARD)}
+      />
+
+      <ConflictsSection
+        owner={owner}
+        conflicts={draft.conflicts}
+        onChange={setConflicts}
+        divisions={rules.all_divisions ?? rules.divisions}
+        disciplines={rules.all_disciplines ?? rules.disciplines}
+        open={!folded[CONFLICTS_CARD]}
+        onToggle={toggleCard(CONFLICTS_CARD)}
+      />
 
       <div className="flex items-center gap-3">
         <button
