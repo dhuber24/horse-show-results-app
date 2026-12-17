@@ -274,6 +274,14 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         ],
       },
       {
+        id: 'membership-card',
+        q: 'Which card do I pick when I add a membership?',
+        a: [
+          'The one the association issued you. For AQHA, APHA, PtHA, ApHC and NRHA you pick it from that association\'s own list, so the show office sees the exact card: an APHA Amateur Walk-Trot, not just Amateur. For any other association you can type it in, or leave it blank.',
+          'A card is good for as long as its membership is. If you renew onto a different card, change it on the membership under [My Account](/profile?tab=memberships).',
+        ],
+      },
+      {
         id: 'back-number',
         q: 'How do I get a back number?',
         a: [

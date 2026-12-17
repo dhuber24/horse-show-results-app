@@ -62,7 +62,7 @@ Each design doc holds that subsystem's data model notes, its rules, the reasons 
 | Show companies, office access to a show, plans (Basic / Pro) and paid features, what a plan costs, comps and trials, whose details an office may see, Manage Subscriptions | [docs/design/companies.md](docs/design/companies.md) |
 | Anything that takes a payment online: Stripe, the card fee, GaitDesk's invoices to companies, a company's own Stripe account, Trainer Pro subscriptions | [docs/design/payments.md](docs/design/payments.md) |
 | What GaitDesk enforces at a show: an organization's Divisions & Events and Show Rules pages, the show's Show Rules step, Horses & Riders, Entry Requirements, Judging & Results | [docs/design/show-rules.md](docs/design/show-rules.md) |
-| Associations, memberships and competition cards, staff certifications, the association entries export, class-code catalogs | [docs/design/associations.md](docs/design/associations.md) |
+| Associations, memberships and the card each carries, staff certifications, the association entries export, class-code catalogs | [docs/design/associations.md](docs/design/associations.md) |
 | Roles, accounts, `/welcome`, the profile, exhibitor/trainer/judge records, the Trainer Registry and its plans, horses, horse documents | [docs/design/accounts.md](docs/design/accounts.md) |
 | A migration, or a release to production | [docs/design/operations.md](docs/design/operations.md) and the `release` skill |
 

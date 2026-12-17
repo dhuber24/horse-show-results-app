@@ -32,8 +32,14 @@ def division(**overrides):
     return SimpleNamespace(**values)
 
 
-def card(kind, year=2026):
-    return SimpleNamespace(division=kind, valid_year=year)
+def card(kind, expires=date(2026, 12, 31), *, listed=True):
+    """A membership carrying a card (migration 230): one of the association's
+    own, or -- `listed=False` -- a name typed for a body with no list."""
+    return SimpleNamespace(
+        card=SimpleNamespace(name=kind) if listed else None,
+        card_name=None if listed else kind,
+        expires_at=expires,
+    )
 
 
 def issues(div, *, relationship=None, signed=False, cards=()):
@@ -89,7 +95,7 @@ def test_the_division_statement_tick_and_the_pre_225_one_both_sign():
     assert not wants_statement(None)
 
 
-# ── Competition card ────────────────────────────────────────────────────────
+# ── A card, carried on a membership (migration 230) ─────────────────────────
 
 def test_card_asked_and_none_on_file_is_flagged():
     [issue] = issues(division(required_card="Amateur"))
@@ -98,10 +104,26 @@ def test_card_asked_and_none_on_file_is_flagged():
 
 def test_a_current_card_of_that_kind_satisfies_it():
     assert issues(division(required_card="Amateur"), cards=[card("Amateur")]) == []
+    # A typed one too, for a body with no list.
+    assert issues(division(required_card="Amateur"), cards=[card("amateur", listed=False)]) == []
 
 
-def test_last_years_card_does_not():
-    [issue] = issues(division(required_card="Amateur"), cards=[card("Amateur", 2025)])
+def test_a_card_on_a_membership_that_lapses_before_the_show_ends_does_not():
+    [issue] = issues(division(required_card="Amateur"), cards=[card("Amateur", date(2026, 6, 2))])
+    assert issue["code"] == CARD_REQUIRED
+    # Good through its own last day, and the show's.
+    assert issues(division(required_card="Amateur"), cards=[card("Amateur", LAST_DAY)]) == []
+
+
+def test_a_card_on_a_membership_with_no_expiry_on_file_is_not_called_lapsed():
+    # The desk's membership check reports an unknown expiry on its own line;
+    # this flag is only whether the card is there.
+    assert issues(division(required_card="Amateur"), cards=[card("Amateur", None)]) == []
+
+
+def test_a_membership_with_no_card_does_not():
+    no_card = SimpleNamespace(card=None, card_name=None, expires_at=date(2026, 12, 31))
+    [issue] = issues(division(required_card="Amateur"), cards=[no_card])
     assert issue["code"] == CARD_REQUIRED
 
 
@@ -110,9 +132,9 @@ def test_a_card_of_another_kind_does_not():
     assert issue["code"] == CARD_REQUIRED
 
 
-def test_kinds_match_however_they_were_typed_or_filed():
+def test_kinds_match_however_they_were_typed():
     assert card_kind_key("Novice Amateur") == card_kind_key("NOVICE_AMATEUR") == card_kind_key("novice  amateur")
-    assert holds_card([card("YOUTH_WALK_TROT_11_18")], "Youth Walk-Trot 11-18", LAST_DAY)
+    assert holds_card([card("Amateur Walk-Trot")], "amateur walk trot", LAST_DAY)
 
 
 # ── All three ───────────────────────────────────────────────────────────────

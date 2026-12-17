@@ -68,6 +68,7 @@ from models import (
     SidePotPayout,
     User,
 )
+from membership_cards import card_label, copy_card
 from rider_status import status_label
 from stall_groups import tidy_groups
 
@@ -454,14 +455,32 @@ def field_conflicts(
 
 
 def _membership_text(row) -> str:
-    number = (row.member_number or "").strip() or "no number"
-    return f"{number} · expires {row.expires_at.isoformat()}" if row.expires_at else number
+    parts = [(row.member_number or "").strip() or "no number"]
+    card = card_label(row)
+    if card:
+        parts.append(f"{card} card")
+    if row.expires_at:
+        parts.append(f"expires {row.expires_at.isoformat()}")
+    return " · ".join(parts)
+
+
+def card_choice(keep_row, remove_row) -> Optional[str]:
+    """The card on one association's membership, held by both records
+    (migration 230): `OTHER` where only the other record says which card,
+    `"conflict"` where they name different cards, None otherwise."""
+    kept, other = card_label(keep_row), card_label(remove_row)
+    if other is None or (kept is not None and _same("card_name", kept, other)):
+        return None
+    return OTHER if kept is None else "conflict"
 
 
 def membership_choice(keep_row, remove_row) -> Optional[str]:
     """For one association both records hold a membership with: `OTHER` where
     the kept one is blank and the other is not (filling a blank), None where
-    they agree, and `"conflict"` where both say something different."""
+    they agree, and `"conflict"` where both say something different -- a
+    different card included."""
+    if card_choice(keep_row, remove_row) == "conflict":
+        return "conflict"
     kept_number, other_number = keep_row.member_number, remove_row.member_number
     if _blank(other_number) and remove_row.expires_at is None:
         return None
@@ -942,7 +961,15 @@ async def merge_exhibitors(
         if verdict == OTHER or (
             verdict == "conflict" and choices.get(f"membership.{association_id}") == OTHER
         ):
+            if card_label(row) is None and card_label(held) is not None:
+                # The other's number with no card, over a kept card with no
+                # number: the card is a blank on the other row, filled.
+                copy_card(row, held)
             await db.delete(held)
+        elif card_choice(held, row) == OTHER:
+            # The kept membership stands, and said no card: it takes the other
+            # record's, which is a blank filled, not a disagreement.
+            copy_card(held, row)
     await db.flush()
     duplicates += await _move_unique_children(
         db, ExhibitorRegistration, ("association_id",), keep.id, remove.id

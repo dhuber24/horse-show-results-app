@@ -9,8 +9,9 @@ it was copied from):
 * **A signed statement** (`attestation_text`) -- the organizer's own words, for
   eligibility the app cannot check (points, prize money). Recorded on the entry
   by `attestations.py`, never verified.
-* **A competition card of a named kind** (`required_card`, e.g. "Amateur") --
-  one the exhibitor has on file, current for the show's year.
+* **A card of a named kind** (`required_card`, e.g. "Amateur") -- one a
+  membership the show holds for the exhibitor carries (migration 230), not
+  lapsed before the show ends.
 
 **They flag, they never refuse** -- the same as health paperwork and the
 registration-number flags (`horse_eligibility.py`): a missing answer is the
@@ -76,6 +77,10 @@ CARD_REQUIRED = "CARD_REQUIRED"
 
 _NOT_ALNUM = re.compile(r"[^0-9a-z]+")
 
+#: The longest card kind a division may ask for (`required_card`), and the
+#: longest card name a membership may carry (migration 230).
+MAX_KIND_LENGTH = 60
+
 
 def card_kind_key(kind: Optional[str]) -> str:
     """A card kind as matching compares it: lower case, letters and digits only.
@@ -86,33 +91,32 @@ def card_kind_key(kind: Optional[str]) -> str:
     return _NOT_ALNUM.sub("", (kind or "").casefold())
 
 
-def card_kind_label(kind: str) -> str:
-    """How a stored kind reads. A pre-225 code reads as words."""
-    if kind and kind.isupper():
-        return " ".join(part.capitalize() for part in kind.split("_") if part)
-    return kind or ""
-
-
 def wants_statement(kinds: Iterable[str]) -> bool:
     """Whether the entrant ticked the division's statement."""
     return any(k == STATEMENT_KIND or k in LEGACY_STATEMENT_KINDS for k in kinds or ())
 
 
-def holds_card(cards: Iterable, kind: str, as_of: date) -> bool:
-    """Whether one of these cards is of this kind and good on `as_of`.
+def holds_card(memberships: Iterable, kind: str, as_of: date) -> bool:
+    """Whether one of these memberships carries a card of this kind, good on
+    `as_of`.
 
-    `cards` are rows with `division` (the kind) and `valid_year`. A card is good
-    through 31 December of its year (`competition_cards.is_current`), and
-    `as_of` is the show's last day: the question is whether it covers the show.
+    `memberships` are the rows the show holds for the exhibitor -- its copy's,
+    or the profile's -- each with its card (`membership_cards.card_label`) and
+    `expires_at`. The card replaced the Competition Cards box (migration 230),
+    so it is good while its membership is: `as_of` is the show's last day, and
+    a membership with no expiry on file is not called lapsed -- the desk's
+    membership check reports that standing on its own line.
     """
-    from competition_cards import is_current
+    from membership_cards import card_label
 
     want = card_kind_key(kind)
-    return any(
-        card_kind_key(getattr(card, "division", None)) == want
-        and is_current(getattr(card, "valid_year", 0) or 0, as_of)
-        for card in cards or ()
-    )
+    for membership in memberships or ():
+        if card_kind_key(card_label(membership)) != want:
+            continue
+        expires = getattr(membership, "expires_at", None)
+        if expires is None or expires >= as_of:
+            return True
+    return False
 
 
 def _warning(code: str, message: str, class_id=None) -> dict:
@@ -159,7 +163,8 @@ def entry_issues(
     if card and not holds_card(cards, card, show_last_day or date.today()):
         issues.append(_warning(
             CARD_REQUIRED,
-            f"{name} asks for a current {card} card, and none is on file for the show's year.",
+            f"{name} asks for a current {card} card, and no membership on file "
+            "carries one through the show.",
             class_id,
         ))
     return issues
@@ -181,15 +186,26 @@ def requirements_summary(division) -> Optional[dict]:
     }
 
 
-async def load_cards(db, exhibitor_id) -> list:
-    """The competition cards an exhibitor has on file, for `holds_card`."""
+async def load_cards(db, show_id, exhibitor_id) -> list:
+    """The memberships one show holds for an exhibitor, each with its card, for
+    `holds_card` (migration 230): the show's copy where its memberships step was
+    changed there, the profile's otherwise."""
     from sqlalchemy import select
+    from sqlalchemy.orm import selectinload
 
-    from models import ExhibitorCompetitionCard
+    from models import Exhibitor
+    from registration_profile import ShowExhibitorView, load_copy
 
     if exhibitor_id is None:
         return []
-    result = await db.execute(
-        select(ExhibitorCompetitionCard).where(ExhibitorCompetitionCard.exhibitor_id == exhibitor_id)
-    )
-    return list(result.scalars().all())
+    exhibitor = (
+        await db.execute(
+            select(Exhibitor)
+            .options(selectinload(Exhibitor.registrations))
+            .where(Exhibitor.id == exhibitor_id)
+        )
+    ).scalar_one_or_none()
+    if exhibitor is None:
+        return []
+    copy = await load_copy(show_id, exhibitor_id, db)
+    return list(ShowExhibitorView(exhibitor, copy).registrations or [])

@@ -4,11 +4,6 @@ from typing import Optional, Any, Literal
 from datetime import date, datetime, time
 from uuid import UUID
 
-# The card-year bounds are the rule module's, not this file's: a Field(ge=...)
-# that disagreed with the CHECK constraint would 422 or 500 depending on which
-# one bit first. `competition_cards` imports only from `rules`, which imports
-# nothing from here, so there is no cycle.
-from competition_cards import MAX_CARD_YEAR, MAX_KIND_LENGTH, MIN_CARD_YEAR
 from division_names import division_label
 from terms_acceptance import AcceptsTerms
 
@@ -68,6 +63,24 @@ class AssociationOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class AssociationCardOut(BaseModel):
+    """One card an association issues (migration 230): what the membership
+    picker offers, grouped by the rider status it counts as."""
+    id: UUID
+    name: str
+    # Which of the three rider statuses (migration 229) it counts as; None for
+    # a card nobody rides on (NRHA General, Associate). Read by no rule yet.
+    rider_status: Optional[Literal["youth", "amateur", "open"]] = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AssociationListOut(AssociationOut):
+    """An association as the pickers list it: with the cards it issues, in its
+    own order -- empty for a body whose members type their card's name."""
+    cards: list[AssociationCardOut] = []
 
 
 # ── Venues ─────────────────────────────────────────────────────────────────────
@@ -3028,6 +3041,10 @@ class ExhibitorRegistrationCreate(BaseModel):
     member_number: Optional[str] = Field(default=None, max_length=50)
     # Migration 117. NULL means unknown, not current — see the column comment.
     expires_at: Optional[date] = None
+    # The card they hold (migration 230): one of the association's own, or its
+    # name typed where the body has no list. `membership_cards.resolve_card`.
+    card_id: Optional[UUID] = None
+    card_name: Optional[str] = Field(default=None, max_length=60)
 
 class ExhibitorRegistrationUpdate(BaseModel):
     """Correcting a membership already on file.
@@ -3041,6 +3058,11 @@ class ExhibitorRegistrationUpdate(BaseModel):
     """
     member_number: Optional[str] = Field(default=None, min_length=1, max_length=50)
     expires_at: Optional[date] = None
+    # The card (migration 230). Sent together, as the picker sends them: a card
+    # from the list, a typed name, or both null to say none was given. Left
+    # out, the card stands.
+    card_id: Optional[UUID] = None
+    card_name: Optional[str] = Field(default=None, max_length=60)
 
 
 class ExhibitorRegistrationOut(BaseModel):
@@ -3051,46 +3073,13 @@ class ExhibitorRegistrationOut(BaseModel):
     association_type: Optional[AssociationType] = None
     member_number: Optional[str] = None
     expires_at: Optional[date] = None
+    # The card they hold (migration 230): `card_id` where it is one of the
+    # association's own, and `card_name` as it reads either way. Both None is
+    # "not given".
+    card_id: Optional[UUID] = None
+    card_name: Optional[str] = None
 
     model_config = ConfigDict(from_attributes=True)
-
-# ── Exhibitor Competition Cards ────────────────────────────────
-
-class ExhibitorCompetitionCardCreate(BaseModel):
-    """Migration 134. No expiry field, deliberately -- see `competition_cards`.
-
-    The card runs to 31 December of `valid_year`; a date on the request would be
-    a second, editable copy of a rule the app already knows.
-    """
-    association_id: UUID
-    # The card's kind in the office's words, e.g. "Amateur" (free text since
-    # migration 225); matched against `divisions.required_card`.
-    division: str = Field(min_length=1, max_length=MAX_KIND_LENGTH)
-    valid_year: int = Field(ge=MIN_CARD_YEAR, le=MAX_CARD_YEAR)
-    card_number: Optional[str] = Field(default=None, max_length=50)
-
-
-class ExhibitorCompetitionCardUpdate(BaseModel):
-    """Renewing is raising the year -- that is the whole annual renewal."""
-    valid_year: Optional[int] = Field(default=None, ge=MIN_CARD_YEAR, le=MAX_CARD_YEAR)
-    card_number: Optional[str] = Field(default=None, max_length=50)
-
-
-class ExhibitorCompetitionCardOut(BaseModel):
-    id: UUID
-    association_id: UUID
-    association_code: str
-    association_name: str
-    division: str
-    division_label: str
-    valid_year: int
-    card_number: Optional[str] = None
-    #: Derived, never stored: 31 December of `valid_year`. On the payload so a
-    #: screen prints the date without restating the rule in TypeScript.
-    expires_at: date
-
-    model_config = ConfigDict(from_attributes=True)
-
 
 # ── Staff association certifications ──────────────────────────────────────────
 #
@@ -3568,6 +3557,10 @@ class VerificationCheckOut(BaseModel):
     association_id: Optional[UUID] = None
     association_code: Optional[str] = None
     association_name: Optional[str] = None
+    # A membership's card (migration 230), shown beside the number so the
+    # office knows an Amateur from an Amateur Walk-Trot. Not part of what is
+    # signed off: changing it leaves a sign-off standing.
+    card: Optional[str] = None
     # Populated once signed off; verified_value is what was on file at the time,
     # and differs from current_value exactly when the check has gone stale.
     verification_id: Optional[UUID] = None

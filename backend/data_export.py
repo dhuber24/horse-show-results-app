@@ -107,7 +107,6 @@ BASE_FIELDS = [
     _field("zip", "Zip code", "exhibitor"),
     _field("email", "Email", "exhibitor"),
     _field("phone", "Phone", "exhibitor"),
-    _field("competition_cards", "Competition cards", "memberships"),
     _field("horse_name", "Horse", "horse", default=True),
     _field("horse_id", "GaitDesk horse ID", "horse", default=True),
     _field("barn_name", "Barn name", "horse"),
@@ -154,6 +153,12 @@ def _member_key(code: str) -> str:
 
 def _member_expires_key(code: str) -> str:
     return f"member_expires:{code}"
+
+
+def _member_card_key(code: str) -> str:
+    """The card a membership carries (migration 230), which replaced the
+    Competition cards column."""
+    return f"member_card:{code}"
 
 
 def _registration_key(code: str) -> str:
@@ -211,12 +216,15 @@ def fields_for(record: dict) -> list[dict]:
     extras = record["export"]
     member_held: set = set()
     expiry_held: set = set()
+    card_held: set = set()
     for person in extras["exhibitors"].values():
         for association_id, membership in person["memberships"].items():
             if membership.get("number"):
                 member_held.add(association_id)
             if membership.get("expires_at"):
                 expiry_held.add(association_id)
+            if membership.get("card"):
+                card_held.add(association_id)
     registered: set = {
         association_id
         for horse in extras["horses"].values()
@@ -238,6 +246,9 @@ def fields_for(record: dict) -> list[dict]:
                 "memberships",
                 default=body["id"] in expiry_held,
             )
+        )
+        member_fields.append(
+            _field(_member_card_key(code), f"{code} card", "memberships", default=body["id"] in card_held)
         )
         registration_fields.append(
             _field(
@@ -314,7 +325,6 @@ def _entry_cells(record: dict, entry: dict, bodies: list[dict]) -> dict:
         "zip": person.get("zip"),
         "email": person.get("email"),
         "phone": person.get("phone"),
-        "competition_cards": _joined(person.get("competition_cards", ())),
         "horse_name": entry["horse_name"],
         "horse_id": str(entry["horse_id"]) if entry["horse_id"] else None,
         "barn_name": horse.get("barn_name"),
@@ -332,6 +342,7 @@ def _entry_cells(record: dict, entry: dict, bodies: list[dict]) -> dict:
         membership = memberships.get(body["id"], {})
         cells[_member_key(body["code"])] = membership.get("number")
         cells[_member_expires_key(body["code"])] = membership.get("expires_at")
+        cells[_member_card_key(body["code"])] = membership.get("card")
         cells[_registration_key(body["code"])] = registrations.get(body["id"])
     return cells
 

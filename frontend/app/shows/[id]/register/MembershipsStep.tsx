@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import ExhibitorRegistrations, { type Registration } from '@/components/ExhibitorRegistrations';
 import type { ProfileChecklistItem } from './types';
@@ -87,19 +86,9 @@ export default function MembershipsStep({
         onRegistrationsChanged={() => router.refresh()}
       />
 
-      {/* A competition card is not a membership — it says which division you
-          may enter, and it is bought again every January. Linked rather than
-          asked for here: nothing on an entry is refused over one, and a second
-          list under this one would make an optional step look like two.
-          Continuing is the section's own Next button below, so there is no
-          second one here. */}
-      <Link
-        href="/profile?tab=memberships"
-        className="text-sm hover:underline inline-block"
-        style={{ color: 'var(--accent)' }}
-      >
-        Competition cards →
-      </Link>
+      {/* The card each membership carries is picked on it (migration 230):
+          there is no separate Competition Cards list to send anybody to.
+          Continuing is the section's own Next button below. */}
     </div>
   );
 }

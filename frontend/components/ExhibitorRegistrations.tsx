@@ -2,8 +2,21 @@
 
 import { useState, useEffect } from 'react';
 import { TapOrClick } from '@/components/LayoutMode';
+import {
+  cardBody,
+  groupCards,
+  MAX_CARD_NAME_LENGTH,
+  type AssociationCard,
+} from '@/lib/membership-cards';
 
-interface Association { id: string; code: string; name: string; association_type: 'breed' | 'club' | 'saddle_club'; }
+interface Association {
+  id: string;
+  code: string;
+  name: string;
+  association_type: 'breed' | 'club' | 'saddle_club';
+  /** The cards it issues (migration 230); empty where its members type theirs. */
+  cards?: AssociationCard[];
+}
 export interface Registration {
   id: string;
   association_id: string;
@@ -18,6 +31,13 @@ export interface Registration {
   member_number: string | null;
   /** When it lapses. null means unknown, not current (migration 117). */
   expires_at: string | null;
+  /**
+   * The card they hold (migration 230): `card_id` where it is one of the
+   * association's own, `card_name` as it reads either way. Both null is "not
+   * given".
+   */
+  card_id?: string | null;
+  card_name?: string | null;
 }
 interface Certificate {
   id: string;
@@ -35,9 +55,9 @@ interface Props {
   onCertificateUploaded?: (cert: Certificate) => void;
   onCertificateDeleted?: (certId: string) => void;
   /**
-   * The list after an add, an edit or a removal. The Competition Cards section
-   * below reads it: a card is issued to a member, so adding an APHA membership
-   * has to make the card picker appear without a page reload.
+   * The list after an add, an edit or a removal, for a parent that shows
+   * something from it: the welcome step's Continue or Skip, and the show
+   * registration step's refresh of its checklist.
    */
   onRegistrationsChanged?: (regs: Registration[]) => void;
   /**
@@ -121,7 +141,9 @@ export default function ExhibitorRegistrations({
   const regsUrl = registrationsUrl ?? `/api/exhibitors/${exhibitorId}/registrations`;
   const [regs, setRegs] = useState<Registration[]>(initialRegistrations ?? []);
   const [associations, setAssociations] = useState<Association[]>([]);
-  const [newReg, setNewReg] = useState({ association_id: '', member_number: '', expires_at: '' });
+  const [newReg, setNewReg] = useState({
+    association_id: '', member_number: '', expires_at: '', card_id: '', card_name: '',
+  });
   const [saving, setSaving] = useState(false);
   const [confirmDeleteRegId, setConfirmDeleteRegId] = useState<string | null>(null);
   const [deletingRegId, setDeletingRegId] = useState<string | null>(null);
@@ -142,6 +164,12 @@ export default function ExhibitorRegistrations({
   const [expiryEditFor, setExpiryEditFor] = useState<string | null>(null); // registration id
   const [expiryDraft, setExpiryDraft] = useState('');
   const [savingExpiryFor, setSavingExpiryFor] = useState<string | null>(null);
+
+  // Saying, or changing, which card a membership carries (migration 230). A row
+  // filed before cards were asked for has none, and its exhibitor adds it here.
+  const [cardEditFor, setCardEditFor] = useState<string | null>(null); // registration id
+  const [cardDraft, setCardDraft] = useState({ card_id: '', card_name: '' });
+  const [savingCardFor, setSavingCardFor] = useState<string | null>(null);
 
   useEffect(() => {
     fetch('/api/associations').then((r) => r.json()).then(setAssociations).catch(() => {});
@@ -181,6 +209,20 @@ export default function ExhibitorRegistrations({
   // riders by name, so the membership is the club and nothing else.
   const numberOptional = selectedAssociation?.association_type === 'saddle_club';
 
+  /**
+   * The card (migration 230): picked from the association's own list where it
+   * has one, and then required — the office needs to know an Amateur from an
+   * Amateur Walk-Trot. Typed, and optional, for any other body but a saddle
+   * club, whose membership is the club and nothing else.
+   */
+  const cardsFor = (associationId: string) =>
+    associations.find((a) => a.id === associationId)?.cards ?? [];
+  const isSaddleClub = (reg: Pick<Registration, 'association_id' | 'association_type'>) =>
+    (reg.association_type ?? associations.find((a) => a.id === reg.association_id)?.association_type) === 'saddle_club';
+  const selectedCards = selectedAssociation?.cards ?? [];
+  const cardRequired = selectedCards.length > 0;
+  const cardTyped = !!selectedAssociation && !cardRequired && !numberOptional;
+
   const handleAddReg = async () => {
     if (!newReg.association_id || (!numberOptional && !newReg.member_number.trim())) {
       setError(newReg.association_id ? 'Enter a membership ID.' : 'Select an association or club.');
@@ -192,6 +234,10 @@ export default function ExhibitorRegistrations({
       );
       return;
     }
+    if (cardRequired && !newReg.card_id) {
+      setError(`Pick the card you hold with ${selectedAssociation?.code}.`);
+      return;
+    }
     setSaving(true);
     setError(null);
     const res = await fetch(regsUrl, {
@@ -201,13 +247,14 @@ export default function ExhibitorRegistrations({
         association_id: newReg.association_id,
         member_number: newReg.member_number.trim() || null,
         expires_at: newReg.expires_at || null,
+        ...cardBody(newReg.card_id, cardTyped ? newReg.card_name : ''),
       }),
     });
     setSaving(false);
     if (res.ok) {
       const created = await res.json();
       commitRegs([...regs, created]);
-      setNewReg({ association_id: '', member_number: '', expires_at: '' });
+      setNewReg({ association_id: '', member_number: '', expires_at: '', card_id: '', card_name: '' });
     } else {
       const err = await res.json().catch(() => ({}));
       setError(err.detail ?? 'Failed to save membership ID.');
@@ -247,6 +294,42 @@ export default function ExhibitorRegistrations({
     } else {
       const err = await res.json().catch(() => ({}));
       setError(err.detail ?? 'Failed to save the expiry date.');
+    }
+  };
+
+  const openCardEdit = (reg: Registration) => {
+    const listed = cardsFor(reg.association_id).some((c) => c.id === reg.card_id);
+    setCardDraft({
+      card_id: listed ? (reg.card_id ?? '') : '',
+      card_name: cardsFor(reg.association_id).length > 0 ? '' : (reg.card_name ?? ''),
+    });
+    setCardEditFor(reg.id);
+    setError(null);
+  };
+
+  const handleSaveCard = async (reg: Registration) => {
+    const listed = cardsFor(reg.association_id).length > 0;
+    if (listed && !cardDraft.card_id) {
+      setError(`Pick the card you hold with ${reg.association_code}.`);
+      return;
+    }
+    setSavingCardFor(reg.id);
+    setError(null);
+    const res = await fetch(`${regsUrl}/${reg.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(cardBody(cardDraft.card_id, listed ? '' : cardDraft.card_name)),
+    });
+    setSavingCardFor(null);
+    if (res.ok) {
+      const updated: Registration = await res.json();
+      // Matched on the association, as the expiry is: a show's registration
+      // answers with its own row.
+      commitRegs(regs.map((r) => (r.association_id === updated.association_id ? updated : r)));
+      setCardEditFor(null);
+    } else {
+      const err = await res.json().catch(() => ({}));
+      setError(err.detail ?? 'Failed to save the card.');
     }
   };
 
@@ -305,6 +388,10 @@ export default function ExhibitorRegistrations({
             const memberStyle = MEMBERSHIP_STATUS_STYLE[memberStatus];
             const expiryMissing = memberStatus === 'unknown' && isBreed(reg);
             const isEditingExpiry = expiryEditFor === reg.id;
+            const rowCards = cardsFor(reg.association_id);
+            const showCard = rowCards.length > 0 || !isSaddleClub(reg);
+            const cardMissing = rowCards.length > 0 && !reg.card_id;
+            const isEditingCard = cardEditFor === reg.id;
 
             return (
               <li key={reg.id} className="rounded-lg border p-3 space-y-2" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--background)' }}>
@@ -379,6 +466,73 @@ export default function ExhibitorRegistrations({
                     </div>
                   )}
                 </div>
+
+                {/* The card (migration 230): which one they hold, so the office
+                    knows an Amateur from an Amateur Walk-Trot. Its own line,
+                    as the expiry is: a membership can be current with no card
+                    said, which is what a row filed before cards were asked
+                    for looks like. */}
+                {showCard && (
+                <div className="border-t pt-2" style={{ borderColor: 'var(--bg-subtle)' }}>
+                  {isEditingCard ? (
+                    <div className="flex flex-wrap items-end gap-2">
+                      <div className="flex-1 min-w-[160px]">
+                        <label htmlFor={`card-${reg.id}`} className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>
+                          {rowCards.length > 0 ? `${reg.association_code} card` : 'Card (optional)'}
+                        </label>
+                        {rowCards.length > 0 ? (
+                          <select id={`card-${reg.id}`} value={cardDraft.card_id}
+                            onChange={(e) => setCardDraft({ card_id: e.target.value, card_name: '' })}
+                            className="w-full border rounded px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }}>
+                            <option value="">Which card?</option>
+                            {groupCards(rowCards).map((group) => (
+                              <optgroup key={group.label} label={group.label}>
+                                {group.cards.map((card) => (
+                                  <option key={card.id} value={card.id}>{card.name}</option>
+                                ))}
+                              </optgroup>
+                            ))}
+                          </select>
+                        ) : (
+                          <input id={`card-${reg.id}`} value={cardDraft.card_name}
+                            maxLength={MAX_CARD_NAME_LENGTH}
+                            placeholder="e.g. Amateur"
+                            onChange={(e) => setCardDraft({ card_id: '', card_name: e.target.value })}
+                            className="w-full border rounded px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }} />
+                        )}
+                      </div>
+                      <button onClick={() => handleSaveCard(reg)}
+                        disabled={savingCardFor === reg.id || (rowCards.length > 0 && !cardDraft.card_id)}
+                        title={rowCards.length > 0 && !cardDraft.card_id ? `Pick the card you hold with ${reg.association_code}` : undefined}
+                        className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
+                        {savingCardFor === reg.id ? 'Saving…' : 'Save'}
+                      </button>
+                      <button onClick={() => setCardEditFor(null)}
+                        className="px-3 py-1.5 rounded text-xs border"
+                        style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <span className="text-xs" style={{ color: cardMissing ? 'var(--error)' : 'var(--muted)' }}>
+                        {reg.card_name ? (
+                          <>Card: <span className="font-medium" style={{ color: 'var(--foreground)' }}>{reg.card_name}</span></>
+                        ) : cardMissing ? 'Which card? Not given yet' : 'No card given'}
+                      </span>
+                      <button onClick={() => openCardEdit(reg)}
+                        className="text-xs font-medium hover:underline"
+                        style={{ color: cardMissing ? 'var(--error)' : 'var(--accent)' }}
+                        title={cardMissing
+                          ? `The show office needs to know which ${reg.association_code} card you hold`
+                          : 'Change the card this membership carries'}>
+                        {reg.card_name ? 'Change card' : 'Add card'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+                )}
 
                 {/* Certificate status */}
                 {showCertificates && (
@@ -479,7 +633,8 @@ export default function ExhibitorRegistrations({
         <div className="flex flex-wrap gap-2 items-end pt-1">
           <div className="flex-1 min-w-[140px]">
             <select value={newReg.association_id}
-              onChange={(e) => setNewReg((p) => ({ ...p, association_id: e.target.value }))}
+              aria-label="Association or club"
+              onChange={(e) => setNewReg((p) => ({ ...p, association_id: e.target.value, card_id: '', card_name: '' }))}
               className="w-full border rounded px-3 py-2 text-sm">
               <option value="">Association or club…</option>
               {availableAssociations.filter((a) => a.association_type !== 'saddle_club').map((st) => (
@@ -495,6 +650,41 @@ export default function ExhibitorRegistrations({
               )}
             </select>
           </div>
+          {/* The card (migration 230), as soon as the body is known: picked
+              from its list where it has one, typed where it has none. */}
+          {cardRequired && (
+            <div className="flex-1 min-w-[160px]">
+              <label htmlFor="new-membership-card" className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>
+                Card *
+              </label>
+              <select id="new-membership-card" value={newReg.card_id} required
+                onChange={(e) => setNewReg((p) => ({ ...p, card_id: e.target.value }))}
+                className="w-full border rounded px-3 py-2 text-sm"
+                style={!newReg.card_id ? { borderColor: 'var(--error)' } : undefined}
+                title={`Required: the show office needs to know which ${selectedAssociation?.code} card you hold`}>
+                <option value="">Which card?</option>
+                {groupCards(selectedCards).map((group) => (
+                  <optgroup key={group.label} label={group.label}>
+                    {group.cards.map((card) => (
+                      <option key={card.id} value={card.id}>{card.name}</option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            </div>
+          )}
+          {cardTyped && (
+            <div className="flex-1 min-w-[140px]">
+              <label htmlFor="new-membership-card-name" className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>
+                Card (optional)
+              </label>
+              <input id="new-membership-card-name" value={newReg.card_name}
+                maxLength={MAX_CARD_NAME_LENGTH}
+                placeholder="e.g. Amateur"
+                onChange={(e) => setNewReg((p) => ({ ...p, card_name: e.target.value }))}
+                className="w-full border rounded px-3 py-2 text-sm" />
+            </div>
+          )}
           <div className="flex-1 min-w-[120px]">
             <input value={newReg.member_number}
               onChange={(e) => setNewReg((p) => ({ ...p, member_number: e.target.value }))}

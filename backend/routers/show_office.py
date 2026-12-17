@@ -120,6 +120,7 @@ from registration_profile import (
     take_details,
 )
 from show_associations import asked_of, show_associations
+from membership_cards import card_label
 from club_points import competing_club_ids
 
 router = APIRouter(prefix="/shows/{show_id}", tags=["Show Office"])
@@ -394,6 +395,7 @@ def _build_check(
     association=None,
     expires_at=None,
     as_of=None,
+    card=None,
 ) -> dict:
     """One line on the check-in sheet.
 
@@ -433,6 +435,10 @@ def _build_check(
         "association_id": association.id if association else None,
         "association_code": association.code if association else None,
         "association_name": association.name if association else None,
+        # A membership's card (migration 230), beside the number: the office
+        # needs an Amateur told from an Amateur Walk-Trot. Not part of what is
+        # signed off, so changing it leaves the sign-off standing.
+        "card": card,
         "verification_id": verification.id if verification else None,
         "verified_value": verification.verified_value if verification else None,
         "verified_by_name": verification.verified_by_name if verification else None,
@@ -576,6 +582,7 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
                 reg.association,
                 expires_at=reg.expires_at,
                 as_of=show.end_date,
+                card=card_label(reg),
             )))
 
         horses_out = []

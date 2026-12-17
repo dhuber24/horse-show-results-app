@@ -23,7 +23,6 @@ from routers.people import (
     get_exhibitor_created_horses,
     get_exhibitor_my_horses,
     get_exhibitor_owned_horses,
-    list_exhibitor_competition_cards,
     list_exhibitor_names,
     list_exhibitor_registrations,
     list_users_by_role,
@@ -86,7 +85,6 @@ OWNER = str(uuid4())
 STRANGER = str(uuid4())
 OWN_RECORDS = [
     list_exhibitor_registrations,
-    list_exhibitor_competition_cards,
     get_exhibitor_owned_horses,
     get_exhibitor_created_horses,
 ]

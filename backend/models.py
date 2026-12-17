@@ -37,6 +37,16 @@ judge_associations = Table(
 )
 
 
+#: A rider's status (migration 229): `rider_status.py`. One CHECK for the
+#: rider's own answer and the show's copy of it; one for the statuses a
+#: division lets in -- NULL is every status, and an empty list is refused.
+RIDER_STATUS_CHECK = "rider_status IS NULL OR rider_status IN ('youth', 'amateur', 'open')"
+RIDER_STATUSES_CHECK = (
+    "rider_statuses IS NULL OR (cardinality(rider_statuses) > 0 "
+    "AND rider_statuses <@ ARRAY['youth', 'amateur', 'open']::TEXT[])"
+)
+
+
 class Association(Base):
     """A sanctioning/registry body a horse or person can be affiliated with.
 
@@ -47,8 +57,8 @@ class Association(Base):
     are different facts.
 
     `association_type` splits the registry two ways:
-      - 'breed' — breed registries (AQHA, APHA, ApHC, FQHR)
-      - 'club'  — club/sanctioning bodies (NSBA, WSCA)
+      - 'breed' — breed registries (AQHA, APHA, ApHC, FQHR, PtHA)
+      - 'club'  — club/sanctioning bodies (NSBA, WSCA, NRHA)
       - 'saddle_club' — a local club a rider belongs to and rides for (migration
         193): WSCA's member saddle clubs. Kept out of every list that means a
         sanctioning body, which reads 'club'. The show office may add one.
@@ -78,6 +88,58 @@ class Association(Base):
     created_by_user_id = Column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+
+    # The cards it issues, in its own order (migration 230); empty for a body
+    # with no list, whose members type their card's name. Loaded only where
+    # asked for (`selectinload`): associations are read everywhere, the cards
+    # by the few screens that offer them.
+    cards = relationship(
+        "AssociationCard",
+        order_by="AssociationCard.sort_order",
+        lazy="raise",
+        viewonly=True,
+    )
+
+
+class AssociationCard(Base):
+    """One card an association issues to an exhibitor: AQHA's General, Amateur
+    or Youth; APHA's Amateur Walk-Trot (migration 230).
+
+    The exhibitor picks theirs when they add a membership, so the show office
+    sees the exact card rather than just "a member". Each association's list is
+    the one its own pages give; a body with none (NSBA, WSCA, a saddle club)
+    takes the card's name as typed text instead (`card_name` on the membership).
+
+    `rider_status` is which of the three rider statuses (migration 229) the card
+    counts as, NULL for one nobody rides on (NRHA General, Associate). No rule
+    reads it yet. Never deleted: a card an association retires is made
+    inactive, so a membership that holds it still says which card it was.
+    """
+    __tablename__ = "association_cards"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    association_id = Column(
+        UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False
+    )
+    name = Column(Text, nullable=False)
+    rider_status = Column(Text, nullable=True)
+    sort_order = Column(Integer, nullable=False, server_default="0")
+    is_active = Column(Boolean, nullable=False, server_default="true")
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        UniqueConstraint("association_id", "name", name="uq_association_cards_association_name"),
+        CheckConstraint(RIDER_STATUS_CHECK, name="ck_association_cards_rider_status"),
+        CheckConstraint("length(btrim(name)) BETWEEN 1 AND 60", name="ck_association_cards_name"),
+    )
+
+
+#: A membership holds one of its association's cards or a typed card name --
+#: never both -- and a typed name is 1 to 60 characters (migration 230).
+MEMBERSHIP_CARD_CHECK = (
+    "(card_id IS NULL OR card_name IS NULL) "
+    "AND (card_name IS NULL OR length(btrim(card_name)) BETWEEN 1 AND 60)"
+)
 
 
 class ShowType(Base):
@@ -635,15 +697,6 @@ class Discipline(Base):
 
 
 #: A division's age date is a real day of the year (Feb 29 allowed): migration 225.
-#: A rider's status (migration 229): `rider_status.py`. One CHECK for the
-#: rider's own answer and the show's copy of it; one for the statuses a
-#: division lets in -- NULL is every status, and an empty list is refused.
-RIDER_STATUS_CHECK = "rider_status IS NULL OR rider_status IN ('youth', 'amateur', 'open')"
-RIDER_STATUSES_CHECK = (
-    "rider_statuses IS NULL OR (cardinality(rider_statuses) > 0 "
-    "AND rider_statuses <@ ARRAY['youth', 'amateur', 'open']::TEXT[])"
-)
-
 AGE_DATE_CHECK = (
     "age_date_month BETWEEN 1 AND 12 AND age_date_day BETWEEN 1 AND "
     "CASE WHEN age_date_month = 2 THEN 29 WHEN age_date_month IN (4, 6, 9, 11) THEN 30 ELSE 31 END"
@@ -1612,22 +1665,40 @@ class ExhibitorRegistration(Base):
     # current. Judged against the show's end date wherever it is read — never
     # against today, the same rule health paperwork follows.
     expires_at = Column(Date, nullable=True)
+    # The card they hold (migration 230): one of the association's own
+    # (`association_cards`), or its name typed where the body has no list.
+    # Never both; neither is "not given". `membership_cards.card_label` reads it.
+    card_id = Column(
+        UUID(as_uuid=True), ForeignKey("association_cards.id", ondelete="SET NULL"), nullable=True
+    )
+    card_name = Column(Text, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("exhibitor_id", "association_id", name="uq_exhibitor_registrations_exhibitor_association"),
+        CheckConstraint(MEMBERSHIP_CARD_CHECK, name="ck_exhibitor_registrations_card"),
     )
 
     exhibitor = relationship("Exhibitor", back_populates="registrations")
     association = relationship("Association")
+    # Wanted with the row wherever it is read, as the show's copy wants its
+    # association: an unloaded relationship in an async request is a
+    # MissingGreenlet rather than a slow query.
+    card = relationship("AssociationCard", lazy="selectin")
 
 
 class ExhibitorCompetitionCard(Base):
     """A card the exhibitor holds for one division, for one competition year.
 
+    **Replaced by the card on each membership** (migration 230, `membership_cards`):
+    nothing reads this table any more, and only a merge writes it, moving a
+    person's rows with them. It stays until a later migration copies again what
+    was added before that release reached production, then drops it -- the
+    225/226 pattern.
+
     Competition cards (an Amateur card, a Novice card) run 1 January to
     31 December and are renewed annually, so **there is no expiry column** -- it
-    is 31 December of `valid_year`, derived in `backend/competition_cards.py`.
+    is 31 December of `valid_year`.
     Storing a date would let a card claim to lapse in June, and the desk would be
     reading it off a screen that looked authoritative. Renewing is raising the
     year.
@@ -3641,15 +3712,24 @@ class ShowRegistrationMembership(Base):
     )
     member_number = Column(Text, nullable=True)  # NULL for a saddle club (migration 193)
     expires_at = Column(Date, nullable=True)
+    # The card, as on the profile's row (migration 230).
+    card_id = Column(
+        UUID(as_uuid=True), ForeignKey("association_cards.id", ondelete="SET NULL"), nullable=True
+    )
+    card_name = Column(Text, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
-    __table_args__ = (UniqueConstraint("registration_id", "association_id"),)
+    __table_args__ = (
+        UniqueConstraint("registration_id", "association_id"),
+        CheckConstraint(MEMBERSHIP_CARD_CHECK, name="ck_show_registration_memberships_card"),
+    )
 
     registration = relationship("ShowRegistrationProfile", back_populates="memberships")
     # Always wanted with the row -- every reader prints the code and decides the
     # expiry rule by the association's type -- and an unloaded relationship in
     # an async request is a MissingGreenlet rather than a slow query.
     association = relationship("Association", lazy="selectin")
+    card = relationship("AssociationCard", lazy="selectin")
 
 
 class ShowSetupSkip(Base):

@@ -120,7 +120,7 @@ async def _division_issues(show: Show, class_: Class, entry: Entry, signed: bool
     division = class_.division
     if division is None:
         return []
-    cards = await load_cards(db, entry.exhibitor_id) if division.required_card else []
+    cards = await load_cards(db, show.id, entry.exhibitor_id) if division.required_card else []
     return entry_issues(
         division,
         relationship=entry.relationship_to_owner,

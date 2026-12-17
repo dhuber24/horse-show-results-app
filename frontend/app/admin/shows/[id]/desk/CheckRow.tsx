@@ -25,6 +25,11 @@ export interface VerificationCheck {
   association_id: string | null;
   association_code: string | null;
   association_name: string | null;
+  /**
+   * A membership's card (migration 230), shown beside the number so the office
+   * knows an Amateur from an Amateur Walk-Trot. Not what is signed off.
+   */
+  card?: string | null;
   verification_id: string | null;
   verified_value: string | null;
   verified_by_name: string | null;
@@ -100,6 +105,11 @@ export default function CheckRow({
           {check.current_value && (
             <span className="ml-2 font-mono text-xs" style={{ color: 'var(--text-deep)' }}>
               {check.current_value}
+            </span>
+          )}
+          {check.kind === 'exhibitor_membership' && check.card && (
+            <span className="ml-2 text-xs font-medium" style={{ color: 'var(--foreground)' }}>
+              {check.card} card
             </span>
           )}
         </div>

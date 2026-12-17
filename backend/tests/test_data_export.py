@@ -85,7 +85,6 @@ def a_person(**over):
         "zip": "55037",
         "phone": "320-555-0100",
         "email": "ann@example.com",
-        "competition_cards": [],
         "memberships": {APHA: {"number": "M-900", "expires_at": date(2026, 12, 31)}},
         **over,
     }

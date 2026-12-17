@@ -43,7 +43,6 @@ from models import (
     Division,
     Entry,
     Exhibitor,
-    ExhibitorCompetitionCard,
     Horse,
     HorseColor,
     HorsePattern,
@@ -60,7 +59,7 @@ from models import (
     Venue,
     judge_associations,
 )
-from division_requirements import card_kind_label
+from membership_cards import card_label
 from division_names import division_label
 from schemas import ReportDefinitionOut, ReportOut
 from show_associations import show_associations
@@ -503,27 +502,20 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
             .join(User, User.id == Exhibitor.user_id)
             .where(Exhibitor.id.in_(exhibitor_ids))
         )).all())
-        cards: dict = {}
-        for exhibitor_id, association_id, division, year in (await db.execute(
-            select(
-                ExhibitorCompetitionCard.exhibitor_id,
-                ExhibitorCompetitionCard.association_id,
-                ExhibitorCompetitionCard.division,
-                ExhibitorCompetitionCard.valid_year,
-            ).where(ExhibitorCompetitionCard.exhibitor_id.in_(exhibitor_ids))
-        )).all():
-            code = associations.get(association_id, {}).get("code", "")
-            label = card_kind_label(division)
-            cards.setdefault(exhibitor_id, []).append(f"{code} {label} {year}".strip())
-
         for row in (await db.execute(
             select(Exhibitor)
             .options(selectinload(Exhibitor.registrations))
             .where(Exhibitor.id.in_(exhibitor_ids))
         )).scalars().all():
             view = ShowExhibitorView(row, copies.get(row.id), hidden=row.id in hidden)
+            # Each with the card it carries (migration 230), which replaced
+            # the Competition Cards box.
             memberships = {
-                reg.association_id: {"number": reg.member_number, "expires_at": reg.expires_at}
+                reg.association_id: {
+                    "number": reg.member_number,
+                    "expires_at": reg.expires_at,
+                    "card": card_label(reg),
+                }
                 for reg in view.registrations
             }
             exhibitors[row.id] = {
@@ -533,7 +525,6 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
                 "zip": view.zip,
                 "phone": view.phone,
                 "email": None if view.hidden else login_emails.get(row.id) or view.email,
-                "competition_cards": [] if view.hidden else cards.get(row.id, []),
                 "memberships": memberships,
             }
 

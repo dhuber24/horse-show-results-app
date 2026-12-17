@@ -1,18 +1,25 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 from uuid import UUID
 from typing import Optional
 
 from database import get_db
 from dependencies import require_admin, require_authenticated
 from models import Association
-from schemas import AssociationCreate, AssociationUpdate, AssociationOut
+from schemas import (
+    AssociationCardOut,
+    AssociationCreate,
+    AssociationListOut,
+    AssociationOut,
+    AssociationUpdate,
+)
 
 router = APIRouter(prefix="/associations", tags=["Associations"])
 
 
-@router.get("/", response_model=list[AssociationOut], dependencies=[Depends(require_authenticated)])
+@router.get("/", response_model=list[AssociationListOut], dependencies=[Depends(require_authenticated)])
 async def list_associations(
     association_type: Optional[str] = Query(
         None, alias="type", pattern="^(breed|club|saddle_club)$",
@@ -23,13 +30,27 @@ async def list_associations(
 ):
     """The registry of bodies a horse or person can be affiliated with.
 
-    This is not the same list as show types — see models.Association."""
-    query = select(Association).order_by(Association.association_type, Association.name)
+    This is not the same list as show types — see models.Association. Each
+    carries the cards it issues (migration 230), which the membership picker
+    offers; a retired card is left off, though a membership holding one still
+    names it.
+    """
+    query = (
+        select(Association)
+        .options(selectinload(Association.cards))
+        .order_by(Association.association_type, Association.name)
+    )
     if association_type:
         query = query.where(Association.association_type == association_type)
     if not include_inactive:
         query = query.where(Association.is_active.is_(True))
-    return (await db.execute(query)).scalars().all()
+    return [
+        AssociationListOut(
+            **AssociationOut.model_validate(row).model_dump(),
+            cards=[AssociationCardOut.model_validate(card) for card in row.cards if card.is_active],
+        )
+        for row in (await db.execute(query)).scalars().all()
+    ]
 
 
 @router.post("/", response_model=AssociationOut, status_code=201, dependencies=[Depends(require_admin)])

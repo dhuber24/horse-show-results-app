@@ -154,7 +154,7 @@ export default function ExhibitorSetup({
           </button>
         </StepNav>
         <p className={FOOTNOTE} style={{ color: 'var(--muted)' }}>
-          Add more any time under My Account → Memberships, where your competition cards go too.
+          Add more, or change the card on one, any time under My Account → Memberships.
         </p>
       </section>
 

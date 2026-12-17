@@ -48,6 +48,7 @@ from models import (
     ShowRegistrationMembership,
     ShowRegistrationProfile,
 )
+from membership_cards import copy_card
 
 #: The contact details, date of birth, rider status (migration 229) and
 #: emergency contact the details step asks for. `full_name` is not here on
@@ -210,6 +211,8 @@ def take_memberships(copy, profile_registrations: Iterable) -> None:
         association = getattr(reg, "association", None)
         if association is not None:
             row.association = association
+        # And the card they hold (migration 230), the same way.
+        copy_card(row, reg)
         copy.memberships.append(row)
     copy.memberships_saved_at = _now()
 

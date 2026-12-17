@@ -14,10 +14,10 @@ from database import get_db
 from dependencies import require_admin, require_authenticated, require_api_key, safe_uuid
 from routers.horse_access import approval_url, build_access_request, notify_request
 from routers.auth import clear_security_answer_throttle, hash_security_answer
-import competition_cards
 from staff_certifications import plan_certification_changes
+from membership_cards import card_fields, resolve_card, set_card
 from welcome_email import send_welcome_email
-from models import User, Horse, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ExhibitorCompetitionCard, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
+from models import User, Horse, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
 from schemas import (
     StaffPickOut,
     AdminUserOut, UserCreate, UserOut, UserTesterFlag,
@@ -28,7 +28,6 @@ from schemas import (
     HorseRiderOut, HorseRiderCreate,
     ExhibitorCreate, ExhibitorUpdate, ExhibitorOut, ExhibitorCreateWithUser,
     ExhibitorRegistrationCreate, ExhibitorRegistrationUpdate, ExhibitorRegistrationOut,
-    ExhibitorCompetitionCardCreate, ExhibitorCompetitionCardUpdate, ExhibitorCompetitionCardOut,
     ExhibitorMergeCandidate, ExhibitorMergeRequest, ExhibitorMergeResult, ExhibitorRegistryRow,
     StaffCertificationOut, StaffCertificationsReplace,
     MyFeaturesOut, ShowCompanyRef, FeatureInfoOut, UpgradeRequestCreate, UpgradeRequestOut,
@@ -2363,6 +2362,9 @@ def _exhibitor_reg_out(reg: ExhibitorRegistration) -> ExhibitorRegistrationOut:
         association_type=reg.association.association_type,
         member_number=reg.member_number,
         expires_at=reg.expires_at,
+        # The card they hold (migration 230). Also the shape of a show's copy of
+        # the row, which `show_registration._membership_out` serializes here.
+        **card_fields(reg),
     )
 
 async def _check_exhibitor_access(exhibitor_id: UUID, x_user_id: str, x_user_role: str, db: AsyncSession):
@@ -2401,12 +2403,14 @@ async def add_exhibitor_registration(
 ):
     await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
     await _require_expiry_for_breed(body.association_id, body.expires_at, db)
+    card, card_name = await resolve_card(db, body.association_id, body.card_id, body.card_name)
     reg = ExhibitorRegistration(
         exhibitor_id=exhibitor_id,
         association_id=body.association_id,
         member_number=await _member_number(body.association_id, body.member_number, db),
         expires_at=body.expires_at,
     )
+    set_card(reg, card, card_name)
     db.add(reg)
     try:
         await db.commit()
@@ -2442,6 +2446,8 @@ async def update_exhibitor_registration(
     `exclude_unset` is what makes a deliberate `expires_at: null` different from
     a request that only renames the number, and the breed rule is re-applied to
     the resulting value so the clear is refused on the same terms as the blank.
+    The card (migration 230) is sent as a pair -- `card_id` or `card_name` --
+    and either one sent replaces it; both null says none was given.
     """
     await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
     reg = await db.get(ExhibitorRegistration, reg_id)
@@ -2454,6 +2460,11 @@ async def update_exhibitor_registration(
     if "expires_at" in fields:
         await _require_expiry_for_breed(reg.association_id, fields["expires_at"], db)
         reg.expires_at = fields["expires_at"]
+    if "card_id" in fields or "card_name" in fields:
+        card, card_name = await resolve_card(
+            db, reg.association_id, fields.get("card_id"), fields.get("card_name")
+        )
+        set_card(reg, card, card_name)
 
     await db.commit()
     result = await db.execute(
@@ -2479,161 +2490,4 @@ async def delete_exhibitor_registration(
     if not reg or reg.exhibitor_id != exhibitor_id:
         raise HTTPException(404, "Registration not found")
     await db.delete(reg)
-    await db.commit()
-
-
-# ── Exhibitor Competition Cards ───────────────────────────────────────────────
-#
-# Migration 134. A card some divisions are entered on -- an amateur card, a
-# novice card -- of a kind the office names in its own words (free text since
-# migration 225), and the one fact about it that is not derivable, the
-# competition year it is good for.
-#
-# There is no expiry on the wire in either direction as an *input*. A card runs
-# 1 January to 31 December, so the date is `card_expiry()` and the payload
-# carries it out as a convenience for the screen.
-
-def _card_out(card: ExhibitorCompetitionCard) -> ExhibitorCompetitionCardOut:
-    return ExhibitorCompetitionCardOut(
-        id=card.id,
-        association_id=card.association_id,
-        association_code=card.association.code,
-        association_name=card.association.name,
-        division=card.division,
-        division_label=competition_cards.division_label(card.division),
-        valid_year=card.valid_year,
-        card_number=card.card_number,
-        expires_at=competition_cards.card_expiry(card.valid_year),
-    )
-
-
-def _card_query(exhibitor_id: UUID):
-    return (
-        select(ExhibitorCompetitionCard)
-        .where(ExhibitorCompetitionCard.exhibitor_id == exhibitor_id)
-        .options(selectinload(ExhibitorCompetitionCard.association))
-        .order_by(ExhibitorCompetitionCard.created_at)
-    )
-
-
-@exhibitors_router.get(
-    "/{exhibitor_id}/competition-cards",
-    response_model=list[ExhibitorCompetitionCardOut],
-)
-async def list_exhibitor_competition_cards(
-    exhibitor_id: UUID,
-    user_id: str = Depends(require_authenticated),
-    x_user_role: str = Header(...),
-    db: AsyncSession = Depends(get_db),
-):
-    await _check_exhibitor_access(exhibitor_id, user_id, x_user_role, db)
-    result = await db.execute(_card_query(exhibitor_id))
-    return [_card_out(c) for c in result.scalars().all()]
-
-
-@exhibitors_router.post(
-    "/{exhibitor_id}/competition-cards",
-    response_model=ExhibitorCompetitionCardOut,
-    status_code=201,
-)
-async def add_exhibitor_competition_card(
-    exhibitor_id: UUID,
-    body: ExhibitorCompetitionCardCreate,
-    db: AsyncSession = Depends(get_db),
-    x_user_id: str = Header(...),
-    x_user_role: str = Header(...),
-    x_api_key: str = Header(...),
-):
-    """File a card the exhibitor holds: any association, a kind in the
-    exhibitor's or the office's own words ("Amateur")."""
-    await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
-
-    association = await db.get(Association, body.association_id)
-    if association is None:
-        raise HTTPException(422, "Association not found")
-
-    division = " ".join(body.division.split())
-    if not division:
-        raise HTTPException(422, "Say what kind of card it is, such as Amateur.")
-
-    card = ExhibitorCompetitionCard(
-        exhibitor_id=exhibitor_id,
-        association_id=body.association_id,
-        division=division,
-        valid_year=body.valid_year,
-        card_number=(body.card_number or "").strip() or None,
-    )
-    db.add(card)
-    try:
-        await db.commit()
-    except IntegrityError:
-        await db.rollback()
-        # One row per (exhibitor, association, division): holding the same card
-        # for two years at once is not a thing, and renewing is a PATCH.
-        raise HTTPException(409, "A card of that kind from that association is already on file")
-
-    result = await db.execute(
-        select(ExhibitorCompetitionCard)
-        .where(ExhibitorCompetitionCard.id == card.id)
-        .options(selectinload(ExhibitorCompetitionCard.association))
-        .execution_options(populate_existing=True)
-    )
-    return _card_out(result.scalar_one())
-
-
-@exhibitors_router.patch(
-    "/{exhibitor_id}/competition-cards/{card_id}",
-    response_model=ExhibitorCompetitionCardOut,
-)
-async def update_exhibitor_competition_card(
-    exhibitor_id: UUID,
-    card_id: UUID,
-    body: ExhibitorCompetitionCardUpdate,
-    db: AsyncSession = Depends(get_db),
-    x_user_id: str = Header(...),
-    x_user_role: str = Header(...),
-    x_api_key: str = Header(...),
-):
-    """Renew, or fix the number.
-
-    Renewing a card is raising its year -- that is what an annual renewal is,
-    and it is why this endpoint exists rather than the exhibitor deleting last
-    year's card and adding this year's. The association and kind are not
-    editable: a card of a different kind is a different card.
-    """
-    await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
-    card = await db.get(ExhibitorCompetitionCard, card_id)
-    if not card or card.exhibitor_id != exhibitor_id:
-        raise HTTPException(404, "Competition card not found")
-
-    fields = body.model_dump(exclude_unset=True)
-    if fields.get("valid_year") is not None:
-        card.valid_year = fields["valid_year"]
-    if "card_number" in fields:
-        card.card_number = (fields["card_number"] or "").strip() or None
-
-    await db.commit()
-    result = await db.execute(
-        select(ExhibitorCompetitionCard)
-        .where(ExhibitorCompetitionCard.id == card.id)
-        .options(selectinload(ExhibitorCompetitionCard.association))
-        .execution_options(populate_existing=True)
-    )
-    return _card_out(result.scalar_one())
-
-
-@exhibitors_router.delete("/{exhibitor_id}/competition-cards/{card_id}", status_code=204)
-async def delete_exhibitor_competition_card(
-    exhibitor_id: UUID,
-    card_id: UUID,
-    db: AsyncSession = Depends(get_db),
-    x_user_id: str = Header(...),
-    x_user_role: str = Header(...),
-    x_api_key: str = Header(...),
-):
-    await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
-    card = await db.get(ExhibitorCompetitionCard, card_id)
-    if not card or card.exhibitor_id != exhibitor_id:
-        raise HTTPException(404, "Competition card not found")
-    await db.delete(card)
     await db.commit()

@@ -166,6 +166,7 @@ from routers.people import _exhibitor_reg_out, _member_number, _require_expiry_f
 from routers.horse_documents import health_by_horse
 from division_ages import age_breach, age_reason
 from rider_status import limits_status, show_limits_status, status_breach, status_reason
+from membership_cards import resolve_card, set_card
 from division_requirements import (
     RELATIONSHIP_OPTIONS,
     entry_issues,
@@ -1353,6 +1354,7 @@ async def add_registration_membership(
     if await db.get(Association, body.association_id) is None:
         raise HTTPException(422, "Association not found")
     await _require_expiry_for_breed(body.association_id, body.expires_at, db)
+    card, card_name = await resolve_card(db, body.association_id, body.card_id, body.card_name)
 
     copy = await get_or_create_copy(show.id, exhibitor.id, db)
     take_memberships(copy, exhibitor.registrations or [])
@@ -1360,14 +1362,14 @@ async def add_registration_membership(
         raise HTTPException(
             409, "A membership for this association is already on this registration"
         )
-    copy.memberships.append(
-        ShowRegistrationMembership(
-            id=uuid.uuid4(),
-            association_id=body.association_id,
-            member_number=await _member_number(body.association_id, body.member_number, db),
-            expires_at=body.expires_at,
-        )
+    row = ShowRegistrationMembership(
+        id=uuid.uuid4(),
+        association_id=body.association_id,
+        member_number=await _member_number(body.association_id, body.member_number, db),
+        expires_at=body.expires_at,
     )
+    set_card(row, card, card_name)
+    copy.memberships.append(row)
     await db.commit()
     return await _membership_out(show.id, exhibitor.id, body.association_id, db)
 
@@ -1382,7 +1384,8 @@ async def update_registration_membership(
     db: AsyncSession = Depends(get_db),
 ):
     """Correct a membership on this show's registration -- usually supplying the
-    expiry a breed row was filed without. The profile's row is not touched."""
+    expiry a breed row was filed without, or the card (migration 230). The
+    profile's row is not touched."""
     _check_internal_key(x_api_key)
     show = await _load_registration_show_or_403(show_id, db)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(x_user_id), db)
@@ -1395,6 +1398,11 @@ async def update_registration_membership(
     fields = body.model_dump(exclude_unset=True)
     if "expires_at" in fields:
         await _require_expiry_for_breed(association_id, fields["expires_at"], db)
+    card_sent = "card_id" in fields or "card_name" in fields
+    if card_sent:
+        card, card_name = await resolve_card(
+            db, association_id, fields.get("card_id"), fields.get("card_name")
+        )
 
     copy = copy or await get_or_create_copy(show.id, exhibitor.id, db)
     take_memberships(copy, exhibitor.registrations or [])
@@ -1405,6 +1413,8 @@ async def update_registration_membership(
         row.member_number = fields["member_number"].strip()
     if "expires_at" in fields:
         row.expires_at = fields["expires_at"]
+    if card_sent:
+        set_card(row, card, card_name)
     await db.commit()
     return await _membership_out(show.id, exhibitor.id, association_id, db)
 
@@ -2337,10 +2347,11 @@ async def register_for_show(
     # times and could produce a different answer on the eighth. A value on the
     # request still wins, for an API caller with a reason.
 
-    # The exhibitor's competition cards, read once for the batch, where any
-    # class's division asks for one (Show Rules, `division_requirements`).
+    # The memberships this show holds for the exhibitor, each with its card
+    # (migration 230), read once for the batch where any class's division asks
+    # for a card (Show Rules, `division_requirements`).
     cards = (
-        await load_cards(db, exhibitor.id)
+        await load_cards(db, show.id, exhibitor.id)
         if any(c.division and c.division.required_card for c in classes_by_id.values())
         else []
     )

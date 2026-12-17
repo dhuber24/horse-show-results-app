@@ -12,7 +12,7 @@ A browser-based application for ranch and western pleasure horse shows.
 - Publishes results live.
 - Keeps each organization's own division and event lists, typed in or uploaded from a CSV file. No ready-made names are built in.
 - Enforces only the rules a show organizer turns on: an organization sets its Show Rules once, every new show starts from a copy, and each show can change its own. No association's rule book is built in.
-- Loads association class-code catalogs, records association registrations, memberships, competition cards and staff certifications, and exports a show's entries for any association it runs under.
+- Loads association class-code catalogs, records association registrations, memberships and the card each carries, staff certifications, and exports a show's entries for any association it runs under.
 - Supports trainer registry links with horse-level free-text fallback.
 - Supports per-show class templates and schedule-builder tools for quickly creating ordered class lineups.
 

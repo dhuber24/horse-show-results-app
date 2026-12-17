@@ -26,7 +26,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from company_show_rules import RULE_COLUMNS, blank_to_none, company_lists
-from competition_cards import MAX_KIND_LENGTH
+from division_requirements import MAX_KIND_LENGTH
 from database import get_db
 from dependencies import require_admin_or_show_admin
 from division_ages import valid_day

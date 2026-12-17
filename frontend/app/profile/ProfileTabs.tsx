@@ -9,7 +9,6 @@ import TrainerHorsesPanel from './TrainerHorsesPanel';
 import TrainerProfileForm, { TrainerProfile } from './TrainerProfileForm';
 import TrainerAffiliationsPanel from '@/components/TrainerAffiliationsPanel';
 import ExhibitorMembershipPanel from '@/components/ExhibitorMembershipPanel';
-import type { CompetitionCard } from '@/components/ExhibitorCompetitionCards';
 import ShowHistoryPanel from './ShowHistoryPanel';
 import type { MyShow } from '@/lib/my-shows';
 
@@ -55,7 +54,6 @@ interface Props {
   exhibitor: Exhibitor | null;
   initialRegistrations: Registration[];
   initialDocuments: Document[];
-  initialCompetitionCards: CompetitionCard[];
   initialHorses: MyHorse[];
   trainerProfile: TrainerProfile | null;
   /** The Trainer Registry's discipline list, from the backend. */
@@ -87,7 +85,6 @@ export default function ProfileTabs({
   exhibitor,
   initialRegistrations,
   initialDocuments,
-  initialCompetitionCards,
   initialHorses,
   trainerProfile,
   trainerDisciplines,
@@ -164,7 +161,6 @@ export default function ProfileTabs({
           exhibitorId={exhibitor!.id}
           initialRegistrations={initialRegistrations}
           initialDocuments={initialDocuments}
-          initialCompetitionCards={initialCompetitionCards}
         />
       )}
 
