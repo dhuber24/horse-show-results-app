@@ -105,7 +105,7 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 
 | Removed | Now |
 | --- | --- |
-| `rules/apha.py`, `rules/aqha.py`, `rules.get_rules` and the `validate_entry` calls at both entry doors | Nothing checks an association's rules. The entry responses keep `issues: []` until migration 226's release |
+| `rules/apha.py`, `rules/aqha.py`, `rules.get_rules` and the `validate_entry` calls at both entry doors | Nothing checks an association's rules, and no entry is refused for one: the `ASSOCIATION_VALIDATION_FAILED` refusal and its `issues` list are gone |
 | APHA divisions picked per entry (`entries.apha_division`, `divisions_for_bracket`) | An entry's division is its class's |
 | APHA placing depth (7) and broken ties | `places_required`, `ties_must_be_broken`; migration 225 set 7 and on for shows of type APHA |
 | APHA Novice declaration, relationship divisions, card divisions | Per-division statement, relationship and card, the organizer's own |
@@ -117,6 +117,6 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 | `horses.is_solid_paint_bred` | `horse_registrations.registration_type` |
 | `users.aqha_management_workshop_completed_at` | `show_secretary_certifications.completed_on` |
 
-- **Two releases, because renames are not one-step safe.** Migration 225 only adds and copies; the code stops reading the old columns. Migration 226, after 225's release is live, copies again whatever the old code wrote meanwhile, then drops the old columns and `show_categories`, and the entry responses lose the `issues: []` placeholder. (The `aqha_approval_*` columns went earlier, with migration 215.)
+- **Two releases, because renames are not one-step safe.** Migration 225 only adds and copies; the code stops reading the old columns. Migration 226 follows once that release is live (741b5b2c, 2026-12-16): it runs 225's copies again for whatever the old code wrote while 225's release deployed, then drops the old columns and `show_categories`. (The `aqha_approval_*` columns went earlier, with migration 215.)
 - **The standard class library and the class-name classifiers stay.** They are catalog data, not rules; the classifiers moved from `backend/rules/` to `backend/class_names/` unchanged.
 - **No screen offers the standard division and event lists any more** (2026-12-15). Their tables and `/standard-setup/*` endpoints stay: the backend still reads them for a new event's score type, and the Classes page's importers use the standard classes.

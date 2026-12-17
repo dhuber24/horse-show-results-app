@@ -28,8 +28,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "backend"))
 
-from rules.disciplines import classify_class_name  # noqa: E402
-from rules.sections import classify_section        # noqa: E402
+from class_names.disciplines import classify_class_name  # noqa: E402
+from class_names.sections import classify_section  # noqa: E402
 
 CSV_PATH = ROOT / "database" / "seeds" / "aqha_standard_classes.csv"
 OUT_PATH = ROOT / "database" / "migrations" / "070_seed_aqha_standard_library.sql"

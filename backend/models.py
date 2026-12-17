@@ -96,9 +96,9 @@ class ShowType(Base):
     shows = relationship("Show", back_populates="show_type")
 
 
-# `ShowCategory` (migration 124) is no longer mapped: APHA's show categories
-# and the judge panels they allow were the association's rules, and GaitDesk
-# enforces none (2026-12-14, migration 225). Migration 226 drops the table.
+# There is no `ShowCategory` (migration 124): APHA's show categories and the
+# judge panels they allow were the association's rules, and GaitDesk enforces
+# none (2026-12-14, migration 225). Migration 226 dropped the table.
 
 
 class Venue(Base):
@@ -156,8 +156,8 @@ class Show(Base):
     status = Column(Text, nullable=False, default="DRAFT")
     # The number the association the show runs under gave it, and that body's
     # region or zone as it writes it (migration 225). Generic names: the office
-    # knows which body it runs under. They replace `apha_show_number`,
-    # `aqha_show_number` and `apha_zone`, which migration 226 drops.
+    # knows which body it runs under. They replaced `apha_show_number`,
+    # `aqha_show_number` and `apha_zone`, which migration 226 dropped.
     show_number = Column(Text, nullable=True)
     region = Column(Text, nullable=True)
     # Show Rules (migration 225): how deep each judge places before a class is
@@ -1057,9 +1057,9 @@ class User(Base):
     hashed_password = Column(Text, nullable=True)
     last_login_at = Column(TIMESTAMP(timezone=True), nullable=True)
     is_approved = Column(Boolean, nullable=False, default=True)
-    # `aqha_management_workshop_completed_at` is no longer mapped: when somebody
-    # completed an association's course is `ShowSecretaryCertification.completed_on`
-    # (migration 225). Migration 226 drops the column.
+    # When somebody completed an association's course for show staff is
+    # `ShowSecretaryCertification.completed_on` (migration 225), in place of
+    # `aqha_management_workshop_completed_at`, which migration 226 dropped.
     # Self-serve password reset. question/hash are a pair (DB CHECK); the two
     # throttle columns gate the reset route only, never the password login.
     security_question = Column(Text, nullable=True)
@@ -1385,8 +1385,8 @@ class Horse(Base):
     # Coat pattern, independent of colour (migration 116). A Paint is a colour
     # AND a pattern — "Bay Tobiano" — and one column could only hold one of them.
     pattern_id = Column(UUID(as_uuid=True), ForeignKey("horse_patterns.id"), nullable=True)
-    # `is_solid_paint_bred` is no longer mapped: a registration type is
-    # `HorseRegistration.registration_type` (migration 225). Migration 226 drops it.
+    # A registration type is `HorseRegistration.registration_type` (migration
+    # 225), in place of `is_solid_paint_bred`, which migration 226 dropped.
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     entries = relationship("Entry", back_populates="horse", passive_deletes=True)
@@ -1423,9 +1423,8 @@ class Exhibitor(Base):
     created_by_user_id = Column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
-    # `apha_member_number` / `apha_member_expiry` are no longer mapped: every
-    # membership is an `ExhibitorRegistration` (migrations 080, 225). Migration
-    # 226 drops them.
+    # Every membership is an `ExhibitorRegistration` (migrations 080, 225); the
+    # old `apha_member_number` / `apha_member_expiry` went with migration 226.
     amateur_card_number = Column(Text, nullable=True)
     amateur_card_expiry = Column(Date, nullable=True)
     amateur_novice_codes = Column(Text, nullable=True)
@@ -2312,8 +2311,8 @@ class Entry(Base):
     horse_id = Column(UUID(as_uuid=True), ForeignKey("horses.id", ondelete="SET NULL"), nullable=True)
     back_number = Column(Integer)
     status = Column(Text, nullable=False, default="ENTERED")
-    # `apha_division` is no longer mapped: an entry's division is its class's
-    # (migration 225). Migration 226 drops it and `ck_entries_apha_division`.
+    # An entry's division is its class's (migration 225); the per-entry
+    # `apha_division` went with migration 226.
     # Asked for where the class's division requires it (`division_requirements`).
     relationship_to_owner = Column(Text, nullable=True)
     is_disqualified = Column(Boolean, nullable=False, server_default="false")

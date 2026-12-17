@@ -72,8 +72,6 @@ def make_profile(**overrides) -> SimpleNamespace:
         emergency_contact_phone=None,
         parent_guardian_name=None,
         parent_guardian_phone=None,
-        apha_member_number=None,
-        apha_member_expiry=None,
         amateur_card_number=None,
         amateur_card_expiry=None,
         amateur_novice_codes=None,

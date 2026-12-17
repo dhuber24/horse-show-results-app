@@ -26,15 +26,6 @@ async def create_show_type(body: ShowTypeCreate, db: AsyncSession = Depends(get_
     return st
 
 
-@router.get("/categories")
-async def list_show_categories():
-    """Empty, kept for the screens still open from before migration 225: show
-    categories were APHA's, and GaitDesk enforces no association's rules.
-    Declared before `/{show_type_id}`, which would read "categories" as a UUID.
-    Goes with migration 226's release."""
-    return []
-
-
 @router.get("/{show_type_id}", response_model=ShowTypeOut)
 async def get_show_type(show_type_id: UUID, db: AsyncSession = Depends(get_db)):
     st = await db.get(ShowType, show_type_id)

@@ -394,7 +394,7 @@ HORSES = [
         "sex": "Mare",
         "breed": "American Paint Horse",
         "color": "Chestnut",
-        "is_solid_paint_bred": True,
+        "registration_type": "Solid Paint-Bred",
         "registration": ("APHA", "P0944013"),
     },
     {
@@ -655,7 +655,6 @@ async def seed(db: AsyncSession) -> None:
             sex=spec["sex"],
             breed_id=breeds[spec["breed"]].id,
             color_id=colors[spec["color"]].id,
-            is_solid_paint_bred=spec.get("is_solid_paint_bred", False),
         )
         db.add(horse)
         await db.flush()
@@ -665,6 +664,7 @@ async def seed(db: AsyncSession) -> None:
             horse_id=horse.id,
             association_id=associations[code].id,
             registration_number=number,
+            registration_type=spec.get("registration_type"),
         ))
         db.add(ExhibitorHorse(exhibitor_id=exhibitor.id, horse_id=horse.id))
 

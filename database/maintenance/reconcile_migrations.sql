@@ -98,7 +98,8 @@ WHERE EXISTS (SELECT 1 FROM information_schema.columns
 ON CONFLICT DO NOTHING;
 
 -- 124: the show_categories table and shows.show_category_id. Its other column,
--- shows.offers_clinic, is not evidence any more: migration 215 drops it.
+-- shows.offers_clinic, is not evidence any more: migration 215 drops it. Migration
+-- 226 drops these two as well, so once it has run this inserts nothing.
 INSERT INTO _migrations (name)
 SELECT '124_show_categories.sql'
 WHERE EXISTS (SELECT 1 FROM information_schema.tables
@@ -253,8 +254,6 @@ UNION ALL SELECT 'show_documents table (127)',
        CASE WHEN EXISTS (SELECT 1 FROM pg_indexes
                          WHERE indexname = 'show_documents_show_type_uniq')
             THEN 'present' ELSE 'MISSING' END
-UNION ALL SELECT 'show_categories_type_code_uniq (124)',
-       CASE WHEN EXISTS (SELECT 1 FROM pg_indexes
-                         WHERE indexname = 'show_categories_type_code_uniq')
-            THEN 'present' ELSE 'MISSING' END
+-- show_categories_type_code_uniq (124) is not checked: migration 226 drops
+-- show_categories, and the index with it.
 ORDER BY object;

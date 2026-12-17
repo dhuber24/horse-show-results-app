@@ -177,7 +177,7 @@ The old per-show Standard Library matrix picker (`MatrixSetupClient`, `POST /sho
 - A **Section** is an age or skill bracket (10 & Under, 11-13, Walk-Trot, Amateur). Sections live independently in `sections` but are scoped to one or more divisions via the `division_sections` join (migration 061).
 - Class records require **both** `division_id` and `section_id` (migration 061) and the `(division_id, section_id)` pair must be a row in `division_sections` — enforced by a composite FK. The class create/edit forms gate the section dropdown on the chosen division and only show sections that belong to it. The Classes page (`/admin/shows/[id]/classes`) redirects until at least one ring and one division exist.
 - Rings, divisions, and sections cannot be deleted while any class still references them (the API returns 409 and the UI disables the delete button accordingly). Removing a division from a section that still has classes pairing them also returns 409.
-- **An entry's division is its class's** (migration 225); nothing is picked per entry. APHA's Open / Amateur / Youth splits were filed per entry in `entries.apha_division`, which is no longer read or written and goes with migration 226. Sections are about age/skill brackets at the class level, not entry-level eligibility.
+- **An entry's division is its class's** (migration 225); nothing is picked per entry. APHA's Open / Amateur / Youth splits were filed per entry in `entries.apha_division`, which migration 226 dropped. Sections are about age/skill brackets at the class level, not entry-level eligibility.
 
 ## Class Setup Wizard
 

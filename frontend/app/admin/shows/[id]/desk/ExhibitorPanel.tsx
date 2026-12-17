@@ -82,11 +82,7 @@ type OpenDocument = { horseId: string; documentType: string; title: string };
 
 function backendMessage(detail: unknown, fallback: string): string {
   if (typeof detail === 'string') return detail;
-  const d = detail as { code?: string; message?: string; issues?: { severity: string; message: string }[] };
-  if (d?.code === 'ASSOCIATION_VALIDATION_FAILED' && Array.isArray(d.issues)) {
-    return d.issues.filter((i) => i.severity === 'error').map((i) => i.message).join(' ');
-  }
-  return d?.message ?? fallback;
+  return (detail as { message?: string } | null)?.message ?? fallback;
 }
 
 /** What makes up a class row's fee, for its tooltip — "$0.00 class fee + $5.00
