@@ -52,7 +52,7 @@ from teams import (
 )
 from routers.shows import _assert_show_access
 from attestations import build_attestations
-from division_requirements import entry_issues, load_cards, wants_statement
+from division_requirements import entry_issues, wants_statement
 from division_ages import desk_age_breach
 from rider_status import desk_status_breach
 
@@ -114,19 +114,13 @@ async def _get_exhibitor_or_404(exhibitor_id: UUID, db: AsyncSession):
     return exhibitor
 
 
-async def _division_issues(show: Show, class_: Class, entry: Entry, signed: bool, db: AsyncSession) -> list[dict]:
+def _division_issues(class_: Class, entry: Entry, signed: bool) -> list[dict]:
     """What the class's division asks of this entry that it has not given --
     flags for whoever entered it, never a refusal (`division_requirements`)."""
-    division = class_.division
-    if division is None:
-        return []
-    cards = await load_cards(db, show.id, entry.exhibitor_id) if division.required_card else []
     return entry_issues(
-        division,
+        class_.division,
         relationship=entry.relationship_to_owner,
         signed_statement=signed,
-        cards=cards,
-        show_last_day=show.end_date,
         class_id=class_.id,
         class_text=class_label(class_),
     )
@@ -310,7 +304,7 @@ async def create_entry(
     # attest to anything it liked.
     statement = class_.division.attestation_text if class_.division else None
     entry.attestations = await build_attestations(attestation_kinds, statement, x_user_id, db)
-    issues = await _division_issues(show, class_, entry, wants_statement(attestation_kinds), db)
+    issues = _division_issues(class_, entry, wants_statement(attestation_kinds))
 
     db.add(entry)
     # After validation, so a refused entry never leaves a buy-in behind, and in
@@ -347,7 +341,7 @@ async def update_entry(
     db: AsyncSession = Depends(get_db),
 ):
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    show = await _get_show_or_404(show_id, db)
+    await _get_show_or_404(show_id, db)
     result = await db.execute(
         select(Entry)
         .options(
@@ -365,7 +359,7 @@ async def update_entry(
     for k, v in body.model_dump(exclude_unset=True).items():
         setattr(entry, k, v)
     class_ = entry.class_
-    issues = await _division_issues(show, class_, entry, bool(entry.attestations), db)
+    issues = _division_issues(class_, entry, bool(entry.attestations))
     await db.commit()
     await db.refresh(entry)
     entry.association_warnings = issues

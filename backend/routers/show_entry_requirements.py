@@ -64,7 +64,6 @@ async def _out(db: AsyncSession, show_id: UUID) -> dict:
                 **age_rule_out(d),
                 "requires_relationship_to_owner": bool(d.requires_relationship_to_owner),
                 "attestation_text": d.attestation_text,
-                "required_card": d.required_card,
             }
             for d in divisions
         ],
@@ -111,7 +110,6 @@ async def put_entry_requirements(
         set_age_rule(division, item)
         division.requires_relationship_to_owner = item.requires_relationship_to_owner
         division.attestation_text = item.attestation_text
-        division.required_card = item.required_card
     show.requires_membership_card_check = body.requires_membership_card_check
     show.requires_registration_papers_check = body.requires_registration_papers_check
     await db.commit()

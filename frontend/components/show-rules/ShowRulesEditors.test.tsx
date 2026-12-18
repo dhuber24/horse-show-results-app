@@ -105,7 +105,6 @@ describe('EntryRequirementsEditor', () => {
         age_date_year_before: false,
         requires_relationship_to_owner: false,
         attestation_text: null,
-        required_card: null,
         rider_statuses: null,
       },
       {
@@ -120,7 +119,6 @@ describe('EntryRequirementsEditor', () => {
         age_date_year_before: false,
         requires_relationship_to_owner: false,
         attestation_text: null,
-        required_card: 'Amateur',
         rider_statuses: null,
       },
     ],
@@ -135,14 +133,15 @@ describe('EntryRequirementsEditor', () => {
       }),
     );
 
-  it('shows each division with what it asks for', () => {
+  it('shows each division with what it asks for, and no card', () => {
     render(<EntryRequirementsEditor owner="show" initial={REQ} onSave={saveAs()} />);
-    expect((screen.getByLabelText('Amateur: an entry needs a competition card') as HTMLInputElement).checked).toBe(
-      true,
-    );
-    expect((screen.getByLabelText('Amateur: which card') as HTMLInputElement).value).toBe('Amateur');
-    expect((screen.getByLabelText('Open: an entry needs a competition card') as HTMLInputElement).checked).toBe(false);
-    expect(screen.queryByLabelText('Open: which card')).toBeNull();
+    expect((screen.getByLabelText('Amateur: exhibitors sign a statement') as HTMLInputElement).checked).toBe(false);
+    expect(
+      (screen.getByLabelText("Open: ask the rider's relationship to the horse's owner") as HTMLInputElement).checked,
+    ).toBe(false);
+    // A required card is retired for now (2026-12-17): no column, no box.
+    expect(screen.queryByText('Competition card')).toBeNull();
+    expect(screen.queryByLabelText('Amateur: an entry needs a competition card')).toBeNull();
     expect((screen.getByRole('button', { name: SAVE }) as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -171,7 +170,6 @@ describe('EntryRequirementsEditor', () => {
           age_date_year_before: false,
           requires_relationship_to_owner: true,
           attestation_text: 'I am eligible.',
-          required_card: null,
           rider_statuses: null,
         },
         {
@@ -182,7 +180,6 @@ describe('EntryRequirementsEditor', () => {
           age_date_year_before: false,
           requires_relationship_to_owner: false,
           attestation_text: null,
-          required_card: 'Amateur',
           rider_statuses: null,
         },
       ],
@@ -190,25 +187,21 @@ describe('EntryRequirementsEditor', () => {
     expect(await screen.findByText('Saved.')).toBeTruthy();
   });
 
-  it('sends no card once the box is unticked, and needs a kind while it is ticked', async () => {
+  it('sends no card, so one stored before the card was retired stays as it was', async () => {
     const user = userEvent.setup();
     const onSave = saveAs();
     render(<EntryRequirementsEditor owner="show" initial={REQ} onSave={onSave} />);
-    await user.clear(screen.getByLabelText('Amateur: which card'));
+    await user.click(screen.getByLabelText("Amateur: ask the rider's relationship to the horse's owner"));
     await user.click(screen.getByRole('button', { name: SAVE }));
-    expect(onSave).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert').textContent).toMatch(/^Amateur: name the card/);
-    await user.click(screen.getByLabelText('Amateur: an entry needs a competition card'));
-    await user.click(screen.getByRole('button', { name: SAVE }));
+    for (const division of onSave.mock.calls[0][0].divisions) expect('required_card' in division).toBe(false);
     expect(onSave.mock.calls[0][0].divisions[1]).toEqual({
       id: 'd-am',
       age_as_of: 'date',
       age_date_month: 1,
       age_date_day: 1,
       age_date_year_before: false,
-      requires_relationship_to_owner: false,
+      requires_relationship_to_owner: true,
       attestation_text: null,
-      required_card: null,
       rider_statuses: null,
     });
   });
@@ -323,7 +316,6 @@ describe('EntryRequirementsEditor', () => {
       age_date_year_before: true,
       requires_relationship_to_owner: false,
       attestation_text: null,
-      required_card: null,
       rider_statuses: null,
     });
     // Folded once saved, to a line saying how the ages are counted.

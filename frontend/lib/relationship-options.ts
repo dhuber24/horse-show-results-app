@@ -59,7 +59,6 @@ export const RELATIONSHIP_OPTIONS: readonly string[] = RELATIONSHIP_OPTION_GROUP
 export type ClassRequirements = {
   requires_relationship_to_owner: boolean;
   attestation_text: string | null;
-  required_card: string | null;
 } | null;
 
 /** The one kind of signed statement there is: the division's own. */

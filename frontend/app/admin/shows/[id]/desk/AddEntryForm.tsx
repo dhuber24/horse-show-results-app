@@ -87,7 +87,6 @@ function requirementsLine(c: DeskClass): string | null {
   const asks = [
     r.requires_relationship_to_owner ? "the rider's relationship to the owner" : null,
     r.attestation_text ? 'a signed statement' : null,
-    r.required_card ? `a current ${r.required_card} card` : null,
   ].filter(Boolean) as string[];
   if (asks.length === 0) return null;
   return asks.length === 1 ? asks[0] : `${asks.slice(0, -1).join(', ')} and ${asks[asks.length - 1]}`;

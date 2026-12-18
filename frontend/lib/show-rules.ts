@@ -145,8 +145,6 @@ export type DivisionRequirement = {
     requires_relationship_to_owner: boolean;
     /** The words an exhibitor agrees to, or null for no statement. */
     attestation_text: string | null;
-    /** The competition card an entry needs, in the organizer's words, or null. */
-    required_card: string | null;
     /** The rider statuses that may enter (migration 229), or null for every
      *  one: a requirement that refuses, as the ages do. Optional for a frontend
      *  deployed ahead of the backend that sends it. */
@@ -272,12 +270,11 @@ export function statusesSummary(divisions: Pick<DivisionRequirement, 'rider_stat
 
 /** The parts of a division's requirements that are on, as words. */
 export function requirementParts(
-  d: Pick<DivisionRequirement, 'requires_relationship_to_owner' | 'attestation_text' | 'required_card'>,
+  d: Pick<DivisionRequirement, 'requires_relationship_to_owner' | 'attestation_text'>,
 ): string[] {
   return [
     d.requires_relationship_to_owner && 'relationship to owner',
     d.attestation_text && 'a signed statement',
-    d.required_card && `a ${d.required_card} card`,
   ].filter((part): part is string => Boolean(part));
 }
 

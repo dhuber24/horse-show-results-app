@@ -36,20 +36,19 @@ describe('judgingSummary', () => {
 describe('requirementParts', () => {
   it('names what a division asks for, in its own words', () => {
     expect(
-      requirementParts({ requires_relationship_to_owner: false, attestation_text: null, required_card: null }),
+      requirementParts({ requires_relationship_to_owner: false, attestation_text: null }),
     ).toEqual([]);
     expect(
       requirementParts({
         requires_relationship_to_owner: true,
         attestation_text: 'I am eligible.',
-        required_card: 'Novice Amateur',
       }),
-    ).toEqual(['relationship to owner', 'a signed statement', 'a Novice Amateur card']);
+    ).toEqual(['relationship to owner', 'a signed statement']);
   });
 });
 
 describe('entryRequirementsSummary', () => {
-  const division = (id: string, card: string | null) => ({
+  const division = (id: string, statement: string | null) => ({
     id,
     name: id,
     label: id,
@@ -60,8 +59,7 @@ describe('entryRequirementsSummary', () => {
     age_date_day: 1,
     age_date_year_before: false,
     requires_relationship_to_owner: false,
-    attestation_text: null,
-    required_card: card,
+    attestation_text: statement,
   });
 
   it('counts the divisions that ask for something, and the desk checks', () => {
@@ -69,7 +67,7 @@ describe('entryRequirementsSummary', () => {
       entryRequirementsSummary({
         requires_membership_card_check: true,
         requires_registration_papers_check: false,
-        divisions: [division('Open', null), division('Amateur', 'Amateur')],
+        divisions: [division('Open', null), division('Amateur', 'I am an amateur.')],
       }),
     ).toBe('1 division asks for something; the desk checks membership cards.');
     expect(
@@ -111,7 +109,6 @@ describe('statusesSummary', () => {
             age_date_year_before: false,
             requires_relationship_to_owner: false,
             attestation_text: null,
-            required_card: null,
             rider_statuses: ['amateur'],
           },
         ],

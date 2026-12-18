@@ -62,6 +62,8 @@ RULE_COLUMNS = (
 #: What an entry in a division needs, on both the show's row and the organization's
 #: -- how the division counts a rider's age among them (`age_as_of` and its
 #: date), which is the organizer's even where the show's ages came from its bill.
+#: `required_card` is retired for now (2026-12-17) and still copied, so what an
+#: organizer typed follows the division to a new show unread.
 REQUIREMENT_COLUMNS = (
     "age_as_of",
     "age_date_month",

@@ -729,10 +729,12 @@ class Division(Base):
     age_date_year_before = Column(Boolean, nullable=False, server_default="false", default=False)
     # Show Rules: what an entry in this division needs (migration 225), each the
     # organizer's own and off unless set -- the horse's relationship to its
-    # owner, a statement signed in the organizer's words, a competition card of
-    # a named kind ("Amateur"). See `division_requirements.py`.
+    # owner, and a statement signed in the organizer's words. See
+    # `division_requirements.py`.
     requires_relationship_to_owner = Column(Boolean, nullable=False, server_default="false", default=False)
     attestation_text = Column(Text, nullable=True)
+    # A card of a named kind ("Amateur"): retired for now (2026-12-17). Kept as
+    # the organizer typed it, offered and checked nowhere.
     required_card = Column(Text, nullable=True)
     # Which rider statuses may enter (migration 229, `rider_status.py`): a
     # list of 'youth', 'amateur', 'open', or NULL for every status. Refuses,
@@ -1714,9 +1716,8 @@ class ExhibitorCompetitionCard(Base):
     exhibitor_id = Column(UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="CASCADE"), nullable=False)
     association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False)
     # The card's kind, in the words the show office uses ("Amateur", "Novice
-    # Youth") -- free text since migration 225, matched against a division's
-    # `required_card` by `division_requirements.card_kind_key`. Rows from
-    # before then hold upper-case codes ("NOVICE_AMATEUR"), which match the same way.
+    # Youth") -- free text since migration 225. Rows from before then hold
+    # upper-case codes ("NOVICE_AMATEUR"); migration 230 moved them as words.
     division = Column(Text, nullable=False)
     # Often NULL: many cards carry the member's own number.
     card_number = Column(Text, nullable=True)
@@ -2237,6 +2238,7 @@ class CompanyDivision(Base):
     age_date_year_before = Column(Boolean, nullable=False, server_default="false", default=False)
     requires_relationship_to_owner = Column(Boolean, nullable=False, server_default="false", default=False)
     attestation_text = Column(Text, nullable=True)
+    # Retired for now, as on `Division.required_card`; still copied to a show.
     required_card = Column(Text, nullable=True)
     rider_statuses = Column(ARRAY(Text), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())

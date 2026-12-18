@@ -2,8 +2,7 @@
  * What the show's entry requirements said about entries that were just saved.
  *
  * A division's Entry Requirements (Show Rules, migration 225) — relationship
- * to the owner, a signed statement, a competition card — flag an entry, they
- * never refuse it. The entry is saved and its issues come back on
+ * to the owner and a signed statement — flag an entry, they never refuse it. The entry is saved and its issues come back on
  * `association_warnings` (the field kept its name), and this is how the screen
  * that saved it says so; the office chases them at the desk.
  */

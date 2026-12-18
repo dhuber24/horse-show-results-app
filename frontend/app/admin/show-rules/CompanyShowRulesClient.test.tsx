@@ -47,7 +47,6 @@ const division = (id: string, name: string) => ({
   age_date_year_before: false,
   requires_relationship_to_owner: false,
   attestation_text: null,
-  required_card: null,
   rider_statuses: null,
 });
 

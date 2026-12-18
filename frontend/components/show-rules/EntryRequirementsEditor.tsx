@@ -1,9 +1,8 @@
 'use client';
 
-import { Fragment, useId, useRef, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import FoldingSection from '@/components/FoldingSection';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
-import { COMMON_CARD_KINDS, MAX_CARD_KIND_LENGTH } from '@/lib/competition-cards';
 import { ageText } from '@/lib/division-label';
 import { allowedStatuses, RIDER_STATUSES, RIDER_STATUS_LABELS, type RiderStatus } from '@/lib/rider-status';
 import {
@@ -48,9 +47,10 @@ import { SaveRow, type RulesOwner } from './parts';
  * - **Rider status**, which refuses as the ages do (`backend/rider_status.py`,
  *   migration 229): which of Youth, Amateur/Non-Pro and Open may enter each
  *   division. All three ticked, the default, is every rider and saves as null.
- * - **Per division**: the rider's relationship to the horse's owner, a signed
- *   statement in the organizer's own words, and a competition card of a kind
- *   the organizer names ("Amateur").
+ * - **Per division**: the rider's relationship to the horse's owner, and a
+ *   signed statement in the organizer's own words. A required card is retired
+ *   for now (2026-12-17): one stored before is neither shown nor sent, so a save
+ *   leaves it as it was.
  */
 
 type DivisionDraft = {
@@ -62,8 +62,6 @@ type DivisionDraft = {
   statementOn: boolean;
   /** Kept while the box is unticked, so ticking it again brings the words back. */
   statement: string;
-  cardOn: boolean;
-  card: string;
   /** The rider statuses ticked as able to enter; all three is every rider. */
   statuses: RiderStatus[];
 };
@@ -81,7 +79,6 @@ export type EntryRequirementsBody = {
     age_date_year_before: boolean | null;
     requires_relationship_to_owner: boolean;
     attestation_text: string | null;
-    required_card: string | null;
     /** Null is every status. */
     rider_statuses: RiderStatus[] | null;
   }[];
@@ -108,8 +105,6 @@ function draftOf(req: EntryRequirements): Draft {
           relationship: d.requires_relationship_to_owner,
           statementOn: Boolean(d.attestation_text?.trim()),
           statement: d.attestation_text ?? '',
-          cardOn: Boolean(d.required_card?.trim()),
-          card: d.required_card ?? '',
           statuses: allowedStatuses(d.rider_statuses) ?? [...RIDER_STATUSES],
         },
       ]),
@@ -123,8 +118,6 @@ const EMPTY: DivisionDraft = {
   relationship: false,
   statementOn: false,
   statement: '',
-  cardOn: false,
-  card: '',
   statuses: [...RIDER_STATUSES],
 };
 
@@ -150,7 +143,6 @@ function requestOf(
   for (const d of req.divisions) {
     const dd = draft.divisions[d.id] ?? EMPTY;
     const statement = dd.statement.trim();
-    const card = dd.card.trim().replace(/\s+/g, ' ');
     const picked = ageDateFromValue(dd.ageDate, year);
     if (hasAges(d) && dd.ageAsOf === 'date' && !picked)
       return {
@@ -170,12 +162,6 @@ function requestOf(
         id: d.id,
         section: DIVISIONS,
       };
-    if (dd.cardOn && !card)
-      return {
-        problem: `${d.label}: name the card an entry needs, such as Amateur, or untick it.`,
-        id: d.id,
-        section: DIVISIONS,
-      };
     divisions.push({
       id: d.id,
       age_as_of: dd.ageAsOf,
@@ -184,7 +170,6 @@ function requestOf(
       age_date_year_before: picked?.age_date_year_before ?? null,
       requires_relationship_to_owner: dd.relationship,
       attestation_text: dd.statementOn ? statement : null,
-      required_card: dd.cardOn ? card : null,
       rider_statuses: allowedStatuses(dd.statuses),
     });
   }
@@ -209,7 +194,6 @@ function sendable(draft: Draft, req: EntryRequirements): string {
         dd.ageDate,
         dd.relationship,
         dd.statementOn && dd.statement.trim(),
-        dd.cardOn && dd.card.trim(),
         RIDER_STATUSES.filter((status) => dd.statuses.includes(status)).join(),
       ];
     }),
@@ -226,7 +210,6 @@ export default function EntryRequirementsEditor({
   onSave: (body: EntryRequirementsBody) => Promise<EntryRequirements>;
   owner: RulesOwner;
 }) {
-  const cardList = useId();
   const [req, setReq] = useState(initial);
   const [draft, setDraft] = useState<Draft>(() => draftOf(initial));
   const saved = useRef(sendable(draftOf(initial), initial));
@@ -299,7 +282,6 @@ export default function EntryRequirementsEditor({
     return requirementParts({
       requires_relationship_to_owner: dd.relationship,
       attestation_text: dd.statementOn ? dd.statement : null,
-      required_card: dd.cardOn ? dd.card : null,
     }).length;
   });
   const divisionsSummary =
@@ -534,17 +516,11 @@ export default function EntryRequirementsEditor({
           </p>
         ) : (
           <div className="overflow-x-auto">
-            <datalist id={cardList}>
-              {COMMON_CARD_KINDS.map((kind) => (
-                <option key={kind} value={kind} />
-              ))}
-            </datalist>
             <table className="text-sm w-full">
               <thead>
                 <tr className="text-xs text-left" style={{ color: 'var(--muted)' }}>
                   <th className={`${cell} font-normal`}>Division</th>
                   <th className={`${cell} font-normal`}>Relationship to owner</th>
-                  <th className={`${cell} font-normal`}>Competition card</th>
                   <th className={`${cell} font-normal`}>Signed statement</th>
                 </tr>
               </thead>
@@ -567,30 +543,6 @@ export default function EntryRequirementsEditor({
                           />
                         </td>
                         <td className={cell}>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="checkbox"
-                              checked={dd.cardOn}
-                              onChange={(e) => setDivision(d.id, { cardOn: e.target.checked })}
-                              aria-label={`${d.label}: an entry needs a competition card`}
-                            />
-                            {dd.cardOn && (
-                              <input
-                                type="text"
-                                list={cardList}
-                                value={dd.card}
-                                maxLength={MAX_CARD_KIND_LENGTH}
-                                placeholder="e.g. Amateur"
-                                onChange={(e) => setDivision(d.id, { card: e.target.value })}
-                                aria-label={`${d.label}: which card`}
-                                aria-invalid={bad && !dd.card.trim()}
-                                className="w-36 border rounded px-2 py-1 text-sm"
-                                style={{ borderColor: bad && !dd.card.trim() ? 'var(--error)' : 'var(--border)' }}
-                              />
-                            )}
-                          </div>
-                        </td>
-                        <td className={cell}>
                           <input
                             type="checkbox"
                             checked={dd.statementOn}
@@ -601,7 +553,7 @@ export default function EntryRequirementsEditor({
                       </tr>
                       {dd.statementOn && (
                         <tr>
-                          <td colSpan={4} className="px-2 pb-2">
+                          <td colSpan={3} className="px-2 pb-2">
                             <label className="block text-xs" style={{ color: 'var(--muted)' }}>
                               What an exhibitor entering {d.label} signs
                               <textarea
@@ -627,9 +579,7 @@ export default function EntryRequirementsEditor({
               </tbody>
             </table>
             <p className="text-xs mt-2" style={{ color: 'var(--muted)' }}>
-              A card is matched by its kind, ignoring capitals and spaces: an exhibitor needs a current card of that
-              kind on file. A statement is recorded on the entry once the exhibitor ticks it; GaitDesk does not check
-              it.
+              A statement is recorded on the entry once the exhibitor ticks it; GaitDesk does not check it.
             </p>
           </div>
         )}

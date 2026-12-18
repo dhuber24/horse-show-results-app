@@ -75,7 +75,6 @@ function entryRequirementsOf(page: CompanyShowRules): EntryRequirements {
       age_date_year_before: d.age_date_year_before,
       requires_relationship_to_owner: d.requires_relationship_to_owner,
       attestation_text: d.attestation_text,
-      required_card: d.required_card,
     })),
   };
 }

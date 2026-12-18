@@ -170,7 +170,6 @@ from membership_cards import resolve_card, set_card
 from division_requirements import (
     RELATIONSHIP_OPTIONS,
     entry_issues,
-    load_cards,
     requirements_summary,
     wants_statement,
 )
@@ -2347,15 +2346,6 @@ async def register_for_show(
     # times and could produce a different answer on the eighth. A value on the
     # request still wins, for an API caller with a reason.
 
-    # The memberships this show holds for the exhibitor, each with its card
-    # (migration 230), read once for the batch where any class's division asks
-    # for a card (Show Rules, `division_requirements`).
-    cards = (
-        await load_cards(db, show.id, exhibitor.id)
-        if any(c.division and c.division.required_card for c in classes_by_id.values())
-        else []
-    )
-
     # Pull all of this exhibitor's existing entries for the requested classes
     # so we can pre-check "one horse per exhibitor" in the classes that allow
     # only one, and reject duplicates inside the submitted batch too. An
@@ -2522,8 +2512,6 @@ async def register_for_show(
             division,
             relationship=entry.relationship_to_owner,
             signed_statement=wants_statement(item.attestations),
-            cards=cards,
-            show_last_day=show.end_date,
             class_id=cls.id,
             class_text=class_label(cls),
         )

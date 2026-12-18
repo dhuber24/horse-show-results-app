@@ -26,7 +26,6 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from company_show_rules import RULE_COLUMNS, blank_to_none, company_lists
-from division_requirements import MAX_KIND_LENGTH
 from database import get_db
 from dependencies import require_admin_or_show_admin
 from division_ages import valid_day
@@ -186,13 +185,15 @@ class DivisionRequirementsIn(BaseModel):
     age_date_year_before: Optional[bool] = None
     requires_relationship_to_owner: bool = False
     attestation_text: Optional[str] = Field(default=None, max_length=MAX_STATEMENT)
-    required_card: Optional[str] = Field(default=None, max_length=MAX_KIND_LENGTH)
+    # No `required_card`: a division's required card is retired for now
+    # (2026-12-17, `division_requirements`), so a page that still sends one has
+    # it ignored, and what was stored stays as it was.
     # The rider statuses that may enter (`rider_status`): all three, or null,
     # for every one. Left out, the division keeps its own -- a page from before
     # migration 229 sends none. An empty list is refused.
     rider_statuses: Optional[list[RiderStatus]] = Field(default=None, max_length=3)
 
-    @field_validator("attestation_text", "required_card")
+    @field_validator("attestation_text")
     @classmethod
     def blank(cls, value):
         return blank_to_none(value)
@@ -270,7 +271,6 @@ async def _page(db: AsyncSession, company_id: UUID) -> dict:
                 **age_rule_out(d),
                 "requires_relationship_to_owner": bool(d.requires_relationship_to_owner),
                 "attestation_text": d.attestation_text,
-                "required_card": d.required_card,
             }
             for d in divisions
         ],
@@ -533,7 +533,6 @@ async def put_entry_requirements(
         set_age_rule(division, item)
         division.requires_relationship_to_owner = item.requires_relationship_to_owner
         division.attestation_text = item.attestation_text
-        division.required_card = item.required_card
     defaults = await _defaults_row(db, company_id, create=True)
     defaults.requires_membership_card_check = body.requires_membership_card_check
     defaults.requires_registration_papers_check = body.requires_registration_papers_check

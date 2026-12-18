@@ -439,7 +439,6 @@ export default function AddClassEntry({
                   // individually worked classes on another horse. Say so, or
                   // the row reads as the filter having missed one.
                   const ridingAlready = (horseIdsByClass.get(c.id) ?? []).length > 0;
-                  const card = on ? c.requirements?.required_card : null;
                   const meta = [
                     // A team class (migration 192): entered by one rider, who
                     // names the rest of the team once it is in.
@@ -447,9 +446,6 @@ export default function AddClassEntry({
                     c.sanctioning_codes.length > 0 ? c.sanctioning_codes.join(', ') : null,
                     (c.side_pots ?? []).length > 0 ? 'side pot' : null,
                     ridingAlready ? 'another horse' : null,
-                    // Checked by the show office against the cards on your
-                    // profile; said here so it is not news at the desk.
-                    card ? `needs a current ${card} card` : null,
                   ].filter(Boolean);
                   return (
                     <label

@@ -7,13 +7,12 @@ give it) is picked from; any other body (NSBA, WSCA, a saddle club) takes the
 card's name as typed text. A membership holds one or the other, never both, and
 neither is "not given".
 
-The card replaced the Competition Cards box (migration 134): a division's
-required card (`divisions.required_card`, Show Rules) is held when a membership
-the show holds carries a card of that name (`division_requirements.holds_card`).
-
-Which rider status each listed card counts as (`association_cards.rider_status`)
-is read by no rule yet: the organizer will choose what to enforce from the cards
-later (2026-12-17).
+The card replaced the Competition Cards box (migration 134). **No rule reads a
+card yet** (2026-12-17, the owner's call): it counts toward no division, and the
+rider status each listed card is filed under (`association_cards.rider_status`)
+only groups the picker. The owner will bring cards into Show Rules later, for
+organizers to choose what to enforce; until then a division's required card is
+retired (`division_requirements`).
 """
 from __future__ import annotations
 
