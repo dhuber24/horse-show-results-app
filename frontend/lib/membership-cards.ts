@@ -1,11 +1,12 @@
 /**
  * The card an exhibitor holds with an association (migration 230).
  *
- * Adding a membership asks which card it is, so the show office sees the exact
- * card — an APHA Amateur Walk-Trot, not just an APHA member. A body with a list
- * (AQHA, APHA, PtHA, ApHC and NRHA, each as its own pages give it) is picked
- * from; any other body takes the card's name as typed text. The backend refuses
- * a typed name where there is a list (`backend/membership_cards.py`).
+ * Adding a membership offers the card, always optional (many shows ask for
+ * none: an open show, grade horses). A card that is given is the exact one — an
+ * APHA Amateur Walk-Trot, not just an APHA member: a body with a list (AQHA,
+ * APHA, PtHA, ApHC and NRHA, each as its own pages give it) is picked from; any
+ * other body takes the card's name as typed text. The backend refuses a typed
+ * name where there is a list (`backend/membership_cards.py`).
  *
  * Each listed card counts as one of the three rider statuses (migration 229),
  * which is how the picker groups them. No rule reads that yet.

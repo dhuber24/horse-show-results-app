@@ -1,11 +1,13 @@
 """The card an exhibitor holds with an association (migration 230).
 
-Adding a membership asks which card it is, so the show office sees the exact
-card -- an APHA Amateur Walk-Trot, not just an APHA member. A body with a list
+Adding a membership offers the card, so one that is given is the exact card
+-- an APHA Amateur Walk-Trot, not just an APHA member. A body with a list
 (`association_cards`: AQHA, APHA, PtHA, ApHC and NRHA, each as its own pages
 give it) is picked from; any other body (NSBA, WSCA, a saddle club) takes the
 card's name as typed text. A membership holds one or the other, never both, and
-neither is "not given".
+neither is "not given" -- which is an ordinary answer: **the card is always
+optional** (2026-12-18, the owner's call), since plenty of shows ask for none
+(an open show, grade horses). Nothing here refuses a membership without one.
 
 The card replaced the Competition Cards box (migration 134). **No rule reads a
 card yet** (2026-12-17, the owner's call): it counts toward no division, and the

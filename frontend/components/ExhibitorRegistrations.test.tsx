@@ -58,23 +58,34 @@ const pickAssociation = async (label: string) => {
   await userEvent.selectOptions(select, label);
 };
 
+const fillApha = async () => {
+  await userEvent.type(screen.getByPlaceholderText('Membership ID'), 'A-1');
+  const expiry = document.querySelector('input[type="date"]') as HTMLInputElement;
+  await userEvent.type(expiry, '2027-12-31');
+};
+
 describe('adding a membership', () => {
-  it('asks which card, grouped by rider status, and will not add an APHA membership without one', async () => {
+  it('offers the card, grouped by rider status, and adds an APHA membership without one', async () => {
+    // Optional: plenty of shows ask for no card -- an open show, grade horses.
     render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[]} />);
     await pickAssociation('APHA — American Paint Horse Association');
 
-    const cards = screen.getByRole('combobox', { name: 'Card *' });
+    const cards = screen.getByRole('combobox', { name: 'Card (optional)' });
     const groups = within(cards).getAllByRole('group').map((g) => g.getAttribute('label'));
     expect(groups).toEqual(['Open', 'Amateur/Non-Pro', 'Youth']);
 
-    await userEvent.type(screen.getByPlaceholderText('Membership ID'), 'A-1');
-    const expiry = document.querySelector('input[type="date"]') as HTMLInputElement;
-    await userEvent.type(expiry, '2027-12-31');
+    await fillApha();
     await userEvent.click(screen.getByRole('button', { name: 'Add' }));
-    expect(screen.getByText('Pick the card you hold with APHA.')).toBeTruthy();
-    expect(sent).toEqual([]);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toMatchObject({ association_id: 'apha', card_id: null, card_name: null });
+    expect(await screen.findByText('No card given')).toBeTruthy();
+  });
 
-    await userEvent.selectOptions(cards, 'Amateur Walk-Trot');
+  it('adds the card picked from the list', async () => {
+    render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[]} />);
+    await pickAssociation('APHA — American Paint Horse Association');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Card (optional)' }), 'Amateur Walk-Trot');
+    await fillApha();
     await userEvent.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].body).toMatchObject({ association_id: 'apha', card_id: 'apha-amateur-wt', card_name: null });
@@ -85,7 +96,7 @@ describe('adding a membership', () => {
     render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[]} />);
     await pickAssociation('NSBA — National Snaffle Bit Association');
 
-    expect(screen.queryByRole('combobox', { name: 'Card *' })).toBeNull();
+    expect(screen.queryByRole('combobox', { name: 'Card (optional)' })).toBeNull();
     await userEvent.type(screen.getByRole('textbox', { name: 'Card (optional)' }), 'Non Pro');
     await userEvent.type(screen.getByPlaceholderText('Membership ID'), 'N-7');
     await userEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -106,14 +117,14 @@ describe('a membership on file', () => {
     expect(screen.getByRole('button', { name: 'Change card' })).toBeTruthy();
   });
 
-  it('asks for the card a row filed before cards were asked for is missing, and saves the pick', async () => {
+  it('says plainly when it carries no card, and saves one added later', async () => {
     render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[membership()]} />);
-    await waitFor(() => expect(screen.getByText('Which card? Not given yet')).toBeTruthy());
+    // An ordinary answer, not a gap to chase: no prompt to give one.
+    expect(await screen.findByText('No card given')).toBeTruthy();
+    expect(screen.queryByText(/Which card\?/)).toBeNull();
 
     await userEvent.click(screen.getByRole('button', { name: 'Add card' }));
-    const save = screen.getByRole('button', { name: 'Save' });
-    expect(save.hasAttribute('disabled')).toBe(true);
-    expect(save.getAttribute('title')).toBe('Pick the card you hold with APHA');
+    expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false);
 
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'APHA card' }), 'Amateur Walk-Trot');
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -124,5 +135,20 @@ describe('a membership on file', () => {
       body: { card_id: 'apha-amateur-wt', card_name: null },
     });
     expect(await screen.findByText('Amateur Walk-Trot')).toBeTruthy();
+  });
+
+  it('lets a card be taken off again', async () => {
+    render(
+      <ExhibitorRegistrations
+        exhibitorId="ex-1"
+        initialRegistrations={[membership({ card_id: 'apha-amateur-wt', card_name: 'Amateur Walk-Trot' })]}
+      />,
+    );
+    await userEvent.click(await screen.findByRole('button', { name: 'Change card' }));
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'APHA card' }), 'No card');
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ method: 'PATCH', body: { card_id: null, card_name: null } });
+    expect(await screen.findByText('No card given')).toBeTruthy();
   });
 });
