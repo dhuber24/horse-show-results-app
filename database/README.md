@@ -123,6 +123,14 @@ closes: it inserts each missing ledger row, gated on `information_schema`
 evidence that the migration's effect is actually present. Run Part A first and
 read it before running Part B.
 
+A migration that shipped without the line can be given it afterwards, as 229
+and 230 were on 2026-12-18. It is safe because the runners skip by filename, so
+the edit re-runs nothing. **It does make the next release treat the file as a
+migration again.** `release.ps1` counts any migration file changed since
+`origin/main` as carried, so that release reads production's credentials (the
+Windows Hello prompt) and cuts a backup branch, even if it is otherwise
+code-only. Its runner then reports the file `skipped:`.
+
 Never insert a ledger row for a migration whose effect you have not verified. A
 missing row causes a harmless replay; a false row causes the migration to be
 skipped forever.

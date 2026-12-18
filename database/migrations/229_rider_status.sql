@@ -49,4 +49,7 @@ ALTER TABLE company_divisions ADD CONSTRAINT ck_company_divisions_rider_statuses
             AND rider_statuses <@ ARRAY['youth', 'amateur', 'open']::TEXT[])
     );
 
+INSERT INTO _migrations (name) VALUES ('229_rider_status.sql')
+ON CONFLICT DO NOTHING;
+
 COMMIT;

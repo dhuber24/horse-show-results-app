@@ -187,4 +187,7 @@ WHERE m.registration_id = p.id
   AND m.card_id IS NULL
   AND m.card_name IS NULL;
 
+INSERT INTO _migrations (name) VALUES ('230_membership_cards.sql')
+ON CONFLICT DO NOTHING;
+
 COMMIT;
