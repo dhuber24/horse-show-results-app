@@ -30,6 +30,12 @@ export interface VerificationCheck {
    * knows an Amateur from an Amateur Walk-Trot. Not what is signed off.
    */
   card?: string | null;
+  /** The year a calendar-year card is for (migration 232), and whether that
+   *  year ended before the show's: shown to the office, never a flag. */
+  card_year?: number | null;
+  card_year_ended?: boolean | null;
+  /** A life membership (migration 232): no date, and never lapsed. */
+  is_life?: boolean;
   verification_id: string | null;
   verified_value: string | null;
   verified_by_name: string | null;
@@ -110,6 +116,16 @@ export default function CheckRow({
           {check.kind === 'exhibitor_membership' && check.card && (
             <span className="ml-2 text-xs font-medium" style={{ color: 'var(--foreground)' }}>
               {check.card} card
+              {check.card_year != null && (
+                <span
+                  className="font-normal"
+                  style={{ color: check.card_year_ended ? 'var(--muted)' : 'var(--foreground)' }}
+                >
+                  {check.card_year_ended
+                    ? ` · for ${check.card_year}, ended Dec 31, ${check.card_year}`
+                    : ` · for ${check.card_year}`}
+                </span>
+              )}
             </span>
           )}
         </div>
@@ -156,7 +172,12 @@ export default function CheckRow({
             Current through {formatDay(check.expires_at)}.
           </p>
         )}
-        {check.kind === 'exhibitor_membership' && check.current_value && !check.expires_at && (
+        {check.kind === 'exhibitor_membership' && check.is_life && (
+          <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+            Life membership — no expiry.
+          </p>
+        )}
+        {check.kind === 'exhibitor_membership' && check.current_value && !check.expires_at && !check.is_life && (
           <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
             No expiry on file — standing unknown.
           </p>

@@ -431,7 +431,8 @@ def _compliance(record: dict) -> dict:
             "back_number": _dash(person.get("back_numbers_label") or person["back_number"]),
             "exhibitor": person["name"],
             "member_number": _dash(person["member_number"]),
-            "member_expires": _dash(person["member_expires_at"]),
+            # A life membership has no date and reads "Life" (migration 232).
+            "member_expires": "Life" if person.get("member_is_life") else _dash(person["member_expires_at"]),
             "entries": person["entry_count"],
             "horses": person["horse_count"],
             "divisions": ", ".join(person["divisions"]) or "—",

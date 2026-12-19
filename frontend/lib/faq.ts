@@ -278,7 +278,22 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Do I have to pick a card when I add a membership?',
         a: [
           'No. The card is optional, because plenty of shows don\'t ask for one: an open show, or grade horses. If you hold a card, pick the one the association issued you. For AQHA, APHA, PtHA, ApHC and NRHA it comes from that association\'s own list, so the show office sees the exact card: an APHA Amateur Walk-Trot, not just Amateur. For any other association you can type it in.',
-          'A card is good for as long as its membership is. If you renew onto a different card, or no longer hold one, change it on the membership under [My Account](/profile?tab=memberships).',
+          'Most cards are good for as long as their membership is. APHA\'s show cards and AQHA\'s Level 1 cards run for a calendar year instead, so for those you also say which year (see below). If you renew onto a different card, or no longer hold one, change it on the membership under [My Account](/profile?tab=memberships).',
+        ],
+      },
+      {
+        id: 'card-year',
+        q: 'Why does my card ask which year it is for?',
+        a: [
+          'Some cards run January 1 to December 31, separate from the membership they sit on: APHA\'s Amateur, Novice Amateur, Amateur Walk-Trot, Youth, Novice Youth and Youth Walk-Trot cards, and AQHA\'s Level 1 Amateur and Level 1 Youth. Your membership can run to June while the card ends on December 31, so the show office needs to see the card\'s year, not just the membership\'s date.',
+          'Pick the year printed on your card. When you renew it for the new year, change the year under [My Account](/profile?tab=memberships), on the membership\'s Change card.',
+        ],
+      },
+      {
+        id: 'life-membership',
+        q: 'I have a life membership. What do I put for the expiry date?',
+        a: [
+          'Nothing. Tick Life beside the expiry date when you add the membership, or under Change expiry on one you already have. A life membership never lapses, and the show office sees it as one.',
         ],
       },
       {

@@ -60,9 +60,11 @@ def test_a_listed_card_reads_by_its_name_and_a_typed_one_as_typed():
 
 
 def test_the_payload_says_which_listed_card_it_is_and_its_name_either_way():
-    assert card_fields(a_membership(WALK_TROT)) == {"card_id": WALK_TROT.id, "card_name": "Amateur Walk-Trot"}
+    assert card_fields(a_membership(WALK_TROT)) == {
+        "card_id": WALK_TROT.id, "card_name": "Amateur Walk-Trot", "card_year": None,
+    }
     assert card_fields(a_membership(card_name="Amateur", association=NSBA)) == {
-        "card_id": None, "card_name": "Amateur",
+        "card_id": None, "card_name": "Amateur", "card_year": None,
     }
 
 

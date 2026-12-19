@@ -80,6 +80,17 @@ class Association(Base):
     )
     is_active = Column(Boolean, nullable=False, server_default="true")
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
+    # How its memberships run (migration 232): 'calendar_year' -- they all end
+    # December 31 (PtHA, ApHC, NRHA), which the add form starts the date at --
+    # or 'from_purchase' (AQHA, APHA); NULL where nobody has said.
+    membership_term = Column(
+        Text,
+        CheckConstraint(
+            "membership_term IS NULL OR membership_term IN ('calendar_year', 'from_purchase')",
+            name="ck_associations_membership_term",
+        ),
+        nullable=True,
+    )
     # The body a saddle club belongs to -- WSCA (migration 193).
     member_of_association_id = Column(
         UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True
@@ -123,12 +134,18 @@ class AssociationCard(Base):
     )
     name = Column(Text, nullable=False)
     rider_status = Column(Text, nullable=True)
+    # How long it runs (migration 232): 'membership', until the membership's own
+    # date, or 'calendar_year', January 1 to December 31 of the year the
+    # membership says it is for (`card_year`) -- APHA's six show cards and
+    # AQHA's Level 1 Amateur and Level 1 Youth. `membership_cards.runs_by_year`.
+    runs = Column(Text, nullable=False, server_default="membership")
     sort_order = Column(Integer, nullable=False, server_default="0")
     is_active = Column(Boolean, nullable=False, server_default="true")
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("association_id", "name", name="uq_association_cards_association_name"),
+        CheckConstraint("runs IN ('membership', 'calendar_year')", name="ck_association_cards_runs"),
         CheckConstraint(RIDER_STATUS_CHECK, name="ck_association_cards_rider_status"),
         CheckConstraint("length(btrim(name)) BETWEEN 1 AND 60", name="ck_association_cards_name"),
     )
@@ -140,6 +157,12 @@ MEMBERSHIP_CARD_CHECK = (
     "(card_id IS NULL OR card_name IS NULL) "
     "AND (card_name IS NULL OR length(btrim(card_name)) BETWEEN 1 AND 60)"
 )
+
+#: The year a calendar-year card is for, when one is given (migration 232).
+MEMBERSHIP_CARD_YEAR_CHECK = "card_year IS NULL OR card_year BETWEEN 1900 AND 2100"
+
+#: A life membership has no date (migration 232).
+MEMBERSHIP_LIFE_CHECK = "NOT is_life OR expires_at IS NULL"
 
 
 class ShowType(Base):
@@ -1674,11 +1697,18 @@ class ExhibitorRegistration(Base):
         UUID(as_uuid=True), ForeignKey("association_cards.id", ondelete="SET NULL"), nullable=True
     )
     card_name = Column(Text, nullable=True)
+    # The year a calendar-year card is for (`association_cards.runs`, migration
+    # 232); NULL for any other card, or where the year was never given.
+    card_year = Column(SmallInteger, nullable=True)
+    # A life membership (migration 232): no date, and never lapses.
+    is_life = Column(Boolean, nullable=False, server_default="false", default=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("exhibitor_id", "association_id", name="uq_exhibitor_registrations_exhibitor_association"),
         CheckConstraint(MEMBERSHIP_CARD_CHECK, name="ck_exhibitor_registrations_card"),
+        CheckConstraint(MEMBERSHIP_CARD_YEAR_CHECK, name="ck_exhibitor_registrations_card_year"),
+        CheckConstraint(MEMBERSHIP_LIFE_CHECK, name="ck_exhibitor_registrations_life"),
     )
 
     exhibitor = relationship("Exhibitor", back_populates="registrations")
@@ -3719,11 +3749,16 @@ class ShowRegistrationMembership(Base):
         UUID(as_uuid=True), ForeignKey("association_cards.id", ondelete="SET NULL"), nullable=True
     )
     card_name = Column(Text, nullable=True)
+    # The card's year and a life membership, as on the profile's row (migration 232).
+    card_year = Column(SmallInteger, nullable=True)
+    is_life = Column(Boolean, nullable=False, server_default="false", default=False)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("registration_id", "association_id"),
         CheckConstraint(MEMBERSHIP_CARD_CHECK, name="ck_show_registration_memberships_card"),
+        CheckConstraint(MEMBERSHIP_CARD_YEAR_CHECK, name="ck_show_registration_memberships_card_year"),
+        CheckConstraint(MEMBERSHIP_LIFE_CHECK, name="ck_show_registration_memberships_life"),
     )
 
     registration = relationship("ShowRegistrationProfile", back_populates="memberships")

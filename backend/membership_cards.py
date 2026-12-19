@@ -15,9 +15,19 @@ rider status each listed card is filed under (`association_cards.rider_status`)
 only groups the picker. The owner will bring cards into Show Rules later, for
 organizers to choose what to enforce; until then a division's required card is
 retired (`division_requirements`).
+
+**A card runs one of two ways** (migration 232, `association_cards.runs`):
+until the membership's own date -- an AQHA Amateur card is a converted
+membership with the membership's date (GEN116.1) -- or for a calendar year,
+apart from the membership: APHA's six show cards ("Amateur cards run January
+1-December 31 ... Show cards are separate from the APHA membership") and AQHA's
+Level 1 cards, assigned per show year (SHW245.3). A calendar-year card says
+which year it is for (`card_year`), which travels with the card wherever the
+card goes. Display only: nothing refuses or flags a card for a past year.
 """
 from __future__ import annotations
 
+from datetime import date
 from typing import Optional
 from uuid import UUID
 
@@ -28,6 +38,29 @@ from models import Association, AssociationCard
 
 #: The longest card name anyone may type. Mirrors the CHECK (migration 230).
 MAX_CARD_NAME_LENGTH = 60
+
+#: How long a card runs (`association_cards.runs`, migration 232).
+RUNS_WITH_MEMBERSHIP = "membership"
+RUNS_BY_YEAR = "calendar_year"
+
+#: The years the picker offers around this one: last year's card, still on a
+#: profile, and next year's, bought in December. The server takes any year
+#: from `FIRST_CARD_YEAR` to next year, so a card's older year (one recovered
+#: from the Competition Cards box) saves again as it stands.
+CARD_YEARS_BACK = 1
+CARD_YEARS_AHEAD = 1
+FIRST_CARD_YEAR = 1990
+
+
+def runs_by_year(card) -> bool:
+    """Whether a listed card runs January 1 to December 31 of a year of its own."""
+    return card is not None and getattr(card, "runs", None) == RUNS_BY_YEAR
+
+
+def card_years(today: Optional[date] = None) -> range:
+    """The years the picker offers: last year to next."""
+    year = (today or date.today()).year
+    return range(year - CARD_YEARS_BACK, year + CARD_YEARS_AHEAD + 1)
 
 
 def card_label(membership) -> Optional[str]:
@@ -43,36 +76,69 @@ def card_label(membership) -> Optional[str]:
     return name or None
 
 
+def card_words(membership) -> Optional[str]:
+    """The card as the office reads it, with its year where it runs by one --
+    "Amateur, 2026 card" -- or None. A calendar-year card whose year was never
+    given reads "Amateur, year not given"."""
+    label = card_label(membership)
+    if label is None or not runs_by_year(getattr(membership, "card", None)):
+        return label
+    year = getattr(membership, "card_year", None)
+    return f"{label}, {year} card" if year else f"{label}, year not given"
+
+
 def card_fields(membership) -> dict:
     """What a membership payload says about its card: the listed card's id, if
-    it is one, and its name either way."""
+    it is one, its name either way, and the year a calendar-year card is for."""
     return {
         "card_id": getattr(membership, "card_id", None),
         "card_name": card_label(membership),
+        "card_year": getattr(membership, "card_year", None),
     }
 
 
-def set_card(membership, card, card_name: Optional[str]) -> None:
+def set_card(membership, card, card_name: Optional[str], card_year: Optional[int] = None) -> None:
     """Give a membership this card -- an `AssociationCard`, or None -- or this
-    typed name. The relationship is set with the column, so the row reads its
-    new card before the next load."""
+    typed name, and the year a calendar-year card is for. The relationship is
+    set with the column, so the row reads its new card before the next load. A
+    card that runs with the membership keeps no year."""
     membership.card = card
     membership.card_id = card.id if card is not None else None
     membership.card_name = None if card is not None else card_name
+    membership.card_year = card_year if runs_by_year(card) else None
 
 
 def copy_card(target, source) -> None:
-    """Put `source`'s card on `target`, as a show's copy takes the profile's."""
+    """Put `source`'s card on `target`, with its year, as a show's copy takes
+    the profile's."""
     card = getattr(source, "card", None)
     card_id = getattr(source, "card_id", None)
     if card is None and card_id is not None:
         # A card not loaded with the source goes across by its id alone. Setting
         # the relationship to None as well would undo it: the flush syncs the
-        # column from a changed relationship, and None clears it.
+        # column from a changed relationship, and None clears it. Its year goes
+        # with it as it stands: the source's own write already checked it.
         target.card_id = card_id
         target.card_name = None
+        target.card_year = getattr(source, "card_year", None)
         return
-    set_card(target, card, getattr(source, "card_name", None))
+    set_card(target, card, getattr(source, "card_name", None), getattr(source, "card_year", None))
+
+
+def resolve_card_year(card, card_year: Optional[int], today: Optional[date] = None) -> Optional[int]:
+    """The year to store with `card`, refused where wrong: only a calendar-year
+    card takes one, and none after next year. None is "not given"."""
+    if card_year is None:
+        return None
+    if not runs_by_year(card):
+        name = card.name if card is not None else "That card"
+        raise HTTPException(
+            422, f"{name} runs with the membership, so it takes no year of its own."
+        )
+    last = (today or date.today()).year + CARD_YEARS_AHEAD
+    if not FIRST_CARD_YEAR <= card_year <= last:
+        raise HTTPException(422, f"A card's year is {FIRST_CARD_YEAR} to {last}.")
+    return card_year
 
 
 async def resolve_card(

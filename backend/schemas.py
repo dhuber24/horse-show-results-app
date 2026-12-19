@@ -73,14 +73,19 @@ class AssociationCardOut(BaseModel):
     # Which of the three rider statuses (migration 229) it counts as; None for
     # a card nobody rides on (NRHA General, Associate). Read by no rule yet.
     rider_status: Optional[Literal["youth", "amateur", "open"]] = None
+    # How long it runs (migration 232): with the membership, or January 1 to
+    # December 31 of a year the membership names (`card_year`).
+    runs: Literal["membership", "calendar_year"] = "membership"
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class AssociationListOut(AssociationOut):
     """An association as the pickers list it: with the cards it issues, in its
-    own order -- empty for a body whose members type their card's name."""
+    own order -- empty for a body whose members type their card's name -- and
+    how its memberships run, which the add form starts the date from."""
     cards: list[AssociationCardOut] = []
+    membership_term: Optional[Literal["calendar_year", "from_purchase"]] = None
 
 
 # ── Venues ─────────────────────────────────────────────────────────────────────
@@ -3041,10 +3046,14 @@ class ExhibitorRegistrationCreate(BaseModel):
     member_number: Optional[str] = Field(default=None, max_length=50)
     # Migration 117. NULL means unknown, not current — see the column comment.
     expires_at: Optional[date] = None
+    # A life membership (migration 232): no date, never lapses. Not with a date.
+    is_life: bool = False
     # The card they hold (migration 230): one of the association's own, or its
     # name typed where the body has no list. `membership_cards.resolve_card`.
     card_id: Optional[UUID] = None
     card_name: Optional[str] = Field(default=None, max_length=60)
+    # The year a calendar-year card is for (migration 232); only with one.
+    card_year: Optional[int] = None
 
 class ExhibitorRegistrationUpdate(BaseModel):
     """Correcting a membership already on file.
@@ -3058,11 +3067,15 @@ class ExhibitorRegistrationUpdate(BaseModel):
     """
     member_number: Optional[str] = Field(default=None, min_length=1, max_length=50)
     expires_at: Optional[date] = None
+    # Life (migration 232): true clears the date; a date sent alone ends it.
+    is_life: Optional[bool] = None
     # The card (migration 230). Sent together, as the picker sends them: a card
     # from the list, a typed name, or both null to say none was given. Left
     # out, the card stands.
     card_id: Optional[UUID] = None
     card_name: Optional[str] = Field(default=None, max_length=60)
+    # Its year (migration 232), with the card or alone; null for none given.
+    card_year: Optional[int] = None
 
 
 class ExhibitorRegistrationOut(BaseModel):
@@ -3073,11 +3086,14 @@ class ExhibitorRegistrationOut(BaseModel):
     association_type: Optional[AssociationType] = None
     member_number: Optional[str] = None
     expires_at: Optional[date] = None
+    # A life membership (migration 232): no date, never lapses.
+    is_life: bool = False
     # The card they hold (migration 230): `card_id` where it is one of the
     # association's own, and `card_name` as it reads either way. Both None is
-    # "not given".
+    # "not given". `card_year`: the year a calendar-year card is for (232).
     card_id: Optional[UUID] = None
     card_name: Optional[str] = None
+    card_year: Optional[int] = None
 
     model_config = ConfigDict(from_attributes=True)
 

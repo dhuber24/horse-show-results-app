@@ -142,6 +142,7 @@ from horse_rider_rules import (
 from dependencies import INTERNAL_API_KEY, require_authenticated, safe_uuid
 from models import (
     Association,
+    AssociationCard,
     Class,
     ClassAssociation,
     Entry,
@@ -166,7 +167,8 @@ from routers.people import _exhibitor_reg_out, _member_number, _require_expiry_f
 from routers.horse_documents import health_by_horse
 from division_ages import age_breach, age_reason
 from rider_status import limits_status, show_limits_status, status_breach, status_reason
-from membership_cards import resolve_card, set_card
+from membership_cards import resolve_card, resolve_card_year, set_card
+from membership_terms import changed_dates, new_dates
 from division_requirements import (
     RELATIONSHIP_OPTIONS,
     entry_issues,
@@ -1352,8 +1354,10 @@ async def add_registration_membership(
 
     if await db.get(Association, body.association_id) is None:
         raise HTTPException(422, "Association not found")
-    await _require_expiry_for_breed(body.association_id, body.expires_at, db)
+    is_life, expires_at = new_dates(body.is_life, body.expires_at)
+    await _require_expiry_for_breed(body.association_id, expires_at, db, is_life)
     card, card_name = await resolve_card(db, body.association_id, body.card_id, body.card_name)
+    card_year = resolve_card_year(card, body.card_year)
 
     copy = await get_or_create_copy(show.id, exhibitor.id, db)
     take_memberships(copy, exhibitor.registrations or [])
@@ -1365,9 +1369,10 @@ async def add_registration_membership(
         id=uuid.uuid4(),
         association_id=body.association_id,
         member_number=await _member_number(body.association_id, body.member_number, db),
-        expires_at=body.expires_at,
+        expires_at=expires_at,
+        is_life=is_life,
     )
-    set_card(row, card, card_name)
+    set_card(row, card, card_name, card_year)
     copy.memberships.append(row)
     await db.commit()
     return await _membership_out(show.id, exhibitor.id, body.association_id, db)
@@ -1395,25 +1400,33 @@ async def update_registration_membership(
         raise HTTPException(404, "Membership not found")
 
     fields = body.model_dump(exclude_unset=True)
-    if "expires_at" in fields:
-        await _require_expiry_for_breed(association_id, fields["expires_at"], db)
     card_sent = "card_id" in fields or "card_name" in fields
     if card_sent:
         card, card_name = await resolve_card(
             db, association_id, fields.get("card_id"), fields.get("card_name")
         )
+        card_year = resolve_card_year(card, fields.get("card_year"))
 
     copy = copy or await get_or_create_copy(show.id, exhibitor.id, db)
     take_memberships(copy, exhibitor.registrations or [])
     row = next((m for m in copy.memberships if m.association_id == association_id), None)
     if row is None:
         raise HTTPException(404, "Membership not found")
+    # The date and Life (migration 232) are judged against the row as it
+    # stands, so the breed rule sees what the save leaves behind.
+    dates = changed_dates(row, fields)
+    if dates is not None:
+        await _require_expiry_for_breed(association_id, dates[1], db, dates[0])
     if fields.get("member_number") is not None:
         row.member_number = fields["member_number"].strip()
-    if "expires_at" in fields:
-        row.expires_at = fields["expires_at"]
+    if dates is not None:
+        row.is_life, row.expires_at = dates
     if card_sent:
-        set_card(row, card, card_name)
+        set_card(row, card, card_name, card_year)
+    elif "card_year" in fields:
+        # A copy just taken may hold its card by id alone (`copy_card`).
+        held = row.card or (await db.get(AssociationCard, row.card_id) if row.card_id else None)
+        row.card_year = resolve_card_year(held, fields["card_year"])
     await db.commit()
     return await _membership_out(show.id, exhibitor.id, association_id, db)
 

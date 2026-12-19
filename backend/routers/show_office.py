@@ -120,7 +120,8 @@ from registration_profile import (
     take_details,
 )
 from show_associations import asked_of, show_associations
-from membership_cards import card_label
+from membership_cards import card_label, runs_by_year
+from membership_terms import lapsed as membership_lapsed
 from club_points import competing_club_ids
 
 router = APIRouter(prefix="/shows/{show_id}", tags=["Show Office"])
@@ -396,6 +397,8 @@ def _build_check(
     expires_at=None,
     as_of=None,
     card=None,
+    is_life: bool = False,
+    card_year: Optional[int] = None,
 ) -> dict:
     """One line on the check-in sheet.
 
@@ -414,6 +417,10 @@ def _build_check(
     today: a membership that lapses on the Saturday of a three-day show is
     precisely what the desk needs to chase, and comparing against today calls it
     current right up until it is too late.
+
+    A life membership (migration 232) never lapses. A calendar-year card says
+    its year (`card_year`), and whether that year ended before the show's
+    (`card_year_ended`): shown to the office, never a flag.
     """
     if current_value is None:
         status = "not_on_file"
@@ -430,8 +437,10 @@ def _build_check(
         "current_value": current_value,
         "expires_at": expires_at,
         # None rather than False when there is no date: "we do not know" and
-        # "it is current" must not render the same way.
-        "lapsed": None if (expires_at is None or as_of is None) else expires_at < as_of,
+        # "it is current" must not render the same way. A life membership is
+        # never lapsed (migration 232).
+        "lapsed": membership_lapsed(expires_at, is_life, as_of),
+        "is_life": is_life,
         "association_id": association.id if association else None,
         "association_code": association.code if association else None,
         "association_name": association.name if association else None,
@@ -439,6 +448,12 @@ def _build_check(
         # needs an Amateur told from an Amateur Walk-Trot. Not part of what is
         # signed off, so changing it leaves the sign-off standing.
         "card": card,
+        # The year a calendar-year card is for (migration 232), and whether it
+        # ended before the show's year did -- the office reads it; nothing flags.
+        "card_year": card_year,
+        "card_year_ended": (
+            None if card_year is None or as_of is None else card_year < as_of.year
+        ),
         "verification_id": verification.id if verification else None,
         "verified_value": verification.verified_value if verification else None,
         "verified_by_name": verification.verified_by_name if verification else None,
@@ -583,6 +598,8 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
                 expires_at=reg.expires_at,
                 as_of=show.end_date,
                 card=card_label(reg),
+                is_life=bool(getattr(reg, "is_life", False)),
+                card_year=reg.card_year if runs_by_year(reg.card) else None,
             )))
 
         horses_out = []

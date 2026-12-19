@@ -205,13 +205,15 @@ def take_memberships(copy, profile_registrations: Iterable) -> None:
             association_id=reg.association_id,
             member_number=reg.member_number,
             expires_at=reg.expires_at,
+            # A life membership (migration 232) stays one at the show.
+            is_life=bool(getattr(reg, "is_life", False)),
         )
         # Carried across so the row serializes before the next read -- a pending
         # object has nothing to lazy-load its association from.
         association = getattr(reg, "association", None)
         if association is not None:
             row.association = association
-        # And the card they hold (migration 230), the same way.
+        # And the card they hold (migration 230), with its year (232), the same way.
         copy_card(row, reg)
         copy.memberships.append(row)
     copy.memberships_saved_at = _now()

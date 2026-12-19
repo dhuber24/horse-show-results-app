@@ -68,7 +68,7 @@ from models import (
     SidePotPayout,
     User,
 )
-from membership_cards import card_label, copy_card
+from membership_cards import card_label, card_words, copy_card
 from rider_status import status_label
 from stall_groups import tidy_groups
 
@@ -454,24 +454,45 @@ def field_conflicts(
     return found
 
 
+def _expiry(row):
+    """When a membership runs out, as a merge compares it: "life" for a life
+    membership (migration 232), else its date, or None for not given."""
+    return "life" if getattr(row, "is_life", False) else row.expires_at
+
+
 def _membership_text(row) -> str:
     parts = [(row.member_number or "").strip() or "no number"]
     card = card_label(row)
     if card:
-        parts.append(f"{card} card")
-    if row.expires_at:
-        parts.append(f"expires {row.expires_at.isoformat()}")
+        # "Amateur card", or with the year a calendar-year card is for:
+        # "Amateur, 2026 card" (migration 232).
+        words = card_words(row)
+        parts.append(words if words != card else f"{card} card")
+    expiry = _expiry(row)
+    if expiry == "life":
+        parts.append("life membership")
+    elif expiry:
+        parts.append(f"expires {expiry.isoformat()}")
     return " · ".join(parts)
 
 
 def card_choice(keep_row, remove_row) -> Optional[str]:
     """The card on one association's membership, held by both records
-    (migration 230): `OTHER` where only the other record says which card,
-    `"conflict"` where they name different cards, None otherwise."""
+    (migration 230): `OTHER` where only the other record says which card --
+    or, for the same card, which year it is for (232) -- `"conflict"` where
+    they name different cards or years, None otherwise."""
     kept, other = card_label(keep_row), card_label(remove_row)
-    if other is None or (kept is not None and _same("card_name", kept, other)):
+    if other is None:
         return None
-    return OTHER if kept is None else "conflict"
+    if kept is None:
+        return OTHER
+    if not _same("card_name", kept, other):
+        return "conflict"
+    kept_year = getattr(keep_row, "card_year", None)
+    other_year = getattr(remove_row, "card_year", None)
+    if other_year is None or kept_year == other_year:
+        return None
+    return OTHER if kept_year is None else "conflict"
 
 
 def membership_choice(keep_row, remove_row) -> Optional[str]:
@@ -482,15 +503,16 @@ def membership_choice(keep_row, remove_row) -> Optional[str]:
     if card_choice(keep_row, remove_row) == "conflict":
         return "conflict"
     kept_number, other_number = keep_row.member_number, remove_row.member_number
-    if _blank(other_number) and remove_row.expires_at is None:
+    kept_expiry, other_expiry = _expiry(keep_row), _expiry(remove_row)
+    if _blank(other_number) and other_expiry is None:
         return None
     if _blank(kept_number) and not _blank(other_number):
         return OTHER
     if not _blank(kept_number) and not _blank(other_number) and not _same("member_number", kept_number, other_number):
         return "conflict"
-    if keep_row.expires_at is None:
-        return OTHER if remove_row.expires_at is not None else None
-    if remove_row.expires_at is not None and remove_row.expires_at != keep_row.expires_at:
+    if kept_expiry is None:
+        return OTHER if other_expiry is not None else None
+    if other_expiry is not None and other_expiry != kept_expiry:
         return "conflict"
     return None
 

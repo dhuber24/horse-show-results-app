@@ -10,13 +10,19 @@ declare const jest: typeof import('@jest/globals').jest;
 
 const APHA_CARDS = [
   { id: 'apha-individual', name: 'Individual', rider_status: 'open' },
-  { id: 'apha-amateur', name: 'Amateur', rider_status: 'amateur' },
+  // Runs January 1 to December 31 of a year of its own (migration 232).
+  { id: 'apha-amateur', name: 'Amateur', rider_status: 'amateur', runs: 'calendar_year' },
   { id: 'apha-amateur-wt', name: 'Amateur Walk-Trot', rider_status: 'amateur' },
   { id: 'apha-youth', name: 'Youth', rider_status: 'youth' },
 ];
 const ASSOCIATIONS = [
   { id: 'apha', code: 'APHA', name: 'American Paint Horse Association', association_type: 'breed', cards: APHA_CARDS },
   { id: 'nsba', code: 'NSBA', name: 'National Snaffle Bit Association', association_type: 'club', cards: [] },
+  // Every PtHA membership ends December 31 (migration 232).
+  {
+    id: 'ptha', code: 'PtHA', name: 'Pinto Horse Association of America', association_type: 'breed',
+    cards: [], membership_term: 'calendar_year',
+  },
 ];
 
 const sent: { url: string; method: string; body: unknown }[] = [];
@@ -48,7 +54,11 @@ const membership = (over: Partial<Registration> = {}): Registration => ({
 
 beforeEach(() => {
   sent.length = 0;
-  serve((_url, body) => ({ ...membership(), ...body, card_name: body.card_id === 'apha-amateur-wt' ? 'Amateur Walk-Trot' : body.card_name }));
+  serve((_url, body) => ({
+    ...membership(),
+    ...body,
+    card_name: APHA_CARDS.find((c) => c.id === body.card_id)?.name ?? body.card_name,
+  }));
 });
 
 const pickAssociation = async (label: string) => {
@@ -150,5 +160,99 @@ describe('a membership on file', () => {
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ method: 'PATCH', body: { card_id: null, card_name: null } });
     expect(await screen.findByText('No card given')).toBeTruthy();
+  });
+});
+
+// Migration 232: a calendar-year card's year, a life membership, and the date
+// a body whose memberships all end December 31 starts at.
+describe('when a card or membership runs out', () => {
+  const thisYear = new Date().getFullYear();
+
+  it('asks the year of a calendar-year card, starting at this year, and sends it', async () => {
+    render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[]} />);
+    await pickAssociation('APHA — American Paint Horse Association');
+    expect(screen.queryByRole('combobox', { name: 'For the year' })).toBeNull();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Card (optional)' }), 'Amateur');
+    const year = screen.getByRole('combobox', { name: 'For the year' }) as HTMLSelectElement;
+    expect(year.value).toBe(String(thisYear));
+    expect(within(year).getAllByRole('option').map((o) => o.textContent)).toEqual([
+      'Not given', String(thisYear - 1), String(thisYear), String(thisYear + 1),
+    ]);
+    await fillApha();
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toMatchObject({ card_id: 'apha-amateur', card_year: thisYear });
+    expect(await screen.findByText(new RegExp(`${thisYear} card, through Dec 31, ${thisYear}`))).toBeTruthy();
+  });
+
+  it('asks no year of a card that runs with the membership', async () => {
+    render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[]} />);
+    await pickAssociation('APHA — American Paint Horse Association');
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Card (optional)' }), 'Individual');
+    expect(screen.queryByRole('combobox', { name: 'For the year' })).toBeNull();
+    await fillApha();
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toMatchObject({ card_id: 'apha-individual', card_year: null });
+  });
+
+  it('adds a life membership with no date', async () => {
+    serve((_url, body) => ({ ...membership(), ...body }));
+    render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[]} />);
+    await pickAssociation('APHA — American Paint Horse Association');
+    await userEvent.type(screen.getByPlaceholderText('Membership ID'), 'A-1');
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Life' }));
+    expect((screen.getByLabelText(/^Expires/) as HTMLInputElement).disabled).toBe(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Add' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toMatchObject({ is_life: true, expires_at: null });
+    expect(await screen.findByText('Life membership')).toBeTruthy();
+  });
+
+  it('starts a PtHA membership’s date at December 31', async () => {
+    render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[]} />);
+    await pickAssociation('PtHA — Pinto Horse Association of America');
+    expect((screen.getByLabelText(/^Expires/) as HTMLInputElement).value).toBe(`${thisYear}-12-31`);
+    await pickAssociation('APHA — American Paint Horse Association');
+    expect((screen.getByLabelText(/^Expires/) as HTMLInputElement).value).toBe('');
+  });
+
+  it('reads a card’s year as ended once it has, and a year not given', async () => {
+    render(
+      <ExhibitorRegistrations
+        exhibitorId="ex-1"
+        initialRegistrations={[
+          membership({ card_id: 'apha-amateur', card_name: 'Amateur', card_year: thisYear - 1 }),
+          membership({
+            id: 'reg-2', association_id: 'nsba', association_code: 'NSBA', association_type: 'club',
+          }),
+        ]}
+      />,
+    );
+    expect(await screen.findByText(new RegExp(`${thisYear - 1} card — ended Dec 31, ${thisYear - 1}`))).toBeTruthy();
+  });
+
+  it('changes a dated membership to life, and the year alone with the card', async () => {
+    serve((_url, body) => ({ ...membership({ card_id: 'apha-amateur', card_name: 'Amateur' }), ...body }));
+    render(
+      <ExhibitorRegistrations
+        exhibitorId="ex-1"
+        initialRegistrations={[membership({ card_id: 'apha-amateur', card_name: 'Amateur', card_year: null })]}
+      />,
+    );
+    expect(await screen.findByText(/year not given/)).toBeTruthy();
+    await userEvent.click(screen.getByRole('button', { name: 'Change expiry' }));
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Life' }));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ method: 'PATCH', body: { is_life: true } });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Change card' }));
+    const year = screen.getByRole('combobox', { name: 'For the year' }) as HTMLSelectElement;
+    expect(year.value).toBe(String(thisYear));
+    await userEvent.selectOptions(year, String(thisYear + 1));
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1].body).toEqual({ card_id: 'apha-amateur', card_name: null, card_year: thisYear + 1 });
   });
 });

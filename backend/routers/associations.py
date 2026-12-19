@@ -33,7 +33,8 @@ async def list_associations(
     This is not the same list as show types — see models.Association. Each
     carries the cards it issues (migration 230), which the membership picker
     offers; a retired card is left off, though a membership holding one still
-    names it.
+    names it. Each card says how long it runs, and the body how its memberships
+    do (migration 232), for the add form's year and its starting date.
     """
     query = (
         select(Association)
@@ -48,6 +49,7 @@ async def list_associations(
         AssociationListOut(
             **AssociationOut.model_validate(row).model_dump(),
             cards=[AssociationCardOut.model_validate(card) for card in row.cards if card.is_active],
+            membership_term=getattr(row, "membership_term", None),
         )
         for row in (await db.execute(query)).scalars().all()
     ]

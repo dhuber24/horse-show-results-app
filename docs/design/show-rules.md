@@ -106,6 +106,99 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 - **An organization's answer is copied onto its new shows** with the other per-division requirements (`REQUIREMENT_COLUMNS`), and matched by name onto a show whose divisions came from its bill.
 - **A form from before migration 229 leaves the answers alone**: a details save without `rider_status` keeps the show's, and an Entry Requirements save without `rider_statuses` keeps each division's.
 
+## Rider Card Rules — planned, not built
+
+**The plan for what replaces rider status** (the owner's design and answers, 2026-12-18). A rule reads *[card] cannot enter [these divisions / events / classes]*: *An APHA Amateur card holder cannot enter the Open or Green Horse division.* An organization sets its rules once, as defaults on its Show Rules page. Each show gets a copy and changes it on its own Show Rules step. Built in five steps, below; step 0 comes first.
+
+### The owner's decisions (2026-12-18)
+
+- **Refused online; the desk may enter anyway**, as a division's rider ages are. Online, the class is greyed out with the reason and cannot be ticked. At the desk it stays tickable, the reason ending *The office may still enter them.*, and *Enter anyway* sends `override_horse_rules`.
+- **One rule per card per kind.** A card may have a Divisions rule, an Events rule and, on a show, a Classes rule — never two of one kind. A card leaves the Card drop-down once each of its kinds has a rule, and *Add a rule* goes once every card has.
+- **A card counts whatever its dates.** The rule reads only which card a membership carries. An expired membership, or a card for a past year (step 0), still matches. **A rider with no card is never stopped**: these rules keep a card holder out and never ask for a card, so a card stays optional.
+- **Classes are a show's own.** The organization's page has no classes, so its kind drop-down offers Divisions and Events only, with no Classes option at all. A show's step offers all three.
+- **GaitDesk never verifies a card.** An exhibitor who gives a false card answers to their association, which may fine or penalize them. A show office that wants to check cards before a show exports every exhibitor's memberships: Reports → Data Export, the *Memberships* columns (each association's member number, expiry and card, read from the show's copy). That export exists; nothing is built for it.
+
+### Step 0: when a card runs out
+
+**Built 2026-12-18 (migration 232), not released yet.** How it works is in [associations.md](associations.md#memberships-and-their-cards); what follows is the plan and its research.
+
+**Each association's cards were researched against GaitDesk's one date per membership** (2026-12-18). A membership keeps one `expires_at`, required for a breed body and optional for a club, judged against the show's last day; its card has no date of its own.
+
+| Association | The membership runs | Its cards run | Fits one date? |
+| --- | --- | --- | --- |
+| AQHA | 12 or 36 months from purchase (GEN104.2), or life (GEN117) | General, Amateur and Youth: the membership's own date. Amateur is a converted membership, *"the expiration date … will coincide with the membership being converted"* (GEN116.1). Youth ends December 31 of the year the rider turns 19 (SHW118.4) | Yes |
+| AQHA | — | Level 1 Amateur and Level 1 Youth: assigned per show year, *"eligible to compete in that level for the entire year"* (SHW245.3), applied for each year | **No** |
+| APHA | 12 months | Individual: the membership itself | Yes |
+| APHA | — | Amateur, Novice Amateur, Amateur Walk-Trot, Youth, Novice Youth, Youth Walk-Trot: *"Amateur cards run January 1–December 31 and must be renewed annually … Show cards are separate from the APHA membership."* Each needs an active individual membership | **No** |
+| PtHA | January 1 to December 31 (2026 form) | All seven end December 31; amateur and novice are renewed yearly | Yes |
+| ApHC | The calendar year, ending December 31 | Non-Pro is an enrollment on the membership; novice is earned by points. December 31 | Yes |
+| NRHA | The calendar year, ending December 31 | Non Pro carries over while the membership does; Youth ends December 31 | Yes, though as a club its date is optional |
+
+Three mismatches follow from the table:
+
+- **A calendar-year card has no year.** APHA's six show cards and AQHA's two Level 1 cards run January 1 to December 31, apart from the membership, and migration 230 dropped the year the Competition Cards box kept (`valid_year`). A 2026 APHA Amateur card reads as current in 2027, and the profile shows the membership's date beside it — *expires June 14, 2027* beside a card that ended December 31, 2026.
+- **A life membership has no date**, and a breed membership must have one (`_require_expiry_for_breed`). An AQHA life member has to type a made-up date.
+- **NRHA's date is optional** though every NRHA membership ends December 31. Nothing is wrong; it could simply start out filled in.
+
+The fix is **display only**: nothing flags or refuses on it, and the card rules ignore it.
+
+- **Each listed card says how long it runs** (`association_cards.runs`): `membership`, until the membership's own date, or `calendar_year`, January 1 to December 31 of the card's year. `calendar_year` for APHA's six show cards and AQHA's Level 1 Amateur and Level 1 Youth; `membership` for every other card.
+- **A calendar-year card asks for its year** (`card_year`, on `exhibitor_registrations` and `show_registration_memberships`), starting at this year, beside the card on the profile and the show's details step; the desk shows it. It reads *Amateur — 2026 card, through Dec 31, 2026*, with the membership's own date on its own line. A past year reads muted, *2025 card — ended Dec 31, 2025*. `copy_card` carries it, a merge asks when two records name different years, and the Data Export adds a *[code] card year* column beside each card.
+- **The year a card came in with is recovered** from the old Competition Cards table, which migration 230 kept: each calendar-year card's `valid_year`, matched as 230 matched the card. Taking a card off clears its year.
+- **A membership may be for life** (`is_life`, on both tables). A *Life* tick takes the place of the date. `_require_expiry_for_breed` accepts it, and a life membership reads as current wherever a date is judged. Offered for every association but a saddle club: AQHA's is verified (GEN117); the others' are not.
+- **An association says how its memberships run** (`associations.membership_term`): `calendar_year` for PtHA, ApHC and NRHA, whose add form starts the date at December 31 of this year; `from_purchase` for AQHA and APHA, which start blank; NULL for any other body.
+- **Migration 232**, adding only, released on its own ahead of the rules.
+
+### The editor (steps 1 and 2)
+
+- **A folding section, *Rider Card Rules*, on the Entry Requirements tab**, after *Rider Ages*: one editor for the organization's page and a show's step, as the other Show Rules editors are. Folded, it reads *None*, the one rule's sentence, or *3 rules*.
+- **A rule starts with its card**: an *Association* drop-down, then a *Card* drop-down of that association's cards, grouped Open, Amateur/Non-Pro and Youth (`groupCards`, as the profile's picker). Only the associations with a list of cards are offered — AQHA, APHA, PtHA, ApHC and NRHA. A typed card (NSBA, WSCA) cannot be matched, so it is not offered.
+- ***cannot enter any*** comes next: a drop-down of Divisions, Events and, on a show, Classes. The kind picked lists its rows to tick: the organization's divisions or events, or the show's own; a show's classes by number, grouped by division. Changing the kind clears what was ticked.
+- **A rule folds to its sentence once it is done**: *APHA Amateur cannot enter the Open or Green Horse division*, *AQHA Youth cannot enter Classes 12, 14 and 30*, with *Edit* and *Remove*. A new rule opens unfolded. *Done* is refused until a card, a kind and at least one row are chosen, and so is the tab's save.
+- **The tab saves its rules with the rest of it**, when it is left, as every Show Rules tab does.
+
+### Data (migration 233)
+
+Built as the class conflicts of migration 228 are:
+
+- **An organization's**: `company_card_rules` (`company_id`, `card_id` to `association_cards`, `target` `division` or `discipline`, `sort_order`) and `company_card_rule_members` (`company_division_id` or `company_discipline_id`).
+- **A show's**: `card_rules` (`show_id`, `card_id`, `target` `division`, `discipline` or `class`, `sort_order`) and `card_rule_members` (`division_id`, `discipline_id` or `class_id`, exactly one).
+- **One rule per owner, card and target**: UNIQUE (`company_id` or `show_id`, `card_id`, `target`).
+- **Members cascade**: a deleted division, event or class leaves its rules, and a rule left empty does nothing.
+- **Adding only**, so it releases in one step.
+
+### How an organization's rules reach a show
+
+Copied, never read live, as the other rules are:
+
+- **A show made on Step 1** gets them through the same id map as its lists (`copy_lists_to_new_show`).
+- **A show made from a show bill** gets each member whose name matches (`adopt_company_rules`). A rule with no member matched is not copied.
+- **A division or event added later** joins no rule: whether it belongs in one is the office's to say, as with conflicts.
+
+### At entry (step 3)
+
+- **A rider holds a card when any of their memberships carries it**, as the show reads them (`ShowExhibitorView.registrations`: the show's copy first, else the profile), whatever its dates.
+- **A class is ruled out** when its division, its event, or the class itself is in a rule for a card the rider holds.
+- **The refusal is Horses & Riders'**, as rider ages' is (`HORSE_RIDER_RULE`, rule `rider_card`): *Class 12 (Open Western Pleasure) is in the Open division, which APHA Amateur card holders cannot enter.* The desk is told the rider's name and may *Enter anyway*.
+- **Both class lists grey such a class out beforehand**: online `card_refusal` on the registration preview; at the desk each class carries what it needs to check in the browser (`card_limits`).
+- **Only the entry's own rider is checked, and entries already made are not re-checked**, as with ages.
+- In `backend/card_rules.py`, beside `division_ages.py`.
+
+### Build order
+
+0. **Step 0** (migration 232): when a card runs out, and life memberships; released on its own. **Built 2026-12-18, not released.**
+1. **The organization's rules** (migration 233): models, schemas, endpoints, and the editor on `/admin/show-rules`, with tests.
+2. **A show's rules**: endpoints, the editor on the show's step with Classes, and copying from Step 1, a bill and a division added later, with tests.
+3. **At entry**: both doors, and greying in both class lists. Tests for a rider with no card, with two cards, the show's copy against the profile, an expired card, and the desk's override.
+4. **Docs**: this section rewritten as built and the rules table, `database.md`, the "no rule reads a card yet" notes in `membership_cards.py` and `lib/membership-cards.ts`, a FAQ, and `divisions.required_card` retired for good.
+
+### Research not verified
+
+- **AQHA's 2026 rulebook could not be read** (its site refuses automated downloads); the rule numbers above are the 2025 rulebook's, from BCQHA's copy.
+- **APHA's youth (AjPHA) membership term** was not found.
+- **NRHA's youth age-out** comes from a search summary, not its show rules.
+- **Whether APHA, PtHA, ApHC and NRHA sell life memberships** was not checked.
+
 ## Where the rules are set
 
 - **An organization sets its lists and rules once, on two pages of its own** (2026-12-15), in the sidebar and the admin hub right under Venues: **Divisions & Events** (`/admin/divisions-events?company=`), then **Show Rules** (`/admin/show-rules?company=&tab=`). A secretary, who has no Venues, has them after My Shows. Show Settings links to Show Rules.

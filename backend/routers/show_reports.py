@@ -59,7 +59,8 @@ from models import (
     Venue,
     judge_associations,
 )
-from membership_cards import card_label
+from membership_cards import card_label, runs_by_year
+from membership_terms import lapsed as membership_lapsed
 from division_names import division_label
 from schemas import ReportDefinitionOut, ReportOut
 from show_associations import show_associations
@@ -210,15 +211,16 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
         await hidden_at_show(db, show_id, role),
     )
 
-    def member(exhibitor) -> tuple[Optional[str], Optional[object]]:
-        """This show's association membership number and its expiry."""
+    def member(exhibitor) -> tuple[Optional[str], Optional[object], bool]:
+        """This show's association membership number, its expiry, and whether
+        it is a life membership (migration 232), which has none."""
         if exhibitor is None:
-            return None, None
+            return None, None, False
         if association_id:
             for reg in exhibitor.registrations:
                 if reg.association_id == association_id:
-                    return reg.member_number, reg.expires_at
-        return None, None
+                    return reg.member_number, reg.expires_at, bool(getattr(reg, "is_life", False))
+        return None, None, False
 
     def registration(horse) -> Optional[str]:
         if horse is None or not association_id:
@@ -230,7 +232,7 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
 
     entries = []
     for e in entry_rows:
-        member_number, member_expires = member(views.get(e.exhibitor_id) or e.exhibitor)
+        member_number, member_expires, member_is_life = member(views.get(e.exhibitor_id) or e.exhibitor)
         exhibitor_name = (e.exhibitor.full_name if e.exhibitor else None) or "(unnamed)"
         horse_name = e.horse.name if e.horse else None
         team = teammates_of(e)
@@ -261,6 +263,7 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             "registration_number": registration(e.horse),
             "member_number": member_number,
             "member_expires_at": member_expires,
+            "member_is_life": member_is_life,
             "division_label": classes_by_id[e.class_id]["division_label"],
             "requires_relationship_to_owner": classes_by_id[e.class_id]["requires_relationship_to_owner"],
             "relationship_to_owner": e.relationship_to_owner,
@@ -333,6 +336,7 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             "back_numbers_label": numbers.label_for_exhibitor(e["exhibitor_id"]),
             "member_number": e["member_number"],
             "member_expires_at": e["member_expires_at"],
+            "member_is_life": e.get("member_is_life", False),
             "entry_count": 0,
             "horse_ids": set(),
             "horses_without_registration": set(),
@@ -362,10 +366,12 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             "back_numbers_label": p["back_numbers_label"],
             "member_number": p["member_number"],
             "member_expires_at": p["member_expires_at"],
+            "member_is_life": p.get("member_is_life", False),
             # Judged against the show's end date, never today — a card that
             # lapses on the Saturday of a three-day show is what needs chasing.
+            # A life membership never lapses (migration 232).
             "membership_lapsed": bool(
-                p["member_expires_at"] and end_date and p["member_expires_at"] < end_date
+                membership_lapsed(p["member_expires_at"], p.get("member_is_life", False), end_date)
             ),
             "entry_count": p["entry_count"],
             "horse_count": len(p["horse_ids"]),
@@ -515,6 +521,10 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
                     "number": reg.member_number,
                     "expires_at": reg.expires_at,
                     "card": card_label(reg),
+                    # A life membership, and a calendar-year card's year
+                    # (migration 232), for the export's columns.
+                    "is_life": bool(getattr(reg, "is_life", False)),
+                    "card_year": reg.card_year if runs_by_year(reg.card) else None,
                 }
                 for reg in view.registrations
             }

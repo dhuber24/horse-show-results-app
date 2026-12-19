@@ -15,7 +15,8 @@ from dependencies import require_admin, require_authenticated, require_api_key, 
 from routers.horse_access import approval_url, build_access_request, notify_request
 from routers.auth import clear_security_answer_throttle, hash_security_answer
 from staff_certifications import plan_certification_changes
-from membership_cards import card_fields, resolve_card, set_card
+from membership_cards import card_fields, resolve_card, resolve_card_year, set_card
+from membership_terms import changed_dates, new_dates
 from welcome_email import send_welcome_email
 from models import User, Horse, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
 from schemas import (
@@ -2307,7 +2308,9 @@ async def delete_exhibitor(exhibitor_id: UUID, db: AsyncSession = Depends(get_db
 
 # ── Exhibitor Registrations ───────────────────────────────────────────────────
 
-async def _require_expiry_for_breed(association_id: UUID, expires_at, db: AsyncSession) -> None:
+async def _require_expiry_for_breed(
+    association_id: UUID, expires_at, db: AsyncSession, is_life: bool = False
+) -> None:
     """A breed membership must say when it lapses; a club one need not.
 
     `expires_at` has always been nullable, and NULL means *unknown* rather than
@@ -2320,8 +2323,11 @@ async def _require_expiry_for_breed(association_id: UUID, expires_at, db: AsyncS
     Enforced here rather than by a CHECK because the answer lives in another
     table -- `associations.association_type` -- which a CHECK cannot see. Same
     reason `showbill_source` is guarded in its router.
+
+    A life membership (migration 232) has no date and needs none: it never
+    lapses (`membership_terms`).
     """
-    if expires_at is not None:
+    if expires_at is not None or is_life:
         return
     association = await db.get(Association, association_id)
     if association is None:
@@ -2329,9 +2335,10 @@ async def _require_expiry_for_breed(association_id: UUID, expires_at, db: AsyncS
     if association.association_type == "breed":
         raise HTTPException(
             422,
-            f"An expiry date is required for a {association.code} membership. "
-            "Breed memberships have to be current on the day of the show, and a "
-            "number with no date beside it can only be reported as unknown.",
+            f"An expiry date is required for a {association.code} membership, "
+            "or tick Life for a life membership. Breed memberships have to be "
+            "current on the day of the show, and a number with no date beside it "
+            "can only be reported as unknown.",
         )
 
 
@@ -2362,8 +2369,10 @@ def _exhibitor_reg_out(reg: ExhibitorRegistration) -> ExhibitorRegistrationOut:
         association_type=reg.association.association_type,
         member_number=reg.member_number,
         expires_at=reg.expires_at,
-        # The card they hold (migration 230). Also the shape of a show's copy of
-        # the row, which `show_registration._membership_out` serializes here.
+        is_life=bool(getattr(reg, "is_life", False)),
+        # The card they hold (migration 230), with its year where it runs by one
+        # (232). Also the shape of a show's copy of the row, which
+        # `show_registration._membership_out` serializes here.
         **card_fields(reg),
     )
 
@@ -2402,15 +2411,18 @@ async def add_exhibitor_registration(
     x_api_key: str = Header(...),
 ):
     await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
-    await _require_expiry_for_breed(body.association_id, body.expires_at, db)
+    is_life, expires_at = new_dates(body.is_life, body.expires_at)
+    await _require_expiry_for_breed(body.association_id, expires_at, db, is_life)
     card, card_name = await resolve_card(db, body.association_id, body.card_id, body.card_name)
+    card_year = resolve_card_year(card, body.card_year)
     reg = ExhibitorRegistration(
         exhibitor_id=exhibitor_id,
         association_id=body.association_id,
         member_number=await _member_number(body.association_id, body.member_number, db),
-        expires_at=body.expires_at,
+        expires_at=expires_at,
+        is_life=is_life,
     )
-    set_card(reg, card, card_name)
+    set_card(reg, card, card_name, card_year)
     db.add(reg)
     try:
         await db.commit()
@@ -2447,7 +2459,9 @@ async def update_exhibitor_registration(
     a request that only renames the number, and the breed rule is re-applied to
     the resulting value so the clear is refused on the same terms as the blank.
     The card (migration 230) is sent as a pair -- `card_id` or `card_name` --
-    and either one sent replaces it; both null says none was given.
+    and either one sent replaces it; both null says none was given. Its year
+    (232) comes with it, or alone to change only the year. A date and Life are
+    `membership_terms.changed_dates`: either one replaces the other.
     """
     await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
     reg = await db.get(ExhibitorRegistration, reg_id)
@@ -2457,14 +2471,18 @@ async def update_exhibitor_registration(
     fields = body.model_dump(exclude_unset=True)
     if "member_number" in fields and fields["member_number"] is not None:
         reg.member_number = fields["member_number"].strip()
-    if "expires_at" in fields:
-        await _require_expiry_for_breed(reg.association_id, fields["expires_at"], db)
-        reg.expires_at = fields["expires_at"]
+    dates = changed_dates(reg, fields)
+    if dates is not None:
+        is_life, expires_at = dates
+        await _require_expiry_for_breed(reg.association_id, expires_at, db, is_life)
+        reg.is_life, reg.expires_at = is_life, expires_at
     if "card_id" in fields or "card_name" in fields:
         card, card_name = await resolve_card(
             db, reg.association_id, fields.get("card_id"), fields.get("card_name")
         )
-        set_card(reg, card, card_name)
+        set_card(reg, card, card_name, resolve_card_year(card, fields.get("card_year")))
+    elif "card_year" in fields:
+        reg.card_year = resolve_card_year(reg.card, fields["card_year"])
 
     await db.commit()
     result = await db.execute(

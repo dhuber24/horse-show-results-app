@@ -161,6 +161,12 @@ def _member_card_key(code: str) -> str:
     return f"member_card:{code}"
 
 
+def _member_card_year_key(code: str) -> str:
+    """The year a calendar-year card is for (migration 232): APHA's show cards,
+    AQHA's Level 1 cards."""
+    return f"member_card_year:{code}"
+
+
 def _registration_key(code: str) -> str:
     return f"registration:{code}"
 
@@ -217,14 +223,17 @@ def fields_for(record: dict) -> list[dict]:
     member_held: set = set()
     expiry_held: set = set()
     card_held: set = set()
+    card_year_held: set = set()
     for person in extras["exhibitors"].values():
         for association_id, membership in person["memberships"].items():
             if membership.get("number"):
                 member_held.add(association_id)
-            if membership.get("expires_at"):
+            if membership.get("expires_at") or membership.get("is_life"):
                 expiry_held.add(association_id)
             if membership.get("card"):
                 card_held.add(association_id)
+            if membership.get("card_year"):
+                card_year_held.add(association_id)
     registered: set = {
         association_id
         for horse in extras["horses"].values()
@@ -249,6 +258,14 @@ def fields_for(record: dict) -> list[dict]:
         )
         member_fields.append(
             _field(_member_card_key(code), f"{code} card", "memberships", default=body["id"] in card_held)
+        )
+        member_fields.append(
+            _field(
+                _member_card_year_key(code),
+                f"{code} card year",
+                "memberships",
+                default=body["id"] in card_year_held,
+            )
         )
         registration_fields.append(
             _field(
@@ -341,8 +358,12 @@ def _entry_cells(record: dict, entry: dict, bodies: list[dict]) -> dict:
     for body in bodies:
         membership = memberships.get(body["id"], {})
         cells[_member_key(body["code"])] = membership.get("number")
-        cells[_member_expires_key(body["code"])] = membership.get("expires_at")
+        # A life membership has no date and says so (migration 232).
+        cells[_member_expires_key(body["code"])] = (
+            "Life" if membership.get("is_life") else membership.get("expires_at")
+        )
         cells[_member_card_key(body["code"])] = membership.get("card")
+        cells[_member_card_year_key(body["code"])] = membership.get("card_year")
         cells[_registration_key(body["code"])] = registrations.get(body["id"])
     return cells
 
