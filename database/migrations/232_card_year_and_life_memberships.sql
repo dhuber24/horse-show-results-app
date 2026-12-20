@@ -28,9 +28,12 @@
 --   whose add form starts the date at December 31; 'from_purchase' for AQHA
 --   (12 or 36 months, GEN104.2) and APHA (12 months); NULL for any other body.
 --
--- Backward-compatible: nullable or defaulted columns and backfills. Defaults
--- and CHECKs are their own statements, so a column `create_all` made first
--- still gets them.
+-- Backward-compatible: nullable columns, NOT NULL ones added together with
+-- their DEFAULT in one statement (the form the release scanner accepts; the
+-- running release maps none of them, so every row it writes takes the
+-- default), and backfills. All three tables already exist, and `create_all`
+-- never adds a column to an existing table. The CHECKs are their own
+-- statements.
 
 BEGIN;
 
@@ -44,10 +47,7 @@ WHERE code IN ('PtHA', 'ApHC', 'NRHA') AND membership_term IS NULL;
 UPDATE associations SET membership_term = 'from_purchase'
 WHERE code IN ('AQHA', 'APHA') AND membership_term IS NULL;
 
-ALTER TABLE association_cards ADD COLUMN IF NOT EXISTS runs TEXT;
-UPDATE association_cards SET runs = 'membership' WHERE runs IS NULL;
-ALTER TABLE association_cards ALTER COLUMN runs SET DEFAULT 'membership';
-ALTER TABLE association_cards ALTER COLUMN runs SET NOT NULL;
+ALTER TABLE association_cards ADD COLUMN IF NOT EXISTS runs TEXT NOT NULL DEFAULT 'membership';
 ALTER TABLE association_cards DROP CONSTRAINT IF EXISTS ck_association_cards_runs;
 ALTER TABLE association_cards ADD CONSTRAINT ck_association_cards_runs
     CHECK (runs IN ('membership', 'calendar_year'));
@@ -63,10 +63,7 @@ WHERE a.id = ac.association_id
   );
 
 ALTER TABLE exhibitor_registrations ADD COLUMN IF NOT EXISTS card_year SMALLINT;
-ALTER TABLE exhibitor_registrations ADD COLUMN IF NOT EXISTS is_life BOOLEAN;
-UPDATE exhibitor_registrations SET is_life = false WHERE is_life IS NULL;
-ALTER TABLE exhibitor_registrations ALTER COLUMN is_life SET DEFAULT false;
-ALTER TABLE exhibitor_registrations ALTER COLUMN is_life SET NOT NULL;
+ALTER TABLE exhibitor_registrations ADD COLUMN IF NOT EXISTS is_life BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE exhibitor_registrations DROP CONSTRAINT IF EXISTS ck_exhibitor_registrations_card_year;
 ALTER TABLE exhibitor_registrations ADD CONSTRAINT ck_exhibitor_registrations_card_year
     CHECK (card_year IS NULL OR card_year BETWEEN 1900 AND 2100);
@@ -75,10 +72,7 @@ ALTER TABLE exhibitor_registrations ADD CONSTRAINT ck_exhibitor_registrations_li
     CHECK (NOT is_life OR expires_at IS NULL);
 
 ALTER TABLE show_registration_memberships ADD COLUMN IF NOT EXISTS card_year SMALLINT;
-ALTER TABLE show_registration_memberships ADD COLUMN IF NOT EXISTS is_life BOOLEAN;
-UPDATE show_registration_memberships SET is_life = false WHERE is_life IS NULL;
-ALTER TABLE show_registration_memberships ALTER COLUMN is_life SET DEFAULT false;
-ALTER TABLE show_registration_memberships ALTER COLUMN is_life SET NOT NULL;
+ALTER TABLE show_registration_memberships ADD COLUMN IF NOT EXISTS is_life BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE show_registration_memberships DROP CONSTRAINT IF EXISTS ck_show_registration_memberships_card_year;
 ALTER TABLE show_registration_memberships ADD CONSTRAINT ck_show_registration_memberships_card_year
     CHECK (card_year IS NULL OR card_year BETWEEN 1900 AND 2100);

@@ -91,6 +91,15 @@ blocks in these migrations cannot trip it or hide anything behind an apostrophe.
 A clean report is a guard, not a promise: it cannot see a value removed from a
 `CHECK` list, a wrong backfill, or dynamic SQL built inside a `DO` block.
 
+**Add a NOT NULL column to an existing table in one statement, with its
+DEFAULT**: `ADD COLUMN IF NOT EXISTS is_life BOOLEAN NOT NULL DEFAULT false`.
+The scanner refuses every `SET NOT NULL`, since it cannot tell a column the same
+migration just added from one the running release still writes NULL into. So
+adding a column, backfilling it and then setting it NOT NULL is refused even
+where it is safe. `create_all` never adds a column to an existing table, so the
+one statement loses nothing. Migration 232 was first written the long way and
+was rewritten before its release (2026-12-20).
+
 Direct SQL fallback:
 
 ```bash
