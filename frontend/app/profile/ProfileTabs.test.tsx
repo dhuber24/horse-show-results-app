@@ -99,7 +99,56 @@ describe('the person on their own profile', () => {
     expect(screen.getByRole('link', { name: 'Edit' }).getAttribute('href')).toBe('/profile/horses/h-1');
     expect(screen.getByRole('link', { name: 'Add a horse' }).getAttribute('href')).toBe('/profile/horses/new');
     expect(calls.some((c) => c.url.startsWith('/api/horse-access-requests'))).toBe(true);
+    expect(calls.some((c) => c.url.startsWith('/api/horse-invites'))).toBe(true);
     expect(screen.getByRole('button', { name: /transfer/i })).toBeTruthy();
+  });
+
+  it('offers a horse to its new owner by email, never from a list of everybody', async () => {
+    global.fetch = jest.fn(async (url: unknown, init?: unknown) => {
+      const { method, body } = (init ?? {}) as { method?: string; body?: string };
+      calls.push({ url: String(url), method, body });
+      const sent = String(url) === '/api/horse-invites' && method === 'POST';
+      const json = sent
+        ? {
+            invite: { id: 'i-1', kind: 'transfer', email: 'new.owner@example.com', state: 'open' },
+            email_sent: true,
+            invite_url: 'http://localhost/horse-invites/t',
+          }
+        : [];
+      return { ok: true, status: sent ? 201 : 200, json: async () => json } as unknown as Response;
+    }) as unknown as typeof fetch;
+    renderTabs(false, 'horses');
+    await userEvent.click(screen.getByRole('button', { name: 'Transfer ownership' }));
+    await userEvent.type(screen.getByPlaceholderText('new.owner@example.com'), 'new.owner@example.com');
+    await userEvent.click(screen.getByRole('button', { name: 'Send transfer' }));
+
+    const post = calls.find((c) => c.url === '/api/horse-invites' && c.method === 'POST');
+    expect(JSON.parse(post!.body!)).toMatchObject({ horse_id: 'h-1', kind: 'transfer', email: 'new.owner@example.com' });
+    expect(calls.some((c) => c.url.includes('/exhibitors/names'))).toBe(false);
+    expect(await screen.findByText(/We emailed the invite to new.owner@example.com/)).toBeTruthy();
+  });
+
+  it('lists a horse the server sends after an invite is accepted, without a reload', () => {
+    const { rerender } = renderTabs(false, 'horses');
+    expect(screen.queryByText('Doc Bar Gem')).toBeNull();
+    const ridden = { ...OWNED_HORSE, id: 'h-2', name: 'Doc Bar Gem', owner_exhibitor_id: 'ex-7', created_by_exhibitor_id: null };
+    rerender(
+      <ProfileTabs
+        user={USER}
+        role="EXHIBITOR"
+        exhibitor={EXHIBITOR}
+        initialRegistrations={[]}
+        initialDocuments={[]}
+        initialHorses={[OWNED_HORSE, ridden]}
+        trainerProfile={null}
+        trainerDisciplines={[]}
+        trainerHorses={[]}
+        trainerAffiliations={[]}
+        showHistory={[]}
+        initialTab="horses"
+      />,
+    );
+    expect(screen.getByText('Doc Bar Gem')).toBeTruthy();
   });
 });
 

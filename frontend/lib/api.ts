@@ -258,7 +258,7 @@ export async function fetchHorses(headers?: HeadersInit) {
   return res.json();
 }
 
-/** Every exhibitor's whole record: an admin's. A picker reads `/exhibitors/names`. */
+/** Every exhibitor's whole record: an admin's. No list of exhibitors is anybody else's. */
 export async function fetchExhibitors(
   headers?: HeadersInit,
   opts?: { withUser?: boolean },

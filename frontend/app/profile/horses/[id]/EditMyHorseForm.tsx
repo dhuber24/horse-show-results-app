@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import BreedCheckboxGroup from '@/components/BreedCheckboxGroup';
 import { registrableAssociations, registrationsWithoutBreed } from '@/lib/breed-associations';
 import TrainerSelect from '@/components/TrainerSelect';
+import RiderInvites from './RiderInvites';
 import AssociationSelect, { AssociationTypeBadge, AssociationType } from '@/components/AssociationSelect';
 import HorseDocuments, {
   HorseDocument,
@@ -18,7 +19,6 @@ interface HorsePattern { id: string; name: string; }
 interface Association { id: string; code: string; name: string; association_type: AssociationType; }
 interface Registration { id: string; association_id: string; association_code: string; association_name: string; association_type: AssociationType; registration_number: string; registration_type?: string | null; }
 interface Rider { exhibitor_id: string; full_name: string; }
-interface ExhibitorName { id: string; full_name: string; }
 
 interface Horse {
   id: string;
@@ -159,16 +159,12 @@ export default function EditMyHorseForm({
   const [colors, setColors] = useState<HorseColor[]>([]);
   const [patterns, setPatterns] = useState<HorsePattern[]>([]);
   const [associations, setAssociations] = useState<Association[]>([]);
-  const [exhibitorNames, setExhibitorNames] = useState<ExhibitorName[]>([]);
   const [registrations, setRegistrations] = useState<Registration[]>(initialRegs);
   // The registry's own type for the papers ("Solid Paint-Bred", "Appendix"),
   // optional (migration 225).
   const [newReg, setNewReg] = useState({ association_id: '', registration_number: '', registration_type: '' });
   const [regError, setRegError] = useState<string | null>(null);
   const [addingReg, setAddingReg] = useState(false);
-  const [newRiderId, setNewRiderId] = useState('');
-  const [addingRider, setAddingRider] = useState(false);
-  const [riderError, setRiderError] = useState<string | null>(null);
   const [confirmRemoveRiderId, setConfirmRemoveRiderId] = useState<string | null>(null);
 
   const tabs = TABS.filter((t) => !t.ownerOnly || isOwner);
@@ -182,7 +178,6 @@ export default function EditMyHorseForm({
     fetch('/api/horse-colors').then((r) => r.json()).then(setColors).catch(() => {});
     fetch('/api/horse-patterns').then((r) => r.json()).then(setPatterns).catch(() => {});
     fetch('/api/associations').then((r) => r.json()).then(setAssociations).catch(() => {});
-    fetch('/api/exhibitors/names').then((r) => r.json()).then(setExhibitorNames).catch(() => {});
     fetch(`/api/horses/${horse.id}/riders`).then((r) => r.json()).then(setRiders).catch(() => {});
   }, [horse.id]);
 
@@ -301,26 +296,6 @@ export default function EditMyHorseForm({
     if (res.ok) setRegistrations((prev) => prev.filter((r) => r.id !== regId));
   };
 
-  const handleAddRider = async () => {
-    if (!newRiderId) { setRiderError('Select an exhibitor.'); return; }
-    setAddingRider(true);
-    setRiderError(null);
-    const res = await fetch(`/api/horses/${horse.id}/riders`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ exhibitor_id: newRiderId }),
-    });
-    setAddingRider(false);
-    if (res.ok) {
-      const created = await res.json();
-      setRiders((prev) => [...prev, created]);
-      setNewRiderId('');
-    } else {
-      const err = await res.json().catch(() => ({}));
-      setRiderError(err.detail ?? 'Failed to add rider.');
-    }
-  };
-
   const handleRemoveRider = async (exhibitorId: string) => {
     const res = await fetch(`/api/horses/${horse.id}/riders/${exhibitorId}`, { method: 'DELETE' });
     if (res.ok) setRiders((prev) => prev.filter((r) => r.exhibitor_id !== exhibitorId));
@@ -350,8 +325,6 @@ export default function EditMyHorseForm({
     return [{ exhibitor_id: horse.owner_exhibitor_id, full_name: horse.owner_exhibitor_name }, ...riders];
   })();
 
-  const riderIds = new Set(displayRiders.map((r) => r.exhibitor_id));
-  const availableForRider = exhibitorNames.filter((e) => !riderIds.has(e.id));
   const ownerLabel = horse.owner_exhibitor_name || horse.owner_name;
 
   const saveRow = (origin: SaveOrigin) => (
@@ -548,21 +521,9 @@ export default function EditMyHorseForm({
               })}
             </ul>
           )}
-          {isOwner && availableForRider.length > 0 && (
-            <div className="flex flex-wrap gap-2 items-end pt-1">
-              <div className="flex-1 min-w-[200px]">
-                <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Add Rider</label>
-                <select value={newRiderId} onChange={(e) => setNewRiderId(e.target.value)} className="w-full border rounded px-3 py-2 text-sm">
-                  <option value="">Select exhibitor...</option>
-                  {availableForRider.map((e) => <option key={e.id} value={e.id}>{e.full_name}</option>)}
-                </select>
-              </div>
-              <button onClick={handleAddRider} disabled={addingRider} className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50" style={PRIMARY_BUTTON}>
-                {addingRider ? 'Adding...' : 'Add'}
-              </button>
-            </div>
-          )}
-          {riderError && <p className="text-red-600 text-sm">{riderError}</p>}
+          {/* Riders are invited by email and added once they accept (migration
+              235): there is no list of exhibitors to pick from. */}
+          {isOwner && <RiderInvites horseId={horse.id} />}
         </div>
 
         {isOwner && saveRow('people')}

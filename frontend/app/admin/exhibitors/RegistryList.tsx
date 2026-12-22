@@ -37,8 +37,8 @@ const SCOPES: { value: Scope; label: string; hint: string }[] = [
  * with back numbers and entries and bills, that the Users screen will never
  * show, and this is the list they appear in.
  *
- * **Not deduplicated.** `/exhibitors/names` collapses records sharing a name
- * because an owner picker wants one row per person; a registry is asking which
+ * **Not deduplicated.** A picker collapses records sharing a name because it
+ * wants one row per person; a registry is asking which
  * records exist, and hiding one behind another is the question it was opened to
  * answer. Duplicates get their own section above this one.
  *

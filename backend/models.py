@@ -1681,6 +1681,77 @@ class HorseAccessRequest(Base):
     approver = relationship("Exhibitor", foreign_keys=[approver_exhibitor_id])
 
 
+_HORSE_INVITE_OPEN = "accepted_at IS NULL AND declined_at IS NULL AND withdrawn_at IS NULL"
+
+
+class HorseInvite(Base):
+    """An owner's emailed invite to ride their horse, or to take it over
+    (migration 235).
+
+    Sent to an address, GaitDesk account or not; only the account under that
+    address may accept it (`horse_invites.addressed_to`). `kind='rider'` puts
+    the horse on the invitee's profile as one they ride; `kind='transfer'`
+    makes them the owner. Only the token's SHA-256 is kept. One open invite
+    per horse, kind and address, and one open transfer per horse. It stops
+    working once the horse has another owner.
+    """
+    __tablename__ = "horse_invites"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    kind = Column(Text, nullable=False)
+    horse_id = Column(UUID(as_uuid=True), ForeignKey("horses.id", ondelete="CASCADE"), nullable=False)
+    email = Column(Text, nullable=False)
+    token_hash = Column(Text, nullable=False)
+    invited_by_exhibitor_id = Column(
+        UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="SET NULL"), nullable=True
+    )
+    # Kept beside the id, so the invite still says who sent it after that
+    # account is gone.
+    invited_by_name = Column(Text, nullable=False)
+    message = Column(Text, nullable=True)
+    # NULL: no mail set up (a laptop); False: tried and failed.
+    email_sent = Column(Boolean, nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+    sent_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+    expires_at = Column(TIMESTAMP(timezone=True), nullable=False)
+    accepted_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    accepted_exhibitor_id = Column(
+        UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="SET NULL"), nullable=True
+    )
+    declined_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    withdrawn_at = Column(TIMESTAMP(timezone=True), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("kind IN ('rider', 'transfer')", name="ck_horse_invites_kind"),
+        CheckConstraint(
+            "email = lower(btrim(email)) AND position('@' in email) > 1",
+            name="ck_horse_invites_email",
+        ),
+        CheckConstraint(
+            "message IS NULL OR char_length(message) <= 500", name="ck_horse_invites_message"
+        ),
+        Index("uq_horse_invites_token", "token_hash", unique=True),
+        Index(
+            "uq_horse_invites_open",
+            "horse_id",
+            "kind",
+            "email",
+            unique=True,
+            postgresql_where=text(_HORSE_INVITE_OPEN),
+        ),
+        Index(
+            "uq_horse_invites_open_transfer",
+            "horse_id",
+            unique=True,
+            postgresql_where=text(f"kind = 'transfer' AND {_HORSE_INVITE_OPEN}"),
+        ),
+        Index("ix_horse_invites_email", "email", postgresql_where=text(_HORSE_INVITE_OPEN)),
+        Index("ix_horse_invites_horse", "horse_id"),
+    )
+
+    horse = relationship("Horse")
+
+
 class ExhibitorRegistration(Base):
     __tablename__ = "exhibitor_registrations"
 

@@ -211,10 +211,19 @@ Two things the payment endpoint refuses to take from the client, for the same re
 
 `_check_horse_access` in [backend/routers/people.py](../backend/routers/people.py) is the gate on the horse itself: **`ADMIN`, or the exhibitor in `horses.owner_exhibitor_id`.** Riding a horse, or having added its record, is not the same as owning it. It covers `PATCH /horses/{id}`, the registration endpoints, and both rider endpoints, so two things are the owner's alone:
 
-- **Who rides it.** `POST` / `DELETE /horses/{id}/riders` write `exhibitor_horses`, the table that decides whose show-registration picker the horse appears in.
+- **Who rides it.** `exhibitor_horses` decides whose show-registration picker the horse appears in. The owner removes a rider (`DELETE /horses/{id}/riders/{exhibitor_id}`) but no longer adds one: since migration 235 the owner **invites a rider by email**, and the row is written only when the person under that address accepts (`routers/horse_invites.py`, below). `POST /horses/{id}/riders`, which made somebody a rider without asking them, is `ADMIN`'s alone (`403 RIDERS_ARE_INVITED` for anybody else), for the admin horse page.
 - **Who trains it.** `trainer_id` and the free-text fallback move only through `PATCH /horses/{id}`. It used to matter beyond the horse's own record, because naming a trainer who wasn't on file **created** a `trainers` row; since 2026-11-13 nothing does (above), and the field only ever points at a trainer who signed up.
 
 Creation follows the same rule rather than sidestepping it — `POST /exhibitors/{id}/created-horses` drops the trainer fields unless the caller is claiming the horse, and routes profile attachment through `horse_access_requests` when the owner named has an account. See the Horse Access section in [show-workflow.md](show-workflow.md).
+
+### Answering A Horse Invite
+
+A horse invite (migration 235) is an owner asking somebody, by email address, to ride their horse or to take it over. **Only the account signed in under that address may accept or decline it** — `horse_invites.addressed_to` compares `users.email`, trimmed and lowercased — from the link (`POST /horse-invites/by-token/{token}/accept|decline`) or in the app (`POST /horse-invites/{id}/accept|decline`), both through `_answer`. Anybody else gets `403 NOT_YOUR_INVITE`, the owner included; an account with no exhibitor profile may decline but not accept (`NOT_AN_EXHIBITOR`).
+
+- **The link finds the invite; the address is the permission.** So the owner may be shown the link to pass on when the email did not go: holding it lets nobody else in. Only its SHA-256 is stored.
+- **`GET /horse-invites/by-token/{token}` is readable without a session** (API key only), because the page has to send somebody new to sign up and somebody known to sign in: it says the horse, who sent it, the address, and whether that address has an account. Signed in, it also says whether this is the account it was sent to.
+- **Sending never says whether an address has an account**, so the owner's box cannot be used to find out who is on GaitDesk. There is no list of exhibitors for an exhibitor to read: `GET /exhibitors/names` is removed.
+- **An invite stops working once the horse has another owner** (`HORSE_CHANGED_HANDS`), and the same rule now guards `horse_access_requests`: a request opened under a former owner can no longer be approved.
 
 ### Answering A Horse Access Request
 

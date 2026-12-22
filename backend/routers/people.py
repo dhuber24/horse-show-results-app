@@ -1356,10 +1356,22 @@ async def add_horse_rider(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
+    """A GaitDesk admin puts somebody on a horse as its rider, from the admin
+    horse page. An owner invites the rider by email instead, and the rider
+    accepts (`routers/horse_invites.py`, migration 235): being made somebody's
+    rider is the rider's to agree to."""
+    if x_user_role != "ADMIN":
+        raise HTTPException(
+            403,
+            {
+                "code": "RIDERS_ARE_INVITED",
+                "message": "Invite a rider by email from the horse's People tab. They're "
+                "added once they accept.",
+            },
+        )
     horse = await db.get(Horse, horse_id)
     if not horse:
         raise HTTPException(404, "Horse not found")
-    await _check_horse_access(horse, user_id, x_user_role, db)
     exhibitor = await db.get(Exhibitor, body.exhibitor_id)
     if not exhibitor:
         raise HTTPException(404, "Exhibitor not found")
@@ -1456,23 +1468,10 @@ def _exhibitor_basic(exhibitor) -> ExhibitorBasic:
     )
 
 
-@exhibitors_router.get("/names", response_model=list[ExhibitorBasic])
-async def list_exhibitor_names(
-    user_id: str = Depends(require_authenticated),
-    db: AsyncSession = Depends(get_db),
-):
-    """Everybody with an account, by name, for the pickers on somebody's own horse: who
-    to transfer it to, and who rides it.
-
-    Never somebody a show office typed in. Any signed-in account can read this list,
-    and a typed-in record is seen only at the show it was typed in at
-    (`exhibitor_reach.py`). They couldn't answer a transfer either, which its receiver
-    has to accept.
-    """
-    result = await db.execute(
-        select(Exhibitor).where(Exhibitor.user_id.is_not(None)).order_by(Exhibitor.full_name)
-    )
-    return [_exhibitor_basic(row) for row in _dedup_exhibitors(list(result.scalars().all()))]
+# There is no list of exhibitors for an exhibitor to read (migration 235). The
+# owner's pickers -- who rides the horse, who it goes to -- read
+# `GET /exhibitors/names`, which named every account on GaitDesk to every other.
+# An owner now invites by email (`routers/horse_invites.py`).
 
 
 @exhibitors_router.get(
@@ -1500,10 +1499,10 @@ async def list_exhibitor_registry(
     one it types in again, which is the duplicate this whole feature is trying
     to avoid making.
 
-    Deliberately **not deduplicated**. `/exhibitors/names` collapses records
-    sharing a name because an owner picker wants one row per person; a registry
-    is asking which records exist, and hiding one behind another is the exact
-    question it was opened to answer.
+    Deliberately **not deduplicated**. A picker collapses records sharing a
+    name because it wants one row per person; a registry is asking which
+    records exist, and hiding one behind another is the exact question it was
+    opened to answer.
 
     The counts come from two aggregates over the whole result rather than a
     query per row: this list is read at a screen somebody is scrolling.
@@ -1654,7 +1653,7 @@ async def list_exhibitors(
     """Everybody's date of birth, home address, phone, emergency contact and
     guardian: an admin's. It was open to the office role, which anybody can sign
     up for. The office reads a person through a show it works (`show_office`),
-    and a picker reads `/names`."""
+    and an owner invites a rider by email (`horse_invites`)."""
     q = select(Exhibitor).order_by(Exhibitor.full_name).offset(offset)
     if with_user:
         q = q.where(Exhibitor.user_id.is_not(None))

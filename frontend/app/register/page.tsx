@@ -12,6 +12,9 @@ export default async function RegisterPage({
   // A stalling-group invite (migration 216) sends a newcomer here on the way to
   // the group, with the address it was sent to.
   const joiningGroup = Boolean(nextPath?.includes('/stall-group/join/'));
+  // So does a horse invite (migration 235): an owner asking them to ride their
+  // horse, or offering it to them. The invite is for this address only.
+  const answeringHorseInvite = Boolean(nextPath?.startsWith('/horse-invites/'));
   const startEmail = prefillEmail(email);
   const withNext = (href: string) => {
     const query = new URLSearchParams();
@@ -31,7 +34,9 @@ export default async function RegisterPage({
           <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
             {joiningGroup
               ? 'Make your account, and you’ll join the stalling group you were invited to.'
-              : 'Sign up to view your entries and results'}
+              : answeringHorseInvite
+                ? 'Make your account with the address the invite was sent to, then answer the horse invite.'
+                : 'Sign up to view your entries and results'}
           </p>
         </div>
         <div className="rounded-lg border p-6 shadow-sm" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>

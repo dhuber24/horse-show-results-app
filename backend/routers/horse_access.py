@@ -8,7 +8,10 @@ Two flows, one table, one approve/decline path:
 
   kind='transfer'  The owner is handing ownership to someone else. The
                    recipient accepts. Acceptance moves `owner_exhibitor_id`
-                   and puts the horse on the recipient's profile.
+                   and puts the horse on the recipient's profile. No new ones
+                   since migration 235: an owner offers the horse by email
+                   (`routers/horse_invites.py`). Those already pending can
+                   still be answered and cancelled here.
 
 `approver_exhibitor_id` is always "whoever must press the button", which is why
 both flows share `respond_to_request` below.
@@ -145,10 +148,9 @@ async def _assert_token_caller_is_approver(
 
 class HorseAccessRequestCreate(BaseModel):
     horse_id: UUID
-    kind: Literal["link", "transfer"]
-    # Transfer only: who is receiving the horse. Must be an exhibitor with a
-    # linked user account — you cannot hand a horse to somebody who can't sign in.
-    to_exhibitor_id: Optional[UUID] = None
+    # A transfer is an emailed invite now (`POST /horse-invites`, migration 235),
+    # so the owner never picks the new owner from a list of everybody.
+    kind: Literal["link"]
     message: Optional[str] = Field(default=None, max_length=500)
 
 
@@ -232,28 +234,17 @@ def _out(request: HorseAccessRequest, caller_exhibitor_id: UUID | None = None) -
 def _email_body(request: HorseAccessRequest) -> tuple[str, str]:
     url = approval_url(request.token)
     note = f"\n\nThey added a note:\n{request.message}\n" if request.message else "\n"
-    if request.kind == "link":
-        subject = f"{request.requested_by_name} wants to add {request.horse_name} to their profile"
-        body = (
-            f"Hi {request.approver_name},\n\n"
-            f"{request.requested_by_name} has asked to add your horse "
-            f"{request.horse_name} to their exhibitor profile, so they can enter "
-            f"it in shows.{note}\n"
-            f"Approve or decline here:\n{url}\n\n"
-            f"Nothing changes unless you approve. This link expires in "
-            f"{REQUEST_TTL_DAYS} days.\n"
-        )
-    else:
-        subject = f"{request.requested_by_name} is transferring {request.horse_name} to you"
-        body = (
-            f"Hi {request.approver_name},\n\n"
-            f"{request.requested_by_name} would like to transfer ownership of "
-            f"{request.horse_name} to you. Accepting makes you the owner of "
-            f"record and puts the horse on your profile.{note}\n"
-            f"Accept or decline here:\n{url}\n\n"
-            f"Nothing changes unless you accept. This link expires in "
-            f"{REQUEST_TTL_DAYS} days.\n"
-        )
+    # Only `link` requests are opened now; a transfer is a horse invite.
+    subject = f"{request.requested_by_name} wants to add {request.horse_name} to their profile"
+    body = (
+        f"Hi {request.approver_name},\n\n"
+        f"{request.requested_by_name} has asked to add your horse "
+        f"{request.horse_name} to their exhibitor profile, so they can enter "
+        f"it in shows.{note}\n"
+        f"Approve or decline here:\n{url}\n\n"
+        f"Nothing changes unless you approve. This link expires in "
+        f"{REQUEST_TTL_DAYS} days.\n"
+    )
     return subject, body
 
 
@@ -320,39 +311,23 @@ async def create_request(
     if not horse:
         raise HTTPException(404, "Horse not found")
 
-    if body.kind == "link":
-        if horse.owner_exhibitor_id is None:
-            raise HTTPException(
-                400,
-                "This horse has no owner on the platform, so there is nobody to "
-                "approve the request. Add it to your profile directly.",
-            )
-        if horse.owner_exhibitor_id == requester.id:
-            raise HTTPException(400, "You already own this horse")
-        approver = await db.get(Exhibitor, horse.owner_exhibitor_id)
-    else:
-        if horse.owner_exhibitor_id != requester.id:
-            raise HTTPException(403, "Only the current owner can transfer this horse")
-        if body.to_exhibitor_id is None:
-            raise HTTPException(400, "to_exhibitor_id is required for a transfer")
-        if body.to_exhibitor_id == requester.id:
-            raise HTTPException(400, "You already own this horse")
-        approver = await db.get(Exhibitor, body.to_exhibitor_id)
-        if approver and approver.user_id is None:
-            raise HTTPException(
-                400,
-                "You can only transfer a horse to someone with an account on the "
-                "platform — they have to be able to accept it.",
-            )
+    if horse.owner_exhibitor_id is None:
+        raise HTTPException(
+            400,
+            "This horse has no owner on the platform, so there is nobody to "
+            "approve the request. Add it to your profile directly.",
+        )
+    if horse.owner_exhibitor_id == requester.id:
+        raise HTTPException(400, "You already own this horse")
+    approver = await db.get(Exhibitor, horse.owner_exhibitor_id)
 
     if not approver:
         raise HTTPException(404, "The person who needs to approve this was not found")
 
     # Approval is authorized by *being* the approver, so an approver with no
-    # account can never give it. The transfer branch above already refuses for
-    # its own reason; this catches the link case, where the owner of record may
-    # be a standalone exhibitor row somebody typed at the desk. Opening the
-    # request anyway would produce one nobody on earth could answer.
+    # account can never give it: the owner of record may be a standalone
+    # exhibitor row somebody typed at the desk. Opening the request anyway would
+    # produce one nobody on earth could answer.
     if approver.user_id is None:
         raise HTTPException(
             400,
@@ -538,6 +513,17 @@ async def _apply_decision(
     horse = request.horse
     if not horse:
         raise HTTPException(404, "The horse in this request no longer exists")
+
+    # Whoever owned the horse when the request was opened has to own it still:
+    # a sold horse's former owner can no longer let somebody ride it, nor hand
+    # it on a second time.
+    current_owner = (
+        request.approver_exhibitor_id if request.kind == "link" else request.requester_exhibitor_id
+    )
+    if current_owner is None or horse.owner_exhibitor_id != current_owner:
+        raise HTTPException(
+            409, "The horse has a new owner since this request was opened, so it no longer applies"
+        )
 
     if request.kind == "link":
         if request.requester_exhibitor_id is None:

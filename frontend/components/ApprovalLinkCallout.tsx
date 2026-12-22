@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 
 /**
  * The approval link, shown to the person who sent the request.
@@ -14,15 +14,21 @@ import { useState } from 'react';
  * permission: the backend requires whoever opens it to be signed in as the
  * owner. The copy below says so, because a requester who follows their own
  * link and hits "not yours to answer" should have been told to expect it.
+ *
+ * `message` replaces that paragraph where the link is something else: a horse
+ * invite (migration 235) goes to an address, not a person, and is answered by
+ * whoever signs in under it.
  */
 export default function ApprovalLinkCallout({
   url,
   emailSent,
   approverName,
+  message,
 }: {
   url: string;
   emailSent: boolean | null;
   approverName: string;
+  message?: ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -41,11 +47,15 @@ export default function ApprovalLinkCallout({
   return (
     <div className="rounded border p-3 space-y-2" style={{ borderColor: 'var(--success-border)', backgroundColor: 'var(--success-bg)' }}>
       <p className="text-xs" style={{ color: 'var(--success-strong)' }}>
-        {emailSent
-          ? `We emailed the approval link to ${approverName}.`
-          : `We couldn't email ${approverName}, so send them this link yourself.`}{' '}
-        {approverName} has to open it while signed in to their own account — the link finds the
-        request, but only they can approve it.
+        {message ?? (
+          <>
+            {emailSent
+              ? `We emailed the approval link to ${approverName}.`
+              : `We couldn't email ${approverName}, so send them this link yourself.`}{' '}
+            {approverName} has to open it while signed in to their own account — the link finds the
+            request, but only they can approve it.
+          </>
+        )}
       </p>
       <div className="flex gap-2">
         <input

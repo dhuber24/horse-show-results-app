@@ -23,7 +23,6 @@ from routers.people import (
     get_exhibitor_created_horses,
     get_exhibitor_my_horses,
     get_exhibitor_owned_horses,
-    list_exhibitor_names,
     list_exhibitor_registrations,
     list_users_by_role,
     users_router,
@@ -150,12 +149,10 @@ def test_they_can_read_their_own_horse_list():
     assert _read(get_exhibitor_my_horses, OWNER, "EXHIBITOR") == []
 
 
-def test_the_names_anybody_can_list_are_people_with_accounts():
-    """Any signed-in account reads it, so somebody a show office typed in, who is seen
-    only at that show, is not on it."""
-    db = _Db(rows=[SimpleNamespace(id=uuid4(), full_name="Pat Lee", user_id=uuid4(), created_by_user_id=None)])
-    assert [person.full_name for person in asyncio.run(list_exhibitor_names(user_id=STRANGER, db=db))] == ["Pat Lee"]
-    assert str(db.query.whereclause) == "exhibitors.user_id IS NOT NULL"
+def test_no_signed_in_account_reads_a_list_of_everybodys_names():
+    """`/exhibitors/names` named every account to every other, for the owner's rider
+    and transfer pickers. An owner invites by email now (migration 235)."""
+    assert not any(route.path == "/exhibitors/names" for route in exhibitors_router.routes)
 
 
 # ── The staff pickers ─────────────────────────────────────────────────────────

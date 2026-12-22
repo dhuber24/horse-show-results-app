@@ -62,6 +62,7 @@ from routers.sanctioning import (
 from routers.user_invites import router as user_invites_router
 from routers.gate import router as gate_router
 from routers.horse_access import router as horse_access_router
+from routers.horse_invites import router as horse_invites_router
 from routers.my_shows import router as my_shows_router
 from routers.show_contact import router as show_contact_router
 from routers.show_board import router as show_board_router
@@ -240,6 +241,7 @@ app.include_router(show_sanctioning_router)
 app.include_router(user_invites_router)
 app.include_router(gate_router)
 app.include_router(horse_access_router)
+app.include_router(horse_invites_router)
 app.include_router(my_shows_router)
 app.include_router(show_contact_router)
 app.include_router(show_board_router)

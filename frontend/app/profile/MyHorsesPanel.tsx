@@ -134,6 +134,14 @@ export default function MyHorsesPanel({ exhibitorId, initialHorses }: Props) {
   const router = useRouter();
   const paths = useProfilePaths();
   const [horses, setHorses] = useState<MyHorse[]>(initialHorses);
+  // `router.refresh()` after answering a request or invite sends new
+  // `initialHorses`, which `useState` would otherwise ignore: a horse just
+  // accepted stayed off the list, or still read "Linked", until a reload.
+  const [horsesFromServer, setHorsesFromServer] = useState(initialHorses);
+  if (initialHorses !== horsesFromServer) {
+    setHorsesFromServer(initialHorses);
+    setHorses(initialHorses);
+  }
 
   // Only needed for the registration-number search below; the add-a-horse wizard
   // now lives on its own page and loads its own lookups.
