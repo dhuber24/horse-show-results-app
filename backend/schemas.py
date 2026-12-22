@@ -120,8 +120,11 @@ class AssociationRowUpdate(BaseModel):
     ends: Optional[CardEnds] = None
 
 
-class AssociationRowMove(BaseModel):
-    direction: Literal["up", "down"]
+class AssociationListOrder(BaseModel):
+    """One kind's rows in their new order, every one of them, as the admin
+    dropped them (`association_lists.reordered`)."""
+    kind: Literal["membership", "card"]
+    row_ids: list[UUID]
 
 
 # ── Venues ─────────────────────────────────────────────────────────────────────

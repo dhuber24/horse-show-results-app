@@ -1,7 +1,9 @@
 'use client';
 
 import { useState, type ReactNode } from 'react';
+import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-pangea/dnd';
 import FoldingSection from '@/components/FoldingSection';
+import { useLayoutMode } from '@/components/LayoutMode';
 import { errorMessage } from '@/lib/api-error';
 import {
   MAX_CARD_NAME_LENGTH,
@@ -18,6 +20,9 @@ import {
  * edit here and not a migration. `backend/association_lists.py` has the rules:
  * a row keeps its kind, each name once, types ahead of cards, and a row riders
  * hold is removed only once it is said where they go.
+ *
+ * A row is dragged to its place among its kind, as the Class Builder's classes
+ * are (the owner, 2026-12-22): a mouse drags at once, a finger holds first.
  *
  * Two things it leaves out, at the owner's word (2026-12-22): a membership
  * type has no rider status, so it is asked its name alone; and no row says
@@ -69,6 +74,8 @@ const COLORS = {
   text: 'var(--foreground)',
   muted: 'var(--muted)',
   border: 'var(--border)',
+  /** The row being dragged, as on the Class Builder. */
+  dragging: 'var(--warning-bg)',
 } as const;
 
 const INPUT = 'w-full border rounded px-2 py-1.5 text-sm';
@@ -353,88 +360,159 @@ function RowList({
   busy: boolean;
 }) {
   const rows = kind === 'membership' ? a.membership_types : a.cards;
+  const layout = useLayoutMode();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // The order just dropped, shown until the server answers: then the list as
+  // saved takes over, or, if the order is refused, the last saved one is back.
+  const [dropped, setDropped] = useState<ListRow[] | null>(null);
+  const shown = dropped ?? rows;
+  const reorderable = shown.length > 1;
   const base = `/api/admin/associations/${a.id}/list`;
   const heading = kind === 'membership' ? 'Membership types' : 'Rider cards';
 
-  const move = async (row: ListRow, direction: 'up' | 'down') =>
-    setError(await run(`${base}/${row.id}/move`, 'POST', { direction }));
+  // Saved on the drop, the kind's whole order at once, as the Class Builder
+  // saves its running order; the server refuses it if a row came or went since.
+  const drop = async ({ source, destination }: DropResult) => {
+    if (!destination || destination.index === source.index) return;
+    const next = [...shown];
+    const [moved] = next.splice(source.index, 1);
+    next.splice(destination.index, 0, moved);
+    setDropped(next);
+    setError(await run(`${base}/order`, 'PUT', { kind, row_ids: next.map((r) => r.id) }));
+    setDropped(null);
+  };
 
   return (
     <div className="border-t pt-3 space-y-2" style={{ borderColor: COLORS.border }}>
       <div>
         <h3 className="text-sm font-semibold" style={{ color: COLORS.text }}>
           {heading}
+          {dropped && (
+            <span className="text-xs font-normal" style={{ color: COLORS.muted }}>
+              {' '}
+              · saving…
+            </span>
+          )}
         </h3>
         <p className="text-xs" style={{ color: COLORS.muted }}>
           {kind === 'membership'
             ? 'What it sells as a base membership. A rider picks one on their membership.'
             : 'What a rider holds on top of the membership to show in a division, one with each association at a time.'}
+          {/* A mouse drags at once; a finger has to hold first (the drag
+              library's long press), or the page would scroll instead. */}
+          {reorderable &&
+            (layout === 'desktop'
+              ? ' Click and drag a row to change the order.'
+              : ' Tap and hold a row, then drag it to change the order.')}
         </p>
       </div>
-      {rows.length === 0 ? (
+      {shown.length === 0 ? (
         <p className="text-sm" style={{ color: COLORS.muted }}>
           {kind === 'card' ? 'None listed: riders type their card’s name.' : 'None listed.'}
         </p>
       ) : (
-        <ul className="space-y-2">
-          {rows.map((row, i) =>
-            editing === row.id ? (
-              <li key={row.id}>
-                <RowForm association={a} kind={kind} row={row} run={run} busy={busy} onDone={() => setEditing(null)} />
-              </li>
-            ) : (
-              <li key={row.id} className="rounded border px-3 py-2 space-y-2" style={{ borderColor: COLORS.border }}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-sm">
-                    <span className="font-medium" style={{ color: COLORS.text }}>
-                      {row.name}
-                    </span>
-                    {rowDetail(row) && (
-                      <span className="text-xs" style={{ color: COLORS.muted }}>
-                        {` · ${rowDetail(row)}`}
-                      </span>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-1">
-                    <button type="button" className={SMALL} style={{ borderColor: COLORS.border }}
-                      aria-label={`Move ${row.name} up`} disabled={busy || i === 0} onClick={() => move(row, 'up')}>
-                      ↑
-                    </button>
-                    <button type="button" className={SMALL} style={{ borderColor: COLORS.border }}
-                      aria-label={`Move ${row.name} down`} disabled={busy || i === rows.length - 1}
-                      onClick={() => move(row, 'down')}>
-                      ↓
-                    </button>
-                    <button type="button" className={SMALL} style={{ borderColor: COLORS.border }}
-                      aria-label={`Change ${row.name}`} disabled={busy}
-                      onClick={() => {
-                        setEditing(row.id);
-                        setRemoving(null);
-                      }}>
-                      Change
-                    </button>
-                    <button type="button" className={`${SMALL} text-red-600`} style={{ borderColor: COLORS.border }}
-                      aria-label={`Remove ${row.name}`} disabled={busy}
-                      onClick={() => {
-                        setRemoving(row.id);
-                        setEditing(null);
-                      }}>
-                      Remove
-                    </button>
-                  </div>
-                </div>
-                {removing === row.id && (
-                  <RemoveRow association={a} row={row} rows={rows} run={run} busy={busy}
-                    onDone={() => setRemoving(null)} />
-                )}
-              </li>
-            ),
-          )}
-        </ul>
+        <DragDropContext onDragEnd={drop}>
+          <Droppable droppableId={`${a.id}:${kind}`}>
+            {(dropProvided) => (
+              <ul ref={dropProvided.innerRef} {...dropProvided.droppableProps} className="space-y-2">
+                {shown.map((row, i) => (
+                  <Draggable
+                    key={row.id}
+                    draggableId={row.id}
+                    index={i}
+                    // Not while a row is open for a change or a removal, and
+                    // not while anything is saving.
+                    isDragDisabled={!reorderable || busy || editing === row.id || removing === row.id}
+                  >
+                    {(dragProvided, snapshot) =>
+                      editing === row.id ? (
+                        <li ref={dragProvided.innerRef} {...dragProvided.draggableProps}>
+                          <RowForm association={a} kind={kind} row={row} run={run} busy={busy}
+                            onDone={() => setEditing(null)} />
+                        </li>
+                      ) : (
+                        <li
+                          ref={dragProvided.innerRef}
+                          {...dragProvided.draggableProps}
+                          /* The handle is the whole row, not the ⠿ alone, as on
+                           * the Class Builder: a one-character target is too
+                           * small for a finger. Change and Remove still work,
+                           * because the library starts no drag from a button. */
+                          {...(dragProvided.dragHandleProps ?? {})}
+                          className="rounded border px-3 py-2 space-y-2"
+                          title={
+                            dragProvided.dragHandleProps
+                              ? layout === 'desktop'
+                                ? 'Click and drag to change the order'
+                                : 'Tap and hold, then drag to change the order'
+                              : undefined
+                          }
+                          style={{
+                            borderColor: COLORS.border,
+                            backgroundColor: snapshot.isDragging ? COLORS.dragging : undefined,
+                            // Stops the browser scrolling or selecting the row
+                            // out from under a press that is becoming a drag.
+                            ...(dragProvided.dragHandleProps
+                              ? { touchAction: 'none', userSelect: 'none' as const, cursor: 'grab' }
+                              : {}),
+                            ...dragProvided.draggableProps.style,
+                          }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 text-sm min-w-0">
+                              {reorderable && (
+                                <span aria-hidden className="select-none shrink-0" style={{ color: COLORS.border }}>
+                                  ⠿
+                                </span>
+                              )}
+                              <span>
+                                <span className="font-medium" style={{ color: COLORS.text }}>
+                                  {row.name}
+                                </span>
+                                {rowDetail(row) && (
+                                  <span className="text-xs" style={{ color: COLORS.muted }}>
+                                    {` · ${rowDetail(row)}`}
+                                  </span>
+                                )}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-1">
+                              <button type="button" className={SMALL} style={{ borderColor: COLORS.border }}
+                                aria-label={`Change ${row.name}`} disabled={busy}
+                                onClick={() => {
+                                  setEditing(row.id);
+                                  setRemoving(null);
+                                }}>
+                                Change
+                              </button>
+                              <button type="button" className={`${SMALL} text-red-600`}
+                                style={{ borderColor: COLORS.border }}
+                                aria-label={`Remove ${row.name}`} disabled={busy}
+                                onClick={() => {
+                                  setRemoving(row.id);
+                                  setEditing(null);
+                                }}>
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                          {removing === row.id && (
+                            <RemoveRow association={a} row={row} rows={rows} run={run} busy={busy}
+                              onDone={() => setRemoving(null)} />
+                          )}
+                        </li>
+                      )
+                    }
+                  </Draggable>
+                ))}
+                {dropProvided.placeholder}
+              </ul>
+            )}
+          </Droppable>
+        </DragDropContext>
       )}
       <ErrorLine error={error} />
       {adding ? (
@@ -489,7 +567,7 @@ function RowForm({
             autoFocus onChange={(e) => setName(e.target.value)} />
         </Field>
         {kind === 'card' && (
-          <Field label="Counts as">
+          <Field label="Category">
             <select className={INPUT} style={{ borderColor: COLORS.border }} value={status}
               onChange={(e) => setStatus(e.target.value)}>
               <option value="open">{RIDER_STATUS_LABELS.open}</option>

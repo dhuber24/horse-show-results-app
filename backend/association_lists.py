@@ -14,7 +14,7 @@ changes what it sells.
 * **Names are the association's own**, one of each per association, told apart
   as a person reads them: case and spacing aside ("Non Pro" is "non  pro").
 * **Order is the association's**: types first, then cards, each as the admin
-  puts them. The pickers list them so.
+  drags them. The pickers list them so.
 * **Removing a row nobody holds just removes it. One that riders hold moves
   them first**, to another of the association's types or cards, or to none (the
   owner's call, 2026-12-22): the profile's membership and every show's copy of
@@ -104,17 +104,18 @@ def in_order_kept(rows: Sequence[AssociationCard]) -> list[AssociationCard]:
     return [r for r in rows if r.kind == KIND_MEMBERSHIP] + [r for r in rows if r.kind != KIND_MEMBERSHIP]
 
 
-def moved(rows: Iterable[AssociationCard], row: AssociationCard, direction: str) -> list[AssociationCard]:
-    """The list with `row` one place up or down among its own kind, renumbered.
-    At the top or bottom already, it stays."""
+def reordered(rows: Iterable[AssociationCard], kind: str, row_ids: Sequence[UUID]) -> list[AssociationCard]:
+    """The list with one kind's rows in the order the admin dragged them to,
+    renumbered, the other kind's left as they were. `row_ids` is every row of
+    that kind, each once: a list that changed since the page was drawn (a row
+    added or removed elsewhere) is refused rather than guessed at."""
     ordered = in_order(rows)
-    same = [r for r in ordered if r.kind == row.kind]
-    i = next(index for index, r in enumerate(same) if r.id == row.id)
-    j = i - 1 if direction == "up" else i + 1
-    if 0 <= j < len(same):
-        same[i], same[j] = same[j], same[i]
-    others = [r for r in ordered if r.kind != row.kind]
-    result = same + others if row.kind == KIND_MEMBERSHIP else others + same
+    same = {r.id: r for r in ordered if r.kind == kind}
+    if len(row_ids) != len(same) or set(row_ids) != set(same):
+        raise HTTPException(409, f"The {what(kind)}s have changed since this page was opened. Reload it and drag again.")
+    others = [r for r in ordered if r.kind != kind]
+    mine = [same[row_id] for row_id in row_ids]
+    result = mine + others if kind == KIND_MEMBERSHIP else others + mine
     renumber(result)
     return result
 

@@ -15,7 +15,7 @@ from association_lists import (
     in_order,
     move_statements,
     move_target,
-    moved,
+    reordered,
 )
 from database import get_db
 from dependencies import require_admin, require_authenticated
@@ -26,10 +26,10 @@ from schemas import (
     AssociationAdminOut,
     AssociationCardOut,
     AssociationCreate,
+    AssociationListOrder,
     AssociationListOut,
     AssociationOut,
     AssociationRowCreate,
-    AssociationRowMove,
     AssociationRowOut,
     AssociationRowUpdate,
     AssociationUpdate,
@@ -199,8 +199,8 @@ async def update_association(
     dependencies=[Depends(require_admin)],
 )
 async def add_list_row(association_id: UUID, body: AssociationRowCreate, db: AsyncSession = Depends(get_db)):
-    """A type of base membership or a rider card, last of its kind. A type is
-    the youth membership or has no rider status."""
+    """A type of base membership or a rider card, last of its kind. Only a
+    card has a rider status."""
     association = await _association(db, association_id)
     rows = await _rows(db, [association.id])
     name = clean_name(body.name)
@@ -223,8 +223,7 @@ async def add_list_row(association_id: UUID, body: AssociationRowCreate, db: Asy
 async def update_list_row(
     association_id: UUID, row_id: UUID, body: AssociationRowUpdate, db: AsyncSession = Depends(get_db),
 ):
-    """Its name, a card's rider status and end, and whether a type is the
-    youth membership. Its kind stays."""
+    """Its name, and a card's rider status and end. Its kind stays."""
     association = await _association(db, association_id)
     row, rows = await _row(db, association, row_id)
     changes = body.model_dump(exclude_unset=True)
@@ -240,17 +239,14 @@ async def update_list_row(
     return await _view(db, association)
 
 
-@router.post(
-    "/{association_id}/list/{row_id}/move", response_model=AssociationAdminOut,
+@router.put(
+    "/{association_id}/list/order", response_model=AssociationAdminOut,
     dependencies=[Depends(require_admin)],
 )
-async def move_list_row(
-    association_id: UUID, row_id: UUID, body: AssociationRowMove, db: AsyncSession = Depends(get_db),
-):
-    """One place up or down among its kind."""
+async def order_list(association_id: UUID, body: AssociationListOrder, db: AsyncSession = Depends(get_db)):
+    """One kind's rows in the order the admin dragged them to."""
     association = await _association(db, association_id)
-    row, rows = await _row(db, association, row_id)
-    moved(rows, row, body.direction)
+    reordered(await _rows(db, [association.id]), body.kind, body.row_ids)
     await db.commit()
     return await _view(db, association)
 

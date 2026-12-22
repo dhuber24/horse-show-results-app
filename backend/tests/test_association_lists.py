@@ -2,9 +2,10 @@
 
 The types of base membership an association sells and the rider cards it issues
 are edited on the admin's Breed Associations and Clubs pages, not by a
-migration. These cover the names, the order, and removing a row: one nobody
-holds just goes, and one riders hold moves them first -- the profile's
-membership and every show's copy -- as migration 233 moved ApHC's novice levels.
+migration. These cover the names, the order the admin drags them to, and
+removing a row: one nobody holds just goes, and one riders hold moves them
+first -- the profile's membership and every show's copy -- as migration 233
+moved ApHC's novice levels.
 """
 import asyncio
 from types import SimpleNamespace
@@ -24,10 +25,10 @@ from association_lists import (
     held_counts,
     move_statements,
     move_target,
-    moved,
+    reordered,
 )
 from models import Association, AssociationCard
-from schemas import AssociationRowCreate, AssociationRowMove, AssociationRowUpdate, AssociationUpdate
+from schemas import AssociationListOrder, AssociationRowCreate, AssociationRowUpdate, AssociationUpdate
 
 APHA = Association(
     id=uuid4(), code="APHA", name="American Paint Horse Association", association_type="breed",
@@ -101,19 +102,35 @@ def test_a_new_row_goes_last_of_its_kind_and_types_stay_ahead_of_cards():
     ]
 
 
-def test_a_row_moves_one_place_among_its_own_kind():
+def test_a_dropped_card_takes_its_new_place_and_the_types_stay_ahead():
     rows = the_list()
-    moved(rows, rows[3], "up")
-    assert [n for n, _ in names(rows)] == ["Individual", "Youth", "Novice Amateur", "Amateur", "Amateur Walk-Trot"]
-    moved(rows, rows[1], "up")
-    assert [n for n, _ in names(rows)][:2] == ["Youth", "Individual"]
+    reordered(rows, "card", [rows[4].id, rows[2].id, rows[3].id])
+    assert names(rows) == [
+        ("Individual", 10), ("Youth", 20), ("Amateur Walk-Trot", 30), ("Amateur", 40), ("Novice Amateur", 50),
+    ]
 
 
-def test_a_card_at_the_top_does_not_climb_over_the_types():
+def test_a_dropped_type_moves_only_among_the_types():
     rows = the_list()
-    moved(rows, rows[2], "up")
-    moved(rows, rows[1], "down")  # the last type stays last of the types
-    assert [n for n, _ in names(rows)] == ["Individual", "Youth", "Amateur", "Novice Amateur", "Amateur Walk-Trot"]
+    reordered(rows, "membership", [rows[1].id, rows[0].id])
+    assert [n for n, _ in names(rows)] == ["Youth", "Individual", "Amateur", "Novice Amateur", "Amateur Walk-Trot"]
+
+
+@pytest.mark.parametrize("ids", [
+    lambda rows: [rows[2].id, rows[3].id],                              # one left out: added since
+    lambda rows: [rows[2].id, rows[3].id, rows[4].id, uuid4()],         # one not listed: removed since
+    lambda rows: [rows[2].id, rows[3].id, rows[3].id],                  # one twice
+    lambda rows: [rows[0].id, rows[2].id, rows[3].id, rows[4].id],      # a type among the cards
+])
+def test_an_order_that_is_not_every_card_once_is_refused_and_changes_nothing(ids):
+    rows = the_list()
+    before = names(rows)
+    with pytest.raises(HTTPException) as refused:
+        reordered(rows, "card", ids(rows))
+    assert (refused.value.status_code, refused.value.detail) == (
+        409, "The rider cards have changed since this page was opened. Reload it and drag again.",
+    )
+    assert names(rows) == before
 
 
 # ── A type's rider status ─────────────────────────────────────────────────────
@@ -298,11 +315,22 @@ def test_a_card_is_renamed_and_its_end_changed_but_its_kind_stays():
     )
 
 
-def test_a_row_moves_and_the_list_comes_back_in_its_new_order():
+def test_a_dropped_order_is_saved_and_the_list_comes_back_in_it():
     rows = the_list()
     db = FakeDb(rows, rows)
-    out = asyncio.run(associations.move_list_row(APHA.id, rows[4].id, AssociationRowMove(direction="up"), db=db))
+    body = AssociationListOrder(kind="card", row_ids=[rows[2].id, rows[4].id, rows[3].id])
+    out = asyncio.run(associations.order_list(APHA.id, body, db=db))
     assert [r.name for r in out.cards] == ["Amateur", "Amateur Walk-Trot", "Novice Amateur"]
+    assert [r.name for r in out.membership_types] == ["Individual", "Youth"]
+    assert db.commits == 1
+
+
+def test_a_stale_order_is_refused_before_anything_is_saved():
+    rows = the_list()
+    db = FakeDb(rows)
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(associations.order_list(APHA.id, AssociationListOrder(kind="card", row_ids=[rows[2].id]), db=db))
+    assert (refused.value.status_code, db.commits) == (409, 0)
 
 
 def test_a_saddle_club_is_not_kept_here():

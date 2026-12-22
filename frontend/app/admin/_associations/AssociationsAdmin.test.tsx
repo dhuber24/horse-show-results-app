@@ -1,11 +1,42 @@
 // Globals are imported rather than declared ambiently: see `safe-next.test.ts`.
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { LayoutModeProvider } from '@/components/LayoutMode';
 import AssociationsAdmin, { associationSummary, rowDetail, type AdminAssociation, type ListRow } from './AssociationsAdmin';
 
 // The global `jest`, whose mocks are hoisted above the imports: see
 // `lib/show-companies.test.ts`.
 declare const jest: typeof import('@jest/globals').jest;
+
+// The drag library needs a page laid out to drag in, and jsdom lays nothing
+// out. This stand-in draws each row with the props the library gives it (a
+// handle only where a drag may start) and keeps each list's drop, so a test
+// drops a row by calling it.
+type Drop = (result: { source: { index: number }; destination: { index: number } | null }) => Promise<void>;
+const mockDrops = new Map<string, Drop>();
+jest.mock('@hello-pangea/dnd', () => {
+  const React = jest.requireActual<typeof import('react')>('react');
+  const OnDrop = React.createContext<Drop | null>(null);
+  type Kids = { children: (...args: unknown[]) => ReactNode };
+  return {
+    DragDropContext: ({ onDragEnd, children }: { onDragEnd: Drop; children: ReactNode }) =>
+      React.createElement(OnDrop.Provider, { value: onDragEnd }, children),
+    Droppable: ({ droppableId, children }: Kids & { droppableId: string }) => {
+      mockDrops.set(droppableId, React.useContext(OnDrop)!);
+      return children({ innerRef: () => {}, droppableProps: {}, placeholder: null }, {});
+    },
+    Draggable: ({ draggableId, isDragDisabled, children }: Kids & { draggableId: string; isDragDisabled?: boolean }) =>
+      children(
+        {
+          innerRef: () => {},
+          draggableProps: { 'data-row': draggableId },
+          dragHandleProps: isDragDisabled ? null : { 'data-handle': draggableId, tabIndex: 0 },
+        },
+        { isDragging: false },
+      ),
+  };
+});
 
 const row = (id: string, name: string, over: Partial<ListRow> = {}): ListRow => ({
   id, name, kind: 'card', rider_status: 'amateur', ends: 'december_31', is_active: true, held: 0, ...over,
@@ -46,6 +77,12 @@ const open = () => {
   fireEvent.click(screen.getByRole('button', { name: /^APHA · American Paint Horse Association/ }));
 };
 const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+/** The rows in the order shown, and the ones a drag may start from. */
+const order = () => Array.from(document.querySelectorAll('li[data-row]'), (li) => li.getAttribute('data-row'));
+const handles = () => Array.from(document.querySelectorAll('[data-handle]'), (li) => li.getAttribute('data-handle'));
+/** Drops a card from one place to another, as the library would on release. */
+const dropCard = (from: number, to: number | null) =>
+  mockDrops.get('apha:card')!({ source: { index: from }, destination: to === null ? null : { index: to } });
 const card = (name: string) => screen.getByText(name, { selector: 'span.font-medium' }).closest('li') as HTMLElement;
 
 describe('the lines that say where an association stands', () => {
@@ -84,7 +121,8 @@ describe('the Breed Associations page', () => {
     open();
     press('+ Add a rider card');
     fireEvent.change(screen.getByLabelText('New rider card'), { target: { value: ' Youth Walk-Trot ' } });
-    fireEvent.change(screen.getAllByLabelText('Counts as')[0], { target: { value: 'youth' } });
+    expect(screen.queryByLabelText('Counts as')).toBeNull();
+    fireEvent.change(screen.getAllByLabelText('Category')[0], { target: { value: 'youth' } });
     press('Add rider card');
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({
@@ -99,7 +137,7 @@ describe('the Breed Associations page', () => {
     press('+ Add a membership type');
     fireEvent.change(screen.getByLabelText('New membership type'), { target: { value: 'Joint' } });
     expect(screen.queryByLabelText('Runs out')).toBeNull();
-    expect(screen.queryByLabelText('Counts as')).toBeNull();
+    expect(screen.queryByLabelText('Category')).toBeNull();
     expect(screen.queryByLabelText(/Youth membership/)).toBeNull();
     press('Add membership type');
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -109,7 +147,7 @@ describe('the Breed Associations page', () => {
   it('asks a membership type its name and nothing else', async () => {
     open();
     press('Change Youth');
-    expect(screen.queryByLabelText('Counts as')).toBeNull();
+    expect(screen.queryByLabelText('Category')).toBeNull();
     expect(screen.queryByLabelText(/Youth membership/)).toBeNull();
     fireEvent.change(screen.getByDisplayValue('Youth'), { target: { value: 'Youth ' } });
     press('Save');
@@ -131,16 +169,78 @@ describe('the Breed Associations page', () => {
     });
   });
 
-  it('moves a card up among the cards, and the top one cannot climb', async () => {
+  it('drags a card to a new place and saves the cards in their new order', async () => {
     open();
-    expect((screen.getByRole('button', { name: 'Move Amateur up' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Move Amateur Walk-Trot down' }) as HTMLButtonElement).disabled)
-      .toBe(true);
-    press('Move Novice Amateur up');
-    await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toEqual({
-      url: '/api/admin/associations/apha/list/novice/move', method: 'POST', body: { direction: 'up' },
-    });
+    expect(screen.queryByRole('button', { name: /^Move / })).toBeNull();
+    answer = { ...APHA, cards: [APHA.cards[2], APHA.cards[0], APHA.cards[1]] };
+    act(() => void dropCard(2, 0));
+    // Shown in its new place at once, while it saves.
+    expect(order()).toEqual(['individual', 'youth', 'walk-trot', 'amateur', 'novice']);
+    expect(screen.getByText(/saving…/)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText(/saving…/)).toBeNull());
+    expect(sent).toEqual([{
+      url: '/api/admin/associations/apha/list/order', method: 'PUT',
+      body: { kind: 'card', row_ids: ['walk-trot', 'amateur', 'novice'] },
+    }]);
+    expect(order()).toEqual(['individual', 'youth', 'walk-trot', 'amateur', 'novice']);
+  });
+
+  it('drags a membership type among the types only', async () => {
+    open();
+    answer = { ...APHA, membership_types: [APHA.membership_types[1], APHA.membership_types[0]] };
+    await act(() => mockDrops.get('apha:membership')!({ source: { index: 1 }, destination: { index: 0 } }));
+    expect(sent[0].body).toEqual({ kind: 'membership', row_ids: ['youth', 'individual'] });
+    expect(order()).toEqual(['youth', 'individual', 'amateur', 'novice', 'walk-trot']);
+  });
+
+  it('puts the saved order back, with the reason, when a drop is refused', async () => {
+    open();
+    refuse = 'The rider cards have changed since this page was opened. Reload it and drag again.';
+    await act(() => dropCard(0, 2));
+    expect(screen.getByRole('alert').textContent).toBe(refuse);
+    expect(order()).toEqual(['individual', 'youth', 'amateur', 'novice', 'walk-trot']);
+  });
+
+  it('saves nothing for a row dropped back on its place or off the list', async () => {
+    open();
+    await act(() => dropCard(1, 1));
+    await act(() => dropCard(1, null));
+    expect(sent).toEqual([]);
+  });
+
+  it('drags from the whole row, but not one open for a change or a removal', () => {
+    open();
+    expect(handles()).toEqual(['individual', 'youth', 'amateur', 'novice', 'walk-trot']);
+    expect(card('Amateur').getAttribute('title')).toBe('Tap and hold, then drag to change the order');
+    press('Change Amateur');
+    expect(handles()).toEqual(['individual', 'youth', 'novice', 'walk-trot']);
+    press('Remove Novice Amateur');
+    expect(handles()).toEqual(['individual', 'youth', 'amateur', 'walk-trot']);
+  });
+
+  it('says how to drag as the layout does: a finger holds first, a mouse drags at once', () => {
+    const tip = /Tap and hold a row, then drag it to change the order\./;
+    open();
+    expect(screen.getAllByText(tip)).toHaveLength(2);
+    document.body.innerHTML = '';
+    render(
+      <LayoutModeProvider layout="desktop">
+        <AssociationsAdmin type="breed" initial={[APHA]} />
+      </LayoutModeProvider>,
+    );
+    press(/^APHA · American Paint Horse Association/);
+    expect(screen.getAllByText(/Click and drag a row to change the order\./)).toHaveLength(2);
+    expect(screen.queryByText(tip)).toBeNull();
+    expect(card('Amateur').getAttribute('title')).toBe('Click and drag to change the order');
+  });
+
+  it('offers no drag on a list of one', () => {
+    render(<AssociationsAdmin type="breed" initial={[{ ...APHA, membership_types: [APHA.membership_types[0]] }]} />);
+    press(/^APHA · American Paint Horse Association/);
+    expect(handles()).toEqual(['amateur', 'novice', 'walk-trot']);
+    expect(card('Individual').textContent).not.toContain('⠿');
+    expect(card('Amateur').textContent).toContain('⠿');
+    expect(screen.getAllByText(/Tap and hold a row/)).toHaveLength(1);
   });
 
   it('removes a card nobody holds once asked', async () => {
