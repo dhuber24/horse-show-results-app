@@ -573,7 +573,7 @@ function RowForm({
               <option value="open">{RIDER_STATUS_LABELS.open}</option>
               <option value="amateur">{RIDER_STATUS_LABELS.amateur}</option>
               <option value="youth">{RIDER_STATUS_LABELS.youth}</option>
-              <option value="">No rider status</option>
+              <option value="">None</option>
             </select>
           </Field>
         )}

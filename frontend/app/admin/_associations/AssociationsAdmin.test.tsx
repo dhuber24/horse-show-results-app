@@ -122,6 +122,8 @@ describe('the Breed Associations page', () => {
     press('+ Add a rider card');
     fireEvent.change(screen.getByLabelText('New rider card'), { target: { value: ' Youth Walk-Trot ' } });
     expect(screen.queryByLabelText('Counts as')).toBeNull();
+    const category = screen.getAllByLabelText('Category')[0] as HTMLSelectElement;
+    expect(Array.from(category.options, (o) => o.text)).toEqual(['Open', 'Amateur/Non-Pro', 'Youth', 'None']);
     fireEvent.change(screen.getAllByLabelText('Category')[0], { target: { value: 'youth' } });
     press('Add rider card');
     await waitFor(() => expect(sent).toHaveLength(1));
