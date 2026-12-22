@@ -65,21 +65,6 @@ export default async function ShowPage({ params }: { params: Promise<{ id: strin
           ) : null}
           📅 {show.start_date} – {show.end_date}
         </p>
-        {show.affiliations?.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 mt-2">
-            {show.affiliations.map((a: any) => (
-              <span
-                key={a.show_type_id}
-                className="text-xs font-mono font-semibold px-2 py-0.5 rounded"
-                style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent)' }}
-                title={a.show_type_name}
-              >
-                {a.show_type_code}
-              </span>
-            ))}
-            <span className="text-xs self-center" style={{ color: 'var(--muted)' }}>points eligible in select classes</span>
-          </div>
-        )}
       </div>
 
       {/* The exhibitor status banner used to sit here. It has moved to

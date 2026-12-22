@@ -1,19 +1,20 @@
 import { auth } from '@/auth';
 import { redirect } from 'next/navigation';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
-import { fetchShowTypes } from '@/lib/api';
+import { fetchAssociations } from '@/lib/api';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import ClassCodeImporter, { type CatalogSummary } from './ClassCodeImporter';
 
-/** Show types that publish a class-code catalog. Clubs do not have one — an
- *  NSBA-sanctioned show runs APHA or AQHA classes under APHA or AQHA codes. */
+/** Breed associations that publish a class-code catalog. Clubs do not have
+ *  one — an NSBA-sanctioned show runs APHA or AQHA classes under APHA or AQHA
+ *  codes. */
 const CATALOG_CODES = ['APHA', 'AQHA', 'ApHC', 'FQHR'];
 
 async function fetchCatalog(
-  showTypeId: string,
+  associationId: string,
   headers: Record<string, string>,
 ): Promise<CatalogSummary | null> {
-  const res = await fetch(`${API_URL}/standard-class-imports/${showTypeId}`, {
+  const res = await fetch(`${API_URL}/standard-class-imports/${associationId}`, {
     headers,
     cache: 'no-store',
   });
@@ -33,17 +34,19 @@ export default async function StandardClassesPage() {
   if (role !== 'ADMIN') redirect('/admin');
 
   const headers = await getAuthHeaders();
-  const showTypes: { id: string; code: string; name?: string }[] = await fetchShowTypes();
-  const catalogTypes = showTypes
-    .filter((t) => CATALOG_CODES.includes(t.code))
+  const breedAssociations: { id: string; code: string; name: string }[] = headers
+    ? await fetchAssociations(headers, 'breed').catch(() => [])
+    : [];
+  const catalogAssociations = breedAssociations
+    .filter((a) => CATALOG_CODES.includes(a.code))
     .sort((a, b) => CATALOG_CODES.indexOf(a.code) - CATALOG_CODES.indexOf(b.code));
 
   const catalogs = headers
     ? (
         await Promise.all(
-          catalogTypes.map(async (t) => {
-            const summary = await fetchCatalog(t.id, headers);
-            return summary ? { ...summary, show_type_name: t.name ?? t.code } : null;
+          catalogAssociations.map(async (a) => {
+            const summary = await fetchCatalog(a.id, headers);
+            return summary ? { ...summary, breed_association_name: a.name } : null;
           }),
         )
       ).filter((c): c is NonNullable<typeof c> => c !== null)
@@ -70,7 +73,7 @@ export default async function StandardClassesPage() {
           className="rounded border p-4 text-sm"
           style={{ borderColor: 'var(--border)', backgroundColor: 'var(--warning-bg)', color: 'var(--text-deep)' }}
         >
-          No breed show types are configured, so there is no catalog to load.
+          No breed association with a class-code catalog is active, so there is no catalog to load.
         </p>
       ) : (
         <ClassCodeImporter catalogs={catalogs} />

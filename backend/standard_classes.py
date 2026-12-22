@@ -13,17 +13,23 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from models import AssociationStandardClass, ShowType
+from models import Association, AssociationStandardClass
 
 
-async def show_type_id_for(db: AsyncSession, code: str) -> UUID | None:
-    result = await db.execute(select(ShowType.id).where(ShowType.code == code))
+async def breed_association_id_for(db: AsyncSession, code: str) -> UUID | None:
+    """A breed association's id by its code: whose catalog a path like
+    `/aqha-standard-classes` reads (migration 236, in place of the show type)."""
+    result = await db.execute(
+        select(Association.id).where(
+            Association.code == code, Association.association_type == "breed"
+        )
+    )
     return result.scalar_one_or_none()
 
 
 async def list_classes(
     db: AsyncSession,
-    show_type_id: UUID,
+    breed_association_id: UUID,
     *,
     division: str | None = None,
     q: str | None = None,
@@ -31,7 +37,7 @@ async def list_classes(
     """Approved classes for one association, in catalog order."""
     stmt = (
         select(AssociationStandardClass)
-        .where(AssociationStandardClass.show_type_id == show_type_id)
+        .where(AssociationStandardClass.breed_association_id == breed_association_id)
         .order_by(AssociationStandardClass.division, AssociationStandardClass.sort_order)
     )
     if division:
@@ -43,10 +49,10 @@ async def list_classes(
     return list(rows)
 
 
-async def list_divisions(db: AsyncSession, show_type_id: UUID) -> list[str]:
+async def list_divisions(db: AsyncSession, breed_association_id: UUID) -> list[str]:
     result = await db.execute(
         select(AssociationStandardClass.division)
-        .where(AssociationStandardClass.show_type_id == show_type_id)
+        .where(AssociationStandardClass.breed_association_id == breed_association_id)
         .distinct()
         .order_by(AssociationStandardClass.division)
     )
@@ -54,7 +60,7 @@ async def list_divisions(db: AsyncSession, show_type_id: UUID) -> list[str]:
 
 
 async def lookup(
-    db: AsyncSession, show_type_code: str, code: str
+    db: AsyncSession, breed_association_id: UUID, code: str
 ) -> AssociationStandardClass | None:
     """One approved class by association code — the validation path's lookup.
 
@@ -65,23 +71,21 @@ async def lookup(
         return None
     stmt = (
         select(AssociationStandardClass)
-        .join(ShowType, ShowType.id == AssociationStandardClass.show_type_id)
-        .where(ShowType.code == show_type_code)
+        .where(AssociationStandardClass.breed_association_id == breed_association_id)
         .where(AssociationStandardClass.code == code)
     )
     return (await db.execute(stmt)).scalars().first()
 
 
 async def lookup_many(
-    db: AsyncSession, show_type_code: str, codes: list[str]
+    db: AsyncSession, breed_association_id: UUID, codes: list[str]
 ) -> dict[str, AssociationStandardClass]:
     """Same as `lookup` for a batch — keyed by code."""
     if not codes:
         return {}
     stmt = (
         select(AssociationStandardClass)
-        .join(ShowType, ShowType.id == AssociationStandardClass.show_type_id)
-        .where(ShowType.code == show_type_code)
+        .where(AssociationStandardClass.breed_association_id == breed_association_id)
         .where(AssociationStandardClass.code.in_(codes))
     )
     rows = (await db.execute(stmt)).scalars().all()

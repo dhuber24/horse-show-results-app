@@ -72,8 +72,8 @@ function FieldRow({
   );
 }
 
-/** The association cards a judge holds. Points at `associations` — what a
- *  person is affiliated with — never at show types, which are show config. */
+/** The association cards a judge holds, from `associations`: what a person
+ *  is affiliated with. */
 function CardPicker({
   associations,
   selected,

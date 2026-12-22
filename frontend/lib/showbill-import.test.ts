@@ -1,7 +1,7 @@
 /**
  * The page between a show bill's read and the show made from it.
  *
- * The person settles the four values a show row needs, who each judge the bill
+ * The person settles the show's name, dates and breed association, who each judge the bill
  * names is, the venue, and the two notes drafted from the read; the backend
  * builds the rest (`tests/test_showbill_draft.py`). Pinned here: where the form
  * starts, what it refuses to send, what it sends, and the directory searches.
@@ -84,7 +84,7 @@ function anImport(overrides: Partial<ShowBillImport> = {}): ShowBillImport {
       side_pots: [{ name: 'Novice Jackpot' }],
     },
     resolved: {
-      show_type_id: 't-apha',
+      breed_association_id: 'a-apha',
       venue_id: null,
       judges: [
         { suggested_judge_id: 'j-1', candidate_judge_ids: ['j-1'], matched_on: 'name', association_ids: ['a-apha'] },
@@ -112,9 +112,9 @@ function settled(form: StartForm): StartForm {
 
 describe('where the confirm page starts', () => {
   it('starts from what the bill said, with only exact matches settled', () => {
-    expect(startDefaults(anImport(), 't-open')).toEqual({
+    expect(startDefaults(anImport())).toEqual({
       name: 'Splash of Color',
-      show_type_id: 't-apha',
+      breed_association_id: 'a-apha',
       start_date: '2027-08-21',
       end_date: '2027-08-22',
       attach_showbill: true,
@@ -125,10 +125,10 @@ describe('where the confirm page starts', () => {
     });
   });
 
-  it('starts an unnamed breed body on Open', () => {
+  it('starts an unnamed breed association on Open', () => {
     const imp = anImport();
-    imp.resolved!.show_type_id = null;
-    expect(startDefaults(imp, 't-open').show_type_id).toBe('t-open');
+    imp.resolved!.breed_association_id = null;
+    expect(startDefaults(imp).breed_association_id).toBe('');
   });
 
   it('fills a new judge and a new venue in from the bill', () => {
@@ -143,7 +143,7 @@ describe('where the confirm page starts', () => {
 
 describe('what Create refuses', () => {
   it('needs every judge settled and, from a manager, the venue', () => {
-    const form = startDefaults(anImport(), null);
+    const form = startDefaults(anImport());
     const problems = startProblems(form, anImport(), true);
     expect(problems).toEqual([
       'Find Bob Lee in the judge directory, add them, or leave them off.',
@@ -153,13 +153,13 @@ describe('what Create refuses', () => {
   });
 
   it('lets a secretary, who cannot add a venue, leave it blank', () => {
-    const form = { ...settled(startDefaults(anImport(), null)), venue: { kind: 'none' as const } };
+    const form = { ...settled(startDefaults(anImport())), venue: { kind: 'none' as const } };
     expect(startProblems(form, anImport(), false)).toEqual([]);
   });
 
   it('needs an email or a phone for a new judge, and a full address for a new venue', () => {
     const form: StartForm = {
-      ...settled(startDefaults(anImport(), null)),
+      ...settled(startDefaults(anImport())),
       judges: [{ kind: 'directory', judge_id: 'j-1' }, { kind: 'new', ...newJudgeFromBill(anImport(), 1) }],
       venue: { kind: 'new', ...newVenueFromBill(anImport()) },
     };
@@ -171,7 +171,7 @@ describe('what Create refuses', () => {
 
   it('refuses one judge picked twice, the basics, and notes over their limit', () => {
     const form: StartForm = {
-      ...settled(startDefaults(anImport(), null)),
+      ...settled(startDefaults(anImport())),
       name: ' ',
       end_date: '2027-08-20',
       judges: [{ kind: 'directory', judge_id: 'j-1' }, { kind: 'directory', judge_id: 'j-1' }],
@@ -189,7 +189,7 @@ describe('what Create refuses', () => {
 describe('what Create sends', () => {
   it('sends each judge and the venue as the backend takes them, and blank notes as none', () => {
     const form: StartForm = {
-      ...startDefaults(anImport(), null),
+      ...startDefaults(anImport()),
       judges: [
         { kind: 'directory', judge_id: 'j-1' },
         { kind: 'new', ...newJudgeFromBill(anImport(), 1), phone: ' 555-0100 ' },
@@ -206,6 +206,8 @@ describe('what Create sends', () => {
       new: { name: 'Double F Arena', address: '1 Arena Rd', city: 'Hinckley', state: 'MN', zip: '55037' },
     });
     expect(body.public_notes).toBeNull();
+    expect(body.breed_association_id).toBe('a-apha');
+    expect(startBody({ ...form, breed_association_id: '' }).breed_association_id).toBeNull();
     expect(startBody({ ...form, judges: [{ kind: 'leave_off' }], venue: { kind: 'none' } })).toMatchObject({
       judges: [{ leave_off: true }],
       venue: null,
@@ -213,7 +215,7 @@ describe('what Create sends', () => {
   });
 
   it('keeps both notes in one file', () => {
-    const text = notesFile(startDefaults(anImport(), null), 'bill.pdf');
+    const text = notesFile(startDefaults(anImport()), 'bill.pdf');
     expect(text).toContain('SHOW NOTES (exhibitors see these)\n\nNo dogs.');
     expect(text).toContain('OFFICE NOTES (only the show office)\n\nTo check, from the show bill:');
   });

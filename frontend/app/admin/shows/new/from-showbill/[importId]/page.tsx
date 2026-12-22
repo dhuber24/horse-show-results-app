@@ -1,6 +1,6 @@
 import { auth } from '@/auth';
 import { redirect } from 'next/navigation';
-import { fetchShowTypes, fetchVenues } from '@/lib/api';
+import { fetchVenues } from '@/lib/api';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
 import type { DirectoryJudge, DirectoryVenue } from '@/lib/showbill-import';
 import Breadcrumbs from '@/components/Breadcrumbs';
@@ -59,12 +59,13 @@ export default async function ReviewShowbillPage({
     const res = await fetch(url, { headers: headers ?? {}, cache: 'no-store' }).catch(() => null);
     return res?.ok ? res.json() : fallback;
   };
-  const [showTypes, judges, venues, associations] = await Promise.all([
-    fetchShowTypes().catch(() => []),
+  const [judges, venues, associations] = await Promise.all([
     getJson<DirectoryJudge[]>(`${API_URL}/judges/`, []),
     fetchVenues().catch(() => [] as DirectoryVenue[]),
-    getJson<{ id: string; code: string; name: string }[]>(`${API_URL}/associations/`, []),
+    getJson<{ id: string; code: string; name: string; association_type: string }[]>(`${API_URL}/associations/`, []),
   ]);
+  // What the show can run under; none of them is an Open show (migration 236).
+  const breedAssociations = associations.filter((a) => a.association_type === 'breed');
 
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
@@ -89,7 +90,7 @@ export default async function ReviewShowbillPage({
 
       <StartClient
         importId={importId}
-        showTypes={showTypes}
+        breedAssociations={breedAssociations}
         judgeDirectory={judges}
         venueDirectory={venues}
         associations={associations}

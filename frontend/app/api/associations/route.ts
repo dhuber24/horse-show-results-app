@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getAuthHeaders, API_URL, safeFetchBackend } from '@/lib/backend-fetch';
 
 /**
- * The registry of bodies a horse or person can be affiliated with.
- * Not the same list as /api/show-types, which is show configuration.
+ * The registry of bodies a horse or person can be affiliated with. A show
+ * runs under one of the breed ones, or none (Open, migration 236).
  * Optional `type` filter: "breed" | "club".
  */
 export async function GET(req: NextRequest) {

@@ -3,7 +3,7 @@ import io
 from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, func, delete
+from sqlalchemy import select, func
 from sqlalchemy.orm import aliased, selectinload
 from uuid import UUID
 from datetime import date
@@ -19,12 +19,9 @@ from backnumbers import (
 from cancellations import is_on_roster
 from teams import horse_label, load_teammates, rider_label
 from database import get_db
-from dependencies import require_admin, require_admin_or_show_admin, INTERNAL_API_KEY, safe_uuid
+from dependencies import require_admin, INTERNAL_API_KEY, safe_uuid
 from models import (
-    Association,
-    ClassAssociation,
     Show,
-    ShowAffiliation,
     ShowCompany,
     ShowSecretary,
     ShowScribe,
@@ -39,7 +36,6 @@ from models import (
     ShowEntry,
     ShowJudge,
     HorseRegistration,
-    ShowType,
     User,
 )
 from schemas import (
@@ -49,11 +45,11 @@ from schemas import (
     ShowCreate,
     ShowUpdate,
     ShowOut,
-    ShowAffiliationUpdate,
     ShowOfficeNotesOut,
     ShowPlanOut,
     ShowTestingFlag,
 )
+from breed_associations import require_breed, show_type_code
 from exhibitor_reach import hidden_at_show
 from show_associations import show_associations
 from registration_profile import exhibitor_views, load_copies_for_show
@@ -131,9 +127,12 @@ def _serialize(show: Show) -> dict:
         "venue": show.venue_rel.name if show.venue_rel else None,
         "venue_id": show.venue_id,
         "venue_address": _venue_address(show.venue_rel),
-        "show_type_id": show.show_type_id,
-        "show_type_code": show.show_type.code if show.show_type else None,
-        "show_type_name": show.show_type.name if show.show_type else None,
+        # The breed association it runs under; None for an Open show (migration 236).
+        "breed_association_id": show.breed_association_id,
+        "breed_association_code": show.breed_association.code if show.breed_association else None,
+        "breed_association_name": show.breed_association.name if show.breed_association else None,
+        # For pages built before 236; removed with the contract migration.
+        "show_type_code": show_type_code(show),
         "start_date": show.start_date,
         "end_date": show.end_date,
         # The day entries close (migration 123): since migration 159 the last day
@@ -204,20 +203,12 @@ def _serialize(show: Show) -> dict:
         "requires_membership_card_check": show.requires_membership_card_check,
         "requires_horse_age_check": show.requires_horse_age_check,
         "requires_registration_papers_check": show.requires_registration_papers_check,
-        "affiliations": [
-            {
-                "show_type_id": str(a.show_type_id),
-                "show_type_code": a.show_type.code,
-                "show_type_name": a.show_type.name,
-            }
-            for a in (show.affiliations or [])
-        ],
         # Club sanctioning (NSBA, WSCA, ...). Program information — it is on the
         # front of every show bill, and an exhibitor deciding whether to enter
         # needs it to know which of their memberships earn points here. Distinct
-        # from `affiliations`, which is breed show types; see the note in
-        # Claude.md on why clubs are not `show_types`. Both relationships are
-        # lazy="selectin" on the model, so this adds no options to any caller.
+        # from the breed association above, which is what the show runs under.
+        # Both relationships are lazy="selectin" on the model, so this adds no
+        # options to any caller.
         "sanctioning": [
             {
                 "association_id": str(s.association_id),
@@ -237,7 +228,7 @@ def _serialize(show: Show) -> dict:
 
 async def _get_show_with_type(db: AsyncSession, show_id: UUID) -> Show | None:
     result = await db.execute(
-        select(Show).options(selectinload(Show.show_type), selectinload(Show.venue_rel)).where(Show.id == show_id)
+        select(Show).options(selectinload(Show.breed_association), selectinload(Show.venue_rel)).where(Show.id == show_id)
     )
     return result.scalar_one_or_none()
 
@@ -260,13 +251,13 @@ async def list_shows(
 
     if is_admin and not public:
         # Admins see all shows including DRAFTs
-        query = select(Show).options(selectinload(Show.show_type), selectinload(Show.venue_rel)).order_by(Show.start_date)
+        query = select(Show).options(selectinload(Show.breed_association), selectinload(Show.venue_rel)).order_by(Show.start_date)
     elif not public and is_authenticated and x_user_role in SHOW_OFFICE_TABLES and x_user_id:
         # Show managers and secretaries see the shows they work, DRAFTs
         # included: their company's, and any they are assigned to by hand.
         query = (
             select(Show)
-            .options(selectinload(Show.show_type), selectinload(Show.venue_rel))
+            .options(selectinload(Show.breed_association), selectinload(Show.venue_rel))
             .where(Show.id.in_(worked_show_ids(safe_uuid(x_user_id), x_user_role)))
             .order_by(Show.start_date)
         )
@@ -274,7 +265,7 @@ async def list_shows(
         # Scribes see their assigned shows, but not DRAFTs
         query = (
             select(Show)
-            .options(selectinload(Show.show_type), selectinload(Show.venue_rel))
+            .options(selectinload(Show.breed_association), selectinload(Show.venue_rel))
             .join(ShowScribe, ShowScribe.show_id == Show.id)
             .where(ShowScribe.user_id == safe_uuid(x_user_id), Show.status != "DRAFT")
             .order_by(Show.start_date)
@@ -283,7 +274,7 @@ async def list_shows(
         # Gate stewards see their assigned shows, but not DRAFTs
         query = (
             select(Show)
-            .options(selectinload(Show.show_type), selectinload(Show.venue_rel))
+            .options(selectinload(Show.breed_association), selectinload(Show.venue_rel))
             .join(ShowGateSteward, ShowGateSteward.show_id == Show.id)
             .where(ShowGateSteward.user_id == safe_uuid(x_user_id), Show.status != "DRAFT")
             .order_by(Show.start_date)
@@ -292,7 +283,7 @@ async def list_shows(
         # Public / exhibitors — no DRAFTs
         query = (
             select(Show)
-            .options(selectinload(Show.show_type), selectinload(Show.venue_rel))
+            .options(selectinload(Show.breed_association), selectinload(Show.venue_rel))
             .where(Show.status != "DRAFT")
             .order_by(Show.start_date)
         )
@@ -330,6 +321,8 @@ async def create_show(
     # company on GaitDesk Free sets up no show (migration 169): this refuses
     # a caller with no company on Basic, Pro or Pro+.
     company_id = await show_setup_company_for(db, creator, x_user_role, body.company_id)
+    # A breed association, or none for an Open show (migration 236).
+    await require_breed(db, body.breed_association_id)
     show = Show(
         **body.model_dump(exclude={"company_id", "back_number_per"}),
         created_by_user_id=creator,
@@ -591,19 +584,6 @@ async def _assert_show_access(
             raise HTTPException(403, message)
 
 
-async def association_id_by_code(db: AsyncSession, code: str) -> Optional[UUID]:
-    """A body's row in the `associations` registry, by code.
-
-    Horse and exhibitor registration numbers key on `associations`, not on
-    `show_types` (migration 080). Anything reading a registration or membership
-    number needs this id, and reaching for `show.show_type_id` instead is the
-    mistake that once left the association export raising AttributeError on
-    every show whose entered horses held a registration row.
-    """
-    result = await db.execute(select(Association.id).where(Association.code == code))
-    return result.scalar_one_or_none()
-
-
 async def _count_show_classes(db: AsyncSession, show_id: UUID) -> int:
     result = await db.execute(
         select(func.count()).select_from(Class).where(Class.show_id == show_id)
@@ -628,6 +608,12 @@ async def update_show(
     updates = body.model_dump(exclude_unset=True)
     new_status = updates.get("status")
     effective_status = new_status or show.status
+
+    breed_changed = "breed_association_id" in updates
+    if breed_changed:
+        breed_association = await require_breed(
+            db, updates["breed_association_id"], current=show.breed_association_id
+        )
 
     # The last day to sign up online, against the show's last day. Checked only
     # when one of the two moves, so a show carrying an older bad pair can still
@@ -745,6 +731,11 @@ async def update_show(
     venue_changed = "venue_id" in updates and updates["venue_id"] != show.venue_id
     for k, v in updates.items():
         setattr(show, k, v)
+    if breed_changed:
+        # The relationship too, not only its id: the show already holds the old
+        # one, and the re-read below hands back this same object without
+        # loading it again -- the reply would name the association it left.
+        show.breed_association = breed_association
     if renumber:
         await db.flush()
         await _hand_out_back_numbers(show_id, db)
@@ -850,26 +841,6 @@ async def delete_show(
         )
     await db.delete(show)
     await db.commit()
-
-
-@router.put("/{show_id}/affiliations", status_code=200, dependencies=[Depends(require_admin_or_show_admin)])
-async def set_show_affiliations(
-    show_id: UUID,
-    body: ShowAffiliationUpdate,
-    x_api_key: str = Header(...),
-    x_user_id: str = Header(...),
-    x_user_role: str = Header(...),
-    db: AsyncSession = Depends(get_db),
-):
-    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    show = await db.get(Show, show_id)
-    if not show:
-        raise HTTPException(404, "Show not found")
-    await db.execute(delete(ShowAffiliation).where(ShowAffiliation.show_id == show_id))
-    for show_type_id in body.show_type_ids:
-        db.add(ShowAffiliation(show_id=show_id, show_type_id=show_type_id))
-    await db.commit()
-    return {"ok": True}
 
 
 @router.get("/{show_id}/plan", response_model=ShowPlanOut)
@@ -978,7 +949,7 @@ async def association_export(
         .join(Class, Entry.class_id == Class.id)
         .where(Class.show_id == show_id)
         .options(
-            selectinload(Entry.class_).selectinload(Class.associations).selectinload(ClassAssociation.show_type),
+            selectinload(Entry.class_).selectinload(Class.associations),
             selectinload(Entry.exhibitor).selectinload(Exhibitor.registrations),
             selectinload(Entry.horse).selectinload(Horse.registrations),
         )
@@ -987,11 +958,10 @@ async def association_export(
     entries = entries_result.scalars().all()
 
     def class_code(cls) -> str:
-        """The class's code in this body's catalog. A class *code* keys on
-        `show_types`, whose code is the body's; a registration or membership
-        *number* keys on `associations` (migration 080)."""
+        """The class's code in this body's catalog (migration 236: keyed on the
+        association itself). A club's export finds none, as before."""
         for assoc in cls.associations or []:
-            if assoc.show_type and (assoc.show_type.code or "").upper() == (code or "").upper():
+            if assoc.breed_association_id == association_id:
                 return assoc.association_class_code or ""
         return ""
 

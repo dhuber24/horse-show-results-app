@@ -251,15 +251,13 @@ def breed_judge_count(show) -> tuple[int, Optional[str]]:
     Those charges already count only the breed association's own classes
     (`charge_lines`), so a per-judge one is per *breed association* judge: a
     WSCA-only judge added to an APHA panel for the All Breed classes does not
-    judge an APHA entry. Matched on the show type's code, which is the same
-    code the breed body carries in `associations`. An Open show has no breed
-    body and counts its whole panel.
+    judge an APHA entry. Matched on the show's breed association itself
+    (migration 236). An Open show has no breed body and counts its whole panel.
     """
-    show_type = getattr(show, "show_type", None)
-    code = getattr(show_type, "code", None)
-    if not code or code == "OPEN":
+    association = getattr(show, "breed_association", None)
+    if association is None:
         return len(getattr(show, "judges", None) or []), None
-    return carded_judge_count(show, code=code)
+    return carded_judge_count(show, association_id=association.id, code=association.code)
 
 
 def class_carries_sanction(cls, association_id) -> bool:
@@ -287,8 +285,8 @@ def sanction_rates(show) -> dict:
     not at the caller: `class_sanction_cents` is called per class, from two
     routers, and a filter it has to remember is one somebody will forget.
 
-    Migration 080 split clubs out of `show_types`, so "this show is NSBA
-    sanctioned" is a `show_sanctioning` row rather than a show type.
+    "This show is NSBA sanctioned" is a `show_sanctioning` row (migration 080),
+    never the breed association the show runs under.
     """
     return {
         s.association_id: s.fee_amount_cents

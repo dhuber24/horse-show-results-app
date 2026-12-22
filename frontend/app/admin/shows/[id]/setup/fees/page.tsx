@@ -85,8 +85,8 @@ export default async function SetupFeesPage({
         <FeesClient
           showId={id}
           initialCharges={charges}
-          // The breed body's judges, as `billing.breed_judge_count` bills.
-          judgeCount={breedJudgeCount(judges, show.show_type_code)}
+          // The breed association's judges, as `billing.breed_judge_count` bills.
+          judgeCount={breedJudgeCount(judges, show)}
           classes={classes}
           legacyFuturityFee={legacyFuturityFee}
           futurityCount={stepsInput.futurityCount}

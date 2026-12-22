@@ -226,6 +226,7 @@ from schemas import (
     TeamReplace,
 )
 from club_points import save_team_clubs, seat_clubs_for
+from breed_associations import breed_code
 from teams import (
     TeammateRequest,
     already_riding,
@@ -325,7 +326,7 @@ async def _load_published_show_or_403(
     result = await db.execute(
         select(Show)
         .options(
-            selectinload(Show.show_type),
+            selectinload(Show.breed_association),
             # Needed by _class_sanction_cents: the per-class rate is read
             # off the show's club sanctioning rows.
             selectinload(Show.sanctioning),
@@ -1827,7 +1828,7 @@ async def preview_registration(
     classes_result = await db.execute(
         select(Class)
         .options(
-            selectinload(Class.associations).selectinload(ClassAssociation.show_type),
+            selectinload(Class.associations).selectinload(ClassAssociation.association),
             # The division, whose Show Rules say what an entry in it needs.
             # Eager-loaded because the payload below reads it per class, and a
             # lazy relationship in an async request is a MissingGreenlet rather
@@ -2006,7 +2007,8 @@ async def preview_registration(
             "status": show.status,
             "start_date": show.start_date,
             "end_date": show.end_date,
-            "show_type_code": show.show_type.code if show.show_type else None,
+            # The breed association's code; None at an Open show (migration 236).
+            "breed_association_code": breed_code(show),
             # Whether there is a stalls, shavings & camping step at all. A show
             # that sells none of them (its Lodging step skipped or left empty)
             # registers without one: finishing the horses step is the sign-up.
@@ -2259,7 +2261,7 @@ async def register_for_show(
     classes_result = await db.execute(
         select(Class)
         .options(
-            selectinload(Class.associations).selectinload(ClassAssociation.show_type),
+            selectinload(Class.associations).selectinload(ClassAssociation.association),
             selectinload(Class.division),
         )
         .where(Class.id.in_(requested_class_ids))

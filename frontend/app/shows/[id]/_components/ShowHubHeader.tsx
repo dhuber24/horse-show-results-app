@@ -18,12 +18,6 @@ function formatDate(dateStr: string): string {
   });
 }
 
-interface Affiliation {
-  show_type_id: string;
-  show_type_code: string;
-  show_type_name?: string;
-}
-
 interface Show {
   name: string;
   venue?: string | null;
@@ -32,7 +26,6 @@ interface Show {
   end_date: string;
   status: string;
   signup_open?: boolean;
-  affiliations?: Affiliation[];
 }
 
 export default function ShowHubHeader({
@@ -72,20 +65,6 @@ export default function ShowHubHeader({
           ) : null}
           📅 {formatDate(show.start_date)} – {formatDate(show.end_date)}
         </p>
-        {show.affiliations && show.affiliations.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 mt-2">
-            {show.affiliations.map((a) => (
-              <span
-                key={a.show_type_id}
-                className="text-xs font-mono font-semibold px-2 py-0.5 rounded"
-                style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent)' }}
-                title={a.show_type_name}
-              >
-                {a.show_type_code}
-              </span>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );

@@ -319,7 +319,9 @@ export interface Desk {
   /** Somebody not signed up yet still can, online (`self_entry.signup_open`).
    *  Read through `onlineSignup`. */
   signup_open?: boolean;
-  show_type_code: string | null;
+  /** The breed association the show runs under; null at an Open show
+   *  (migration 236). */
+  breed_association_code: string | null;
   /** Saddle-club high point setup (migration 193). */
   club_points?: ClubPointsSetup | null;
   /** Who a back number belongs to here (migrations 161, 178). Unset reads as

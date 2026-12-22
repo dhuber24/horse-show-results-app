@@ -8,32 +8,9 @@ from division_names import division_label
 from terms_acceptance import AcceptsTerms
 
 
-# ── Show Types ─────────────────────────────────────────────────────────────────
-
-class ShowTypeCreate(BaseModel):
-    code: str = Field(min_length=1, max_length=20)
-    name: str = Field(min_length=1, max_length=100)
-    config: dict[str, Any] = {}
-
-class ShowTypeUpdate(BaseModel):
-    code: Optional[str] = Field(default=None, max_length=20)
-    name: Optional[str] = Field(default=None, max_length=100)
-    config: Optional[dict[str, Any]] = None
-
-class ShowTypeOut(BaseModel):
-    id: UUID
-    code: str
-    name: str
-    config: dict[str, Any]
-    created_at: datetime
-
-    class Config:
-        from_attributes = True
-
-
 # ── Associations ───────────────────────────────────────────────────────────────
-# The registry of bodies a horse or person can be affiliated with. Distinct from
-# ShowType, which is show configuration. See models.Association.
+# The registry of bodies a horse or person can be affiliated with, and the breed
+# association a show runs under (migration 236). See models.Association.
 
 # `saddle_club` (migration 193): a local club a rider rides for, never a
 # sanctioning body -- WSCA's member saddle clubs.
@@ -217,7 +194,8 @@ CLASS_CHANGES_DATE_AFTER_END = (
 class ShowCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     venue_id: Optional[UUID] = None
-    show_type_id: UUID
+    # The breed association it runs under; None is an Open show (migration 236).
+    breed_association_id: Optional[UUID] = None
     start_date: date
     end_date: date
     # The last day to sign up online (migration 123; closes sign-up since 159).
@@ -265,7 +243,8 @@ class ShowCreate(BaseModel):
 class ShowUpdate(BaseModel):
     name: Optional[str] = Field(default=None, max_length=200)
     venue_id: Optional[UUID] = None
-    show_type_id: Optional[UUID] = None
+    # Sent as null, the show becomes Open; left out, it is unchanged.
+    breed_association_id: Optional[UUID] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
     entry_deadline: Optional[date] = None
@@ -357,17 +336,6 @@ class UserTesterFlag(BaseModel):
     is_tester: bool
 
 
-class ShowAffiliationOut(BaseModel):
-    show_type_id: UUID
-    show_type_code: str
-    show_type_name: str
-
-    class Config:
-        from_attributes = True
-
-class ShowAffiliationUpdate(BaseModel):
-    show_type_ids: list[UUID]
-
 class ShowOut(BaseModel):
     id: UUID
     name: str
@@ -377,9 +345,15 @@ class ShowOut(BaseModel):
     # maps app. Built in `routers/shows._venue_address` -- `_serialize` builds
     # this payload by hand, so it is set there too.
     venue_address: Optional[str] = None
-    show_type_id: UUID
+    # The breed association the show runs under; all three None for an Open show
+    # (migration 236). Serialized in `routers/shows._serialize` as well.
+    breed_association_id: Optional[UUID] = None
+    breed_association_code: Optional[str] = None
+    breed_association_name: Optional[str] = None
+    # The breed association's code, or "OPEN": what the show type's code was,
+    # kept for the release that ships 236 so a page built before it still reads
+    # one. The contract migration's release removes it.
     show_type_code: Optional[str] = None
-    show_type_name: Optional[str] = None
     start_date: date
     end_date: date
     entry_deadline: Optional[date] = None
@@ -450,7 +424,6 @@ class ShowOut(BaseModel):
     requires_membership_card_check: bool = True
     requires_horse_age_check: bool = True
     requires_registration_papers_check: bool = True
-    affiliations: list[ShowAffiliationOut] = []
     # Club sanctioning (NSBA, WSCA, ...), for the show bill and the exhibitor's
     # show-details screen. Forward-referenced because ShowSanctioningOut belongs
     # in the sanctioning section below rather than up here; Pydantic resolves it
@@ -917,7 +890,7 @@ class StandardRingOut(BaseModel):
 
 class StandardDisciplineOut(BaseModel):
     id: UUID
-    show_type_id: Optional[UUID] = None
+    breed_association_id: Optional[UUID] = None
     name: str
     sort_order: int
     default_score_type: ScoreType = "placement"
@@ -927,7 +900,7 @@ class StandardDisciplineOut(BaseModel):
 
 class StandardDivisionOut(BaseModel):
     id: UUID
-    show_type_id: Optional[UUID] = None
+    breed_association_id: Optional[UUID] = None
     name: str
     sort_order: int
 
@@ -937,7 +910,7 @@ class StandardDivisionOut(BaseModel):
 
 class StandardClassOut(BaseModel):
     id: UUID
-    show_type_id: UUID
+    breed_association_id: UUID
     standard_discipline_id: UUID
     standard_division_id: UUID
     class_code: Optional[str] = None
@@ -974,8 +947,8 @@ class StandardCatalogCell(BaseModel):
 
 class StandardCatalogOut(BaseModel):
     """Everything the Setup matrix UI needs in a single payload."""
-    show_type_id: UUID
-    show_type_code: str
+    breed_association_id: UUID
+    breed_association_code: str
     disciplines: list[StandardCatalogDiscipline]
     divisions: list[StandardCatalogDivision]
     cells: list[StandardCatalogCell]
@@ -1169,30 +1142,30 @@ class ClassSanctioningOut(BaseModel):
 
 
 class ClassAssociationCreate(BaseModel):
-    show_type_id: UUID
+    breed_association_id: UUID
     association_class_code: Optional[str] = Field(default=None, max_length=50)
 
 class ClassAssociationOut(BaseModel):
     id: UUID
     class_id: UUID
-    show_type_id: UUID
-    show_type_code: Optional[str] = None
-    show_type_name: Optional[str] = None
+    breed_association_id: UUID
+    breed_association_code: Optional[str] = None
+    breed_association_name: Optional[str] = None
     association_class_code: Optional[str] = None
     created_at: datetime
 
     @model_validator(mode='before')
     @classmethod
-    def extract_show_type(cls, v):
+    def extract_association(cls, v):
         if isinstance(v, dict):
             return v
-        show_type = getattr(v, 'show_type', None)
+        association = getattr(v, 'association', None)
         return {
             'id': v.id,
             'class_id': v.class_id,
-            'show_type_id': v.show_type_id,
-            'show_type_code': show_type.code if show_type else None,
-            'show_type_name': show_type.name if show_type else None,
+            'breed_association_id': v.breed_association_id,
+            'breed_association_code': association.code if association else None,
+            'breed_association_name': association.name if association else None,
             'association_class_code': v.association_class_code,
             'created_at': v.created_at,
         }
@@ -1774,7 +1747,8 @@ class ShowBillImportOut(BaseModel):
 
 class ShowBillImportShow(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    show_type_id: UUID
+    # None is an Open show (migration 236).
+    breed_association_id: Optional[UUID] = None
     start_date: date
     end_date: date
     entry_deadline: Optional[date] = None
@@ -2035,12 +2009,13 @@ class ShowBillVenueChoice(BaseModel):
 
 class ShowBillImportStart(BaseModel):
     """What a person settles on the confirm page before a show is created from
-    its read: the four values a show row cannot exist without, who each judge
+    its read: the show's name, dates and breed association, who each judge
     the bill names is, which venue it is held at, and the two notes drafted
     from the read. Everything else is the read, created as a DRAFT -- see
     `showbill_draft.py`."""
     name: str = Field(min_length=1, max_length=200)
-    show_type_id: UUID
+    # None is an Open show (migration 236).
+    breed_association_id: Optional[UUID] = None
     start_date: date
     end_date: date
     attach_showbill: bool = True
@@ -6233,7 +6208,8 @@ class ShowDeskOut(BaseModel):
     show_status: str
     # Whether somebody not signed up yet still can, online (`self_entry.signup_open`).
     signup_open: bool = False
-    show_type_code: Optional[str] = None
+    # The breed association's code; None at an Open show (migration 236).
+    breed_association_code: Optional[str] = None
     # The show's saddle-club high point setup (migration 193).
     club_points: Optional[dict] = None
     # Who a back number belongs to here (migrations 161, 178): `exhibitor` puts
@@ -6305,8 +6281,8 @@ class StandardClassChangeOut(BaseModel):
 
 
 class StandardClassImportPreviewOut(BaseModel):
-    show_type_id: UUID
-    show_type_code: str
+    breed_association_id: UUID
+    breed_association_code: str
     filename: str
     parsed_count: int
     unchanged_count: int
@@ -6323,7 +6299,7 @@ class StandardClassImportPreviewOut(BaseModel):
 
 class StandardClassImportResultOut(BaseModel):
     import_id: UUID
-    show_type_code: str
+    breed_association_code: str
     added_count: int
     changed_count: int
     retired_count: int
@@ -6333,8 +6309,8 @@ class StandardClassImportResultOut(BaseModel):
 
 class AssociationClassImportOut(BaseModel):
     id: UUID
-    show_type_id: UUID
-    show_type_code: Optional[str] = None
+    breed_association_id: UUID
+    breed_association_code: Optional[str] = None
     filename: str
     source_year: Optional[int] = None
     uploaded_at: datetime
@@ -6349,8 +6325,8 @@ class AssociationClassImportOut(BaseModel):
 
 
 class StandardClassCatalogOut(BaseModel):
-    show_type_id: UUID
-    show_type_code: str
+    breed_association_id: UUID
+    breed_association_code: str
     active_count: int
     divisions: list[str] = Field(default_factory=list)
     pdf_supported: bool = False

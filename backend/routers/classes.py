@@ -19,7 +19,6 @@ from models import (
     ClassAssociation,
     ClassSanctioning,
     ShowSanctioning,
-    ShowType,
     Discipline,
     Division,
     FuturityClass,
@@ -53,6 +52,7 @@ from schemas import (
 )
 from routers.shows import _assert_show_access
 import standard_classes
+from breed_associations import require_breed
 from venue_rings import adopt_venue_rings
 
 router = APIRouter(prefix="/shows/{show_id}/classes", tags=["Classes"])
@@ -96,7 +96,7 @@ async def _get_or_create_default_ring(show_id: UUID, db: AsyncSession) -> UUID:
 async def _create_classes_auto_routed(
     show_id: UUID,
     items: list[dict],
-    show_type_id: UUID | None,
+    breed_association_id: UUID | None,
     class_date,
     db: AsyncSession,
     ring_id: UUID | None = None,
@@ -105,8 +105,8 @@ async def _create_classes_auto_routed(
 
     items: each dict has ``name`` (required), ``bracket`` (optional string;
     None / empty → "Unassigned" division), and ``association_code`` (optional
-    string; when set together with ``show_type_id`` a ClassAssociation row
-    is created on the new class).
+    string; when set together with ``breed_association_id`` a
+    ClassAssociation row is created on the new class).
 
     Discipline comes from :func:`classify_class_name` against the class name,
     UNLESS the caller passes ``explicit_discipline`` on the item — used by the
@@ -217,10 +217,10 @@ async def _create_classes_auto_routed(
         db.add(cls)
         await db.flush()
         assoc_code = item.get("association_code")
-        if assoc_code and show_type_id is not None:
+        if assoc_code and breed_association_id is not None:
             db.add(ClassAssociation(
                 class_id=cls.id,
-                show_type_id=show_type_id,
+                breed_association_id=breed_association_id,
                 association_class_code=assoc_code,
             ))
         created.append(cls)
@@ -797,7 +797,7 @@ async def bulk_create_classes_from_library(
     created = await _create_classes_auto_routed(
         show_id=show_id,
         items=items,
-        show_type_id=None,
+        breed_association_id=None,
         class_date=body.class_date,
         db=db,
         ring_id=body.ring_id,
@@ -812,7 +812,7 @@ async def bulk_create_classes_from_library(
     created_ids = [cls.id for cls in created]
     result = await db.execute(
         select(Class)
-        .options(selectinload(Class.associations).selectinload(ClassAssociation.show_type))
+        .options(selectinload(Class.associations).selectinload(ClassAssociation.association))
         .where(Class.id.in_(created_ids))
         .order_by(Class.sort_order)
     )
@@ -1234,7 +1234,7 @@ async def apply_class_scoring(
         sheet = await db.get(JudgingSystem, body.judging_system_id)
         if sheet is None or not sheet.is_active:
             raise HTTPException(422, "That judge's-card sheet does not exist.")
-        if sheet.show_type_id is not None and sheet.show_type_id != show.show_type_id:
+        if sheet.breed_association_id is not None and sheet.breed_association_id != show.breed_association_id:
             raise HTTPException(422, f"{sheet.name} is another association's sheet.")
         if not sheet_fits(card_type, sheet.card_type):
             raise HTTPException(422, f"{sheet.name} is not a {card_type} card.")
@@ -1304,23 +1304,27 @@ async def bulk_create_classes(
             f"Class date must be between {show.start_date} and {show.end_date}",
         )
 
-    show_type = await db.get(ShowType, show.show_type_id)
-    if not show_type or show_type.code not in ("APHA", "AQHA"):
-        raise HTTPException(400, "Bulk import from an association class list is only available for APHA or AQHA shows")
+    # Codes are looked up in the catalog of the breed association the show runs
+    # under (migration 236); an Open show has none.
+    association = show.breed_association
+    if association is None:
+        raise HTTPException(
+            400, "Adding classes by their code needs a show run under a breed association. This is an Open show."
+        )
 
     codes = [item.code for item in body.classes]
-    standard_map = await standard_classes.lookup_many(db, show_type.code, codes)
+    standard_map = await standard_classes.lookup_many(db, association.id, codes)
 
     missing = [c for c in codes if c not in standard_map]
     if missing:
-        raise HTTPException(400, f"Unknown {show_type.code} class codes: {', '.join(missing)}")
+        raise HTTPException(400, f"Unknown {association.code} class codes: {', '.join(missing)}")
 
     # Reject codes already present in this show's class_associations
     existing_result = await db.execute(
         select(ClassAssociation.association_class_code)
         .join(Class, Class.id == ClassAssociation.class_id)
         .where(Class.show_id == show_id)
-        .where(ClassAssociation.show_type_id == show.show_type_id)
+        .where(ClassAssociation.breed_association_id == association.id)
         .where(ClassAssociation.association_class_code.in_(codes))
     )
     already_used = existing_result.scalars().all()
@@ -1336,7 +1340,7 @@ async def bulk_create_classes(
     created = await _create_classes_auto_routed(
         show_id=show_id,
         items=routed_items,
-        show_type_id=show.show_type_id,
+        breed_association_id=association.id,
         class_date=body.class_date,
         db=db,
     )
@@ -1351,7 +1355,7 @@ async def bulk_create_classes(
     created_ids = [cls.id for cls in created]
     result = await db.execute(
         select(Class)
-        .options(selectinload(Class.associations).selectinload(ClassAssociation.show_type))
+        .options(selectinload(Class.associations).selectinload(ClassAssociation.association))
         .where(Class.id.in_(created_ids))
         .order_by(Class.sort_order)
     )
@@ -1456,6 +1460,7 @@ async def create_class_association(
 ):
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     await _get_class_or_404(show_id, class_id, db)
+    await require_breed(db, body.breed_association_id)
     assoc = ClassAssociation(class_id=class_id, **body.model_dump())
     db.add(assoc)
     try:

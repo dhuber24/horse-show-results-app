@@ -66,7 +66,7 @@ from schemas import ReportDefinitionOut, ReportOut
 from show_associations import show_associations
 from show_companies import DATA_EXPORT, require_show_feature
 from show_reports import RETENTION_SLUGS, build_report, list_reports
-from routers.shows import _assert_show_access, association_id_by_code
+from routers.shows import _assert_show_access
 
 # The role guard is on the router and the per-show check is in each endpoint —
 # `require_admin_or_show_admin` says the caller is show-office tier at all, and
@@ -107,19 +107,15 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
     exactly what the registry exists to prevent.
     """
     show = (await db.execute(
-        select(Show).options(selectinload(Show.show_type)).where(Show.id == show_id)
+        select(Show).options(selectinload(Show.breed_association)).where(Show.id == show_id)
     )).scalar_one_or_none()
     if not show:
         raise HTTPException(404, "Show not found")
 
-    association_code = show.show_type.code if show.show_type else None
-    # OPEN is a show type, never an affiliation — there is no `associations` row
-    # for it, so a horse at an OPEN show has no registration to report.
-    if association_code == "OPEN":
-        association_code = None
-    association_id = (
-        await association_id_by_code(db, association_code) if association_code else None
-    )
+    # The breed association the show runs under (migration 236). An Open show
+    # has none, so a horse there has no registration to report.
+    association_id = show.breed_association_id
+    association_code = show.breed_association.code if show.breed_association else None
 
     judges = [
         {"id": sj.id, "name": judge_name(sj.judge), "sort_order": sj.sort_order or 0}
@@ -151,11 +147,11 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
     def class_code(cls: Class) -> Optional[str]:
         """The breed body's own identifier for this class.
 
-        Keyed on `show_types` rather than `associations` — a class *code* is the
-        catalog question, where a registration number is an affiliation.
+        The code in the show's breed association's catalog; an Open show keeps
+        none (migration 236).
         """
         for assoc in cls.associations:
-            if assoc.show_type_id == show.show_type_id:
+            if association_id is not None and assoc.breed_association_id == association_id:
                 return assoc.association_class_code
         return None
 
@@ -386,7 +382,7 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
     return {
         "show_id": show.id,
         "show_name": show.name,
-        "show_type_code": show.show_type.code if show.show_type else None,
+        # The breed association's code; None at an Open show (migration 236).
         "association_code": association_code,
         "show_number": show.show_number,
         "start_date": show.start_date,
@@ -427,7 +423,7 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
         )).all()
     }
 
-    # `show_type` and `sanctioning` are both `lazy="selectin"`, so this read
+    # `breed_association` and `sanctioning` are both `lazy="selectin"`, so this read
     # carries what `show_associations` needs -- the same list the registration
     # screen, the horse picker and the desk ask from.
     show = (await db.execute(select(Show).where(Show.id == show_id))).scalar_one()
@@ -685,7 +681,7 @@ async def get_retention_archive(
     return {
         "show_id": record["show_id"],
         "show_name": record["show_name"],
-        "show_type_code": record["show_type_code"],
+        "breed_association_code": record["association_code"],
         "show_number": record["show_number"],
         "start_date": record["start_date"],
         "end_date": record["end_date"],

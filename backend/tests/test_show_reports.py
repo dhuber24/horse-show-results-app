@@ -85,7 +85,6 @@ def a_record(*, classes=None, entries=None, results=None, cards=None, exhibitors
     record = {
         "show_id": uuid4(),
         "show_name": "Paint-O-Rama",
-        "show_type_code": "APHA",
         "association_code": "APHA",
         "show_number": "12345",
         "start_date": date(2026, 6, 12),

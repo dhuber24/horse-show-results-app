@@ -1,8 +1,9 @@
 """Read-only lookup endpoints for the show setup picker.
 
 Exposes curated lists of standard ring names, disciplines (overarching riding
-styles), and divisions (age/skill brackets). Rows with show_type_id NULL are
-the generic fallback used when no curated list exists for a given show type.
+styles), and divisions (age/skill brackets). Rows with breed_association_id
+NULL are the generic fallback used when no curated list exists for a given breed
+association (migration 236, in place of the show type).
 
 The /catalog endpoint is the primary entry point for the matrix setup UI —
 it returns disciplines, divisions, and (discipline × division) cells with
@@ -18,7 +19,7 @@ from collections import defaultdict
 from database import get_db
 from models import (
     StandardRing, StandardDiscipline, StandardDivision, StandardClass,
-    ShowType, standard_discipline_divisions,
+    Association, standard_discipline_divisions,
 )
 from schemas import (
     StandardRingOut, StandardDisciplineOut, StandardDivisionOut, StandardClassOut,
@@ -39,16 +40,16 @@ async def list_standard_rings(db: AsyncSession = Depends(get_db)):
 
 @router.get("/disciplines", response_model=list[StandardDisciplineOut])
 async def list_standard_disciplines(
-    show_type_id: UUID | None = Query(default=None),
+    breed_association_id: UUID | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Return disciplines for the given show type, plus the generic fallback set."""
+    """Return disciplines for the given breed association, plus the generic fallback set."""
     stmt = select(StandardDiscipline)
-    if show_type_id is not None:
+    if breed_association_id is not None:
         stmt = stmt.where(
             or_(
-                StandardDiscipline.show_type_id == show_type_id,
-                StandardDiscipline.show_type_id.is_(None),
+                StandardDiscipline.breed_association_id == breed_association_id,
+                StandardDiscipline.breed_association_id.is_(None),
             )
         )
     stmt = stmt.order_by(StandardDiscipline.sort_order, StandardDiscipline.name)
@@ -58,16 +59,16 @@ async def list_standard_disciplines(
 
 @router.get("/divisions", response_model=list[StandardDivisionOut])
 async def list_standard_divisions(
-    show_type_id: UUID | None = Query(default=None),
+    breed_association_id: UUID | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ):
-    """Return divisions for the given show type, plus the generic fallback set."""
+    """Return divisions for the given breed association, plus the generic fallback set."""
     stmt = select(StandardDivision)
-    if show_type_id is not None:
+    if breed_association_id is not None:
         stmt = stmt.where(
             or_(
-                StandardDivision.show_type_id == show_type_id,
-                StandardDivision.show_type_id.is_(None),
+                StandardDivision.breed_association_id == breed_association_id,
+                StandardDivision.breed_association_id.is_(None),
             )
         )
     stmt = stmt.order_by(StandardDivision.sort_order, StandardDivision.name)
@@ -83,13 +84,13 @@ class StandardPairOut(BaseModel):
 
 @router.get("/pairs", response_model=list[StandardPairOut])
 async def list_standard_pairs(
-    show_type_id: UUID | None = Query(default=None),
+    breed_association_id: UUID | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ):
     """Return valid (discipline, division) pairs from standard_discipline_divisions.
 
-    Only pairs whose discipline and division both match the requested show
-    type (or are the generic NULL fallback) are returned. The Standard Library
+    Only pairs whose discipline and division both match the requested breed
+    association (or are the generic NULL fallback) are returned. The Standard Library
     picker uses this instead of computing a full cartesian product, so
     invalid combos like Walk-Trot Halter never appear.
     """
@@ -104,16 +105,16 @@ async def list_standard_pairs(
         .join(sdd, StandardDiscipline.id == sdd.c.standard_discipline_id)
         .join(StandardDivision, StandardDivision.id == sdd.c.standard_division_id)
     )
-    if show_type_id is not None:
+    if breed_association_id is not None:
         stmt = stmt.where(
             or_(
-                StandardDiscipline.show_type_id == show_type_id,
-                StandardDiscipline.show_type_id.is_(None),
+                StandardDiscipline.breed_association_id == breed_association_id,
+                StandardDiscipline.breed_association_id.is_(None),
             )
         ).where(
             or_(
-                StandardDivision.show_type_id == show_type_id,
-                StandardDivision.show_type_id.is_(None),
+                StandardDivision.breed_association_id == breed_association_id,
+                StandardDivision.breed_association_id.is_(None),
             )
         )
     stmt = stmt.order_by(
@@ -135,35 +136,35 @@ async def list_standard_pairs(
 
 @router.get("/catalog", response_model=StandardCatalogOut)
 async def get_standard_catalog(
-    show_type_id: UUID = Query(...),
+    breed_association_id: UUID = Query(...),
     db: AsyncSession = Depends(get_db),
 ):
     """Single payload for the Matrix setup UI: disciplines, divisions, and
-    (disc × div) cells with their standard classes — scoped to one show type.
+    (disc × div) cells with their standard classes — scoped to one breed
+    association.
 
-    Generic NULL-show_type_id rows are intentionally excluded; per-show-type
-    seeding is the contract. If a show type has no standard library yet, the
-    response will be empty and the UI should fall back to "add custom" panels.
+    Generic NULL-breed_association_id rows are intentionally excluded;
+    per-association seeding is the contract. If an association has no standard
+    library yet, the response will be empty and the UI should fall back to "add
+    custom" panels.
     """
-    show_type = (await db.execute(
-        select(ShowType).where(ShowType.id == show_type_id)
-    )).scalar_one_or_none()
-    if show_type is None:
-        raise HTTPException(status_code=404, detail="show type not found")
+    association = await db.get(Association, breed_association_id)
+    if association is None or association.association_type != "breed":
+        raise HTTPException(status_code=404, detail="breed association not found")
 
     disc_rows = (await db.execute(
         select(StandardDiscipline)
-        .where(StandardDiscipline.show_type_id == show_type_id)
+        .where(StandardDiscipline.breed_association_id == breed_association_id)
         .order_by(StandardDiscipline.sort_order, StandardDiscipline.name)
     )).scalars().all()
     div_rows = (await db.execute(
         select(StandardDivision)
-        .where(StandardDivision.show_type_id == show_type_id)
+        .where(StandardDivision.breed_association_id == breed_association_id)
         .order_by(StandardDivision.sort_order, StandardDivision.name)
     )).scalars().all()
     class_rows = (await db.execute(
         select(StandardClass)
-        .where(StandardClass.show_type_id == show_type_id)
+        .where(StandardClass.breed_association_id == breed_association_id)
         .order_by(StandardClass.sort_order, StandardClass.class_name)
     )).scalars().all()
 
@@ -174,8 +175,8 @@ async def get_standard_catalog(
         )
 
     return StandardCatalogOut(
-        show_type_id=show_type_id,
-        show_type_code=show_type.code,
+        breed_association_id=breed_association_id,
+        breed_association_code=association.code,
         disciplines=[
             StandardCatalogDiscipline(
                 id=d.id, name=d.name, sort_order=d.sort_order,

@@ -281,11 +281,14 @@ export function cardedJudgeCount(
 }
 
 /** The judge count the show's own per-judge charges multiply by: the judges
- *  carded with its breed body, or the whole panel at an Open show. Mirrors
- *  `billing.breed_judge_count`. */
-export function breedJudgeCount(judges: PanelJudge[], showTypeCode: string | null | undefined): number {
-  if (!showTypeCode || showTypeCode === 'OPEN') return judges.length;
-  return cardedJudgeCount(judges, { code: showTypeCode }).count;
+ *  carded with the breed association it runs under, or the whole panel at an
+ *  Open show, which runs under none. Mirrors `billing.breed_judge_count`. */
+export function breedJudgeCount(
+  judges: PanelJudge[],
+  show: { breed_association_id?: string | null; breed_association_code?: string | null },
+): number {
+  if (!show.breed_association_id && !show.breed_association_code) return judges.length;
+  return cardedJudgeCount(judges, { id: show.breed_association_id, code: show.breed_association_code }).count;
 }
 
 /** "4 judges", or "2 WSCA judges" when the count is one association's. */

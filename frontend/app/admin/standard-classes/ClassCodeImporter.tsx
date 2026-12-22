@@ -4,9 +4,9 @@ import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 export type CatalogSummary = {
-  show_type_id: string;
-  show_type_code: string;
-  show_type_name?: string;
+  breed_association_id: string;
+  breed_association_code: string;
+  breed_association_name?: string;
   active_count: number;
   divisions: string[];
   pdf_supported: boolean;
@@ -36,8 +36,8 @@ type Row = {
 type Change = { code: string; before: Row; after: Row; fields: string[] };
 
 type Preview = {
-  show_type_id: string;
-  show_type_code: string;
+  breed_association_id: string;
+  breed_association_code: string;
   filename: string;
   parsed_count: number;
   unchanged_count: number;
@@ -75,7 +75,7 @@ function formatDate(iso: string): string {
 
 export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSummary[] }) {
   const router = useRouter();
-  const [showTypeId, setShowTypeId] = useState(catalogs[0]?.show_type_id ?? '');
+  const [associationId, setAssociationId] = useState(catalogs[0]?.breed_association_id ?? '');
   const [file, setFile] = useState<File | null>(null);
   // The native file input is driven by a real button rather than shown raw:
   // its own "Choose File" control is a small grey chip that reads as page
@@ -88,7 +88,7 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const catalog = catalogs.find((c) => c.show_type_id === showTypeId) ?? catalogs[0];
+  const catalog = catalogs.find((c) => c.breed_association_id === associationId) ?? catalogs[0];
 
   function reset() {
     setPreview(null);
@@ -105,7 +105,7 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
     try {
       const body = new FormData();
       body.append('file', file);
-      const res = await fetch(`/api/admin/standard-classes/${showTypeId}/preview`, {
+      const res = await fetch(`/api/admin/standard-classes/${associationId}/preview`, {
         method: 'POST',
         body,
       });
@@ -133,7 +133,7 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
       body.append('file', file);
       body.append('retire_codes', Array.from(retire).join(','));
       if (sourceYear.trim()) body.append('source_year', sourceYear.trim());
-      const res = await fetch(`/api/admin/standard-classes/${showTypeId}/apply`, {
+      const res = await fetch(`/api/admin/standard-classes/${associationId}/apply`, {
         method: 'POST',
         body,
       });
@@ -176,9 +176,9 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
           </label>
           <select
             id="association"
-            value={showTypeId}
+            value={associationId}
             onChange={(e) => {
-              setShowTypeId(e.target.value);
+              setAssociationId(e.target.value);
               setFile(null);
               // Clear the input itself as well: leaving its value behind means
               // re-picking the same file fires no change event, and the button
@@ -190,10 +190,10 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
             style={{ borderColor: COLORS.border, color: COLORS.text }}
           >
             {catalogs.map((c) => (
-              <option key={c.show_type_id} value={c.show_type_id}>
-                {c.show_type_code}
-                {c.show_type_name && c.show_type_name !== c.show_type_code
-                  ? ` — ${c.show_type_name}`
+              <option key={c.breed_association_id} value={c.breed_association_id}>
+                {c.breed_association_code}
+                {c.breed_association_name && c.breed_association_name !== c.breed_association_code
+                  ? ` — ${c.breed_association_name}`
                   : ''}
               </option>
             ))}
@@ -267,8 +267,8 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
           </p>
           <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
             {catalog?.pdf_supported
-              ? `The ${catalog.show_type_code} PDF can be read directly. A CSV with code, name, and division columns also works.`
-              : `Upload a CSV with code, name, and division columns. The app has not been taught ${catalog?.show_type_code}'s PDF layout.`}
+              ? `The ${catalog.breed_association_code} PDF can be read directly. A CSV with code, name, and division columns also works.`
+              : `Upload a CSV with code, name, and division columns. The app has not been taught ${catalog?.breed_association_code}'s PDF layout.`}
           </p>
         </div>
 

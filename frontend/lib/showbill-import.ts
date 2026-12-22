@@ -121,7 +121,8 @@ export type ExtractedShowbill = {
 };
 
 export type ResolvedShowbill = {
-  show_type_id: string | null;
+  /** The breed association the bill names, matched on its code; null is Open. */
+  breed_association_id: string | null;
   venue_id: string | null;
   judges: {
     suggested_judge_id: string | null;
@@ -202,7 +203,8 @@ export type VenueChoice = { kind: 'directory'; venue_id: string } | ({ kind: 'ne
 
 export type StartForm = {
   name: string;
-  show_type_id: string;
+  /** '' is an Open show: one no breed association approves. */
+  breed_association_id: string;
   start_date: string;
   end_date: string;
   attach_showbill: boolean;
@@ -240,15 +242,16 @@ export function newVenueFromBill(imp: ShowBillImport): NewVenue {
   };
 }
 
-/** What the bill said, with the breed body matched — or Open, when the bill
- *  names none, since an open show is what a bill without one is. A judge or a
- *  venue starts settled only where exactly one directory entry has its name. */
-export function startDefaults(imp: ShowBillImport, openShowTypeId: string | null): StartForm {
+/** What the bill said, with the breed association matched — or Open, when the
+ *  bill names none, since an open show is what a bill without one is. A judge
+ *  or a venue starts settled only where exactly one directory entry has its
+ *  name. */
+export function startDefaults(imp: ShowBillImport): StartForm {
   const s = imp.extracted?.show;
   const judges = imp.extracted?.judges ?? [];
   return {
     name: s?.name ?? '',
-    show_type_id: imp.resolved?.show_type_id ?? openShowTypeId ?? '',
+    breed_association_id: imp.resolved?.breed_association_id ?? '',
     start_date: s?.start_date ?? '',
     end_date: s?.end_date ?? '',
     attach_showbill: true,
@@ -273,7 +276,6 @@ export function billNamesVenue(imp: ShowBillImport): boolean {
 export function startProblems(form: StartForm, imp: ShowBillImport, canAddVenue: boolean): string[] {
   const problems: string[] = [];
   if (!form.name.trim()) problems.push('The show needs a name.');
-  if (!form.show_type_id) problems.push('Pick the breed association the show runs under (or Open).');
   if (!form.start_date || !form.end_date) problems.push('The show needs a start and an end date.');
   else if (form.end_date < form.start_date) problems.push('The end date is before the start date.');
 
@@ -314,7 +316,7 @@ export function startProblems(form: StartForm, imp: ShowBillImport, canAddVenue:
 export function startBody(form: StartForm) {
   return {
     name: form.name.trim(),
-    show_type_id: form.show_type_id,
+    breed_association_id: form.breed_association_id || null,
     start_date: form.start_date,
     end_date: form.end_date,
     attach_showbill: form.attach_showbill,

@@ -72,7 +72,7 @@ BASE_FIELDS = [
     _field("show_name", "Show", "show", default=True),
     _field("show_start_date", "Show start date", "show", default=True),
     _field("show_end_date", "Show end date", "show"),
-    _field("show_type", "Show type", "show"),
+    _field("breed_association", "Breed association", "show"),
     _field("show_company", "Show management organization", "show"),
     _field("venue", "Venue", "show"),
     _field("venue_location", "Venue city and state", "show"),
@@ -332,7 +332,8 @@ def _entry_cells(record: dict, entry: dict, bodies: list[dict]) -> dict:
         "show_name": record["show_name"],
         "show_start_date": record["start_date"],
         "show_end_date": record["end_date"],
-        "show_type": record["show_type_code"],
+        # Migration 236: the breed association the show runs under, or Open.
+        "breed_association": record["association_code"] or "Open",
         "show_company": show.get("company"),
         "venue": show.get("venue"),
         "venue_location": show.get("venue_location"),

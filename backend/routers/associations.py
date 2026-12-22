@@ -55,8 +55,8 @@ async def list_associations(
 ):
     """The registry of bodies a horse or person can be affiliated with.
 
-    This is not the same list as show types — see models.Association. Each
-    carries the types of base membership it sells and the rider cards it issues
+    A show runs under one of its breed associations, or under none, which is
+    an Open show (migration 236). Each carries the types of base membership it sells and the rider cards it issues
     (migrations 230, 233), which the membership form offers apart; a retired one
     is left off, though a membership holding it still names it. Each card says
     when it runs out, and the body how its memberships do, which is where the

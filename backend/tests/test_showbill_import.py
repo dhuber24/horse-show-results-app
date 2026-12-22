@@ -617,7 +617,6 @@ def test_a_per_judge_rate_is_multiplied_out_and_a_flat_one_is_not():
 
 
 def test_prepare_draft_matches_the_breed_body_clubs_and_championships():
-    apha_type = SimpleNamespace(id=uuid4(), code="APHA")
     apha = assoc("APHA", "American Paint Horse Association", kind="breed")
     wsca = assoc("WSCA", "Western Saddle Clubs Association")
     read = normalize_showbill(
@@ -632,9 +631,9 @@ def test_prepare_draft_matches_the_breed_body_clubs_and_championships():
             ],
         )
     )
-    resolved = prepare_draft(read, show_types=[apha_type], associations=[apha, wsca], judges=[], venues=[])
+    resolved = prepare_draft(read, associations=[apha, wsca], judges=[], venues=[])
 
-    assert resolved["show_type_id"] == apha_type.id
+    assert resolved["breed_association_id"] == apha.id
     # APHA listed among the clubs is the breed body named again, not an overlay.
     assert resolved["clubs"][0]["association_id"] == wsca.id
     assert resolved["clubs"][1] == {"association_id": None, "is_breed_association": True}
@@ -650,7 +649,7 @@ def payload(**overrides):
     base = {
         "show": {
             "name": "Splash of Color",
-            "show_type_id": str(uuid4()),
+            "breed_association_id": str(uuid4()),
             "start_date": "2027-08-21",
             "end_date": "2027-08-22",
         },
@@ -710,7 +709,7 @@ def test_all_problems_are_reported_together():
 
 def test_a_reversed_show_date_range_never_reaches_the_checks():
     with pytest.raises(ValidationError):
-        payload(show={"name": "x", "show_type_id": str(uuid4()),
+        payload(show={"name": "x", "breed_association_id": str(uuid4()),
                       "start_date": "2027-08-22", "end_date": "2027-08-21"})
 
 

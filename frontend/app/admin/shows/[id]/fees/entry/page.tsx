@@ -57,7 +57,7 @@ export default async function EntryFeesPage({ params }: { params: Promise<{ id: 
         showId={id}
         initialCharges={charges}
         initialClasses={classes}
-        judgeCount={breedJudgeCount(judges, show.show_type_code)}
+        judgeCount={breedJudgeCount(judges, show)}
       />
     </main>
   );

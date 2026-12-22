@@ -5,6 +5,7 @@ import Breadcrumbs from '@/components/Breadcrumbs';
 import ReportTable from '@/components/ReportTable';
 import PrintButton from '@/components/PrintButton';
 import { type Report } from '@/lib/reports';
+import { breedCode } from '@/lib/show-breed-association';
 
 /**
  * The one-year retention bundle.
@@ -25,7 +26,8 @@ import { type Report } from '@/lib/reports';
  */
 interface Bundle {
   show_name: string;
-  show_type_code: string | null;
+  /** Null at an Open show, which runs under no breed association. */
+  breed_association_code: string | null;
   show_number: string | null;
   start_date: string;
   end_date: string;
@@ -99,7 +101,7 @@ export default async function RetentionArchivePage({
             </h1>
             <p className="text-sm" style={{ color: 'var(--muted)' }}>
               {formatRange(bundle.start_date, bundle.end_date)}
-              {bundle.show_type_code && ` · ${bundle.show_type_code}`}
+              {` · ${breedCode(bundle)}`}
               {bundle.show_number && ` · Show #${bundle.show_number}`}
             </p>
             <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>

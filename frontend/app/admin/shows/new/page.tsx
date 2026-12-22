@@ -1,7 +1,8 @@
 import { auth } from '@/auth';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { fetchVenues, fetchShowTypes } from '@/lib/api';
+import { fetchVenues, fetchAssociations } from '@/lib/api';
+import type { BreedAssociationOption } from '@/lib/show-breed-association';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import AutomateShowCard from '@/components/AutomateShowCard';
@@ -48,9 +49,12 @@ export default async function NewShowPage() {
     redirect('/admin');
   }
 
-  const [venues, showTypes, secretaries, myFeatures] = await Promise.all([
+  const [venues, breedAssociations, secretaries, myFeatures] = await Promise.all([
     fetchVenues(),
-    fetchShowTypes(),
+    // What the show may run under (migration 236); it starts Open, which is none.
+    getAuthHeaders()
+      .then((h) => fetchAssociations(h ?? undefined, 'breed') as Promise<BreedAssociationOption[]>)
+      .catch(() => [] as BreedAssociationOption[]),
     fetchSecretaries(),
     getAuthHeaders().then(fetchMyFeatures),
   ]);
@@ -205,7 +209,7 @@ export default async function NewShowPage() {
         callerRole={role}
         callerUserId={callerUserId}
         venues={venues}
-        showTypes={showTypes}
+        breedAssociations={breedAssociations}
         secretaries={secretaries}
         companies={myFeatures.show_setup_companies ?? []}
         defaultCompanyId={myFeatures.default_show_company_id ?? null}

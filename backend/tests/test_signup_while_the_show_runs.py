@@ -144,7 +144,6 @@ def test_moving_in_early_is_off_once_the_stall_is_open_anyway():
 def new_show(deadline):
     return ShowCreate(
         name="S",
-        show_type_id=uuid4(),
         start_date=date(2027, 8, 20),
         end_date=date(2027, 8, 22),
         entry_deadline=deadline,

@@ -66,7 +66,6 @@ from models import (
     ShowSanctioning,
     ShowScribe,
     ShowSecretary,
-    ShowType,
     ShowVerification,
     SidePot,
     SidePotClass,
@@ -362,7 +361,6 @@ async def _build_show(
     db: AsyncSession,
     spec: ShowSpec,
     today: date,
-    show_type: ShowType,
     venues: dict,
     associations: dict,
     staff: dict,
@@ -374,7 +372,7 @@ async def _build_show(
     show = Show(
         name=spec.name,
         venue_id=venues[spec.venue].id,
-        show_type_id=show_type.id,
+        # No breed association: an Open show (migration 236).
         start_date=spec.start,
         end_date=end,
         status=spec.status,
@@ -748,12 +746,6 @@ async def seed(db: AsyncSession) -> None:
     today = date.today()
     rng = random.Random(RNG_SEED)
 
-    show_type = (
-        await db.execute(select(ShowType).where(ShowType.code == "OPEN"))
-    ).scalar_one_or_none()
-    if show_type is None:
-        sys.exit("No OPEN show type found. Apply migrations and seed show_types first.")
-
     associations = {
         a.code: a for a in (await db.execute(select(Association))).scalars().all()
     }
@@ -787,7 +779,7 @@ async def seed(db: AsyncSession) -> None:
     print(f"Roster: {len(roster)} exhibitors with a horse.\n")
     for spec in specs:
         result = await _build_show(
-            db, spec, today, show_type, venues, associations, staff, roster, rng
+            db, spec, today, venues, associations, staff, roster, rng
         )
         show = result["show"]
         print(f"  {show.name}")

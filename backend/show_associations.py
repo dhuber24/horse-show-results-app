@@ -21,11 +21,10 @@ show cannot ask somebody to produce a card for a body it does not run under, and
 a check nobody can ever clear is one staff learn to scroll past -- which spends
 the credibility of the checks that do matter.
 
-Read against `associations` rather than `show_types`, because a membership
-number is a property of the person and that is where those live. There is
-deliberately no `associations` row for OPEN, so **an Open show with no clubs
-returns an empty list**, and every caller treats that as "nothing to ask about"
-rather than as "ask about everything".
+The breed body is the show's own `breed_association` (migration 236), and an
+Open show has none, so **an Open show with no clubs returns an empty list**,
+and every caller treats that as "nothing to ask about" rather than as "ask
+about everything".
 """
 from __future__ import annotations
 
@@ -41,13 +40,13 @@ from models import Association
 async def _bodies(show, db: AsyncSession) -> list[Association]:
     """The breed body and every sanctioning club, each once.
 
-    `show` needs `show_type` and `sanctioning` loaded; both are `lazy="selectin"`
-    on the model, so an ordinary read of the Show row carries them.
+    `show` needs `breed_association` and `sanctioning` loaded; both are
+    `lazy="selectin"` on the model, so an ordinary read of the Show row carries
+    them. An Open show has no breed association (migration 236).
     """
     rows: list[Association] = []
-    if show.show_type and show.show_type.code and show.show_type.code != "OPEN":
-        breed = await db.execute(select(Association).where(Association.code == show.show_type.code))
-        rows.extend(breed.scalars().all())
+    if getattr(show, "breed_association", None) is not None:
+        rows.append(show.breed_association)
     club_ids = [row.association_id for row in (show.sanctioning or [])]
     if club_ids:
         clubs = await db.execute(select(Association).where(Association.id.in_(club_ids)))

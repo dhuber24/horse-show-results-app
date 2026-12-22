@@ -36,7 +36,7 @@ from models import (
     AssociationClassImport,
     AssociationStandardClass,
     AssociationStandardClassVersion,
-    ShowType,
+    Association,
     User,
 )
 from schemas import (
@@ -59,16 +59,14 @@ router = APIRouter(
 #: enough that a mis-picked file fails fast instead of filling a worker.
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
-#: Which show types own a class-code catalog. Clubs do not: an NSBA-sanctioned
-#: show runs APHA or AQHA classes under APHA or AQHA codes.
-CATALOG_SHOW_TYPE_CODES = ("APHA", "AQHA", "ApHC", "FQHR")
-
-
-async def _get_show_type(db: AsyncSession, show_type_id: UUID) -> ShowType:
-    show_type = await db.get(ShowType, show_type_id)
-    if not show_type:
-        raise HTTPException(404, "Show type not found")
-    return show_type
+async def _get_breed_association(db: AsyncSession, association_id: UUID) -> Association:
+    """The breed association whose catalog this is (migration 236, in place of
+    the show type). Clubs keep no catalog: an NSBA-sanctioned show runs APHA or
+    AQHA classes under APHA or AQHA codes."""
+    association = await db.get(Association, association_id)
+    if not association or association.association_type != "breed":
+        raise HTTPException(404, "Breed association not found")
+    return association
 
 
 async def _read_upload(file: UploadFile) -> bytes:
@@ -80,9 +78,9 @@ async def _read_upload(file: UploadFile) -> bytes:
     return data
 
 
-def _parse(file: UploadFile, data: bytes, show_type: ShowType):
+def _parse(file: UploadFile, data: bytes, association: Association):
     try:
-        result = parse_upload(file.filename or "", data, show_type.code)
+        result = parse_upload(file.filename or "", data, association.code)
     except ParseError as exc:
         raise HTTPException(422, str(exc)) from exc
 
@@ -120,8 +118,8 @@ def _differing_fields(current, incoming: ParsedClass) -> list[str]:
     return fields
 
 
-async def _current_by_code(db: AsyncSession, show_type_id: UUID) -> dict[str, object]:
-    rows = await standard_classes.list_classes(db, show_type_id)
+async def _current_by_code(db: AsyncSession, association_id: UUID) -> dict[str, object]:
+    rows = await standard_classes.list_classes(db, association_id)
     return {row.code: row for row in rows}
 
 
@@ -143,45 +141,45 @@ def _diff(current: dict, parsed: list[ParsedClass]):
     return added, changed, retired, unchanged
 
 
-@router.get("/{show_type_id}", response_model=StandardClassCatalogOut)
-async def get_catalog(show_type_id: UUID, db: AsyncSession = Depends(get_db)):
+@router.get("/{association_id}", response_model=StandardClassCatalogOut)
+async def get_catalog(association_id: UUID, db: AsyncSession = Depends(get_db)):
     """What the catalog holds now, and when it was last loaded."""
-    show_type = await _get_show_type(db, show_type_id)
+    association = await _get_breed_association(db, association_id)
     active = await db.execute(
         select(func.count())
         .select_from(AssociationStandardClass)
-        .where(AssociationStandardClass.show_type_id == show_type_id)
+        .where(AssociationStandardClass.breed_association_id == association_id)
     )
-    divisions = await standard_classes.list_divisions(db, show_type_id)
-    last = await _recent_imports(db, show_type_id, limit=1)
+    divisions = await standard_classes.list_divisions(db, association_id)
+    last = await _recent_imports(db, association_id, limit=1)
     return StandardClassCatalogOut(
-        show_type_id=show_type_id,
-        show_type_code=show_type.code,
+        breed_association_id=association_id,
+        breed_association_code=association.code,
         active_count=active.scalar_one(),
         divisions=divisions,
-        pdf_supported=show_type.code.upper() in PDF_PARSERS,
+        pdf_supported=association.code.upper() in PDF_PARSERS,
         last_import=last[0] if last else None,
     )
 
 
 async def _recent_imports(
-    db: AsyncSession, show_type_id: UUID | None = None, limit: int = 20
+    db: AsyncSession, association_id: UUID | None = None, limit: int = 20
 ) -> list[AssociationClassImportOut]:
     stmt = (
-        select(AssociationClassImport, ShowType.code, User.full_name)
-        .join(ShowType, ShowType.id == AssociationClassImport.show_type_id)
+        select(AssociationClassImport, Association.code, User.full_name)
+        .join(Association, Association.id == AssociationClassImport.breed_association_id)
         .outerjoin(User, User.id == AssociationClassImport.uploaded_by)
         .order_by(AssociationClassImport.uploaded_at.desc())
         .limit(limit)
     )
-    if show_type_id is not None:
-        stmt = stmt.where(AssociationClassImport.show_type_id == show_type_id)
+    if association_id is not None:
+        stmt = stmt.where(AssociationClassImport.breed_association_id == association_id)
     rows = (await db.execute(stmt)).all()
     return [
         AssociationClassImportOut(
             id=imp.id,
-            show_type_id=imp.show_type_id,
-            show_type_code=code,
+            breed_association_id=imp.breed_association_id,
+            breed_association_code=code,
             filename=imp.filename,
             source_year=imp.source_year,
             uploaded_at=imp.uploaded_at,
@@ -195,29 +193,29 @@ async def _recent_imports(
     ]
 
 
-@router.get("/{show_type_id}/history", response_model=list[AssociationClassImportOut])
-async def list_imports(show_type_id: UUID, db: AsyncSession = Depends(get_db)):
-    await _get_show_type(db, show_type_id)
-    return await _recent_imports(db, show_type_id)
+@router.get("/{association_id}/history", response_model=list[AssociationClassImportOut])
+async def list_imports(association_id: UUID, db: AsyncSession = Depends(get_db)):
+    await _get_breed_association(db, association_id)
+    return await _recent_imports(db, association_id)
 
 
-@router.post("/{show_type_id}/preview", response_model=StandardClassImportPreviewOut)
+@router.post("/{association_id}/preview", response_model=StandardClassImportPreviewOut)
 async def preview_import(
-    show_type_id: UUID,
+    association_id: UUID,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_db),
 ):
     """Parse the file and diff it against the catalog. Writes nothing."""
-    show_type = await _get_show_type(db, show_type_id)
+    association = await _get_breed_association(db, association_id)
     data = await _read_upload(file)
-    parsed = _parse(file, data, show_type)
+    parsed = _parse(file, data, association)
 
-    current = await _current_by_code(db, show_type_id)
+    current = await _current_by_code(db, association_id)
     added, changed, retired, unchanged = _diff(current, parsed.classes)
 
     return StandardClassImportPreviewOut(
-        show_type_id=show_type_id,
-        show_type_code=show_type.code,
+        breed_association_id=association_id,
+        breed_association_code=association.code,
         filename=file.filename or "",
         parsed_count=len(parsed.classes),
         unchanged_count=unchanged,
@@ -237,9 +235,9 @@ async def preview_import(
     )
 
 
-@router.post("/{show_type_id}/apply", response_model=StandardClassImportResultOut)
+@router.post("/{association_id}/apply", response_model=StandardClassImportResultOut)
 async def apply_import(
-    show_type_id: UUID,
+    association_id: UUID,
     file: UploadFile = File(...),
     retire_codes: str = Form(default=""),
     source_year: str = Form(default=""),
@@ -253,9 +251,9 @@ async def apply_import(
     approved list, not a statement that last year's codes never existed, and a
     show that ran under one still has to render its program.
     """
-    show_type = await _get_show_type(db, show_type_id)
+    association = await _get_breed_association(db, association_id)
     data = await _read_upload(file)
-    parsed = _parse(file, data, show_type)
+    parsed = _parse(file, data, association)
 
     year = None
     if source_year.strip():
@@ -263,7 +261,7 @@ async def apply_import(
             raise HTTPException(400, "Source year must be a year, e.g. 2026.")
         year = int(source_year.strip())
 
-    current = await _current_by_code(db, show_type_id)
+    current = await _current_by_code(db, association_id)
     added, changed, retired, unchanged = _diff(current, parsed.classes)
 
     requested = {c.strip() for c in retire_codes.split(",") if c.strip()}
@@ -282,7 +280,7 @@ async def apply_import(
 
     today = date.today()
     record = AssociationClassImport(
-        show_type_id=show_type_id,
+        breed_association_id=association_id,
         filename=file.filename or "",
         source_year=year,
         uploaded_by=safe_uuid(x_user_id),
@@ -297,7 +295,7 @@ async def apply_import(
     for item in added:
         db.add(
             AssociationStandardClassVersion(
-                show_type_id=show_type_id,
+                breed_association_id=association_id,
                 code=item.code,
                 name=item.name,
                 division=item.division,
@@ -312,10 +310,10 @@ async def apply_import(
     # Close then open, in that order: the partial unique index allows one open
     # version per code, so opening first would fail.
     for existing, incoming, _fields in changed:
-        await _close(db, show_type_id, existing.code, today)
+        await _close(db, association_id, existing.code, today)
         db.add(
             AssociationStandardClassVersion(
-                show_type_id=show_type_id,
+                breed_association_id=association_id,
                 code=incoming.code,
                 name=incoming.name,
                 division=incoming.division,
@@ -328,18 +326,18 @@ async def apply_import(
         )
 
     for row in to_retire:
-        await _close(db, show_type_id, row.code, today)
+        await _close(db, association_id, row.code, today)
 
     await db.commit()
 
     active = await db.execute(
         select(func.count())
         .select_from(AssociationStandardClass)
-        .where(AssociationStandardClass.show_type_id == show_type_id)
+        .where(AssociationStandardClass.breed_association_id == association_id)
     )
     return StandardClassImportResultOut(
         import_id=record.id,
-        show_type_code=show_type.code,
+        breed_association_code=association.code,
         added_count=len(added),
         changed_count=len(changed),
         retired_count=len(to_retire),
@@ -348,7 +346,7 @@ async def apply_import(
     )
 
 
-async def _close(db: AsyncSession, show_type_id: UUID, code: str, on: date) -> None:
+async def _close(db: AsyncSession, association_id: UUID, code: str, on: date) -> None:
     """Close the open version of one code.
 
     `inactive_date` is clamped to the version's own `effective_date` so a row
@@ -357,7 +355,7 @@ async def _close(db: AsyncSession, show_type_id: UUID, code: str, on: date) -> N
     version = (
         await db.execute(
             select(AssociationStandardClassVersion)
-            .where(AssociationStandardClassVersion.show_type_id == show_type_id)
+            .where(AssociationStandardClassVersion.breed_association_id == association_id)
             .where(AssociationStandardClassVersion.code == code)
             .where(AssociationStandardClassVersion.inactive_date.is_(None))
         )
@@ -367,16 +365,16 @@ async def _close(db: AsyncSession, show_type_id: UUID, code: str, on: date) -> N
     version.inactive_date = max(on, version.effective_date)
 
 
-@router.get("/{show_type_id}/history/{code}", response_model=list[StandardClassRowOut])
+@router.get("/{association_id}/history/{code}", response_model=list[StandardClassRowOut])
 async def class_history(
-    show_type_id: UUID, code: str, db: AsyncSession = Depends(get_db)
+    association_id: UUID, code: str, db: AsyncSession = Depends(get_db)
 ):
     """Every version of one code, oldest first — including retired ones."""
-    await _get_show_type(db, show_type_id)
+    await _get_breed_association(db, association_id)
     rows = (
         await db.execute(
             select(AssociationStandardClassVersion)
-            .where(AssociationStandardClassVersion.show_type_id == show_type_id)
+            .where(AssociationStandardClassVersion.breed_association_id == association_id)
             .where(AssociationStandardClassVersion.code == code)
             .order_by(AssociationStandardClassVersion.effective_date)
         )

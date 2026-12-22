@@ -64,7 +64,7 @@ const desk = (exhibitor: DeskExhibitor, showStatus: string, signupOpen: boolean)
     show_name: 'Spring Show',
     show_status: showStatus,
     signup_open: signupOpen,
-    show_type_code: 'OPEN',
+    breed_association_code: null,
     requires_physical_document_check: false,
     exhibitors: [exhibitor],
     classes: [],

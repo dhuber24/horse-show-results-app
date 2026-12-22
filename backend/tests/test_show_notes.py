@@ -12,7 +12,6 @@ def a_show(**kwargs) -> Show:
     return Show(
         id=uuid.uuid4(),
         name="Spring Fling",
-        show_type_id=uuid.uuid4(),
         start_date=date(2026, 5, 15),
         end_date=date(2026, 5, 17),
         status="PUBLISHED",

@@ -9,6 +9,7 @@ import { showHubBack } from '../_components/showHubBack';
 import BackToShow from '../_components/BackToShow';
 import VenueMapLink from '@/components/VenueMapLink';
 import MoveInSummary, { hasMoveInSummary, type MoveInFee } from '../_components/MoveInSummary';
+import { breedLabel } from '@/lib/show-breed-association';
 
 /**
  * The show, described.
@@ -159,25 +160,7 @@ export default async function ShowDetailsPage({ params }: { params: Promise<{ id
             {classEntryText(show.self_entry_closes, show.self_entry_closes_on)}
           </Row>
         )}
-        {show.show_type_code && (
-          <Row label="Show type">
-            {show.show_type_name ? `${show.show_type_name} (${show.show_type_code})` : show.show_type_code}
-          </Row>
-        )}
-        {show.affiliations && show.affiliations.length > 0 && (
-          <Row label="Approved by">
-            <div className="flex flex-wrap gap-1.5">
-              {show.affiliations.map((a: { show_type_id: string; show_type_code: string; show_type_name?: string }) => (
-                <span key={a.show_type_id}
-                  className="text-xs font-mono font-semibold px-2 py-0.5 rounded"
-                  style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent)' }}
-                  title={a.show_type_name}>
-                  {a.show_type_code}
-                </span>
-              ))}
-            </div>
-          </Row>
-        )}
+        <Row label="Breed association">{breedLabel(show)}</Row>
         {/* Clubs are a separate question from the breed approval above: an
             NSBA- or WSCA-sanctioned show is usually an Open or breed show
             carrying the club overlay, and which of your memberships earn

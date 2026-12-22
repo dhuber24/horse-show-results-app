@@ -4,6 +4,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { signUpLink } from '@/lib/show-signup';
 import VenueMapLink from '@/components/VenueMapLink';
+import { breedCode, OPEN_LABEL } from '@/lib/show-breed-association';
 
 interface Show {
   id: string;
@@ -15,15 +16,34 @@ interface Show {
   status: string;
   /** Online sign-up still open today (`self_entry.signup_open`). */
   signup_open?: boolean;
-  show_type_id?: string | null;
-  show_type_code?: string | null;
-  show_type_name?: string | null;
+  /** The breed association it runs under; null for an Open show (migration 236). */
+  breed_association_id?: string | null;
+  breed_association_code?: string | null;
+  breed_association_name?: string | null;
 }
 
-interface ShowType {
-  id: string;
-  code: string;
-  name: string;
+/** The filter's value for an Open show, which has no association id. */
+const OPEN_FILTER = 'OPEN';
+
+/** One filter option per breed association the listed shows run under, and
+ *  Open if any runs under none: a choice that matches nothing is left off. */
+function breedOptions(shows: Show[]): { value: string; label: string }[] {
+  const byId = new Map<string, string>();
+  let anyOpen = false;
+  for (const show of shows) {
+    if (show.breed_association_id) {
+      const code = show.breed_association_code ?? '';
+      const name = show.breed_association_name;
+      byId.set(show.breed_association_id, name ? `${code} — ${name}` : code);
+    } else {
+      anyOpen = true;
+    }
+  }
+  const options = [...byId.entries()]
+    .map(([value, label]) => ({ value, label }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  if (anyOpen) options.push({ value: OPEN_FILTER, label: OPEN_LABEL });
+  return options;
 }
 
 const STATUS_BADGE: Record<string, { label: string; bg: string; text: string }> = {
@@ -41,16 +61,17 @@ function badgeFor(show: Show): { label: string; bg: string; text: string } | und
   return STATUS_BADGE[show.status];
 }
 
-export default function ShowList({ shows, showTypes = [] }: { shows: Show[]; showTypes?: ShowType[] }) {
+export default function ShowList({ shows }: { shows: Show[] }) {
   const [query, setQuery] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
-  const [showTypeId, setShowTypeId] = useState('');
-  const [activeFilters, setActiveFilters] = useState<{ query: string; fromDate: string; toDate: string; showTypeId: string } | null>(null);
+  const [breed, setBreed] = useState('');
+  const [activeFilters, setActiveFilters] = useState<{ query: string; fromDate: string; toDate: string; breed: string } | null>(null);
 
   const hasFilters = activeFilters !== null;
 
   const visibleShows = shows.filter((show) => show.status !== 'DRAFT');
+  const breeds = breedOptions(visibleShows);
 
   const filtered = visibleShows.filter((show) => {
     if (!activeFilters) return true;
@@ -62,20 +83,23 @@ export default function ShowList({ shows, showTypes = [] }: { shows: Show[]; sho
     }
     if (activeFilters.fromDate && show.end_date < activeFilters.fromDate) return false;
     if (activeFilters.toDate && show.start_date > activeFilters.toDate) return false;
-    if (activeFilters.showTypeId && show.show_type_id !== activeFilters.showTypeId) return false;
+    if (activeFilters.breed) {
+      const value = show.breed_association_id ?? OPEN_FILTER;
+      if (value !== activeFilters.breed) return false;
+    }
     return true;
   });
 
   const handleSearch = () => {
-    if (!query.trim() && !fromDate && !toDate && !showTypeId) return;
-    setActiveFilters({ query, fromDate, toDate, showTypeId });
+    if (!query.trim() && !fromDate && !toDate && !breed) return;
+    setActiveFilters({ query, fromDate, toDate, breed });
   };
 
   const clearFilters = () => {
     setQuery('');
     setFromDate('');
     setToDate('');
-    setShowTypeId('');
+    setBreed('');
     setActiveFilters(null);
   };
 
@@ -90,18 +114,18 @@ export default function ShowList({ shows, showTypes = [] }: { shows: Show[]; sho
           className="w-full border rounded-lg px-4 py-2"
           style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}
         />
-        {showTypes.length > 0 && (
+        {breeds.length > 1 && (
           <div>
-            <label className="text-sm" style={{ color: 'var(--muted)' }}>Show type</label>
+            <label className="text-sm" style={{ color: 'var(--muted)' }}>Breed association</label>
             <select
-              value={showTypeId}
-              onChange={(e) => setShowTypeId(e.target.value)}
+              value={breed}
+              onChange={(e) => setBreed(e.target.value)}
               className="w-full border rounded-lg px-4 py-2"
               style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}
             >
-              <option value="">All types</option>
-              {showTypes.map((t) => (
-                <option key={t.id} value={t.id}>{t.code} — {t.name}</option>
+              <option value="">All shows</option>
+              {breeds.map((b) => (
+                <option key={b.value} value={b.value}>{b.label}</option>
               ))}
             </select>
           </div>
@@ -165,11 +189,9 @@ export default function ShowList({ shows, showTypes = [] }: { shows: Show[]; sho
               <div className="relative p-4">
                 <div className="flex items-center gap-2">
                   <Link href={`/shows/${show.id}`} className="font-semibold text-lg after:absolute after:inset-0" style={{ color: 'var(--foreground)' }}>{show.name}</Link>
-                  {show.show_type_code && (
-                    <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                      {show.show_type_code}
-                    </span>
-                  )}
+                  <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                    {breedCode(show)}
+                  </span>
                   {badge && (
                     <span className="text-xs font-medium px-2 py-0.5 rounded-full" style={{
                       backgroundColor: badge.bg,

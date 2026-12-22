@@ -37,7 +37,6 @@ from routers.auth import router as auth_router
 from routers.dashboard import router as dashboard_router
 from routers.backnumbers import router as backnumbers_router
 from routers.venues import router as venues_router
-from routers.show_types import router as show_types_router
 from routers.show_staff import router as show_staff_router
 from routers.certifications import router as certifications_router
 from routers.apha_standard_classes import router as apha_standard_classes_router
@@ -209,7 +208,6 @@ app.include_router(judging_systems_router)
 app.include_router(show_reports_router)
 app.include_router(backnumbers_router)
 app.include_router(venues_router)
-app.include_router(show_types_router)
 app.include_router(associations_router)
 app.include_router(show_staff_router)
 app.include_router(certifications_router)

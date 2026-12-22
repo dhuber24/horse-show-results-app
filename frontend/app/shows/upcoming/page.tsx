@@ -1,13 +1,12 @@
 import Link from 'next/link';
 import { getAuthHeaders } from '@/lib/backend-fetch';
-import { fetchShows, fetchShowTypes } from '@/lib/api';
+import { fetchShows } from '@/lib/api';
 import ShowList from '../../ShowList';
 
 export default async function UpcomingShowsPage() {
-  const [showsResult, showTypesResult] = await Promise.allSettled([getAuthHeaders().catch(() => null).then(fetchShows), fetchShowTypes()]);
+  const [showsResult] = await Promise.allSettled([getAuthHeaders().catch(() => null).then(fetchShows)]);
   const shows = showsResult.status === 'fulfilled' ? showsResult.value : [];
-  const showTypes = showTypesResult.status === 'fulfilled' ? showTypesResult.value : [];
-  const loadError = showsResult.status === 'rejected' || showTypesResult.status === 'rejected';
+  const loadError = showsResult.status === 'rejected';
   // Running shows are on Active Shows and finished ones on Past Shows.
   const upcoming = shows.filter((s: any) => s.status === 'PUBLISHED');
 
@@ -25,7 +24,7 @@ export default async function UpcomingShowsPage() {
           Shows are temporarily unavailable while the server finishes starting. Refresh in a moment.
         </div>
       )}
-      <ShowList shows={upcoming} showTypes={showTypes} />
+      <ShowList shows={upcoming} />
     </main>
   );
 }

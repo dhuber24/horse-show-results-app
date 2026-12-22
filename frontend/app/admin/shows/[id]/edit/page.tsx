@@ -1,4 +1,5 @@
-import { fetchShow, fetchVenues, fetchShowTypes } from '@/lib/api';
+import { fetchShow, fetchVenues } from '@/lib/api';
+import type { BreedAssociationOption } from '@/lib/show-breed-association';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
 import EditShowForm from '../EditShowForm';
 import RingsSection, { type ShowRing, type VenueRing } from '../RingsSection';
@@ -31,7 +32,7 @@ export default async function EditShowDetailsPage({
   const show = await fetchShow(id);
   const [
     venues,
-    showTypes,
+    breedAssociations,
     companyStaff,
     availableManagers,
     availableSecretaries,
@@ -46,7 +47,8 @@ export default async function EditShowDetailsPage({
     venueRings,
   ] = await Promise.all([
     fetchVenues(),
-    fetchShowTypes(),
+    // What the show may run under (migration 236); none is Open.
+    fetchAuthed<BreedAssociationOption[]>(`${API_URL}/associations/?type=breed`, []),
     fetchAuthed<ShowCompanyStaffPayload | null>(`${API_URL}/shows/${id}/company-staff`, null),
     fetchAuthed<StaffUser[]>(`${API_URL}/users/by-role?role=SHOW_MANAGER`, []),
     fetchAuthed<StaffUser[]>(`${API_URL}/users/by-role?role=SHOW_SECRETARY`, []),
@@ -88,7 +90,7 @@ export default async function EditShowDetailsPage({
           show={show}
           venues={venues}
           ownVenueIds={ownVenues.map((v) => v.id)}
-          showTypes={showTypes}
+          breedAssociations={breedAssociations}
           officeNotes={officeNotes ? officeNotes.office_notes : undefined}
         />
 

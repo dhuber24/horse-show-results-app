@@ -65,7 +65,6 @@ from models import (
     ShowManager,
     ShowSanctioning,
     ShowSecretary,
-    ShowType,
     ShowWaiver,
     SidePot,
     SidePotClass,
@@ -683,9 +682,15 @@ async def build_show(
     ]
     _check_transcription([r for _day, r in rows])
 
-    show_type = await _one(db, select(ShowType).where(ShowType.code == "APHA"))
-    if show_type is None:
-        sys.exit("No APHA show type in show_types.")
+    # The breed association the show runs under (migration 236).
+    apha = await _one(
+        db,
+        select(Association).where(
+            Association.code == "APHA", Association.association_type == "breed"
+        ),
+    )
+    if apha is None:
+        sys.exit("No APHA breed association in associations.")
     clubs = {}
     for code in ("WSCA", "MNSPHC"):
         row = await _one(db, select(Association).where(Association.code == code))
@@ -717,7 +722,7 @@ async def build_show(
     show = Show(
         name=show_name,
         venue_id=venue.id,
-        show_type_id=show_type.id,
+        breed_association_id=apha.id,
         start_date=first_day,
         end_date=second_day,
         status=status,
@@ -735,7 +740,7 @@ async def build_show(
         else:
             db.add(ShowSecretary(show_id=show.id, user_id=user.id))
 
-    # Both clubs are overlays on an APHA show, not second show types.
+    # Both clubs are overlays on an APHA show, not second breed associations.
     # Neither prints a separate sanction fee — the club classes carry their
     # own per-judge entry fee instead ($8 MNSPHC, $5 WSCA), so per_class_fee
     # is zero and the money is on the classes.
@@ -812,7 +817,7 @@ async def build_show(
         if code:
             row.associations.append(
                 ClassAssociation(
-                    show_type_id=show_type.id, association_class_code=code
+                    breed_association_id=apha.id, association_class_code=code
                 )
             )
         # Which club approves the class (migration 113). The fee key is the
@@ -954,7 +959,7 @@ async def build_show(
 
     return {
         "show": show,
-        "show_type": show_type,
+        "breed_association": apha,
         "venue": venue,
         "clubs": clubs,
         "staff": staff,
@@ -980,7 +985,7 @@ async def main() -> None:
     print(f"  id         {show.id}")
     print(f"  status     {show.status}   ({show.start_date} to {show.end_date})")
     print(f"  venue      {venue.name}, {venue.city} {venue.state}")
-    print(f"  show type  {built['show_type'].code} + "
+    print(f"  breed      {built['breed_association'].code} + "
           + " + ".join(sorted(built["clubs"])) + " sanctioning")
     print(f"  staff      " + ", ".join(
         f"{f} {l} ({r.split('_')[-1].lower()})" for f, l, r, _e in STAFF

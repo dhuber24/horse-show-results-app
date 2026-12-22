@@ -72,11 +72,11 @@ MNSPHC = Association(id=uuid4(), code="MNSPHC", association_type="club", issues_
 def _codes(which, **rules):
     """What an APHA show sanctioned by WSCA and MNSPHC asks for."""
     show = SimpleNamespace(
-        show_type=SimpleNamespace(code="APHA"),
+        breed_association=APHA,
         sanctioning=[_reg(WSCA.id), _reg(MNSPHC.id)],
         **rules,
     )
-    answers = iter([[APHA], [WSCA, MNSPHC]])
+    answers = iter([[WSCA, MNSPHC]])
 
     class _Db:
         async def execute(self, _query):

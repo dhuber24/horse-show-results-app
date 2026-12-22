@@ -33,7 +33,6 @@ from showbill_draft import (
 from showbill_import import apply_problems, fee_codes, fee_problems, prepare_draft, start_problems
 from tests.test_showbill_import import a_class, assoc, raw_read
 
-APHA_TYPE = SimpleNamespace(id=uuid4(), code="APHA")
 APHA = assoc("APHA", "American Paint Horse Association", kind="breed")
 WSCA = assoc("WSCA", "Western Saddle Clubs Association")
 
@@ -78,7 +77,7 @@ def build(read, *, judges=(), venues=(), start="2027-08-21", end="2027-08-22", c
     extracted = normalize_showbill(read)
     associations = [APHA, WSCA]
     resolved = prepare_draft(
-        extracted, show_types=[APHA_TYPE], associations=associations, judges=list(judges), venues=list(venues)
+        extracted, associations=associations, judges=list(judges), venues=list(venues)
     )
     if choices is None:
         choices = [
@@ -89,7 +88,7 @@ def build(read, *, judges=(), venues=(), start="2027-08-21", end="2027-08-22", c
         extracted,
         resolved,
         name="Splash of Color",
-        show_type_id=APHA_TYPE.id,
+        breed_association_id=APHA.id,
         start_date=date.fromisoformat(start),
         end_date=date.fromisoformat(end),
         judge_choices=choices,
@@ -110,7 +109,7 @@ def test_an_exact_registry_match_is_the_starting_choice_and_nobody_else_is():
     jane = judge_row("Jane", "Smith")
     twins = [judge_row("Pat", "Kerr"), judge_row("Pat", "Kerr")]
     extracted = normalize_showbill(raw_read(judges=[bill_judge("Jane", "Smith"), bill_judge("Pat", "Kerr"), bill_judge("Bob", "Lee")]))
-    resolved = prepare_draft(extracted, show_types=[APHA_TYPE], associations=[], judges=[jane, *twins], venues=[])
+    resolved = prepare_draft(extracted, associations=[], judges=[jane, *twins], venues=[])
 
     assert default_judge_choices(resolved, 3) == [{"judge_id": jane.id}, {}, {}]
 
@@ -136,7 +135,7 @@ def test_a_venue_is_created_as_settled_or_left_blank():
 
 
 def test_a_new_judge_needs_an_email_or_a_phone():
-    base = {"name": "S", "show_type_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
+    base = {"name": "S", "breed_association_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
     with pytest.raises(ValidationError, match="email or a phone"):
         ShowBillImportStart.model_validate({**base, "judges": [{"new": {"first_name": "Bob", "last_name": "Lee"}}]})
     ok = ShowBillImportStart.model_validate(
@@ -146,21 +145,21 @@ def test_a_new_judge_needs_an_email_or_a_phone():
 
 
 def test_a_new_venue_needs_its_full_address():
-    base = {"name": "S", "show_type_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
+    base = {"name": "S", "breed_association_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
     partial = {"name": "Arena", "address": "1 Rd", "city": "Hinckley", "state": "MN", "zip": "  "}
     with pytest.raises(ValidationError):
         ShowBillImportStart.model_validate({**base, "venue": {"new": partial}})
 
 
 def test_each_judge_choice_is_exactly_one_thing():
-    base = {"name": "S", "show_type_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
+    base = {"name": "S", "breed_association_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
     for bad in ({}, {"judge_id": str(uuid4()), "leave_off": True}):
         with pytest.raises(ValidationError, match="Pick each judge"):
             ShowBillImportStart.model_validate({**base, "judges": [bad]})
 
 
 def _start(**kw):
-    base = {"name": "S", "show_type_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
+    base = {"name": "S", "breed_association_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
     return ShowBillImportStart.model_validate({**base, **kw})
 
 
@@ -393,9 +392,9 @@ def test_an_older_read_keeps_its_officials_as_notes_and_drops_its_doubts():
     extracted["show_checks"] = [{"field": "start_date", "message": "Year inferred."}]
     extracted["judges"] = [{**bill_judge("Bob", "Lee"), "check": "Surname smudged."}]
     extracted["not_imported"] = [{"topic": "side_pot", "text": "Novice jackpot"}, "Refunds by request only"]
-    resolved = prepare_draft(extracted, show_types=[APHA_TYPE], associations=[], judges=[], venues=[])
+    resolved = prepare_draft(extracted, associations=[], judges=[], venues=[])
     draft = draft_from_read(
-        extracted, resolved, name="S", show_type_id=None, start_date=date(2027, 8, 21), end_date=date(2027, 8, 22),
+        extracted, resolved, name="S", breed_association_id=None, start_date=date(2027, 8, 21), end_date=date(2027, 8, 22),
         judge_choices=[{"leave_off": True}], venue_choice=None,
     )
     text = office_notes_text(extracted)

@@ -18,7 +18,7 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -34,6 +34,7 @@ from judging import (
     validate_penalty,
 )
 from models import (
+    Association,
     CardManeuver,
     CardPenalty,
     Class,
@@ -45,9 +46,9 @@ from models import (
     ResultAudit,
     Show,
     ShowJudge,
-    ShowType,
 )
 from schemas import JudgeCardOut, JudgeCardSave, JudgingSystemOut
+from breed_associations import OPEN_CODE
 
 systems_router = APIRouter(prefix="/judging-systems", tags=["Judging"])
 router = APIRouter(prefix="/shows/{show_id}/classes/{class_id}", tags=["Judging"])
@@ -144,21 +145,31 @@ def _same_judge(judge_id: Optional[UUID]):
     "/", response_model=list[JudgingSystemOut], dependencies=[Depends(require_api_key)]
 )
 async def list_judging_systems(
-    show_type: Optional[str] = None,
+    association: Optional[str] = None,
     db: AsyncSession = Depends(get_db),
 ):
-    """Every card shape available, optionally narrowed to one association's.
+    """Every card shape available, optionally narrowed to what one show is
+    offered: `?association=` the code of the breed association it runs under,
+    or OPEN for a show that runs under none (migration 236).
 
-    A system with no `show_type_id` is generic and always offered — the same
-    fallback the standard-class library uses, and for the same reason: a show
-    that is not a breed show still runs pattern classes.
+    A system with no `breed_association_id` is generic and always offered — the
+    same fallback the standard-class library uses, and for the same reason: a
+    show that is not a breed show still runs pattern classes. An Open show is
+    offered only those.
     """
     query = select(JudgingSystem).where(JudgingSystem.is_active.is_(True))
-    if show_type:
-        type_id = await db.scalar(select(ShowType.id).where(ShowType.code == show_type))
+    if association:
+        association_id = None
+        if association.strip().upper() != OPEN_CODE:
+            association_id = await db.scalar(
+                select(Association.id).where(
+                    func.upper(Association.code) == association.strip().upper(),
+                    Association.association_type == "breed",
+                )
+            )
         query = query.where(
-            (JudgingSystem.show_type_id == type_id)
-            | (JudgingSystem.show_type_id.is_(None))
+            (JudgingSystem.breed_association_id == association_id)
+            | (JudgingSystem.breed_association_id.is_(None))
         )
     rows = await db.execute(query.order_by(JudgingSystem.name))
     return rows.scalars().all()

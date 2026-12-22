@@ -95,7 +95,7 @@ New Show Secretary, Show Manager, Trainer, and Exhibitor registrations are curre
 
 ## Judges
 
-- `judges` / `judge_associations` / `show_judges`: the judge registry (migration 085). `judges` is the person — name, email, phone, identified by name + email; `judge_associations` is what they are carded with, pointing at `associations` (not `show_types`); `show_judges` is only the assignment of a registry judge to a show plus `sort_order`. Show setup **picks** a judge and displays their details read-only; corrections are made on the registry (admin-only `PATCH /judges/{id}`) so one fix reaches every show that judge works.
+- `judges` / `judge_associations` / `show_judges`: the judge registry (migration 085). `judges` is the person — name, email, phone, identified by name + email; `judge_associations` is what they are carded with, pointing at `associations`; `show_judges` is only the assignment of a registry judge to a show plus `sort_order`. Show setup **picks** a judge and displays their details read-only; corrections are made on the registry (admin-only `PATCH /judges/{id}`) so one fix reaches every show that judge works.
 - Judge details are not per-show data. `show_judges` carries no name or contact columns since migration 085 — read them through `judge`, and resist re-adding a per-show copy "just for this screen".
 
 ## Horses and who may change them

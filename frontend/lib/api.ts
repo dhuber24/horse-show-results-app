@@ -292,16 +292,11 @@ export async function fetchVenue(venueId: string) {
   return res.json();
 }
 
-export async function fetchShowTypes() {
-  const res = await fetch(`${API_URL}/show-types/`);
-  if (!res.ok) throw new Error('Failed to fetch show types');
-  return res.json();
-}
-
 /**
  * The registry of bodies a horse or person can be affiliated with (breed
- * registries and club bodies). Distinct from show types, which are show
- * configuration. Pass `type` to fetch only 'breed' or only 'club'.
+ * registries and club bodies). A 'breed' one is also what a show runs under
+ * (migration 236); Open is none. Pass `type` to fetch only 'breed' or only
+ * 'club'.
  */
 export async function fetchAssociations(
   headers?: HeadersInit,
@@ -310,12 +305,6 @@ export async function fetchAssociations(
   const qs = type ? `?type=${type}` : '';
   const res = await fetch(`${API_URL}/associations/${qs}`, headers ? { headers } : {});
   if (!res.ok) throw new Error('Failed to fetch associations');
-  return res.json();
-}
-
-export async function fetchShowType(id: string) {
-  const res = await fetch(`${API_URL}/show-types/${id}`);
-  if (!res.ok) throw new Error('Failed to fetch show type');
   return res.json();
 }
 
@@ -439,18 +428,18 @@ export async function fetchMyShowStanding(showId: string, headers?: HeadersInit)
   }
 }
 
-export async function fetchStandardDisciplines(showTypeId?: string) {
-  const url = showTypeId
-    ? `${API_URL}/standard-setup/disciplines?show_type_id=${encodeURIComponent(showTypeId)}`
+export async function fetchStandardDisciplines(breedAssociationId?: string) {
+  const url = breedAssociationId
+    ? `${API_URL}/standard-setup/disciplines?breed_association_id=${encodeURIComponent(breedAssociationId)}`
     : `${API_URL}/standard-setup/disciplines`;
   const res = await fetch(url);
   if (!res.ok) return [];
   return res.json();
 }
 
-export async function fetchStandardDivisions(showTypeId?: string) {
-  const url = showTypeId
-    ? `${API_URL}/standard-setup/divisions?show_type_id=${encodeURIComponent(showTypeId)}`
+export async function fetchStandardDivisions(breedAssociationId?: string) {
+  const url = breedAssociationId
+    ? `${API_URL}/standard-setup/divisions?breed_association_id=${encodeURIComponent(breedAssociationId)}`
     : `${API_URL}/standard-setup/divisions`;
   const res = await fetch(url);
   if (!res.ok) return [];

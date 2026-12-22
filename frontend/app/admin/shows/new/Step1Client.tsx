@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import VenueOptions from '@/components/VenueOptions';
 import FoldingSection from '@/components/FoldingSection';
@@ -10,6 +10,7 @@ import { formatDateRange } from '@/lib/my-shows';
 import type { CompanyRef } from '@/lib/show-companies';
 import type { SelfEntryCloses } from '@/lib/registration-window';
 import type { ShowDefaults } from '@/app/admin/my-company/types';
+import { OPEN_LABEL, type BreedAssociationOption } from '@/lib/show-breed-association';
 
 type Venue = {
   id: string;
@@ -18,11 +19,6 @@ type Venue = {
   state: string | null;
 };
 
-type ShowType = {
-  id: string;
-  code: string;
-  name: string;
-};
 
 export type ExistingSecretary = {
   id: string;
@@ -91,7 +87,7 @@ export default function Step1Client({
   callerRole,
   callerUserId,
   venues,
-  showTypes,
+  breedAssociations,
   secretaries,
   companies = [],
   defaultCompanyId = null,
@@ -101,7 +97,9 @@ export default function Step1Client({
   callerRole: string;
   callerUserId: string | null;
   venues: Venue[];
-  showTypes: ShowType[];
+  /** What the show may run under; none is Open, where every show starts
+   *  (migration 236). */
+  breedAssociations: BreedAssociationOption[];
   secretaries: ExistingSecretary[];
   /** The companies this show could run under (`show_setup_companies`). Asked
    *  only when there is more than one; otherwise the backend picks the only one. */
@@ -126,11 +124,6 @@ export default function Step1Client({
     defaultCompanyId && companies.some((c) => c.id === defaultCompanyId) ? defaultCompanyId : '',
   );
 
-  const openType = useMemo(
-    () => showTypes.find((t) => t.code === 'OPEN'),
-    [showTypes],
-  );
-
   // The company whose Show Settings prefill the sign-up questions: the one
   // picked, or the one the show runs under when nobody is asked.
   const defaultsFor = (id: string) => companyDefaults[id || defaultCompanyId || companies[0]?.id || ''];
@@ -140,7 +133,7 @@ export default function Step1Client({
     prefillRegistration(
       {
         name: '',
-        show_type_id: openType?.id ?? '',
+        breed_association_id: '',
         venue_id: '',
         start_date: '',
         end_date: '',
@@ -199,7 +192,6 @@ export default function Step1Client({
   function validateBasics(): string | null {
     if (asksCompany && !companyId) return 'Choose the show management organization that runs this show.';
     if (!form.name.trim()) return 'Show name is required.';
-    if (!form.show_type_id) return 'Show type is required.';
     if (!form.start_date) return 'Start date is required.';
     if (!form.end_date) return 'End date is required.';
     if (form.end_date < form.start_date) return 'End date must be on or after start date.';
@@ -262,7 +254,7 @@ export default function Step1Client({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: form.name.trim(),
-          show_type_id: form.show_type_id,
+          breed_association_id: form.breed_association_id || null,
           venue_id: form.venue_id || null,
           start_date: form.start_date,
           end_date: form.end_date,
@@ -343,7 +335,7 @@ export default function Step1Client({
   const detailsSummary =
     [
       form.name.trim() || 'No name yet',
-      showTypes.find((t) => t.id === form.show_type_id)?.code,
+      breedAssociations.find((a) => a.id === form.breed_association_id)?.code ?? OPEN_LABEL,
       form.start_date && form.end_date ? formatDateRange(form.start_date, form.end_date) : null,
     ]
       .filter(Boolean)
@@ -410,20 +402,23 @@ export default function Step1Client({
           />
         </Field>
 
-        <Field label="Show type *">
+        <Field label="Breed association">
           <select
-            value={form.show_type_id}
-            onChange={(e) => handleField('show_type_id', e.target.value)}
+            value={form.breed_association_id}
+            onChange={(e) => handleField('breed_association_id', e.target.value)}
             className="w-full border rounded px-3 py-2"
             style={{ borderColor: COLORS.border }}
           >
-            <option value="">Select a show type…</option>
-            {showTypes.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.code} — {t.name}
+            <option value="">{OPEN_LABEL} (no breed association)</option>
+            {breedAssociations.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.code} — {a.name}
               </option>
             ))}
           </select>
+          <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
+            Leave it Open unless a breed association approves the show. Clubs that sanction it are added later in setup.
+          </p>
         </Field>
 
         <Field label="Venue (optional)">

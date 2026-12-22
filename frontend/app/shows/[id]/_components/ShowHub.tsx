@@ -44,7 +44,6 @@ export default function ShowHub({
     /** Exhibitors may change their own classes today (migration 206 adds a
      *  last day for that). Decided on the server. */
     class_entry_open?: boolean;
-    affiliations?: { show_type_id: string; show_type_code: string; show_type_name?: string }[];
   };
   signedIn: boolean;
   canSelfRegister: boolean;

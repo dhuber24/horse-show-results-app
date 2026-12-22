@@ -274,7 +274,7 @@ def draft_from_read(
     resolved: dict[str, Any],
     *,
     name: str,
-    show_type_id: Optional[UUID],
+    breed_association_id: Optional[UUID],
     start_date: date,
     end_date: date,
     judge_choices: list[dict[str, Any]],
@@ -301,7 +301,8 @@ def draft_from_read(
     cvi_days = show_x.get("health_certificate_valid_days") or 30
     show = {
         "name": _cut(name.strip(), 200),
-        "show_type_id": show_type_id,
+        # None is an Open show (migration 236).
+        "breed_association_id": breed_association_id,
         "start_date": start_date,
         "end_date": end_date,
         "entry_deadline": entry_deadline,

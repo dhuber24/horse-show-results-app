@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { breedCode } from '@/lib/show-breed-association';
 import { getAuthHeaders } from '@/lib/backend-fetch';
 import { fetchShows } from '@/lib/api';
 import { signUpLink } from '@/lib/show-signup';
@@ -20,7 +21,8 @@ interface Show {
   end_date: string;
   status: string;
   signup_open?: boolean;
-  show_type_code?: string | null;
+  /** Null for an Open show (migration 236). */
+  breed_association_code?: string | null;
 }
 
 export default async function ActiveShowsPage() {
@@ -69,11 +71,9 @@ export default async function ActiveShowsPage() {
               <div className="relative p-4">
                 <div className="flex items-center gap-2">
                   <Link href={`/shows/${show.id}/live`} className="font-semibold text-lg after:absolute after:inset-0" style={{ color: 'var(--foreground)' }}>{show.name}</Link>
-                  {show.show_type_code && (
-                    <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                      {show.show_type_code}
-                    </span>
-                  )}
+                  <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                    {breedCode(show)}
+                  </span>
                   <span className="text-xs font-medium px-2 py-0.5 rounded-full"
                     style={{ backgroundColor: 'var(--success-border)', color: 'var(--success-strong)' }}>
                     In Progress

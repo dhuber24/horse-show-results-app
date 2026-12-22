@@ -1,6 +1,7 @@
 import { auth } from '@/auth';
 import { fetchClasses, fetchHighPointClasses, fetchPointSystems, fetchShow } from '@/lib/api';
 import { API_URL, getAuthHeaders, readJsonBody } from '@/lib/backend-fetch';
+import { OPEN_CODE } from '@/lib/show-breed-association';
 import type { PointSystem } from '@/lib/high-point';
 import StepLayout from '../../setup/_lib/StepLayout';
 import { fetchStepCounts } from '../../setup/_lib/fetchStepCounts';
@@ -12,12 +13,10 @@ import ShowPointChart from '../../high-point/ShowPointChart';
 import ClassScoringClient, { type ScoringClass, type SheetOption } from './ClassScoringClient';
 import FoldingSection from '@/components/FoldingSection';
 
-async function fetchJudgingSystems(
-  showType: string | null,
-  headers: HeadersInit,
-): Promise<SheetOption[]> {
-  const query = showType ? `?show_type=${encodeURIComponent(showType)}` : '';
-  const res = await fetch(`${API_URL}/judging-systems/${query}`, {
+/** The sheets a show is offered: its breed association's, plus the generic
+ *  ones. An Open show (`association` OPEN) is offered only the generic ones. */
+async function fetchJudgingSystems(association: string, headers: HeadersInit): Promise<SheetOption[]> {
+  const res = await fetch(`${API_URL}/judging-systems/?association=${encodeURIComponent(association)}`, {
     headers,
     cache: 'no-store',
   });
@@ -77,7 +76,7 @@ export default async function ScoringStepPage({
     fetchHighPointClasses(id, headers),
   ]);
   const pointClasses = highPoint.classes;
-  const sheets = await fetchJudgingSystems(show.show_type_code ?? null, headers);
+  const sheets = await fetchJudgingSystems(show.breed_association_code ?? OPEN_CODE, headers);
 
   const counts = { ...stepsInput, highPointChosen: current != null };
   const stepSkipped = buildSteps(counts).find((s) => s.key === 'judgecards')?.skipped ?? false;

@@ -347,7 +347,7 @@ PDF_PARSERS = {
 }
 
 
-def parse_upload(filename: str, data: bytes, show_type_code: str) -> ParseResult:
+def parse_upload(filename: str, data: bytes, association_code: str) -> ParseResult:
     if not data:
         raise ParseError("The uploaded file is empty.")
     lowered = (filename or "").lower()
@@ -355,10 +355,10 @@ def parse_upload(filename: str, data: bytes, show_type_code: str) -> ParseResult
     if lowered.endswith(".csv"):
         return parse_csv(data)
     if lowered.endswith(".pdf") or data[:5] == b"%PDF-":
-        parser = PDF_PARSERS.get((show_type_code or "").upper())
+        parser = PDF_PARSERS.get((association_code or "").upper())
         if parser is None:
             raise ParseError(
-                f"The app does not know how {show_type_code} lays out its PDF. "
+                f"The app does not know how {association_code} lays out its PDF. "
                 "Upload a CSV with code, name, and division columns instead."
             )
         return parser(data)

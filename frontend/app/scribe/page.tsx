@@ -1,7 +1,6 @@
 import { redirect } from 'next/navigation';
 import { auth } from '@/auth';
 import { getAuthHeaders, API_URL } from '@/lib/backend-fetch';
-import { fetchShowTypes } from '@/lib/api';
 import ShowList from '../ShowList';
 
 export default async function ScribeShowsPage() {
@@ -13,10 +12,7 @@ export default async function ScribeShowsPage() {
   }
 
   const headers = await getAuthHeaders();
-  const [showsRes, showTypes] = await Promise.all([
-    fetch(`${API_URL}/shows/`, { headers: headers ?? {}, cache: 'no-store' }),
-    fetchShowTypes(),
-  ]);
+  const showsRes = await fetch(`${API_URL}/shows/`, { headers: headers ?? {}, cache: 'no-store' });
 
   const shows = showsRes.ok ? await showsRes.json() : [];
 
@@ -31,7 +27,7 @@ export default async function ScribeShowsPage() {
           You haven&apos;t been assigned to any shows yet. Contact your show secretary.
         </p>
       ) : (
-        <ShowList shows={shows} showTypes={showTypes} />
+        <ShowList shows={shows} />
       )}
     </main>
   );

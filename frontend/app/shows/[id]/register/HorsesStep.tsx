@@ -422,7 +422,7 @@ export default function HorsesStep({
   horses,
   otherProfileHorses = [],
   needsRelationship,
-  showTypeCode,
+  breedAssociationCode,
 }: {
   showId: string;
   /** The horses on this show's registration. */
@@ -430,8 +430,9 @@ export default function HorsesStep({
   /** On the profile, taken off this registration — offered back. */
   otherProfileHorses?: { id: string; name: string }[];
   needsRelationship: boolean;
-  /** Only for the wording — which body's papers this show is asking about. */
-  showTypeCode: string | null;
+  /** Only for the wording — which breed association's papers this show is
+   *  asking about. Null at an Open show. */
+  breedAssociationCode: string | null;
 }) {
   const router = useRouter();
 
@@ -489,8 +490,8 @@ export default function HorsesStep({
 
       <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1">
         <span className="text-xs" style={{ color: 'var(--muted)' }}>
-          {showTypeCode && showTypeCode !== 'OPEN'
-            ? `${showTypeCode} shows ask for papers at the desk.`
+          {breedAssociationCode
+            ? `${breedAssociationCode} shows ask for papers at the desk.`
             : 'No breed requirement at this show.'}
         </span>
         {horses.length > 0 && (

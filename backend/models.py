@@ -45,11 +45,9 @@ RIDER_STATUS_CHECK = "rider_status IS NULL OR rider_status IN ('youth', 'amateur
 class Association(Base):
     """A sanctioning/registry body a horse or person can be affiliated with.
 
-    Distinct from `ShowType`, which is show *configuration* ("what kind of show
-    is this?"). An association is a property of the horse or person ("this horse
-    is registered with AQHA", "this rider is an NSBA member"). The same body can
-    legitimately appear in both concepts — an AQHA show and an AQHA registration
-    are different facts.
+    A 'breed' row is also what a show runs under (`Show.breed_association_id`,
+    migration 236, in place of the show types): an AQHA show and an AQHA
+    registration are different facts about the same body.
 
     `association_type` splits the registry two ways:
       - 'breed' — breed registries (AQHA, APHA, ApHC, FQHR, PtHA)
@@ -181,21 +179,11 @@ MEMBERSHIP_CARD_CHECK = (
 MEMBERSHIP_LIFE_CHECK = "NOT is_life OR expires_at IS NULL"
 
 
-class ShowType(Base):
-    """Show configuration: what kind of show is being put on, which drives
-    eligibility and the standard class catalogs. Breed-based types plus OPEN.
-    Club bodies are NOT show types — an NSBA-sanctioned open show is an OPEN
-    show carrying NSBA club sanctioning (see `ShowSanctioning`)."""
-    __tablename__ = "show_types"
-
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    code = Column(Text, nullable=False, unique=True)
-    name = Column(Text, nullable=False)
-    config = Column(JSONB, nullable=False, server_default="{}")
-    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
-
-    shows = relationship("Show", back_populates="show_type")
-
+# There is no `ShowType` (migration 236): a show runs under a breed association
+# (`Show.breed_association_id`) or, with none, is Open. Every type but OPEN was
+# the `associations` row of the same code, and its `config` was never read. The
+# `show_types` table and every `show_type_id` column are unmapped, and dropped
+# by the contract migration after 236.
 
 # There is no `ShowCategory` (migration 124): APHA's show categories and the
 # judge panels they allow were the association's rules, and GaitDesk enforces
@@ -229,7 +217,12 @@ class Show(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name = Column(Text, nullable=False)
     venue_id = Column(UUID(as_uuid=True), ForeignKey("venues.id"), nullable=True)
-    show_type_id = Column(UUID(as_uuid=True), ForeignKey("show_types.id"), nullable=False)
+    # The breed association the show runs under (migration 236, in place of its
+    # show type): its cards and papers are what the desk asks about, its judges
+    # are the ones a per-judge fee counts, its catalog holds the class codes.
+    # NULL is an Open show, which every new show starts as. Only an
+    # association_type 'breed' row (`breed_associations.require_breed`).
+    breed_association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id"), nullable=True)
     start_date = Column(Date, nullable=False)
     end_date = Column(Date, nullable=False)
     # The day entries close (migration 123) -- since migration 159 the last day
@@ -367,17 +360,16 @@ class Show(Base):
     # `lazy="selectin"` so the hand-built show payload never lazy-loads it, plus
     # one reason this relationship learned the hard way. Two routers load the same Show row
     # in one request with `populate_existing=True` and *different* loader
-    # options -- the desk asks for `show_type`, `show_financials` asks for
+    # options -- the desk asked for the show type, `show_financials` asks for
     # `fees` / `judges` / `sanctioning` -- and a refresh erases every
     # relationship the second query did not name. So whichever ran first lost
-    # its eager load, and the desk's `show.show_type` read became lazy IO inside
-    # an async request. It only *looked* like it worked: the ShowType stays
-    # reachable through the identity map at a show whose classes carry
-    # `class_associations` rows, and that is a weak reference and an accident. A
-    # selectin load rides along on every refresh, so no caller has to know.
-    show_type = relationship("ShowType", back_populates="shows", lazy="selectin")
+    # its eager load, and the desk's read of it became lazy IO inside an async
+    # request. A selectin load rides along on every refresh, so no caller has
+    # to know.
+    breed_association = relationship("Association", lazy="selectin")
     created_by = relationship("User", foreign_keys=[created_by_user_id])
-    affiliations = relationship("ShowAffiliation", back_populates="show", cascade="all, delete", lazy="selectin")
+    # There is no `affiliations` (migration 236): `show_affiliations` named
+    # other show types offered in some classes, and no screen ever wrote it.
     rings = relationship("Ring", back_populates="show", cascade="all, delete")
     disciplines = relationship("Discipline", back_populates="show", cascade="all, delete")
     divisions = relationship("Division", back_populates="show", cascade="all, delete")
@@ -411,17 +403,6 @@ class Show(Base):
             "places_required IS NULL OR places_required BETWEEN 1 AND 20", name="ck_shows_places_required"
         ),
     )
-
-
-class ShowAffiliation(Base):
-    """Secondary affiliations offered in some classes of a show."""
-    __tablename__ = "show_affiliations"
-
-    show_id = Column(UUID(as_uuid=True), ForeignKey("shows.id", ondelete="CASCADE"), primary_key=True)
-    show_type_id = Column(UUID(as_uuid=True), ForeignKey("show_types.id", ondelete="CASCADE"), primary_key=True)
-
-    show = relationship("Show", back_populates="affiliations")
-    show_type = relationship("ShowType", lazy="selectin")
 
 
 class ShowDocument(Base):
@@ -964,7 +945,10 @@ class StandardDiscipline(Base):
     __tablename__ = "standard_disciplines"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    show_type_id = Column(UUID(as_uuid=True), ForeignKey("show_types.id", ondelete="CASCADE"), nullable=True)
+    # NULL is generic (migration 236, in place of show_type_id).
+    breed_association_id = Column(
+        UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=True
+    )
     name = Column(Text, nullable=False)
     sort_order = Column(Integer, nullable=False, default=0)
     default_score_type = Column(Text, nullable=False, server_default="placement")
@@ -982,15 +966,18 @@ class StandardDivision(Base):
     __tablename__ = "standard_divisions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    show_type_id = Column(UUID(as_uuid=True), ForeignKey("show_types.id", ondelete="CASCADE"), nullable=True)
+    # NULL is generic (migration 236, in place of show_type_id).
+    breed_association_id = Column(
+        UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=True
+    )
     name = Column(Text, nullable=False)
     sort_order = Column(Integer, nullable=False, default=0)
 
     __table_args__ = (
         UniqueConstraint(
-            "show_type_id",
+            "breed_association_id",
             "name",
-            name="uq_standard_divisions_type_name",
+            name="standard_divisions_breed_association_name_uniq",
             postgresql_nulls_not_distinct=True,
         ),
     )
@@ -1003,7 +990,7 @@ class StandardDivision(Base):
 
 
 class StandardClass(Base):
-    """Canonical per-show-type class catalog used by the Setup matrix picker.
+    """Canonical per-breed-association class catalog for the Setup matrix picker.
 
     Each row pairs a class to a (standard_division, standard_section) cell in
     the standard library matrix. Picking a class in the UI creates the
@@ -1012,7 +999,10 @@ class StandardClass(Base):
     __tablename__ = "standard_classes"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    show_type_id = Column(UUID(as_uuid=True), ForeignKey("show_types.id", ondelete="CASCADE"), nullable=False)
+    # Migration 236, in place of show_type_id.
+    breed_association_id = Column(
+        UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False
+    )
     standard_discipline_id = Column(UUID(as_uuid=True), nullable=False)
     standard_division_id = Column(UUID(as_uuid=True), nullable=False)
     class_code = Column(Text, nullable=True)
@@ -1033,8 +1023,8 @@ class StandardClass(Base):
             ondelete="RESTRICT",
         ),
         UniqueConstraint(
-            "show_type_id", "class_code",
-            name="uq_standard_classes_type_code",
+            "breed_association_id", "class_code",
+            name="standard_classes_breed_association_code_uniq",
             postgresql_nulls_not_distinct=True,
         ),
     )
@@ -1168,9 +1158,8 @@ class ClassSanctioning(Base):
     entering one of those owes no sanction fee on it. A row here means the class
     carries that club's `show_sanctioning` fee, in whatever unit that row names.
 
-    Points at `associations` and not `show_types` — clubs are deliberately not
-    show types (migration 080), and `ClassAssociation` above answers a different
-    question (the breed association's *class code*, for catalog imports).
+    `ClassAssociation` below answers a different question: the breed
+    association's *class code*, for catalog imports.
     """
 
     __tablename__ = "class_sanctioning"
@@ -1195,18 +1184,26 @@ class ClassSanctioning(Base):
 
 
 class ClassAssociation(Base):
+    """A class's code in a breed association's catalog."""
     __tablename__ = "class_associations"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     class_id = Column(UUID(as_uuid=True), ForeignKey("classes.id", ondelete="CASCADE"), nullable=False)
-    show_type_id = Column(UUID(as_uuid=True), ForeignKey("show_types.id", ondelete="CASCADE"), nullable=False)
+    # Whose catalog the code is in (migration 236, in place of show_type_id).
+    breed_association_id = Column(
+        UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False
+    )
     association_class_code = Column(Text, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
-    __table_args__ = (UniqueConstraint("class_id", "show_type_id"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "class_id", "breed_association_id", name="class_associations_class_breed_association_uniq"
+        ),
+    )
 
     class_ = relationship("Class", back_populates="associations")
-    show_type = relationship("ShowType", lazy="selectin")
+    association = relationship("Association", lazy="selectin")
 
 
 class User(Base):
@@ -2789,16 +2786,15 @@ class JudgingSystem(Base):
     (SC-265.E) uses 1/3/5 penalties with letter codes. So the scale is declared
     here and the sheet is built from whichever applies.
 
-    `show_type_id` NULL means generic — usable at any show. It points at
-    `show_types` rather than `associations` for the same reason
-    `association_standard_classes` does: how a class is scored is the breed
-    body's catalog question, not a property of a horse or a person.
+    `breed_association_id` NULL means generic — usable at any show. Set, the
+    sheet is offered only at a show run under that breed association (migration
+    236, in place of show_type_id).
     """
     __tablename__ = "judging_systems"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    show_type_id = Column(
-        UUID(as_uuid=True), ForeignKey("show_types.id", ondelete="CASCADE"), nullable=True
+    breed_association_id = Column(
+        UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=True
     )
     code = Column(Text, nullable=False)
     name = Column(Text, nullable=False)
@@ -3435,8 +3431,7 @@ class Judge(Base):
 
     Show setup picks from this registry and reads the details off it; the
     details are not restated per show. `associations` is what the judge is
-    carded with, and points at `Association` (the affiliation registry), not
-    at `ShowType` (show configuration)."""
+    carded with, and points at `Association` (the affiliation registry)."""
     __tablename__ = "judges"
 
     id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
@@ -4282,7 +4277,10 @@ class AssociationClassImport(Base):
     __tablename__ = "association_class_imports"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    show_type_id = Column(UUID(as_uuid=True), ForeignKey("show_types.id", ondelete="CASCADE"), nullable=False)
+    # Migration 236, in place of show_type_id.
+    breed_association_id = Column(
+        UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False
+    )
     filename = Column(Text, nullable=False)
     source_year = Column(Integer, nullable=True)
     uploaded_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
@@ -4292,7 +4290,7 @@ class AssociationClassImport(Base):
     retired_count = Column(Integer, nullable=False, server_default="0")
     unchanged_count = Column(Integer, nullable=False, server_default="0")
 
-    show_type = relationship("ShowType", lazy="selectin")
+    association = relationship("Association", lazy="selectin")
 
 
 class AssociationStandardClassVersion(Base):
@@ -4310,7 +4308,10 @@ class AssociationStandardClassVersion(Base):
     __tablename__ = "association_standard_class_versions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    show_type_id = Column(UUID(as_uuid=True), ForeignKey("show_types.id", ondelete="CASCADE"), nullable=False)
+    # Migration 236, in place of show_type_id.
+    breed_association_id = Column(
+        UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False
+    )
     code = Column(Text, nullable=False)
     name = Column(Text, nullable=False)
     division = Column(Text, nullable=False)
@@ -4334,7 +4335,7 @@ class AssociationStandardClass(Base):
     __tablename__ = "association_standard_classes"
 
     id = Column(UUID(as_uuid=True), primary_key=True)
-    show_type_id = Column(UUID(as_uuid=True), nullable=False)
+    breed_association_id = Column(UUID(as_uuid=True), nullable=False)
     code = Column(Text, nullable=False)
     name = Column(Text, nullable=False)
     division = Column(Text, nullable=False)

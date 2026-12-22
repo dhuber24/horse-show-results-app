@@ -6,9 +6,11 @@ venue, rings, disciplines (riding styles), divisions (age/skill brackets), the
 class schedule, judges, lodging/class fees, staff assignments, and club
 sanctioning drawn randomly from NSBA / WSCA.
 
-AQHA and APHA classes carry a `class_associations` row with a real code looked
-up from `aqha_standard_classes` / `apha_standard_classes` — the script aborts if
-a code is not in the catalog rather than inventing one. AQHA entry validation
+The AQHA and APHA shows run under that breed association and the OPEN show
+under none (migration 236). Their classes carry a `class_associations` row with
+a real code looked up from the association's catalog
+(`association_standard_classes`) — the script aborts if a code is not in the
+catalog rather than inventing one. AQHA entry validation
 (`backend/rules/aqha.py`) hard-requires that code, so an AQHA show without it
 cannot take entries at all.
 
@@ -35,9 +37,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import AsyncSessionLocal
 from models import (
-    AphaStandardClass,
-    AqhaStandardClass,
     Association,
+    AssociationStandardClass,
     Class,
     ClassAssociation,
     Discipline,
@@ -50,7 +51,6 @@ from models import (
     ShowManager,
     ShowSanctioning,
     ShowSecretary,
-    ShowType,
     User,
     Venue,
     discipline_divisions,
@@ -202,7 +202,7 @@ OPEN_SCHEDULE = [
 SHOWS = [
     {
         "name": "Cannon Valley Quarter Horse Classic",
-        "show_type": "AQHA",
+        "breed_association": "AQHA",
         "venue": "Cannon Valley Equestrian Center",
         "status": "PUBLISHED",
         "start_offset": 45,
@@ -227,7 +227,7 @@ SHOWS = [
     },
     {
         "name": "Prairie Rose Paint Horse Spectacular",
-        "show_type": "APHA",
+        "breed_association": "APHA",
         "venue": "Prairie Rose Arena",
         "status": "ACTIVE",
         "start_offset": -1,
@@ -252,7 +252,7 @@ SHOWS = [
     },
     {
         "name": "Black Hawk Fall Open Classic",
-        "show_type": "OPEN",
+        "breed_association": None,
         "venue": "Black Hawk County Fairgrounds",
         "status": "PUBLISHED",
         "start_offset": 80,
@@ -283,33 +283,31 @@ SANCTIONING_OPTIONS = [["NSBA"], ["WSCA"], ["NSBA", "WSCA"]]
 SANCTION_FEE_CENTS = {"NSBA": 300, "WSCA": 200}
 
 
-async def _verify_class_codes(db: AsyncSession) -> None:
+async def _verify_class_codes(db: AsyncSession, breeds: dict) -> None:
     """Fail before writing anything if a hard-coded catalog code is unknown."""
-    wanted = {"AQHA": set(), "APHA": set()}
+    wanted: dict[str, set[str]] = {}
     for show in SHOWS:
-        table = show["show_type"]
-        if table not in wanted:
+        breed = show["breed_association"]
+        if breed is None:
             continue
+        if breed not in breeds:
+            sys.exit(f"No {breed} breed association in associations.")
         for _discipline, _score_type, picks in show["schedule"]:
             for _bracket, _name, code in picks:
                 if code:
-                    wanted[table].add(code)
+                    wanted.setdefault(breed, set()).add(code)
 
     missing: list[str] = []
-    if wanted["AQHA"]:
+    for breed, codes in sorted(wanted.items()):
         found = set(
             (await db.execute(
-                select(AqhaStandardClass.code).where(AqhaStandardClass.code.in_(wanted["AQHA"]))
+                select(AssociationStandardClass.code).where(
+                    AssociationStandardClass.breed_association_id == breeds[breed].id,
+                    AssociationStandardClass.code.in_(codes),
+                )
             )).scalars().all()
         )
-        missing += [f"AQHA {c}" for c in sorted(wanted["AQHA"] - found)]
-    if wanted["APHA"]:
-        found = set(
-            (await db.execute(
-                select(AphaStandardClass.code).where(AphaStandardClass.code.in_(wanted["APHA"]))
-            )).scalars().all()
-        )
-        missing += [f"APHA {c}" for c in sorted(wanted["APHA"] - found)]
+        missing += [f"{breed} {c}" for c in sorted(codes - found)]
 
     if missing:
         sys.exit(
@@ -320,14 +318,13 @@ async def _verify_class_codes(db: AsyncSession) -> None:
 
 
 async def seed(db: AsyncSession) -> None:
-    await _verify_class_codes(db)
-
-    show_types = {
-        st.code: st for st in (await db.execute(select(ShowType))).scalars().all()
-    }
     associations = {
         a.code: a for a in (await db.execute(select(Association))).scalars().all()
     }
+    breeds = {
+        code: a for code, a in associations.items() if a.association_type == "breed"
+    }
+    await _verify_class_codes(db, breeds)
 
     async def _user(email: str) -> User | None:
         return (
@@ -385,7 +382,9 @@ async def seed(db: AsyncSession) -> None:
         show = Show(
             name=spec["name"],
             venue_id=venues[spec["venue"]].id,
-            show_type_id=show_types[spec["show_type"]].id,
+            breed_association_id=(
+                breeds[spec["breed_association"]].id if spec["breed_association"] else None
+            ),
             start_date=start,
             end_date=end,
             status=spec["status"],
@@ -501,7 +500,7 @@ async def seed(db: AsyncSession) -> None:
                 if code:
                     db.add(ClassAssociation(
                         class_id=cls.id,
-                        show_type_id=show_types[spec["show_type"]].id,
+                        breed_association_id=breeds[spec["breed_association"]].id,
                         association_class_code=code,
                     ))
 
@@ -511,7 +510,7 @@ async def seed(db: AsyncSession) -> None:
         created["shows"] += 1
         print(
             f"  {spec['name']}\n"
-            f"    {spec['show_type']} | {spec['status']} | {start} - {end} | {spec['venue']}\n"
+            f"    {spec['breed_association'] or 'OPEN'} | {spec['status']} | {start} - {end} | {spec['venue']}\n"
             f"    sanctioning: {', '.join(clubs)} | rings: {len(rings)} | "
             f"classes: {class_number - 1} | judges: {len(spec['judges'])}"
         )

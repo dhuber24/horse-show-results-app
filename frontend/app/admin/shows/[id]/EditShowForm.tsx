@@ -10,6 +10,7 @@ import FoldingSection from '@/components/FoldingSection';
 import RegistrationQuestions from '@/components/RegistrationQuestions';
 import { formatDateRange } from '@/lib/my-shows';
 import type { SelfEntryCloses } from '@/lib/registration-window';
+import { OPEN_LABEL, type BreedAssociationOption } from '@/lib/show-breed-association';
 
 interface Venue {
   id: string;
@@ -23,8 +24,10 @@ interface Show {
   name: string;
   venue: string | null;
   venue_id: string | null;
-  show_type_id: string | null;
-  show_type_code: string | null;
+  /** The breed association it runs under; null for an Open show (migration 236). */
+  breed_association_id: string | null;
+  breed_association_code: string | null;
+  breed_association_name?: string | null;
   start_date: string;
   end_date: string;
   entry_deadline: string | null;
@@ -38,12 +41,6 @@ interface Show {
   region?: string | null;
   /** Migration 184. For exhibitors: the show page and the show bill. */
   public_notes?: string | null;
-}
-
-interface ShowType {
-  id: string;
-  code: string;
-  name: string;
 }
 
 const COLORS = {
@@ -61,7 +58,7 @@ const COLORS = {
 export default function EditShowForm({
   show,
   venues,
-  showTypes,
+  breedAssociations,
   officeNotes,
   ownVenueIds = [],
 }: {
@@ -69,7 +66,9 @@ export default function EditShowForm({
   venues: Venue[];
   /** The venues on the show's company's own list (migration 223), offered first. */
   ownVenueIds?: string[];
-  showTypes: ShowType[];
+  /** The active breed associations; the show's own is kept on the list even
+   *  once retired, so saving never turns it Open by accident. */
+  breedAssociations: BreedAssociationOption[];
   /**
    * The office's own notes (migration 184), read from their own endpoint
    * because the show payload is public. `undefined` is "could not be read":
@@ -84,7 +83,7 @@ export default function EditShowForm({
   const [form, setForm] = useState({
     name: show.name,
     venue_id: show.venue_id ?? '',
-    show_type_id: show.show_type_id ?? '',
+    breed_association_id: show.breed_association_id ?? '',
     start_date: show.start_date,
     end_date: show.end_date,
     entry_deadline: show.entry_deadline ?? '',
@@ -122,12 +121,23 @@ export default function EditShowForm({
     if (!(await handleSave())) throw new Error('Show details could not be saved.');
   }, isDirty);
 
-  const selectedShowType = showTypes.find((t) => t.id === form.show_type_id);
+  const breedChoices: BreedAssociationOption[] =
+    show.breed_association_id && !breedAssociations.some((a) => a.id === show.breed_association_id)
+      ? [
+          ...breedAssociations,
+          {
+            id: show.breed_association_id,
+            code: show.breed_association_code ?? '',
+            name: show.breed_association_name ?? '',
+          },
+        ]
+      : breedAssociations;
+  const selectedBreed = breedChoices.find((a) => a.id === form.breed_association_id);
 
   /** True once saved; false with the reason on screen. */
   const handleSave = async (): Promise<boolean> => {
-    if (!form.name || !form.start_date || !form.end_date || !form.show_type_id) {
-      setError('Name, show type, start date, and end date are required.');
+    if (!form.name || !form.start_date || !form.end_date) {
+      setError('Name, start date, and end date are required.');
       setOpen(true);
       return false;
     }
@@ -153,7 +163,7 @@ export default function EditShowForm({
       body: JSON.stringify({
         name: form.name,
         venue_id: form.venue_id || null,
-        show_type_id: form.show_type_id,
+        breed_association_id: form.breed_association_id || null,
         start_date: form.start_date,
         end_date: form.end_date,
         entry_deadline: form.entry_deadline || null,
@@ -187,7 +197,7 @@ export default function EditShowForm({
   const venue = venues.find((v) => v.id === form.venue_id);
   const summary = [
     form.name || 'No name yet',
-    selectedShowType?.code,
+    selectedBreed?.code ?? OPEN_LABEL,
     form.start_date && form.end_date ? formatDateRange(form.start_date, form.end_date) : null,
     venue?.name ?? 'No venue',
   ]
@@ -240,20 +250,25 @@ export default function EditShowForm({
           style={{ borderColor: COLORS.border }}
           placeholder="Show name *"
         />
-        <select
-          name="show_type_id"
-          value={form.show_type_id}
-          onChange={handleChange}
-          className="w-full border rounded px-3 py-2"
-          style={{ borderColor: COLORS.border }}
-        >
-          <option value="">Select show type *</option>
-          {showTypes.map((t) => (
-            <option key={t.id} value={t.id}>
-              {t.code} — {t.name}
-            </option>
-          ))}
-        </select>
+        <label className="block">
+          <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
+            Breed association
+          </span>
+          <select
+            name="breed_association_id"
+            value={form.breed_association_id}
+            onChange={handleChange}
+            className="w-full border rounded px-3 py-2"
+            style={{ borderColor: COLORS.border }}
+          >
+            <option value="">{OPEN_LABEL} (no breed association)</option>
+            {breedChoices.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.code} — {a.name}
+              </option>
+            ))}
+          </select>
+        </label>
         <select
           name="venue_id"
           value={form.venue_id}
@@ -309,8 +324,8 @@ export default function EditShowForm({
               className="w-full border rounded px-3 py-2"
               style={{ borderColor: COLORS.border }}
               placeholder={
-                selectedShowType && selectedShowType.code !== 'OPEN'
-                  ? `The ${selectedShowType.code} number, as on the show bill`
+                selectedBreed
+                  ? `The ${selectedBreed.code} number, as on the show bill`
                   : 'As printed on the show bill, if any'
               }
             />

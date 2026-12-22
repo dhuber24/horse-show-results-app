@@ -52,7 +52,7 @@ function draw(exhibitors: DeskExhibitor[], { admin = false } = {}) {
     show_name: 'Spring Show',
     show_status: 'PUBLISHED',
     signup_open: true,
-    show_type_code: 'OPEN',
+    breed_association_code: null,
     requires_physical_document_check: false,
     exhibitors,
     classes: [],

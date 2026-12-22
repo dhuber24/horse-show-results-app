@@ -5,12 +5,12 @@ export async function GET(request: NextRequest) {
   const headers = await getAuthHeaders();
   if (!headers) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const { searchParams } = new URL(request.url);
-  const showTypeId = searchParams.get('show_type_id');
-  if (!showTypeId) {
-    return NextResponse.json({ error: 'show_type_id required' }, { status: 400 });
+  const breedAssociationId = searchParams.get('breed_association_id');
+  if (!breedAssociationId) {
+    return NextResponse.json({ error: 'breed_association_id required' }, { status: 400 });
   }
   const { json, status } = await safeFetchBackend(
-    `${API_URL}/standard-setup/catalog?show_type_id=${encodeURIComponent(showTypeId)}`,
+    `${API_URL}/standard-setup/catalog?breed_association_id=${encodeURIComponent(breedAssociationId)}`,
     { headers, cache: 'no-store' },
   );
   return NextResponse.json(json, { status });

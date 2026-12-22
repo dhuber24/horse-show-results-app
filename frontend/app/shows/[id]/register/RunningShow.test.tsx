@@ -80,7 +80,7 @@ function preview(open: boolean, signup: Signup | null = null): PreviewData {
       status: 'ACTIVE',
       start_date: '2026-12-12',
       end_date: '2026-12-14',
-      show_type_code: 'OPEN',
+      breed_association_code: null,
       offers_lodging: true,
     },
     exhibitor: { id: 'e1', full_name: 'Ann Rider' },

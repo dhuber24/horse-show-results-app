@@ -312,7 +312,9 @@ export type PreviewData = {
     status: string;
     start_date: string;
     end_date: string;
-    show_type_code: string | null;
+    /** The breed association it runs under; null at an Open show (migration
+     *  236). */
+    breed_association_code: string | null;
     /** Whether the show sells stalls, shavings or camping at all. False is a
      *  show whose Lodging step was skipped or left empty: registration then has
      *  no stalls step, and finishing the horses step is the sign-up. Optional

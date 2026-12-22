@@ -102,6 +102,7 @@ from horse_rider_rules import show_rules
 from teams import is_team_class, team_out, teammates_of
 from stabling import stall_checks_for_roster
 from self_entry import signup_open
+from breed_associations import breed_code
 from stall_groups import desk_groups, groups_on
 from club_points import club_names, declared_clubs, held_clubs, load_settings, seat_clubs_for, settings_out
 from schemas import (
@@ -136,7 +137,7 @@ async def _get_show_or_404(show_id: UUID, db: AsyncSession) -> Show:
     result = await db.execute(
         select(Show)
         .where(Show.id == show_id)
-        .options(selectinload(Show.show_type))
+        .options(selectinload(Show.breed_association))
         .execution_options(populate_existing=True)
     )
     show = result.scalar_one_or_none()
@@ -420,7 +421,6 @@ async def get_desk(
         if check["status"] != "valid"
     )
 
-    show_type_code = show.show_type.code if show.show_type else None
     horse_rules = show_rules(show)
     return {
         "show_id": show.id,
@@ -429,7 +429,8 @@ async def get_desk(
         # Whether an account not here yet can still register online, so the desk
         # knows whether to ask for that or to type them in (`self_entry.signup_open`).
         "signup_open": signup_open(show.status, show.entry_deadline),
-        "show_type_code": show_type_code,
+        # The breed association's code; None at an Open show (migration 236).
+        "breed_association_code": breed_code(show),
         "club_points": await settings_out(db, club_settings),
         "back_number_per": show.back_number_per or "exhibitor",
         # Quoted from the checklist rather than read off the show again, so the

@@ -274,7 +274,7 @@ def test_the_show_own_per_judge_charge_counts_the_breed_body_judges():
     fee = make_fee(unit="per_judge_per_horse", amount_cents=400, code="office", label="Office")
     show = make_show(
         fees=[fee],
-        show_type=SimpleNamespace(code="APHA"),
+        breed_association=SimpleNamespace(id=uuid4(), code="APHA"),
         judges=[
             make_show_judge(codes=("APHA",)),
             make_show_judge(codes=("APHA", "WSCA")),
@@ -293,7 +293,7 @@ def test_an_open_show_per_judge_charge_counts_the_whole_panel():
     fee = make_fee(unit="per_judge_per_horse", amount_cents=400, code="office", label="Office")
     show = make_show(
         fees=[fee],
-        show_type=SimpleNamespace(code="OPEN"),
+        breed_association=None,
         judges=[make_show_judge(codes=("APHA",)), make_show_judge(codes=("WSCA",))],
     )
 

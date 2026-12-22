@@ -487,7 +487,7 @@ export default function RegisterShowForm({
             // what nothing consumes is how people learn to skim past the
             // questions that matter.
             needsRelationship={preview.classes.some((c) => c.requirements?.requires_relationship_to_owner)}
-            showTypeCode={show.show_type_code}
+            breedAssociationCode={show.breed_association_code}
           />
           {signupError && (
             <div

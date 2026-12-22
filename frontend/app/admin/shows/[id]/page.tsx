@@ -23,6 +23,7 @@ import { fetchStepCounts } from './setup/_lib/fetchStepCounts';
 import { showSections, type ShowSection as Tile } from './sections';
 import { BOARD_NOT_LIVE, boardReadable } from '@/lib/show-board';
 import { exportBodies } from '@/lib/association-export';
+import { breedCode } from '@/lib/show-breed-association';
 
 /**
  * A tile whose setup step was skipped (migration 154): the show said it does not
@@ -220,11 +221,9 @@ export default async function AdminShowPage({ params }: { params: Promise<{ id: 
         ]} />
         <div className="flex items-center gap-2 mt-2">
           <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>{show.name}</h1>
-          {show.show_type_code && (
-            <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-              {show.show_type_code}
-            </span>
-          )}
+          <span className="text-xs font-mono font-medium px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+            {breedCode(show)}
+          </span>
         </div>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
           {show.venue ? (

@@ -30,7 +30,6 @@ import {
 import type { CompanyRef } from '@/lib/show-companies';
 import CancelUploadButton from '../CancelUploadButton';
 
-type ShowType = { id: string; code: string; name: string };
 type Association = { id: string; code: string; name: string };
 
 const POLL_MS = 4000;
@@ -48,7 +47,7 @@ const unsettledStyle = { borderColor: 'var(--warning-border)', backgroundColor: 
  * Between a show bill's read and the show made from it.
  *
  * It waits for the read, then asks for what a read cannot settle on its own:
- * the four things a show row cannot exist without (prefilled from the bill),
+ * the show's name, dates and breed association (prefilled from the bill),
  * who each judge the bill names is and which venue it is held at — found in
  * the directory, or added with an email or phone (a judge) or a full address
  * (a venue) — and the two notes drafted from the bill: the show notes
@@ -58,7 +57,7 @@ const unsettledStyle = { borderColor: 'var(--warning-border)', backgroundColor: 
  */
 export default function StartClient({
   importId,
-  showTypes,
+  breedAssociations,
   judgeDirectory,
   venueDirectory,
   associations,
@@ -67,7 +66,8 @@ export default function StartClient({
   defaultCompanyId = null,
 }: {
   importId: string;
-  showTypes: ShowType[];
+  /** The active breed associations; the show may also run under none (Open). */
+  breedAssociations: Association[];
   judgeDirectory: DirectoryJudge[];
   venueDirectory: DirectoryVenue[];
   associations: Association[];
@@ -92,15 +92,13 @@ export default function StartClient({
     defaultCompanyId && companies.some((c) => c.id === defaultCompanyId) ? defaultCompanyId : '',
   );
 
-  const openShowTypeId = showTypes.find((t) => t.code === 'OPEN')?.id ?? null;
-
   // Anything settled here and not yet created is lost by leaving; ask first.
   useRegisterUnsavedChanges(
     () =>
       !busy &&
       form !== null &&
       imp !== null &&
-      JSON.stringify(form) !== JSON.stringify(startDefaults(imp, openShowTypeId)),
+      JSON.stringify(form) !== JSON.stringify(startDefaults(imp)),
   );
 
   // Poll while the read runs; stop the moment it has an answer.
@@ -131,9 +129,9 @@ export default function StartClient({
 
   useEffect(() => {
     if (imp?.status === 'succeeded' && imp.extracted && !imp.show_id && !form) {
-      setForm(startDefaults(imp, openShowTypeId));
+      setForm(startDefaults(imp));
     }
-  }, [imp, form, openShowTypeId]);
+  }, [imp, form]);
 
   if (loadError) return <Alert tone="error">{loadError}</Alert>;
   if (!imp || imp.status === 'pending') {
@@ -354,17 +352,17 @@ export default function StartClient({
         <Field label="Show name *">
           <input className={input} style={inputStyle} value={form.name} onChange={(e) => set({ name: e.target.value })} />
         </Field>
-        <Field label={`Breed association *${breed ? ` (the bill says ${breed})` : ' (the bill names none)'}`}>
+        <Field label={`Breed association${breed ? ` (the bill says ${breed})` : ' (the bill names none)'}`}>
           <select
             className={input}
             style={inputStyle}
-            value={form.show_type_id}
-            onChange={(e) => set({ show_type_id: e.target.value })}
+            value={form.breed_association_id}
+            onChange={(e) => set({ breed_association_id: e.target.value })}
           >
-            <option value="">Select…</option>
-            {showTypes.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.code} — {t.name}
+            <option value="">Open (no breed association)</option>
+            {breedAssociations.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.code} — {a.name}
               </option>
             ))}
           </select>

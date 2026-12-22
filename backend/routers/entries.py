@@ -62,7 +62,7 @@ async def _get_class_or_404(show_id: UUID, class_id: UUID, db: AsyncSession):
     result = await db.execute(
         select(Class)
         .options(
-            selectinload(Class.associations).selectinload(ClassAssociation.show_type),
+            selectinload(Class.associations).selectinload(ClassAssociation.association),
             # The division, whose Show Rules say what an entry in it needs
             # (`division_requirements`). Eager-loaded because a lazy
             # relationship in an async request is a MissingGreenlet rather than
@@ -80,7 +80,7 @@ async def _get_class_or_404(show_id: UUID, class_id: UUID, db: AsyncSession):
 async def _get_show_or_404(show_id: UUID, db: AsyncSession):
     result = await db.execute(
         select(Show)
-        .options(selectinload(Show.show_type))
+        .options(selectinload(Show.breed_association))
         .where(Show.id == show_id)
     )
     show = result.scalar_one_or_none()
@@ -340,7 +340,7 @@ async def update_entry(
     result = await db.execute(
         select(Entry)
         .options(
-            selectinload(Entry.class_).selectinload(Class.associations).selectinload(ClassAssociation.show_type),
+            selectinload(Entry.class_).selectinload(Class.associations).selectinload(ClassAssociation.association),
             selectinload(Entry.class_).selectinload(Class.division),
             selectinload(Entry.horse).selectinload(Horse.registrations),
             selectinload(Entry.exhibitor).selectinload(Exhibitor.registrations),

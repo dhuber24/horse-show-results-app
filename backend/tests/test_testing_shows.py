@@ -36,7 +36,6 @@ def a_show(**kwargs) -> Show:
     return Show(
         id=uuid.uuid4(),
         name="Demo Classic",
-        show_type_id=uuid.uuid4(),
         start_date=date(2027, 5, 15),
         end_date=date(2027, 5, 17),
         status="PUBLISHED",

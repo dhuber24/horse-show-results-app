@@ -26,6 +26,7 @@ import MoveInSummary, { hasMoveInSummary } from './MoveInSummary';
 import { periodWindow, type StallPeriod } from '@/lib/stall-periods';
 import { classEntryText, signupDeadlineText } from '@/lib/registration-window';
 import { hashOrName } from '@/lib/class-number';
+import { breedCode, breedLabel } from '@/lib/show-breed-association';
 
 export type ShowbillClassRow = {
   /** Optional so a caller building rows by hand still type-checks; without it
@@ -412,11 +413,9 @@ export default function ShowbillDocument({
         {show.venue && (
           <p className="text-sm mt-0.5" style={{ color: 'var(--text-deep)' }}>{show.venue}</p>
         )}
-        {(show.show_type_code || clubs.length > 0) && (
-          <p className="text-xs mt-2 font-mono font-semibold" style={{ color: 'var(--accent)' }}>
-            {[show.show_type_code, ...clubs.map((c) => c.code)].filter(Boolean).join(' · ')}
-          </p>
-        )}
+        <p className="text-xs mt-2 font-mono font-semibold" style={{ color: 'var(--accent)' }}>
+          {[breedCode(show), ...clubs.map((c) => c.code)].join(' · ')}
+        </p>
       </header>
 
       <Section title="The show">
@@ -446,18 +445,7 @@ export default function ShowbillDocument({
             </Fact>
           )}
           {show.venue && <Fact label="Location">{show.venue}</Fact>}
-          <Fact label="Show type">
-            {show.show_type_name
-              ? `${show.show_type_name}${show.show_type_code ? ` (${show.show_type_code})` : ''}`
-              : (show.show_type_code ?? 'Open')}
-          </Fact>
-          {show.affiliations?.length > 0 && (
-            <Fact label="Approved by">
-              {show.affiliations.map((a: { show_type_code: string; show_type_name?: string }) =>
-                a.show_type_name ? `${a.show_type_name} (${a.show_type_code})` : a.show_type_code,
-              ).join(', ')}
-            </Fact>
-          )}
+          <Fact label="Breed association">{breedLabel(show)}</Fact>
           {clubs.length > 0 && (
             <Fact label="Sanctioned by">
               <ul className="space-y-0.5">

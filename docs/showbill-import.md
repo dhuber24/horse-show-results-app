@@ -149,7 +149,7 @@ one of the two notes.
 
 | Read and created | Said in the notes |
 | --- | --- |
-| Show name, dates, entry deadline, breed association (show type), APHA/AQHA show numbers, APHA zone | Show officials (managers, secretaries, stewards) and their contacts — office notes; the app does not create logins from a bill |
+| Show name, dates, entry deadline, breed association (none is Open), APHA/AQHA show numbers, APHA zone | Show officials (managers, secretaries, stewards) and their contacts — office notes; the app does not create logins from a bill |
 | Venue, when one on file has exactly its name; otherwise as the person finds or adds it | Awards and hi-point prizes, sponsors, refund and scratch policy, arrival and grounds rules — show notes |
 | Judges, as the person settles them on the confirm page | |
 | Club sanctioning and each club's separate fee | |
@@ -312,11 +312,11 @@ overrule, and the screen says what each was matched on.
 
 | Thing on the bill | Matched to | Rule |
 | --- | --- | --- |
-| Breed association | `show_types` | By code |
+| Breed association | `associations` (breed rows) | By code; none matched, or none named, is an Open show (migration 236) |
 | Venue | `venues` | Normalised name; where two venues share a name, the city too |
 | Judge | `judges` | First and last name, normalised. **One** exact match is suggested; several people of one name are all offered and none picked; a same-surname judge is a candidate, never a suggestion |
 | Judge's cards | `associations` | By code; used only for a judge being **created** |
-| Club | `associations` (club rows) | Code, then name. The breed body listed among the clubs is flagged and left out — it is the show type named twice |
+| Club | `associations` (club rows) | Code, then name. The breed association listed among the clubs is flagged and left out — it is the show's breed association named twice |
 | Class discipline | the classifier (`rules/disciplines.py`) | See below |
 
 **A registry judge's cards are not edited from here.** The registry is shared

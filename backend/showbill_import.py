@@ -52,6 +52,7 @@ from sqlalchemy import func, select, update
 from division_names import division_key
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from breed_associations import require_breed
 from models import (
     Association,
     ClassSanctioning,
@@ -71,7 +72,6 @@ from models import (
     ShowSanctioning,
     ShowSecretary,
     ShowStallPeriod,
-    ShowType,
     SidePot,
     SidePotClass,
     Venue,
@@ -292,7 +292,6 @@ def class_fee_cents(amount_cents: int, per_judge: bool, judge_count: int) -> int
 def prepare_draft(
     extracted: dict[str, Any],
     *,
-    show_types: Iterable[Any],
     associations: Iterable[Any],
     judges: Iterable[Any],
     venues: Iterable[Any],
@@ -303,13 +302,21 @@ def prepare_draft(
     can show what the bill said next to what the app will do with it.
     """
     show = extracted.get("show") or {}
-    type_rows = list(show_types)
     assoc_rows = list(associations)
     judge_rows = list(judges)
     clubs_by_id = {a.id: a for a in assoc_rows if a.association_type == "club"}
 
+    # The breed association the bill names, matched on its code; none is Open
+    # (migration 236).
     breed = show.get("breed_association")
-    show_type_id = next((t.id for t in type_rows if breed and t.code.upper() == breed.upper()), None)
+    breed_association_id = next(
+        (
+            a.id
+            for a in assoc_rows
+            if breed and a.association_type == "breed" and a.code.upper() == breed.upper()
+        ),
+        None,
+    )
 
     resolved_judges = []
     for judge in extracted.get("judges") or []:
@@ -322,7 +329,7 @@ def prepare_draft(
         resolved_judges.append(match)
 
     # Only clubs. A bill that lists "APHA" among its sanctioning bodies is
-    # naming the breed body again, which is the show type, not an overlay.
+    # naming the breed body again, which the show runs under, not an overlay.
     resolved_clubs = []
     club_id_by_code: dict[str, Any] = {}
     for club in extracted.get("clubs") or []:
@@ -358,7 +365,7 @@ def prepare_draft(
         )
 
     return {
-        "show_type_id": show_type_id,
+        "breed_association_id": breed_association_id,
         "venue_id": match_venue(show.get("venue_name"), show.get("venue_city"), venues),
         "judges": resolved_judges,
         "clubs": resolved_clubs,
@@ -730,9 +737,8 @@ async def apply_import(
 
     _reject(apply_problems(body) + fee_problems(body))
 
-    show_type = await db.get(ShowType, body.show.show_type_id)
-    if show_type is None:
-        _reject(["Pick the show's breed association (or Open)."])
+    # None is an Open show (migration 236).
+    breed_association = await require_breed(db, body.show.breed_association_id)
 
     problems: list[str] = []
 
@@ -829,7 +835,7 @@ async def apply_import(
     show = Show(
         name=s.name.strip(),
         venue_id=venue_id,
-        show_type_id=s.show_type_id,
+        breed_association_id=s.breed_association_id,
         start_date=s.start_date,
         end_date=s.end_date,
         entry_deadline=s.entry_deadline,
@@ -924,10 +930,10 @@ async def apply_import(
     from routers.classes import _create_classes_auto_routed
 
     # A class code is the breed body's catalog identifier (`class_associations`
-    # keys it on the show type). An Open show has no breed body to hold one
-    # against, so a code printed on an Open bill is left off rather than filed
-    # under OPEN, where nothing would ever read it.
-    keeps_codes = show_type.code != "OPEN"
+    # keys it on the breed association). An Open show has no breed body to hold
+    # one against, so a code printed on an Open bill is left off rather than
+    # filed where nothing would ever read it.
+    keeps_codes = breed_association is not None
     by_day: dict[date, list[Any]] = {}
     for cls in body.classes:
         by_day.setdefault(cls.class_date, []).append(cls)
@@ -957,7 +963,7 @@ async def apply_import(
         created = await _create_classes_auto_routed(
             show_id=show.id,
             items=items,
-            show_type_id=show.show_type_id,
+            breed_association_id=show.breed_association_id,
             class_date=day,
             db=db,
         )
@@ -1123,7 +1129,6 @@ async def apply_import(
 
 async def resolve_read(db: AsyncSession, extracted: dict[str, Any]) -> dict[str, Any]:
     """`prepare_draft` against what the app holds now."""
-    show_types = (await db.execute(select(ShowType))).scalars().all()
     associations = (
         await db.execute(select(Association).where(Association.is_active.is_(True)))
     ).scalars().all()
@@ -1131,7 +1136,6 @@ async def resolve_read(db: AsyncSession, extracted: dict[str, Any]) -> dict[str,
     venues = (await db.execute(select(Venue))).scalars().all()
     return prepare_draft(
         extracted,
-        show_types=show_types,
         associations=associations,
         judges=judges,
         venues=venues,
@@ -1209,7 +1213,7 @@ async def create_show_from_read(
         row.extracted,
         resolved,
         name=start.name,
-        show_type_id=start.show_type_id,
+        breed_association_id=start.breed_association_id,
         start_date=start.start_date,
         end_date=start.end_date,
         judge_choices=[c.model_dump(exclude_none=True) for c in start.judges],
