@@ -31,9 +31,8 @@ def horse_registration_flags(
     """What is missing from this horse's papers for this show, as warnings.
 
     `associations` is `(association_id, code)` pairs for the bodies the show
-    runs under -- the same list the membership checklist item is built from, so
-    the exhibitor's card and the horse's papers are judged against one set of
-    associations rather than two that can drift.
+    runs under, less any that give numbers to nobody
+    (`show_associations.registration_associations`).
 
     `registered_association_ids` lets a caller that has already loaded every
     horse's registrations in one query pass them in; without it the horse's own

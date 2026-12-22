@@ -48,15 +48,13 @@ from models import (
     ShowRegistrationMembership,
     ShowRegistrationProfile,
 )
-from membership_cards import copy_card
+from membership_cards import copy_type_and_card
 
-#: The contact details, date of birth, rider status (migration 229) and
-#: emergency contact the details step asks for. `full_name` is not here on
-#: purpose: it belongs to the account and prints on everything, and the details
-#: step never had a box for it.
+#: The contact details, date of birth and emergency contact the details step
+#: asks for. `full_name` is not here on purpose: it belongs to the account and
+#: prints on everything, and the details step never had a box for it.
 DETAIL_FIELDS = (
     "date_of_birth",
-    "rider_status",
     "phone",
     "address",
     "city",
@@ -213,8 +211,9 @@ def take_memberships(copy, profile_registrations: Iterable) -> None:
         association = getattr(reg, "association", None)
         if association is not None:
             row.association = association
-        # And the card they hold (migration 230), with its year (232), the same way.
-        copy_card(row, reg)
+        # And its type and rider card, with the card's own date (migration
+        # 233), the same way.
+        copy_type_and_card(row, reg)
         copy.memberships.append(row)
     copy.memberships_saved_at = _now()
 

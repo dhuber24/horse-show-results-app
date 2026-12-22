@@ -270,30 +270,40 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Do I need my Coggins and memberships on file before I can enter?',
         a: [
           'No. Missing or expiring health papers and association memberships are flagged for the show office, never used to refuse your entry. Bring them to the show and the office will check them at the desk.',
-          'Uploading papers and adding your membership numbers ahead of time saves you a stop at the counter.',
+          'Uploading papers and adding your memberships ahead of time saves you a stop at the counter.',
         ],
       },
       {
         id: 'membership-card',
-        q: 'Do I have to pick a card when I add a membership?',
+        q: 'What is the difference between my membership and my rider card?',
         a: [
-          'No. The card is optional, because plenty of shows don\'t ask for one: an open show, or grade horses. If you hold a card, pick the one the association issued you. For AQHA, APHA, PtHA, ApHC and NRHA it comes from that association\'s own list, so the show office sees the exact card: an APHA Amateur Walk-Trot, not just Amateur. For any other association you can type it in.',
-          'Most cards are good for as long as their membership is. APHA\'s show cards and AQHA\'s Level 1 cards run for a calendar year instead, so for those you also say which year (see below). If you renew onto a different card, or no longer hold one, change it on the membership under [My Account](/profile?tab=memberships).',
+          'Your membership is what makes you a member, such as an APHA Individual or an AQHA General membership. A rider card is what you buy on top of it to show in a division: an Amateur, a Non Pro, a Novice Youth. You have one rider card with each association, so picking another one replaces it.',
+          'Rider cards are optional, because plenty of shows don\'t ask for one: an open show, or grade horses. For AQHA, APHA, PtHA, ApHC, NRHA, NSBA and FQHR you pick the card from that association\'s own list, so the show office sees the exact one: an APHA Amateur Walk-Trot, not just Amateur. For any other association you can type it in.',
+          'To change or remove your card, open the membership under [My Account](/profile?tab=memberships) and press Change beside the card.',
+        ],
+      },
+      {
+        id: 'membership-number',
+        q: 'My association doesn\'t give its members a number. What do I put for the membership ID?',
+        a: [
+          'Leave it blank. WSCA, MNSPHC and the saddle clubs don\'t number their members, so with those the membership ID is optional and the show office sees you as a member without one. If you typed something in just to get past the box, open the membership under [My Account](/profile?tab=memberships), press Change and clear it.',
+          'The breed associations each give you a number, so with those the ID is needed.',
         ],
       },
       {
         id: 'card-year',
-        q: 'Why does my card ask which year it is for?',
+        q: 'Why does my rider card have a different expiry date from my membership?',
         a: [
-          'Some cards run January 1 to December 31, separate from the membership they sit on: APHA\'s Amateur, Novice Amateur, Amateur Walk-Trot, Youth, Novice Youth and Youth Walk-Trot cards, and AQHA\'s Level 1 Amateur and Level 1 Youth. Your membership can run to June while the card ends on December 31, so the show office needs to see the card\'s year, not just the membership\'s date.',
-          'Pick the year printed on your card. When you renew it for the new year, change the year under [My Account](/profile?tab=memberships), on the membership\'s Change card.',
+          'Because many associations end the two on different days. APHA, PtHA and ApHC rider cards, and AQHA\'s Level 1 cards, are good through December 31 of the year they are for, even when your membership runs into the next year. FQHR\'s cards run from the day each was issued. AQHA\'s Amateur and NRHA\'s Non Pro and Professional go with the membership, so those need no date of their own.',
+          'Pick the card and the form asks for the right thing. When you renew one, open the membership under [My Account](/profile?tab=memberships), press Change beside the card and give its new date.',
         ],
       },
       {
         id: 'life-membership',
         q: 'I have a life membership. What do I put for the expiry date?',
         a: [
-          'Nothing. Tick Life beside the expiry date when you add the membership, or under Change expiry on one you already have. A life membership never lapses, and the show office sees it as one.',
+          'Nothing. Tick Life beside the expiry date when you add the membership, or open one you already have and press Change. A life membership never lapses, and the show office sees it as one.',
+          'One thing still has a date: most rider cards have to be renewed on a life membership, so give your card its own date.',
         ],
       },
       {

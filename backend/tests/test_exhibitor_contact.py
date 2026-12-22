@@ -205,7 +205,7 @@ def test_the_office_edit_never_names_the_sign_in_address():
     counter. Nothing in the update reaches `users.email`, which is a login."""
     assert set(ExhibitorContactUpdate.model_fields) == {
         "email", "phone", "address", "city", "state", "zip",
-        "guardian_name", "guardian_phone", "date_of_birth", "rider_status",
+        "guardian_name", "guardian_phone", "date_of_birth",
     }
     # Everything optional: the office may save a phone number and nothing else.
     assert ExhibitorContactUpdate.model_validate({"phone": "555-0100"}).model_dump(

@@ -18,7 +18,6 @@ import {
   longDate,
   pickTab,
   requirementParts,
-  statusesSummary,
   type AgeBasis,
 } from './show-rules';
 
@@ -77,43 +76,6 @@ describe('entryRequirementsSummary', () => {
         divisions: [division('Open', null)],
       }),
     ).toBe('No division asks for anything; the desk checks no cards or papers.');
-  });
-});
-
-describe('statusesSummary', () => {
-  it('counts the divisions that let in only some rider statuses', () => {
-    expect(statusesSummary([{ rider_statuses: null }, { rider_statuses: ['youth', 'amateur', 'open'] }])).toBe(
-      'Every division is open to every rider status',
-    );
-    expect(statusesSummary([{ rider_statuses: ['amateur'] }])).toBe('The division lets in only some rider statuses');
-    expect(statusesSummary([{ rider_statuses: ['amateur'] }, { rider_statuses: null }])).toBe(
-      '1 of 2 divisions lets in only some rider statuses',
-    );
-  });
-
-  it('counts a division that limits rider status as asking for something', () => {
-    expect(
-      entryRequirementsSummary({
-        requires_membership_card_check: false,
-        requires_registration_papers_check: false,
-        divisions: [
-          {
-            id: 'am',
-            name: 'Amateur',
-            label: 'Amateur',
-            age_min: null,
-            age_max: null,
-            age_as_of: 'date',
-            age_date_month: 1,
-            age_date_day: 1,
-            age_date_year_before: false,
-            requires_relationship_to_owner: false,
-            attestation_text: null,
-            rider_statuses: ['amateur'],
-          },
-        ],
-      }),
-    ).toBe('1 division asks for something; the desk checks no cards or papers.');
   });
 });
 

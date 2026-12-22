@@ -7,8 +7,7 @@ export default function NewShowTypePage() {
       <div>
         <Breadcrumbs crumbs={[
           { label: 'Admin', href: '/admin' },
-          { label: 'Shows', href: '/admin/shows' },
-          { label: 'Show Types', href: '/admin/shows/types' },
+          { label: 'Breed Associations', href: '/admin/breed-associations' },
           { label: 'New Show Type' },
         ]} />
         <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>Add Show Type</h1>

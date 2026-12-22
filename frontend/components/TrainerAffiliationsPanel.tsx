@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useProfilePaths } from '@/app/profile/profile-subject';
 
 interface Association { id: string; code: string; name: string; }
 
@@ -51,6 +52,7 @@ interface Props {
 }
 
 export default function TrainerAffiliationsPanel({ initialAffiliations }: Props) {
+  const paths = useProfilePaths();
   const [affiliations, setAffiliations] = useState<Affiliation[]>(initialAffiliations);
   const [associations, setAssociations] = useState<Association[]>([]);
   const [form, setForm] = useState<{
@@ -85,7 +87,7 @@ export default function TrainerAffiliationsPanel({ initialAffiliations }: Props)
     }
     setSaving(true);
     setError(null);
-    const res = await fetch('/api/trainers/me/registrations', {
+    const res = await fetch(paths.trainerRegistrations, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -129,7 +131,7 @@ export default function TrainerAffiliationsPanel({ initialAffiliations }: Props)
     } else {
       body.expires_at = editForm.expires_at;
     }
-    const res = await fetch(`/api/trainers/me/registrations/${editingId}`, {
+    const res = await fetch(`${paths.trainerRegistrations}/${editingId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -145,7 +147,7 @@ export default function TrainerAffiliationsPanel({ initialAffiliations }: Props)
   };
 
   const handleDelete = async (id: string) => {
-    const res = await fetch(`/api/trainers/me/registrations/${id}`, { method: 'DELETE' });
+    const res = await fetch(`${paths.trainerRegistrations}/${id}`, { method: 'DELETE' });
     if (res.ok || res.status === 204) {
       setAffiliations((prev) => prev.filter((a) => a.id !== id));
       setConfirmDeleteId(null);

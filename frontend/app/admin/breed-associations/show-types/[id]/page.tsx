@@ -11,8 +11,7 @@ export default async function EditShowTypePage({ params }: { params: Promise<{ i
       <div>
         <Breadcrumbs crumbs={[
           { label: 'Admin', href: '/admin' },
-          { label: 'Shows', href: '/admin/shows' },
-          { label: 'Show Types', href: '/admin/shows/types' },
+          { label: 'Breed Associations', href: '/admin/breed-associations' },
           { label: showType?.name ?? 'Edit Show Type' },
         ]} />
         <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>Edit Show Type</h1>

@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { coatDescription } from '@/lib/horse-coat';
+import { useProfilePaths } from './profile-subject';
 
 interface TrainerHorse {
   id: string;
@@ -15,6 +16,7 @@ interface TrainerHorse {
 }
 
 export default function TrainerHorsesPanel({ horses: initialHorses }: { horses: TrainerHorse[] }) {
+  const paths = useProfilePaths();
   const [horses, setHorses] = useState<TrainerHorse[]>(initialHorses);
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const [removingId, setRemovingId] = useState<string | null>(null);
@@ -23,7 +25,7 @@ export default function TrainerHorsesPanel({ horses: initialHorses }: { horses: 
   const handleRemove = async (horseId: string) => {
     setError(null);
     setRemovingId(horseId);
-    const res = await fetch(`/api/trainers/me/horses/${horseId}`, { method: 'DELETE' });
+    const res = await fetch(paths.trainerHorse(horseId), { method: 'DELETE' });
     setRemovingId(null);
     if (res.ok || res.status === 204) {
       setHorses((prev) => prev.filter((h) => h.id !== horseId));

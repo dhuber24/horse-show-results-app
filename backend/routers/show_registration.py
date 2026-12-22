@@ -66,7 +66,7 @@ from uuid import UUID
 from typing import Optional
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -142,7 +142,6 @@ from horse_rider_rules import (
 from dependencies import INTERNAL_API_KEY, require_authenticated, safe_uuid
 from models import (
     Association,
-    AssociationCard,
     Class,
     ClassAssociation,
     Entry,
@@ -166,8 +165,7 @@ from routers.futurities import load_billable_futurities, missing_horse_details
 from routers.people import _exhibitor_reg_out, _member_number, _require_expiry_for_breed
 from routers.horse_documents import health_by_horse
 from division_ages import age_breach, age_reason
-from rider_status import limits_status, show_limits_status, status_breach, status_reason
-from membership_cards import resolve_card, resolve_card_year, set_card
+from membership_cards import resolve_card, resolve_type, set_card, set_type
 from membership_terms import changed_dates, new_dates
 from division_requirements import (
     RELATIONSHIP_OPTIONS,
@@ -224,10 +222,8 @@ from schemas import (
     EntryOut,
     ExhibitorRegistrationCreate,
     ExhibitorRegistrationUpdate,
-    RiderStatus,
     StallCheckOut,
     TeamReplace,
-    blank_status,
 )
 from club_points import save_team_clubs, seat_clubs_for
 from teams import (
@@ -581,8 +577,6 @@ async def _profile_status(
         # to be answerable for them, and a birthday the week before the show
         # means they sign for themselves.
         as_of=show.start_date,
-        # Asked before sign-up where a division lets in only some statuses.
-        rider_status_required=await show_limits_status(db, show.id),
     )
     missing = missing_blocking(checklist)
     return {
@@ -1080,9 +1074,6 @@ class RegistrationDetailsBody(BaseModel):
     would be one it could never have been prefilled with."""
 
     date_of_birth: Optional[date] = None
-    # Left out, the show's answer stands: a form from before migration 229
-    # sends none, and must not clear one.
-    rider_status: Optional[RiderStatus] = None
     phone: Optional[str] = Field(default=None, max_length=30)
     address: Optional[str] = Field(default=None, max_length=200)
     city: Optional[str] = Field(default=None, max_length=100)
@@ -1092,8 +1083,6 @@ class RegistrationDetailsBody(BaseModel):
     emergency_contact_phone: Optional[str] = Field(default=None, max_length=30)
     parent_guardian_name: Optional[str] = Field(default=None, max_length=200)
     parent_guardian_phone: Optional[str] = Field(default=None, max_length=30)
-
-    _blank_status = field_validator("rider_status", mode="before")(blank_status)
 
 
 def _check_internal_key(x_api_key: str) -> None:
@@ -1123,8 +1112,6 @@ async def save_registration_details(
     values = body.model_dump()
 
     copy = await load_copy(show.id, exhibitor.id, db)
-    if "rider_status" not in body.model_fields_set:
-        values["rider_status"] = ShowExhibitorView(exhibitor, copy).rider_status
     if owns_details(copy) or not details_match(values, exhibitor):
         copy = copy or await get_or_create_copy(show.id, exhibitor.id, db)
         take_details(copy, exhibitor)
@@ -1356,8 +1343,8 @@ async def add_registration_membership(
         raise HTTPException(422, "Association not found")
     is_life, expires_at = new_dates(body.is_life, body.expires_at)
     await _require_expiry_for_breed(body.association_id, expires_at, db, is_life)
-    card, card_name = await resolve_card(db, body.association_id, body.card_id, body.card_name)
-    card_year = resolve_card_year(card, body.card_year)
+    membership_type = await resolve_type(db, body.association_id, body.membership_type_id)
+    card = await resolve_card(db, body.association_id, body.rider_card)
 
     copy = await get_or_create_copy(show.id, exhibitor.id, db)
     take_memberships(copy, exhibitor.registrations or [])
@@ -1372,7 +1359,8 @@ async def add_registration_membership(
         expires_at=expires_at,
         is_life=is_life,
     )
-    set_card(row, card, card_name, card_year)
+    set_type(row, membership_type)
+    set_card(row, card)
     copy.memberships.append(row)
     await db.commit()
     return await _membership_out(show.id, exhibitor.id, body.association_id, db)
@@ -1387,9 +1375,9 @@ async def update_registration_membership(
     x_user_id: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """Correct a membership on this show's registration -- usually supplying the
-    expiry a breed row was filed without, or the card (migration 230). The
-    profile's row is not touched."""
+    """Correct a membership on this show's registration: its number, its date or
+    type, or the rider card on it, each on the terms the profile's own edit is
+    (`people.update_exhibitor_registration`). The profile's row is not touched."""
     _check_internal_key(x_api_key)
     show = await _load_registration_show_or_403(show_id, db)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(x_user_id), db)
@@ -1400,12 +1388,13 @@ async def update_registration_membership(
         raise HTTPException(404, "Membership not found")
 
     fields = body.model_dump(exclude_unset=True)
-    card_sent = "card_id" in fields or "card_name" in fields
-    if card_sent:
-        card, card_name = await resolve_card(
-            db, association_id, fields.get("card_id"), fields.get("card_name")
-        )
-        card_year = resolve_card_year(card, fields.get("card_year"))
+    type_sent = "membership_type_id" in fields
+    if type_sent:
+        membership_type = await resolve_type(db, association_id, fields["membership_type_id"])
+    if "member_number" in fields:
+        number = await _member_number(association_id, fields["member_number"], db)
+    if "rider_card" in fields:
+        card = await resolve_card(db, association_id, body.rider_card)
 
     copy = copy or await get_or_create_copy(show.id, exhibitor.id, db)
     take_memberships(copy, exhibitor.registrations or [])
@@ -1417,16 +1406,14 @@ async def update_registration_membership(
     dates = changed_dates(row, fields)
     if dates is not None:
         await _require_expiry_for_breed(association_id, dates[1], db, dates[0])
-    if fields.get("member_number") is not None:
-        row.member_number = fields["member_number"].strip()
+    if "member_number" in fields:
+        row.member_number = number
     if dates is not None:
         row.is_life, row.expires_at = dates
-    if card_sent:
-        set_card(row, card, card_name, card_year)
-    elif "card_year" in fields:
-        # A copy just taken may hold its card by id alone (`copy_card`).
-        held = row.card or (await db.get(AssociationCard, row.card_id) if row.card_id else None)
-        row.card_year = resolve_card_year(held, fields["card_year"])
+    if type_sent:
+        set_type(row, membership_type)
+    if "rider_card" in fields:
+        set_card(row, card)
     await db.commit()
     return await _membership_out(show.id, exhibitor.id, association_id, db)
 
@@ -1831,7 +1818,8 @@ async def preview_registration(
     exhibitor = await _load_exhibitor_for_user(safe_uuid(user_id), db)
     # The bodies this show runs under. The same list the membership checklist
     # is built from, so the exhibitor's card and the horse's papers are judged
-    # against one set of associations rather than two that can drift apart.
+    # against one set of associations rather than two that can drift apart --
+    # less WSCA and MNSPHC, which number nothing, horses included.
     # Only while the show's rules check registration papers: once the office
     # has turned that off, a missing number is not GaitDesk's to flag.
     association_pairs = await registration_associations(show, db)
@@ -2073,12 +2061,6 @@ async def preview_registration(
                 # to count from (`division_ages`) -- or None. The picker greys
                 # the class out with it; the POST refuses the same entry.
                 "age_refusal": age_reason(c.division, view.date_of_birth, show.start_date),
-                # The same for a division that lets in only some rider
-                # statuses (`rider_status`): this rider's is not one of them,
-                # or they have none. Greyed out and refused alike.
-                "status_refusal": (
-                    status_reason(c.division, view.rider_status) if limits_status(c.division) else None
-                ),
                 # A class this rider's entries rule out under the show's class
                 # conflicts (migration 228) -- those that follow the rider; one
                 # that follows a horse waits for the horse, at the POST.
@@ -2467,16 +2449,6 @@ async def register_for_show(
         age = age_breach(cls.division, date_of_birth, show.start_date, class_label=class_label(cls), you=True)
         if age is not None:
             breaches.append(age)
-        # And the rider statuses it lets in, where it lets in only some.
-        if limits_status(cls.division):
-            status = status_breach(
-                cls.division,
-                ShowExhibitorView(exhibitor, copy).rider_status,
-                class_label=class_label(cls),
-                you=True,
-            )
-            if status is not None:
-                breaches.append(status)
         if breaches:
             raise horse_rider_refusal(cls.id, breaches, desk=False)
 

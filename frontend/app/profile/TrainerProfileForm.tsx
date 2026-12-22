@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import SectionHeader from '@/components/SectionHeader';
 import { listingProblem } from '@/lib/trainer-registry';
 import { errorMessage } from '@/lib/api-error';
+import { useProfilePaths } from './profile-subject';
 
 export interface TrainerProfile {
   id: string;
@@ -98,6 +99,7 @@ function isCurrentBackground(value: string | null): boolean {
 
 export default function TrainerProfileForm({ trainer, disciplines }: Props) {
   const router = useRouter();
+  const paths = useProfilePaths();
 
   const [form, setForm] = useState({
     zip_code: trainer?.zip_code ?? '',
@@ -158,7 +160,8 @@ export default function TrainerProfileForm({ trainer, disciplines }: Props) {
 
     setSaving(true);
     setMessage(null);
-    const privateEmailChanged = form.private_email !== originalPrivateEmail;
+    // An admin changes the login email without the trainer's password.
+    const privateEmailChanged = form.private_email !== originalPrivateEmail && !paths.isAdmin;
 
     const body: Record<string, unknown> = {
       first_name: form.first_name.trim(),
@@ -194,7 +197,7 @@ export default function TrainerProfileForm({ trainer, disciplines }: Props) {
       body.clear_background_check_expires_at = true;
     }
 
-    const res = await fetch('/api/trainers/me', {
+    const res = await fetch(paths.trainerProfile, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
@@ -240,7 +243,7 @@ export default function TrainerProfileForm({ trainer, disciplines }: Props) {
               >
                 <input type="email" value={form.public_email} onChange={(e) => update('public_email', e.target.value)} maxLength={200} className={inputClass} style={inputStyle} />
               </Field>
-              {form.private_email !== originalPrivateEmail && (
+              {form.private_email !== originalPrivateEmail && !paths.isAdmin && (
                 <Field label="Current Password" hint="Required to change your private email">
                   <input
                     type="password"
@@ -278,13 +281,23 @@ export default function TrainerProfileForm({ trainer, disciplines }: Props) {
               A Basic listing shows your name, business, disciplines and town;{' '}
               {trainer.is_pro ? 'you’re on Pro, so everything here is shown.' : 'the rest of this section is shown on Pro.'}{' '}
               Your headshot, bio, website, socials, photos, videos and rates are on{' '}
-              <Link href="/profile/registry/pro-profile" className="underline" style={{ color: 'var(--accent)' }}>
-                your Pro profile
-              </Link>
-              {' · '}
-              <Link href="/profile/registry" className="underline" style={{ color: 'var(--accent)' }}>
-                {trainer.is_pro ? 'Your plan' : 'Plans'}
-              </Link>
+              {paths.isAdmin ? (
+                // The Pro profile and plan pages are the trainer's own; an
+                // admin manages Pro from the registry's trainer page.
+                <Link href={`/admin/trainers/${trainer.id}`} className="underline" style={{ color: 'var(--accent)' }}>
+                  their Pro profile (admin trainer page)
+                </Link>
+              ) : (
+                <>
+                  <Link href="/profile/registry/pro-profile" className="underline" style={{ color: 'var(--accent)' }}>
+                    your Pro profile
+                  </Link>
+                  {' · '}
+                  <Link href="/profile/registry" className="underline" style={{ color: 'var(--accent)' }}>
+                    {trainer.is_pro ? 'Your plan' : 'Plans'}
+                  </Link>
+                </>
+              )}
               {trainer.is_public && (
                 <>
                   {' · '}

@@ -38,7 +38,6 @@ def company_division(name, **over):
         requires_relationship_to_owner=False,
         attestation_text=None,
         required_card=None,
-        rider_statuses=None,
     )
     values.update(over)
     return SimpleNamespace(**values)
@@ -61,7 +60,6 @@ def show_division(name, **over):
         requires_relationship_to_owner=False,
         attestation_text=None,
         required_card=None,
-        rider_statuses=None,
     )
     values.update(over)
     return SimpleNamespace(**values)
@@ -121,7 +119,6 @@ def test_a_new_division_of_the_same_name_takes_its_requirements_and_ages():
     org = company_division(
         "Amateur", age_min=19, requires_relationship_to_owner=True,
         attestation_text="I am an amateur.", required_card="Amateur",
-        rider_statuses=["amateur"],
     )
     mine = show_division("amateur")
     adopt(company_divisions=[org], show_divisions=[mine], new_division_ids=[mine.id])
@@ -129,8 +126,6 @@ def test_a_new_division_of_the_same_name_takes_its_requirements_and_ages():
     assert mine.requires_relationship_to_owner is True
     assert mine.attestation_text == "I am an amateur."
     assert mine.required_card == "Amateur"
-    # Which rider statuses may enter comes with it (migration 229).
-    assert mine.rider_statuses == ["amateur"]
 
 
 def test_how_ages_are_counted_comes_with_it_even_onto_ages_from_a_bill():
@@ -321,7 +316,6 @@ def test_a_save_writes_only_the_parts_of_the_age_rule_it_sends():
     set_age_rule(mine, DivisionRequirementsIn(id=mine.id))
     assert age_rule_out(mine) == {
         "age_as_of": "show_day", "age_date_month": 6, "age_date_day": 30, "age_date_year_before": False,
-        "rider_statuses": None,
     }
     sent = DivisionRequirementsIn(
         id=mine.id, age_as_of="date", age_date_month=12, age_date_day=1, age_date_year_before=True,
@@ -329,7 +323,6 @@ def test_a_save_writes_only_the_parts_of_the_age_rule_it_sends():
     set_age_rule(mine, sent)
     assert age_rule_out(mine) == {
         "age_as_of": "date", "age_date_month": 12, "age_date_day": 1, "age_date_year_before": True,
-        "rider_statuses": None,
     }
 
 

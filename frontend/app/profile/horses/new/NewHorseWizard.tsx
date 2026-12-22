@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import AddHorseWizard from '../../AddHorseWizard';
 import { MyHorse } from '../../horse-shared';
 import { safeNextPath } from '@/lib/safe-next';
+import { useProfilePaths } from '../../profile-subject';
 
 interface Props {
   exhibitorId: string;
@@ -53,8 +54,9 @@ export default function NewHorseWizard({
   nextPath, showId,
 }: Props) {
   const router = useRouter();
+  const paths = useProfilePaths();
 
-  const destination = safeNextPath(nextPath) ?? '/profile?tab=horses';
+  const destination = safeNextPath(nextPath) ?? paths.horsesTab;
   const goBack = async (horse?: MyHorse) => {
     if (horse && showId) {
       await fetch(`/api/shows/${encodeURIComponent(showId)}/register/horses`, {

@@ -22,7 +22,6 @@ import {
 import type { Desk, DeskClass, DeskExhibitor, DeskFuturity, DeskSidePot, ProfileHorse } from './types';
 import { warningLines, type SavedEntry } from '@/lib/association-warnings';
 import { ageMismatch } from '@/lib/division-ages';
-import { statusMismatch } from '@/lib/rider-status';
 import { formatMoney } from '@/lib/financials';
 import { horseRiderRefusal, ridesSeveralHorses } from '@/lib/horse-rider-rules';
 import { STATEMENT_KIND } from '@/lib/relationship-options';
@@ -538,16 +537,10 @@ export default function AddEntryForm({
           ? 'Pick the futurity category, or untick the enrollment'
           : null;
 
-  // The pinned class's rider ages and rider statuses, for whoever is picked
-  // to enter it.
+  // The pinned class's rider ages, for whoever is picked to enter it.
   const pickedOutsideAges =
     cls && person
-      ? [
-          ageMismatch(cls.age_rule, person.contact?.date_of_birth, person.exhibitor_name, cls.division_name),
-          statusMismatch(cls.status_rule, person.contact?.rider_status, person.exhibitor_name, cls.division_name),
-        ]
-          .filter(Boolean)
-          .join(' ') || null
+      ? ageMismatch(cls.age_rule, person.contact?.date_of_birth, person.exhibitor_name, cls.division_name)
       : null;
 
   const count = targetClasses.length;
@@ -820,22 +813,15 @@ export default function AddEntryForm({
                 {dayClasses.map((c) => {
                   const on = ticked.includes(c.id);
                   // Outside the division's rider ages, or no date of birth to
-                  // count them from -- or a rider status it does not let in, or
-                  // none on file: greyed out with the reason, and still
+                  // count them from: greyed out with the reason, and still
                   // tickable -- the press is refused, and the office may enter
                   // them anyway.
-                  const ageNote =
-                    [
-                      ageMismatch(c.age_rule, exhibitor.contact?.date_of_birth, exhibitor.exhibitor_name, c.division_name),
-                      statusMismatch(
-                        c.status_rule,
-                        exhibitor.contact?.rider_status,
-                        exhibitor.exhibitor_name,
-                        c.division_name,
-                      ),
-                    ]
-                      .filter(Boolean)
-                      .join(' ') || null;
+                  const ageNote = ageMismatch(
+                    c.age_rule,
+                    exhibitor.contact?.date_of_birth,
+                    exhibitor.exhibitor_name,
+                    c.division_name,
+                  );
                   // The only rows left that they are already in are pattern
                   // classes with another horse. Say so, or the entry reads
                   // as the filter having missed one.

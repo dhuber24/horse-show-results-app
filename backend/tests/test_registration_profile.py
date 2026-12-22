@@ -43,7 +43,6 @@ def _profile(**overrides):
         user=None,
         registrations=[],
         date_of_birth=date(1990, 4, 2),
-        rider_status="amateur",
         phone="555-0100",
         address="1 Barn Rd",
         city="Fargo",

@@ -86,8 +86,8 @@ export default function MembershipsStep({
         onRegistrationsChanged={() => router.refresh()}
       />
 
-      {/* The card each membership carries is picked on it (migration 230):
-          there is no separate Competition Cards list to send anybody to.
+      {/* The rider card is given on the membership it belongs to (migrations 230,
+          233): there is no separate Competition Cards list to send anybody to.
           Continuing is the section's own Next button below. */}
     </div>
   );

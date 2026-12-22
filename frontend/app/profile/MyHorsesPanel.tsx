@@ -7,6 +7,7 @@ import ApprovalLinkCallout from '@/components/ApprovalLinkCallout';
 import HorseAccessRequestsPanel from '@/components/HorseAccessRequestsPanel';
 import HorseTransferControl from './HorseTransferControl';
 import { coatDescription } from '@/lib/horse-coat';
+import { useProfilePaths } from './profile-subject';
 import {
   Association,
   HorseDocumentBrief,
@@ -131,6 +132,7 @@ function readinessFlags(horse: MyHorse, isOwner: boolean): ReadinessFlag[] {
 
 export default function MyHorsesPanel({ exhibitorId, initialHorses }: Props) {
   const router = useRouter();
+  const paths = useProfilePaths();
   const [horses, setHorses] = useState<MyHorse[]>(initialHorses);
 
   // Only needed for the registration-number search below; the add-a-horse wizard
@@ -281,7 +283,7 @@ export default function MyHorsesPanel({ exhibitorId, initialHorses }: Props) {
       params.set('registration_number', searchInput.registration_number.trim());
     }
     const qs = params.toString();
-    router.push(`/profile/horses/new${qs ? `?${qs}` : ''}`);
+    router.push(paths.newHorse(qs));
   };
 
   const handleLink = async (horseId: string) => {
@@ -362,10 +364,14 @@ export default function MyHorsesPanel({ exhibitorId, initialHorses }: Props) {
 
   return (
     <div className="space-y-4">
-      <HorseAccessRequestsPanel
-        refreshKey={requestsKey}
-        onChanged={() => router.refresh()}
-      />
+      {/* Access requests are the signed-in person's own: from an admin they
+          would be the admin's, not this account's (see profile-subject). */}
+      {!paths.isAdmin && (
+        <HorseAccessRequestsPanel
+          refreshKey={requestsKey}
+          onChanged={() => router.refresh()}
+        />
+      )}
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -384,7 +390,7 @@ export default function MyHorsesPanel({ exhibitorId, initialHorses }: Props) {
               Find existing horse
             </button>
             <Link
-              href="/profile/horses/new"
+              href={paths.newHorse()}
               className="px-3 py-1.5 rounded text-sm font-medium"
               style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}
             >
@@ -523,28 +529,30 @@ export default function MyHorsesPanel({ exhibitorId, initialHorses }: Props) {
                   {isOwner ? (
                     <>
                       <Link
-                        href={`/profile/horses/${horse.id}`}
+                        href={paths.horse(horse.id)}
                         className="text-xs font-medium hover:underline"
                         style={{ color: 'var(--accent)' }}
                       >
                         Edit
                       </Link>
                       <Link
-                        href={`/profile/horses/${horse.id}?section=health`}
+                        href={paths.horse(horse.id, 'health')}
                         className="text-xs font-medium hover:underline"
                         style={{ color: 'var(--accent)' }}
                       >
                         Documents
                       </Link>
-                      <HorseTransferControl
-                        horseId={horse.id}
-                        horseName={horse.name}
-                        onSent={() => setRequestsKey((k) => k + 1)}
-                      />
+                      {!paths.isAdmin && (
+                        <HorseTransferControl
+                          horseId={horse.id}
+                          horseName={horse.name}
+                          onSent={() => setRequestsKey((k) => k + 1)}
+                        />
+                      )}
                     </>
                   ) : (
                     <Link
-                      href={`/profile/horses/${horse.id}`}
+                      href={paths.horse(horse.id)}
                       className="text-xs font-medium hover:underline"
                       style={{ color: 'var(--accent)' }}
                     >
@@ -717,7 +725,12 @@ export default function MyHorsesPanel({ exhibitorId, initialHorses }: Props) {
           {searchMessage && !searchResult && (
             <div className="flex flex-wrap items-center gap-3">
               <p className="text-xs" style={{ color: 'var(--accent)' }}>{searchMessage}</p>
-              {approvalNeeded && (
+              {approvalNeeded && paths.isAdmin && (
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                  The request has to come from this account: ask them to send it from their own My Horses.
+                </p>
+              )}
+              {approvalNeeded && !paths.isAdmin && (
                 <button
                   onClick={handleRequestApproval}
                   disabled={requestingApproval}

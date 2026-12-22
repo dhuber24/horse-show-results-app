@@ -23,7 +23,6 @@
  */
 import type { BackNumberPer } from '@/lib/back-numbers';
 import type { ClassConflict, RuleMode, RuleName } from '@/lib/horse-rider-rules';
-import { allowedStatuses, type RiderStatus } from '@/lib/rider-status';
 
 /** What every rule reads when it is not set. */
 export const OFF = 'Off — managed outside GaitDesk';
@@ -145,10 +144,6 @@ export type DivisionRequirement = {
     requires_relationship_to_owner: boolean;
     /** The words an exhibitor agrees to, or null for no statement. */
     attestation_text: string | null;
-    /** The rider statuses that may enter (migration 229), or null for every
-     *  one: a requirement that refuses, as the ages do. Optional for a frontend
-     *  deployed ahead of the backend that sends it. */
-    rider_statuses?: RiderStatus[] | null;
   };
 
 /** The Entry Requirements tab: a show's (`GET /shows/{id}/entry-requirements`)
@@ -259,15 +254,6 @@ export function agesSummary(divisions: (Pick<DivisionRequirement, 'age_min' | 'a
   return `${which} rider ages, ${counted}`;
 }
 
-/** Which divisions let in only some rider statuses, in a line. */
-export function statusesSummary(divisions: Pick<DivisionRequirement, 'rider_statuses'>[]): string {
-  const limited = divisions.filter((d) => allowedStatuses(d.rider_statuses));
-  if (limited.length === 0) return 'Every division is open to every rider status';
-  if (limited.length === divisions.length)
-    return `${limited.length === 1 ? 'The division lets' : 'Every division lets'} in only some rider statuses`;
-  return `${limited.length} of ${divisions.length} divisions ${limited.length === 1 ? 'lets' : 'let'} in only some rider statuses`;
-}
-
 /** The parts of a division's requirements that are on, as words. */
 export function requirementParts(
   d: Pick<DivisionRequirement, 'requires_relationship_to_owner' | 'attestation_text'>,
@@ -280,9 +266,7 @@ export function requirementParts(
 
 /** Entry Requirements in a line. */
 export function entryRequirementsSummary(req: EntryRequirements): string {
-  const set = req.divisions.filter(
-    (d) => requirementParts(d).length > 0 || allowedStatuses(d.rider_statuses) !== null,
-  ).length;
+  const set = req.divisions.filter((d) => requirementParts(d).length > 0).length;
   const checks = [
     req.requires_membership_card_check && 'membership cards',
     req.requires_registration_papers_check && 'registration papers',

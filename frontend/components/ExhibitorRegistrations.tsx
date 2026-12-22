@@ -1,17 +1,23 @@
 'use client';
 
-import { useState, useEffect } from 'react';
-import { TapOrClick } from '@/components/LayoutMode';
+import { useState, useEffect, useRef } from 'react';
+import { TapOrClick, useTapOrClick } from '@/components/LayoutMode';
+import MembershipFields, { type MembershipDraft } from '@/components/MembershipFields';
+import RiderCard from '@/components/RiderCard';
+import RiderCardFields from '@/components/RiderCardFields';
 import {
+  BLANK_CARD,
   cardBody,
-  cardYearChoices,
-  cardYearText,
-  groupCards,
-  MAX_CARD_NAME_LENGTH,
-  runsByYear,
+  formatDay,
+  isDateAlone,
+  standing,
   startingExpiry,
   type AssociationCard,
+  type CardDraft,
+  type HeldCard,
   type MembershipTerm,
+  type RiderCardBody,
+  type Standing,
 } from '@/lib/membership-cards';
 
 interface Association {
@@ -19,11 +25,16 @@ interface Association {
   code: string;
   name: string;
   association_type: 'breed' | 'club' | 'saddle_club';
-  /** The cards it issues (migration 230); empty where its members type theirs. */
+  /** The types of base membership it sells, and the rider cards it issues
+   *  (migrations 230, 233); empty where its members type their cards. */
+  membership_types?: AssociationCard[];
   cards?: AssociationCard[];
-  /** How its memberships run (migration 232): every one ending December 31,
-   *  which the add form starts the date at, or from the day bought. */
+  /** How its base memberships run (migration 232): every one ending December
+   *  31, which the add form starts the date at, or from the day bought. */
   membership_term?: MembershipTerm | null;
+  /** False for one that gives its members no number (WSCA, MNSPHC and every
+   *  saddle club), whose membership ID may stay blank (migration 233). */
+  issues_member_numbers?: boolean;
 }
 export interface Registration {
   id: string;
@@ -35,19 +46,16 @@ export interface Registration {
    * required — a breed membership has to be current on the day of the show.
    */
   association_type?: 'breed' | 'club' | 'saddle_club' | null;
-  /** Null on a saddle club, which issues no numbers (migration 193). */
+  /** Null where the association gives its members none (migrations 193, 233). */
   member_number: string | null;
-  /** When it lapses. null means unknown, not current (migration 117). */
+  /** When the base membership lapses. null means unknown, not current
+   *  (migration 117). The rider card has a date of its own. */
   expires_at: string | null;
-  /**
-   * The card they hold (migration 230): `card_id` where it is one of the
-   * association's own, `card_name` as it reads either way. Both null is "not
-   * given".
-   */
-  card_id?: string | null;
-  card_name?: string | null;
-  /** The year a calendar-year card is for (migration 232); null for any other. */
-  card_year?: number | null;
+  /** Its type, from the association's own list; null for not given. */
+  membership_type_id?: string | null;
+  membership_type?: string | null;
+  /** The rider card on it (migration 233): one at a time, or none. */
+  rider_card?: HeldCard | null;
   /** A life membership (migration 232): no date, and never lapses. */
   is_life?: boolean;
 }
@@ -88,15 +96,16 @@ interface Props {
 
 const UNCERTIFIED_CODES = ['OPEN'];
 
-/** The add form, empty. `card_year` is the picked year as the select holds it;
- *  `is_life` ticks Life in place of the date (migration 232). */
-const BLANK_NEW = {
-  association_id: '', member_number: '', expires_at: '', is_life: false,
-  card_id: '', card_name: '', card_year: '',
-};
+/** The add form: the base membership, and the rider card being added with it. */
+interface NewMembership extends MembershipDraft {
+  association_id: string;
+  card: CardDraft;
+}
 
-/** A picked year as the select holds it, as the server takes it. */
-const yearOrNull = (value: string): number | null => (value ? Number(value) : null);
+const BLANK_NEW: NewMembership = {
+  association_id: '', member_number: '', membership_type_id: '', expires_at: '', is_life: false,
+  card: BLANK_CARD,
+};
 
 type CertStatus = 'expired' | 'soon' | 'valid' | 'undated';
 
@@ -116,35 +125,37 @@ function formatDate(d: string | null) {
 }
 
 /**
- * Where a membership stands today.
+ * How a membership's standing today reads (`standing`), and the color a rider
+ * card's does.
  *
- * Deliberately a different function from `certStatus` above, which grades the
- * scanned card someone uploaded. This grades the membership itself, and it has
- * a fourth answer the certificate does not: `unknown`. A NULL expiry has meant
- * *unknown*, never *current*, since migration 117 — which is exactly why a
- * breed membership may no longer be filed without one.
+ * Deliberately not `certStatus` above, which grades the scanned card someone
+ * uploaded. This grades the membership itself, and it has a fourth answer the
+ * certificate does not: `unknown`. A NULL expiry has meant *unknown*, never
+ * *current*, since migration 117 — which is exactly why a breed membership may
+ * no longer be filed without one.
  *
  * Today is the right clock here and nowhere else: the profile has no show in
  * hand, the same exception the profile horse card already makes for health
  * paperwork. A show office judges the same date against the show's end date.
  */
-type MembershipStatus = 'expired' | 'soon' | 'valid' | 'unknown' | 'life';
-
-/** A life membership (migration 232) has no date and never lapses. */
-function membershipStatus(reg: Pick<Registration, 'expires_at' | 'is_life'>): MembershipStatus {
-  if (reg.is_life) return 'life';
-  if (!reg.expires_at) return 'unknown';
-  const graded = certStatus(reg.expires_at);
-  return graded === 'undated' ? 'unknown' : graded;
-}
-
-const MEMBERSHIP_STATUS_STYLE: Record<MembershipStatus, { color: string; label: string }> = {
-  life:    { color: 'var(--success-strong)', label: 'Life membership' },
-  expired: { color: 'var(--error)', label: 'Lapsed' },
-  soon:    { color: 'var(--warning)', label: 'Expires soon' },
-  valid:   { color: 'var(--success-strong)', label: 'Current' },
-  unknown: { color: 'var(--muted)', label: 'No expiry on file' },
+const STANDING_COLOR: Record<Standing, string> = {
+  life: 'var(--success-strong)',
+  expired: 'var(--error)',
+  soon: 'var(--warning)',
+  valid: 'var(--success-strong)',
+  unknown: 'var(--muted)',
 };
+
+function membershipText(reg: Pick<Registration, 'expires_at'>, state: Standing, needed: boolean): string {
+  const day = reg.expires_at ? formatDay(reg.expires_at) : '';
+  return {
+    life: 'For life',
+    expired: `Lapsed ${day}`,
+    soon: `Expires soon — ${day}`,
+    valid: `Current — expires ${day}`,
+    unknown: needed ? 'Expiry date needed' : 'No expiry on file',
+  }[state];
+}
 
 const STATUS_STYLE: Record<CertStatus, { color: string; label: string }> = {
   expired:  { color: 'var(--error)', label: 'Expired' },
@@ -166,11 +177,21 @@ export default function ExhibitorRegistrations({
   const regsUrl = registrationsUrl ?? `/api/exhibitors/${exhibitorId}/registrations`;
   const [regs, setRegs] = useState<Registration[]>(initialRegistrations ?? []);
   const [associations, setAssociations] = useState<Association[]>([]);
-  const [newReg, setNewReg] = useState(BLANK_NEW);
+  const [newReg, setNewReg] = useState<NewMembership>(BLANK_NEW);
   const [saving, setSaving] = useState(false);
   const [confirmDeleteRegId, setConfirmDeleteRegId] = useState<string | null>(null);
   const [deletingRegId, setDeletingRegId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [addError, setAddError] = useState<string | null>(null);
+  // The association list has arrived: until then there is nothing to add from.
+  const [loaded, setLoaded] = useState(false);
+  // The add form opens only when *Add Membership* is pressed (the owner's call,
+  // 2026-12-22), and each membership on file is folded to one line until its
+  // title is pressed. Keyed on the association, which a show's copy of a row
+  // shares with the profile's.
+  const [adding, setAdding] = useState(false);
+  const [openFor, setOpenFor] = useState<ReadonlySet<string>>(new Set());
+  const pickRef = useRef<HTMLSelectElement>(null);
+  const tapOrClick = useTapOrClick();
 
   // Per-registration certificate upload state
   const [uploadOpenFor, setUploadOpenFor] = useState<string | null>(null); // association_id
@@ -181,28 +202,71 @@ export default function ExhibitorRegistrations({
   const [confirmDeleteCertId, setConfirmDeleteCertId] = useState<string | null>(null);
   const [deletingCertId, setDeletingCertId] = useState<string | null>(null);
 
-  // Supplying an expiry a row was filed without. Needed because the breed rule
-  // is newer than the rows: without it the only way to satisfy the rule on an
+  // Changing the base membership itself: its type, its number, its date or
+  // Life. Needed by the breed rule below as much as by a renewal, because the
+  // rule is newer than the rows: without it the only way to satisfy it on an
   // old membership would be to delete it and retype the number.
-  const [expiryEditFor, setExpiryEditFor] = useState<string | null>(null); // registration id
-  const [expiryDraft, setExpiryDraft] = useState('');
-  const [lifeDraft, setLifeDraft] = useState(false);
-  const [savingExpiryFor, setSavingExpiryFor] = useState<string | null>(null);
-
-  // Saying, or changing, which card a membership carries (migration 230). A row
-  // filed before cards were asked for has none, and its exhibitor adds it here.
-  const [cardEditFor, setCardEditFor] = useState<string | null>(null); // registration id
-  const [cardDraft, setCardDraft] = useState({ card_id: '', card_name: '', card_year: '' });
-  const [savingCardFor, setSavingCardFor] = useState<string | null>(null);
+  const [termsEditFor, setTermsEditFor] = useState<string | null>(null); // registration id
+  const [termsDraft, setTermsDraft] = useState<MembershipDraft>(BLANK_NEW);
+  const [savingTermsFor, setSavingTermsFor] = useState<string | null>(null);
+  const [termsError, setTermsError] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch('/api/associations').then((r) => r.json()).then(setAssociations).catch(() => {});
+    fetch('/api/associations')
+      .then((r) => r.json())
+      .then((rows) => {
+        setAssociations(rows);
+        setLoaded(true);
+      })
+      .catch(() => {});
   }, []);
 
-  /** Every write goes through here so the sections below never miss one. */
-  const commitRegs = (next: Registration[]) => {
-    setRegs(next);
-    onRegistrationsChanged?.(next);
+  // The form opens on its association box, so a keyboard is already there.
+  useEffect(() => {
+    if (adding) pickRef.current?.focus();
+  }, [adding]);
+
+  const openAdd = () => {
+    setNewReg(BLANK_NEW);
+    setAddError(null);
+    setAdding(true);
+  };
+  const closeAdd = () => {
+    setAdding(false);
+    setNewReg(BLANK_NEW);
+    setAddError(null);
+  };
+
+  /** Open or fold a membership. Folding drops whatever was half-changed in it:
+   *  out of sight, it would be saved by nobody. */
+  const toggleOpen = (reg: Registration) => {
+    const opening = !openFor.has(reg.association_id);
+    setOpenFor((prev) => {
+      const next = new Set(prev);
+      if (opening) next.add(reg.association_id);
+      else next.delete(reg.association_id);
+      return next;
+    });
+    if (opening) return;
+    if (termsEditFor === reg.id) {
+      setTermsEditFor(null);
+      setTermsError(null);
+    }
+    if (uploadOpenFor === reg.association_id) setUploadOpenFor(null);
+    if (confirmDeleteRegId === reg.id) setConfirmDeleteRegId(null);
+  };
+
+  /**
+   * Every write goes through here so the sections below never miss one. Each
+   * changes the list as it stands when its answer arrives: a membership and its
+   * card are saved apart, and the slower of two saves must not put the other's
+   * old row back.
+   */
+  const latestRegs = useRef(regs);
+  const commitRegs = (change: (held: Registration[]) => Registration[]) => {
+    latestRegs.current = change(latestRegs.current);
+    setRegs(latestRegs.current);
+    onRegistrationsChanged?.(latestRegs.current);
   };
 
   const usedAssociationIds = new Set(regs.map((r) => r.association_id));
@@ -227,52 +291,52 @@ export default function ExhibitorRegistrations({
   const isBreed = (reg: Pick<Registration, 'association_id' | 'association_type'>) =>
     (reg.association_type ?? associations.find((a) => a.id === reg.association_id)?.association_type) === 'breed';
 
-  const selectedAssociation = associations.find((a) => a.id === newReg.association_id) ?? null;
+  const bodyOf = (associationId: string) => associations.find((a) => a.id === associationId) ?? null;
+  /** Whether a body gives its members a number, which their membership then
+   *  needs. WSCA lists its riders by name, zip and birth year, and MNSPHC's
+   *  application has no number either (migration 233). */
+  const givesNumbers = (body: Association | null) => body?.issues_member_numbers !== false;
+
+  const selectedAssociation = bodyOf(newReg.association_id);
   const expiryRequired = selectedAssociation?.association_type === 'breed';
-  // A saddle club issues no member numbers (migration 193): WSCA lists its
-  // riders by name, so the membership is the club and nothing else.
-  const numberOptional = selectedAssociation?.association_type === 'saddle_club';
 
   /**
-   * The card (migration 230), **always optional** (the owner's call,
-   * 2026-12-18): plenty of shows ask for none — an open show, grade horses.
-   * Picked from the association's own list where it has one, so a card that is
-   * given is the exact one (an Amateur, not an Amateur Walk-Trot); typed for any
-   * other body but a saddle club, whose membership is the club and nothing else.
+   * The rider card (migrations 230, 233), **always optional** (the owner's
+   * call, 2026-12-18): plenty of shows ask for none — an open show, grade
+   * horses. Picked from the association's own list where it has one, so a card
+   * that is given is the exact one; typed for any other body but a saddle club,
+   * whose membership is the club and nothing else.
    */
-  const cardsFor = (associationId: string) =>
-    associations.find((a) => a.id === associationId)?.cards ?? [];
   const isSaddleClub = (reg: Pick<Registration, 'association_id' | 'association_type'>) =>
-    (reg.association_type ?? associations.find((a) => a.id === reg.association_id)?.association_type) === 'saddle_club';
+    (reg.association_type ?? bodyOf(reg.association_id)?.association_type) === 'saddle_club';
+  const clubOnly = selectedAssociation?.association_type === 'saddle_club';
   const selectedCards = selectedAssociation?.cards ?? [];
-  const hasCardList = selectedCards.length > 0;
-  const cardTyped = !!selectedAssociation && !hasCardList && !numberOptional;
+  const selectedTypes = selectedAssociation?.membership_types ?? [];
 
-  /**
-   * A calendar-year card's year (migration 232): APHA's six show cards and
-   * AQHA's Level 1 cards run January 1 to December 31, apart from the
-   * membership's own date, so the card says which year. Asked as soon as such
-   * a card is picked, starting at this year.
-   */
   const today = new Date();
-  const thisYear = String(today.getFullYear());
-  const cardOf = (associationId: string, cardId: string | null | undefined) =>
-    cardId ? cardsFor(associationId).find((c) => c.id === cardId) ?? null : null;
-  const newCardByYear = runsByYear(cardOf(newReg.association_id, newReg.card_id));
 
   const handleAddReg = async () => {
-    if (!newReg.association_id || (!numberOptional && !newReg.member_number.trim())) {
-      setError(newReg.association_id ? 'Enter a membership ID.' : 'Select an association or club.');
+    if (!selectedAssociation) {
+      setAddError('Select an association or club.');
+      return;
+    }
+    if (givesNumbers(selectedAssociation) && !newReg.member_number.trim()) {
+      setAddError(`Enter your ${selectedAssociation.code} membership ID.`);
       return;
     }
     if (expiryRequired && !newReg.expires_at && !newReg.is_life) {
-      setError(
-        `An expiry date is required for a ${selectedAssociation?.code} membership — it has to be current on the day of the show. Tick Life for a life membership.`,
+      setAddError(
+        `Give your ${selectedAssociation.code} membership’s expiry date. It has to be current on the day of the show. If it is for life, tick Life.`,
       );
       return;
     }
+    if (isDateAlone(newReg.card)) {
+      setAddError('Say which rider card that date is for.');
+      return;
+    }
+    const picked = selectedCards.find((card) => card.id === newReg.card.card_id);
     setSaving(true);
-    setError(null);
+    setAddError(null);
     const res = await fetch(regsUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -281,21 +345,19 @@ export default function ExhibitorRegistrations({
         member_number: newReg.member_number.trim() || null,
         expires_at: newReg.is_life ? null : newReg.expires_at || null,
         is_life: newReg.is_life,
-        ...cardBody(
-          newReg.card_id,
-          cardTyped ? newReg.card_name : '',
-          newCardByYear ? yearOrNull(newReg.card_year) : null,
-        ),
+        membership_type_id: newReg.membership_type_id || null,
+        rider_card: cardBody(newReg.card, picked, newReg.is_life),
       }),
     });
     setSaving(false);
     if (res.ok) {
       const created = await res.json();
-      commitRegs([...regs, created]);
-      setNewReg(BLANK_NEW);
+      // On file, it folds to its line like the others.
+      commitRegs((held) => [...held, created]);
+      closeAdd();
     } else {
       const err = await res.json().catch(() => ({}));
-      setError(err.detail ?? 'Failed to save membership ID.');
+      setAddError(typeof err.detail === 'string' ? err.detail : 'Failed to save the membership.');
     }
   };
 
@@ -304,83 +366,72 @@ export default function ExhibitorRegistrations({
     const res = await fetch(`${regsUrl}/${regId}`, { method: 'DELETE' });
     setDeletingRegId(null);
     if (res.ok || res.status === 204) {
-      commitRegs(regs.filter((r) => r.id !== regId));
+      commitRegs((held) => held.filter((r) => r.id !== regId));
     }
     setConfirmDeleteRegId(null);
   };
 
-  const openExpiryEdit = (reg: Registration) => {
-    setExpiryDraft(reg.expires_at ?? '');
-    setLifeDraft(!!reg.is_life);
-    setExpiryEditFor(reg.id);
+  /**
+   * Write part of a membership, and put the row that comes back in its place.
+   * Matched on the association, which is unique on either list: a show's
+   * registration answers with its own row, whose id is not the profile row the
+   * screen was prefilled with. Answers what went wrong, or null.
+   */
+  const patchReg = async (reg: Registration, body: object, failed: string): Promise<string | null> => {
+    const res = await fetch(`${regsUrl}/${reg.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return typeof err.detail === 'string' ? err.detail : failed;
+    }
+    const updated: Registration = await res.json();
+    commitRegs((held) => held.map((r) => (r.association_id === updated.association_id ? updated : r)));
+    return null;
   };
 
-  const handleSaveExpiry = async (reg: Registration) => {
-    if (isBreed(reg) && !expiryDraft && !lifeDraft) {
-      setError(`An expiry date is required for a ${reg.association_code} membership, or tick Life.`);
+  const openTermsEdit = (reg: Registration) => {
+    setTermsDraft({
+      membership_type_id: reg.membership_type_id ?? '',
+      member_number: reg.member_number ?? '',
+      expires_at: reg.expires_at ?? '',
+      is_life: !!reg.is_life,
+    });
+    setTermsEditFor(reg.id);
+    setTermsError(null);
+  };
+
+  const handleSaveTerms = async (reg: Registration) => {
+    if (givesNumbers(bodyOf(reg.association_id)) && !termsDraft.member_number.trim()) {
+      setTermsError(`Enter the ${reg.association_code} membership ID.`);
       return;
     }
-    setSavingExpiryFor(reg.id);
-    setError(null);
-    const res = await fetch(`${regsUrl}/${reg.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      // Life clears the date; a date ends a life membership (migration 232).
-      body: JSON.stringify(lifeDraft ? { is_life: true } : { expires_at: expiryDraft || null, is_life: false }),
-    });
-    setSavingExpiryFor(null);
-    if (res.ok) {
-      const updated: Registration = await res.json();
-      // Matched on the association, which is unique on either list: a show's
-      // registration answers with its own row, whose id is not the profile row
-      // the screen was prefilled with.
-      commitRegs(regs.map((r) => (r.association_id === updated.association_id ? updated : r)));
-      setExpiryEditFor(null);
-    } else {
-      const err = await res.json().catch(() => ({}));
-      setError(err.detail ?? 'Failed to save the expiry date.');
+    if (isBreed(reg) && !termsDraft.expires_at && !termsDraft.is_life) {
+      setTermsError(`Give the ${reg.association_code} membership’s expiry date.`);
+      return;
     }
+    setSavingTermsFor(reg.id);
+    setTermsError(null);
+    const problem = await patchReg(
+      reg,
+      {
+        membership_type_id: termsDraft.membership_type_id || null,
+        member_number: termsDraft.member_number.trim() || null,
+        // Life clears the date; a date ends a life membership (migration 232).
+        is_life: termsDraft.is_life,
+        expires_at: termsDraft.is_life ? null : termsDraft.expires_at || null,
+      },
+      'Failed to save the membership.',
+    );
+    setSavingTermsFor(null);
+    if (problem) setTermsError(problem);
+    else setTermsEditFor(null);
   };
 
-  const openCardEdit = (reg: Registration) => {
-    const listed = cardsFor(reg.association_id).some((c) => c.id === reg.card_id);
-    setCardDraft({
-      card_id: listed ? (reg.card_id ?? '') : '',
-      card_name: cardsFor(reg.association_id).length > 0 ? '' : (reg.card_name ?? ''),
-      card_year: reg.card_year
-        ? String(reg.card_year)
-        : runsByYear(cardOf(reg.association_id, reg.card_id)) ? thisYear : '',
-    });
-    setCardEditFor(reg.id);
-    setError(null);
-  };
-
-  const handleSaveCard = async (reg: Registration) => {
-    // Nothing picked or typed clears the card: it is optional.
-    const listed = cardsFor(reg.association_id).length > 0;
-    setSavingCardFor(reg.id);
-    setError(null);
-    const res = await fetch(`${regsUrl}/${reg.id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(cardBody(
-        cardDraft.card_id,
-        listed ? '' : cardDraft.card_name,
-        runsByYear(cardOf(reg.association_id, cardDraft.card_id)) ? yearOrNull(cardDraft.card_year) : null,
-      )),
-    });
-    setSavingCardFor(null);
-    if (res.ok) {
-      const updated: Registration = await res.json();
-      // Matched on the association, as the expiry is: a show's registration
-      // answers with its own row.
-      commitRegs(regs.map((r) => (r.association_id === updated.association_id ? updated : r)));
-      setCardEditFor(null);
-    } else {
-      const err = await res.json().catch(() => ({}));
-      setError(err.detail ?? 'Failed to save the card.');
-    }
-  };
+  const saveCard = (reg: Registration, card: RiderCardBody | null) =>
+    patchReg(reg, { rider_card: card }, 'Failed to save the rider card.');
 
   const openUpload = (associationId: string) => {
     setUploadOpenFor(associationId);
@@ -423,317 +474,46 @@ export default function ExhibitorRegistrations({
 
   return (
     <div className="space-y-3">
-      {regs.length === 0 ? (
-        <p className="text-sm" style={{ color: 'var(--muted)' }}>No membership IDs on file.</p>
-      ) : (
-        <ul className="space-y-3">
-          {regs.map((reg) => {
-            const cert = certificates.find(
-              (d) => d.association_id === reg.association_id && d.document_type === 'MEMBERSHIP_CARD'
-            ) ?? null;
-            const status = cert ? certStatus(cert.expiry_date) : null;
-            const isUploadOpen = uploadOpenFor === reg.association_id;
-            const memberStatus = membershipStatus(reg);
-            const memberStyle = MEMBERSHIP_STATUS_STYLE[memberStatus];
-            const expiryMissing = memberStatus === 'unknown' && isBreed(reg);
-            const isEditingExpiry = expiryEditFor === reg.id;
-            const rowCards = cardsFor(reg.association_id);
-            const showCard = rowCards.length > 0 || !isSaddleClub(reg);
-            const isEditingCard = cardEditFor === reg.id;
-            const heldCard = cardOf(reg.association_id, reg.card_id);
-            const heldYear = runsByYear(heldCard) && reg.card_year ? cardYearText(reg.card_year, today) : null;
-            const draftByYear = runsByYear(cardOf(reg.association_id, cardDraft.card_id));
+      {/* What is on file, and the one way to add another: a button, whose form
+          opens here at the top, so however long the list it is in sight. */}
+      <div className="flex items-center justify-between flex-wrap gap-2">
+        <p className="text-sm" style={{ color: 'var(--muted)' }}>
+          {regs.length === 0
+            ? 'No memberships on file.'
+            : `${regs.length} membership${regs.length === 1 ? '' : 's'} on file`}
+        </p>
+        {loaded && !adding && (
+          availableAssociations.length > 0 ? (
+            <button
+              type="button"
+              onClick={openAdd}
+              className="px-3 py-1.5 rounded text-sm font-medium"
+              style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}
+            >
+              Add Membership
+            </button>
+          ) : regs.length > 0 && (
+            <span className="text-xs" style={{ color: 'var(--muted)' }}>
+              Every association has a membership on file.
+            </span>
+          )
+        )}
+      </div>
 
-            return (
-              <li key={reg.id} className="rounded-lg border p-3 space-y-2" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--background)' }}>
-                {/* Registration row */}
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <span className="font-mono text-sm font-semibold mr-2" style={{ color: 'var(--accent)' }}>
-                      {reg.association_code}
-                    </span>
-                    <span className="text-sm" style={{ color: 'var(--foreground)' }}>{reg.member_number ?? 'Member'}</span>
-                    <span className="text-xs ml-2" style={{ color: 'var(--muted)' }}>({reg.association_name})</span>
-                  </div>
-                  {confirmDeleteRegId === reg.id ? (
-                    <span className="flex items-center gap-2 shrink-0">
-                      <span className="text-xs" style={{ color: 'var(--text-deep)' }}>Remove?</span>
-                      <button onClick={() => handleDeleteReg(reg.id)} disabled={deletingRegId === reg.id}
-                        className="text-xs text-red-600 hover:text-red-800 disabled:opacity-50">
-                        {deletingRegId === reg.id ? 'Removing…' : 'Yes'}
-                      </button>
-                      <button onClick={() => setConfirmDeleteRegId(null)}
-                        className="text-xs hover:underline" style={{ color: 'var(--muted)' }}>Cancel</button>
-                    </span>
-                  ) : (
-                    <button onClick={() => setConfirmDeleteRegId(reg.id)}
-                      className="text-xs text-red-600 hover:text-red-800 shrink-0">Remove</button>
-                  )}
-                </div>
-
-                {/* Membership standing. Kept above the certificate line and
-                    separate from it: this is when the membership lapses, that
-                    is whether a scan of the card is on file, and a current
-                    membership with no scan is a perfectly ordinary situation. */}
-                <div className="border-t pt-2" style={{ borderColor: 'var(--bg-subtle)' }}>
-                  {isEditingExpiry ? (
-                    <div className="flex flex-wrap items-end gap-2">
-                      <div className="min-w-[140px]">
-                        <label htmlFor={`expiry-${reg.id}`} className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>
-                          Expires{isBreed(reg) ? '' : ' (optional)'}
-                        </label>
-                        <input id={`expiry-${reg.id}`} type="date" value={lifeDraft ? '' : expiryDraft}
-                          disabled={lifeDraft}
-                          onChange={(e) => setExpiryDraft(e.target.value)}
-                          className="w-full border rounded px-2 py-1 text-xs disabled:opacity-60" style={{ borderColor: 'var(--border)' }} />
-                      </div>
-                      {/* A life membership has no date (migration 232). */}
-                      <label className="flex items-center gap-1.5 text-xs pb-1.5" style={{ color: 'var(--foreground)' }}>
-                        <input type="checkbox" checked={lifeDraft} onChange={(e) => setLifeDraft(e.target.checked)} />
-                        Life
-                      </label>
-                      <button onClick={() => handleSaveExpiry(reg)} disabled={savingExpiryFor === reg.id}
-                        className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
-                        style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
-                        {savingExpiryFor === reg.id ? 'Saving…' : 'Save'}
-                      </button>
-                      <button onClick={() => setExpiryEditFor(null)}
-                        className="px-3 py-1.5 rounded text-xs border"
-                        style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between flex-wrap gap-2">
-                      <span className="text-xs" style={{ color: memberStyle.color }}>
-                        {memberStatus === 'unknown'
-                          ? (expiryMissing ? 'Expiry date needed' : memberStyle.label)
-                          : memberStatus === 'life'
-                            ? memberStyle.label
-                            : `${memberStyle.label} — expires ${formatDate(reg.expires_at)}`}
-                      </span>
-                      <button
-                        onClick={() => openExpiryEdit(reg)}
-                        className="text-xs font-medium hover:underline"
-                        style={{ color: expiryMissing ? 'var(--error)' : 'var(--accent)' }}
-                        title={expiryMissing
-                          ? `${reg.association_code} membership has to be current on the day of the show, so the office needs its expiry date`
-                          : 'Change when this membership lapses'}
-                      >
-                        {reg.expires_at || reg.is_life ? 'Change expiry' : 'Add expiry'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-
-                {/* The card (migration 230), optional: which one they hold, if
-                    any, so the office sees an Amateur Walk-Trot rather than an
-                    Amateur. Its own line, as the expiry is. No card is an
-                    ordinary answer, not a gap: many shows ask for none. */}
-                {showCard && (
-                <div className="border-t pt-2" style={{ borderColor: 'var(--bg-subtle)' }}>
-                  {isEditingCard ? (
-                    <div className="flex flex-wrap items-end gap-2">
-                      <div className="flex-1 min-w-[160px]">
-                        <label htmlFor={`card-${reg.id}`} className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>
-                          {rowCards.length > 0 ? `${reg.association_code} card` : 'Card (optional)'}
-                        </label>
-                        {rowCards.length > 0 ? (
-                          <select id={`card-${reg.id}`} value={cardDraft.card_id}
-                            onChange={(e) => setCardDraft((d) => ({
-                              card_id: e.target.value,
-                              card_name: '',
-                              card_year: runsByYear(cardOf(reg.association_id, e.target.value)) ? d.card_year || thisYear : '',
-                            }))}
-                            className="w-full border rounded px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }}>
-                            <option value="">No card</option>
-                            {groupCards(rowCards).map((group) => (
-                              <optgroup key={group.label} label={group.label}>
-                                {group.cards.map((card) => (
-                                  <option key={card.id} value={card.id}>{card.name}</option>
-                                ))}
-                              </optgroup>
-                            ))}
-                          </select>
-                        ) : (
-                          <input id={`card-${reg.id}`} value={cardDraft.card_name}
-                            maxLength={MAX_CARD_NAME_LENGTH}
-                            placeholder="e.g. Amateur"
-                            onChange={(e) => setCardDraft({ card_id: '', card_name: e.target.value, card_year: '' })}
-                            className="w-full border rounded px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }} />
-                        )}
-                      </div>
-                      {draftByYear && (
-                        <div className="min-w-[90px]">
-                          <label htmlFor={`card-year-${reg.id}`} className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>
-                            For the year
-                          </label>
-                          <select id={`card-year-${reg.id}`} value={cardDraft.card_year}
-                            onChange={(e) => setCardDraft((d) => ({ ...d, card_year: e.target.value }))}
-                            className="w-full border rounded px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }}>
-                            <option value="">Not given</option>
-                            {cardYearChoices(today, reg.card_year).map((y) => (
-                              <option key={y} value={y}>{y}</option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                      <button onClick={() => handleSaveCard(reg)}
-                        disabled={savingCardFor === reg.id}
-                        title={savingCardFor === reg.id ? 'Saving the card' : undefined}
-                        className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
-                        style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
-                        {savingCardFor === reg.id ? 'Saving…' : 'Save'}
-                      </button>
-                      <button onClick={() => setCardEditFor(null)}
-                        className="px-3 py-1.5 rounded text-xs border"
-                        style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between flex-wrap gap-2">
-                      <span className="text-xs" style={{ color: 'var(--muted)' }}>
-                        {reg.card_name ? (
-                          <>
-                            Card: <span className="font-medium" style={{ color: 'var(--foreground)' }}>{reg.card_name}</span>
-                            {/* A calendar-year card's year (migration 232),
-                                muted once it has ended: shown, never flagged. */}
-                            {heldYear && (
-                              <span style={{ color: heldYear.ended ? 'var(--muted)' : 'var(--foreground)' }}>
-                                {' · '}{heldYear.text}
-                              </span>
-                            )}
-                            {runsByYear(heldCard) && !reg.card_year && ' · year not given'}
-                          </>
-                        ) : 'No card given'}
-                      </span>
-                      <button onClick={() => openCardEdit(reg)}
-                        className="text-xs font-medium hover:underline"
-                        style={{ color: 'var(--accent)' }}
-                        title={reg.card_name
-                          ? 'Change or remove the card this membership carries'
-                          : `Say which ${reg.association_code} card you hold, if any`}>
-                        {reg.card_name ? 'Change card' : 'Add card'}
-                      </button>
-                    </div>
-                  )}
-                </div>
-                )}
-
-                {/* Certificate status */}
-                {showCertificates && (
-                <div className="border-t pt-2" style={{ borderColor: 'var(--bg-subtle)' }}>
-                  {cert && status ? (
-                    <div className="flex items-center justify-between flex-wrap gap-2">
-                      <div className="text-xs space-y-0.5">
-                        <span style={{ color: STATUS_STYLE[status].color }}>
-                          {STATUS_STYLE[status].label}
-                          {cert.expiry_date ? ` — expires ${formatDate(cert.expiry_date)}` : ''}
-                        </span>
-                        <div style={{ color: 'var(--muted)' }}>{cert.original_filename}</div>
-                      </div>
-                      <div className="flex items-center gap-3 shrink-0">
-                        <a href={`/api/exhibitors/${exhibitorId}/documents/${cert.id}/download`}
-                          className="text-xs font-medium hover:underline" style={{ color: 'var(--accent)' }}>
-                          Download
-                        </a>
-                        {confirmDeleteCertId === cert.id ? (
-                          <span className="flex items-center gap-2">
-                            <span className="text-xs" style={{ color: 'var(--text-deep)' }}>Remove?</span>
-                            <button onClick={() => handleDeleteCert(cert.id)} disabled={deletingCertId === cert.id}
-                              className="text-xs text-red-600 hover:text-red-800 disabled:opacity-50">
-                              {deletingCertId === cert.id ? 'Removing…' : 'Yes'}
-                            </button>
-                            <button onClick={() => setConfirmDeleteCertId(null)}
-                              className="text-xs hover:underline" style={{ color: 'var(--muted)' }}>Cancel</button>
-                          </span>
-                        ) : (
-                          <button onClick={() => setConfirmDeleteCertId(cert.id)}
-                            className="text-xs text-red-600 hover:text-red-800">Remove</button>
-                        )}
-                      </div>
-                    </div>
-                  ) : isUploadOpen ? null : (
-                    <button onClick={() => openUpload(reg.association_id)}
-                      className="text-xs font-medium hover:underline" style={{ color: 'var(--accent)' }}>
-                      + Attach certificate
-                    </button>
-                  )}
-
-                  {/* Inline upload form */}
-                  {isUploadOpen && (
-                    <div className="space-y-2 mt-1">
-                      <label className="flex flex-col items-center justify-center w-full rounded-lg border-2 border-dashed px-4 py-4 cursor-pointer transition-colors hover:bg-amber-50/40"
-                        style={{ borderColor: 'var(--border)' }}>
-                        <input type="file" accept=".pdf,image/*"
-                          onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
-                          className="sr-only" />
-                        {uploadFile ? (
-                          <span className="text-sm font-medium" style={{ color: 'var(--foreground)' }}>{uploadFile.name}</span>
-                        ) : (
-                          <>
-                            <span className="text-xl mb-1">📎</span>
-                            <span className="text-sm font-medium" style={{ color: 'var(--accent)' }}><TapOrClick word="Tap" /> to choose a file</span>
-                            <span className="text-xs mt-0.5" style={{ color: 'var(--text-dimmed)' }}>PDF or image — max 10 MB</span>
-                          </>
-                        )}
-                      </label>
-                      <div className="flex gap-2">
-                        <div className="flex-1">
-                          <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Issue date</label>
-                          <input type="date" value={uploadDates.issue_date}
-                            onChange={(e) => setUploadDates((p) => ({ ...p, issue_date: e.target.value }))}
-                            className="w-full border rounded px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }} />
-                        </div>
-                        <div className="flex-1">
-                          <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Expiry date</label>
-                          <input type="date" value={uploadDates.expiry_date}
-                            onChange={(e) => setUploadDates((p) => ({ ...p, expiry_date: e.target.value }))}
-                            className="w-full border rounded px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }} />
-                        </div>
-                      </div>
-                      {uploadError && <p className="text-red-600 text-xs">{uploadError}</p>}
-                      <div className="flex gap-2">
-                        <button onClick={() => handleUploadCert(reg)} disabled={uploading}
-                          className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
-                          style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
-                          {uploading ? 'Uploading…' : 'Upload'}
-                        </button>
-                        <button onClick={() => setUploadOpenFor(null)}
-                          className="px-3 py-1.5 rounded text-xs border"
-                          style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
-                          Cancel
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      {availableAssociations.length > 0 && (
-        <div className="flex flex-wrap gap-2 items-end pt-1">
-          <div className="flex-1 min-w-[140px]">
-            <select value={newReg.association_id}
+      {adding && (
+        <div className="rounded-lg border p-3 space-y-3" style={{ borderColor: 'var(--border-subtle)' }}>
+            <select ref={pickRef} value={newReg.association_id}
               aria-label="Association or club"
               onChange={(e) => {
-                // A body whose memberships all end December 31 starts the date
+                // Another body is another membership, so nothing carries over.
+                // One whose memberships all end December 31 starts the date
                 // there (migration 232); any date typed is the one kept.
-                const term = associations.find((a) => a.id === e.target.value)?.membership_term;
-                setNewReg((p) => ({
-                  ...p,
+                setNewReg({
+                  ...BLANK_NEW,
                   association_id: e.target.value,
-                  card_id: '',
-                  card_name: '',
-                  card_year: '',
-                  is_life: false,
-                  expires_at: startingExpiry(term, today),
-                }));
+                  expires_at: startingExpiry(bodyOf(e.target.value)?.membership_term, today),
+                });
+                setAddError(null);
               }}
               className="w-full border rounded px-3 py-2 text-sm">
               <option value="">Association or club…</option>
@@ -749,104 +529,307 @@ export default function ExhibitorRegistrations({
                 </optgroup>
               )}
             </select>
+          {/* The rest once the body is known, which is what decides it: the
+              types it sells, whether it needs a number and a date, and its
+              rider cards. */}
+          {selectedAssociation && (
+            <>
+              <MembershipFields
+                id="new-membership"
+                code={selectedAssociation.code}
+                types={selectedTypes}
+                term={selectedAssociation.membership_term}
+                numbered={givesNumbers(selectedAssociation)}
+                required={expiryRequired}
+                offerLife={!clubOnly}
+                draft={newReg}
+                onChange={(terms) => setNewReg((p) => ({ ...p, ...terms }))}
+              />
+
+              {/* Its boxes are open from the start, so nobody has to go looking
+                  for where a card is given; left alone, it is no card. */}
+              {!clubOnly && (
+                <div className="border-t pt-3" style={{ borderColor: 'var(--bg-subtle)' }}>
+                  <RiderCardFields
+                    id="new-card"
+                    listed={selectedCards}
+                    membership={{ expires_at: newReg.expires_at || null, is_life: newReg.is_life }}
+                    draft={newReg.card}
+                    today={today}
+                    onChange={(card) => setNewReg((p) => ({ ...p, card }))}
+                  />
+                </div>
+              )}
+            </>
+          )}
+          {addError && <p className="text-red-600 text-sm">{addError}</p>}
+          <div className="flex flex-wrap gap-2">
+            {selectedAssociation && (
+              <button onClick={handleAddReg} disabled={saving}
+                className="px-3 py-2 rounded text-sm font-medium disabled:opacity-50"
+                style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
+                {saving ? 'Saving…' : 'Save membership'}
+              </button>
+            )}
+            <button type="button" onClick={closeAdd}
+              className="px-3 py-2 rounded text-sm border"
+              style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+              Cancel
+            </button>
           </div>
-          {/* The card (migration 230), optional, as soon as the body is known:
-              picked from its list where it has one, typed where it has none. */}
-          {hasCardList && (
-            <div className="flex-1 min-w-[160px]">
-              <label htmlFor="new-membership-card" className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>
-                Card (optional)
-              </label>
-              <select id="new-membership-card" value={newReg.card_id}
-                onChange={(e) => setNewReg((p) => ({
-                  ...p,
-                  card_id: e.target.value,
-                  card_year: runsByYear(cardOf(p.association_id, e.target.value)) ? p.card_year || thisYear : '',
-                }))}
-                className="w-full border rounded px-3 py-2 text-sm">
-                <option value="">No card</option>
-                {groupCards(selectedCards).map((group) => (
-                  <optgroup key={group.label} label={group.label}>
-                    {group.cards.map((card) => (
-                      <option key={card.id} value={card.id}>{card.name}</option>
-                    ))}
-                  </optgroup>
-                ))}
-              </select>
-            </div>
-          )}
-          {newCardByYear && (
-            <div className="min-w-[90px]">
-              <label htmlFor="new-membership-card-year" className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>
-                For the year
-              </label>
-              <select id="new-membership-card-year" value={newReg.card_year}
-                onChange={(e) => setNewReg((p) => ({ ...p, card_year: e.target.value }))}
-                className="w-full border rounded px-3 py-2 text-sm">
-                <option value="">Not given</option>
-                {cardYearChoices(today).map((y) => (
-                  <option key={y} value={y}>{y}</option>
-                ))}
-              </select>
-            </div>
-          )}
-          {cardTyped && (
-            <div className="flex-1 min-w-[140px]">
-              <label htmlFor="new-membership-card-name" className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>
-                Card (optional)
-              </label>
-              <input id="new-membership-card-name" value={newReg.card_name}
-                maxLength={MAX_CARD_NAME_LENGTH}
-                placeholder="e.g. Amateur"
-                onChange={(e) => setNewReg((p) => ({ ...p, card_name: e.target.value }))}
-                className="w-full border rounded px-3 py-2 text-sm" />
-            </div>
-          )}
-          <div className="flex-1 min-w-[120px]">
-            <input value={newReg.member_number}
-              onChange={(e) => setNewReg((p) => ({ ...p, member_number: e.target.value }))}
-              placeholder={numberOptional ? 'No number needed' : 'Membership ID'}
-              disabled={numberOptional}
-              className="w-full border rounded px-3 py-2 text-sm disabled:opacity-60" />
-          </div>
-          {/* Required on a breed body, optional on a club — see `isBreed`.
-              The show office checks membership standing at the desk, and a
-              number with no expiry beside it can only be reported as unknown. */}
-          <div className="min-w-[140px]">
-            <label htmlFor="new-membership-expiry" className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>
-              Expires{expiryRequired ? ' *' : selectedAssociation ? ' (optional)' : ''}
-            </label>
-            <input id="new-membership-expiry" type="date" value={newReg.is_life ? '' : newReg.expires_at}
-              required={expiryRequired && !newReg.is_life}
-              disabled={newReg.is_life}
-              onChange={(e) => setNewReg((p) => ({ ...p, expires_at: e.target.value }))}
-              className="w-full border rounded px-3 py-2 text-sm disabled:opacity-60"
-              style={expiryRequired && !newReg.expires_at && !newReg.is_life ? { borderColor: 'var(--error)' } : undefined}
-              title={expiryRequired
-                ? `Required: a ${selectedAssociation?.code} membership has to be current on the day of the show`
-                : undefined} />
-          </div>
-          {/* A life membership has no date and never lapses (migration 232). */}
-          {selectedAssociation && !numberOptional && (
-            <label className="flex items-center gap-1.5 text-sm pb-2" style={{ color: 'var(--foreground)' }}>
-              <input type="checkbox" checked={newReg.is_life}
-                onChange={(e) => setNewReg((p) => ({ ...p, is_life: e.target.checked }))} />
-              Life
-            </label>
-          )}
-          <button onClick={handleAddReg} disabled={saving}
-            className="px-3 py-2 rounded text-sm font-medium disabled:opacity-50"
-            style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
-            {saving ? 'Saving…' : 'Add'}
-          </button>
         </div>
       )}
 
-      {availableAssociations.length === 0 && regs.length > 0 && (
-        <p className="text-xs" style={{ color: 'var(--muted)' }}>All associations have a membership ID on file.</p>
-      )}
+      {regs.length > 0 && (
+        <ul className="space-y-3">
+          {regs.map((reg) => {
+            const cert = certificates.find(
+              (d) => d.association_id === reg.association_id && d.document_type === 'MEMBERSHIP_CARD'
+            ) ?? null;
+            const status = cert ? certStatus(cert.expiry_date) : null;
+            const isUploadOpen = uploadOpenFor === reg.association_id;
+            const state = standing(reg.expires_at, !!reg.is_life, today);
+            const expiryMissing = state === 'unknown' && isBreed(reg);
+            const body = bodyOf(reg.association_id);
+            const isOpen = openFor.has(reg.association_id);
+            // Folded, a card is named, and said to need renewing when it does.
+            const heldCard = isSaddleClub(reg) ? null : reg.rider_card ?? null;
+            const cardState = heldCard ? standing(heldCard.ends_on, heldCard.is_life, today) : null;
+            const cardNote = cardState === 'expired' ? ' expired' : cardState === 'soon' ? ' expires soon' : '';
 
-      {error && <p className="text-red-600 text-sm">{error}</p>}
+            return (
+              <li key={reg.id} className="rounded-lg border p-3 space-y-2" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--background)' }}>
+                {/* Its title opens and folds it, as a folding section's does. */}
+                <button
+                  type="button"
+                  aria-expanded={isOpen}
+                  onClick={() => toggleOpen(reg)}
+                  className="w-full flex items-start justify-between gap-3 text-left"
+                >
+                  {/* Spaces, not margins alone, between the parts: the button's
+                      name is read from its text, and margins read as nothing. */}
+                  <span>
+                    <span className="font-mono text-sm font-semibold mr-1" style={{ color: 'var(--accent)' }}>
+                      {reg.association_code}
+                    </span>{' '}
+                    <span className="text-sm" style={{ color: 'var(--foreground)' }}>{reg.member_number || 'Member'}</span>{' '}
+                    <span className="text-xs ml-1" style={{ color: 'var(--muted)' }}>({reg.association_name})</span>
+                  </span>
+                  <span aria-hidden="true" className="text-xs shrink-0 pt-0.5" style={{ color: 'var(--accent)' }}>
+                    {`${tapOrClick('tap')} to ${isOpen ? 'hide' : 'show'}`}
+                  </span>
+                </button>
+
+                {!isOpen && (
+                  <p className="text-xs">
+                    {reg.membership_type && (
+                      <span style={{ color: 'var(--foreground)' }}>{reg.membership_type}{' · '}</span>
+                    )}
+                    <span style={{ color: expiryMissing ? 'var(--error)' : STANDING_COLOR[state] }}>
+                      {membershipText(reg, state, expiryMissing)}
+                    </span>
+                    {heldCard && cardState && (
+                      <span style={{ color: cardNote ? STANDING_COLOR[cardState] : 'var(--foreground)' }}>
+                        {' · '}{heldCard.name} card{cardNote}
+                      </span>
+                    )}
+                  </p>
+                )}
+
+                {isOpen && (
+                  <>
+                    {/* The base membership: its type, and when it lapses. Kept
+                        apart from the rider card below, which runs out on a day of
+                        its own, and from the certificate line, which is whether a
+                        scan of the card is on file: a current membership with no
+                        scan is a perfectly ordinary situation. */}
+                    <div className="border-t pt-2" style={{ borderColor: 'var(--bg-subtle)' }}>
+                      {termsEditFor === reg.id ? (
+                        <>
+                          <MembershipFields
+                            id={`membership-${reg.id}`}
+                            code={reg.association_code}
+                            types={body?.membership_types ?? []}
+                            term={body?.membership_term}
+                            numbered={givesNumbers(body)}
+                            required={isBreed(reg)}
+                            offerLife={!isSaddleClub(reg) || termsDraft.is_life}
+                            draft={termsDraft}
+                            onChange={setTermsDraft}
+                            small
+                            actions={
+                              <>
+                                <button onClick={() => handleSaveTerms(reg)} disabled={savingTermsFor === reg.id}
+                                  className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
+                                  style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
+                                  {savingTermsFor === reg.id ? 'Saving…' : 'Save'}
+                                </button>
+                                <button onClick={() => { setTermsEditFor(null); setTermsError(null); }}
+                                  className="px-3 py-1.5 rounded text-xs border"
+                                  style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                                  Cancel
+                                </button>
+                              </>
+                            }
+                          />
+                          {termsError && <p className="text-red-600 text-xs mt-1">{termsError}</p>}
+                        </>
+                      ) : (
+                        <div className="flex items-center justify-between flex-wrap gap-2 text-xs">
+                          <span>
+                            <span className="font-medium" style={{ color: 'var(--foreground)' }}>
+                              {reg.membership_type ? `${reg.membership_type} membership` : 'Membership'}
+                            </span>
+                            <span style={{ color: expiryMissing ? 'var(--error)' : STANDING_COLOR[state] }}>
+                              {' · '}{membershipText(reg, state, expiryMissing)}
+                            </span>
+                          </span>
+                          <button
+                            onClick={() => openTermsEdit(reg)}
+                            className="font-medium hover:underline"
+                            style={{ color: expiryMissing ? 'var(--error)' : 'var(--accent)' }}
+                            aria-label={expiryMissing
+                              ? `Add expiry to the ${reg.association_code} membership`
+                              : `Change the ${reg.association_code} membership`}
+                            title={expiryMissing
+                              ? `The ${reg.association_code} membership has to be current on the day of the show, so the office needs its expiry date`
+                              : 'Change its ID, its type, or when it lapses'}
+                          >
+                            {expiryMissing ? 'Add expiry' : 'Change'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {!isSaddleClub(reg) && (
+                      <div className="border-t pt-2" style={{ borderColor: 'var(--bg-subtle)' }}>
+                        <RiderCard
+                          id={`card-${reg.id}`}
+                          code={reg.association_code}
+                          held={reg.rider_card ?? null}
+                          listed={body?.cards ?? []}
+                          membership={{ expires_at: reg.expires_at, is_life: !!reg.is_life }}
+                          today={today}
+                          colors={STANDING_COLOR}
+                          onSave={(card) => saveCard(reg, card)}
+                        />
+                      </div>
+                    )}
+
+                    {/* Certificate status */}
+                    {showCertificates && (
+                    <div className="border-t pt-2" style={{ borderColor: 'var(--bg-subtle)' }}>
+                      {cert && status ? (
+                        <div className="flex items-center justify-between flex-wrap gap-2">
+                          <div className="text-xs space-y-0.5">
+                            <span style={{ color: STATUS_STYLE[status].color }}>
+                              {STATUS_STYLE[status].label}
+                              {cert.expiry_date ? ` — expires ${formatDate(cert.expiry_date)}` : ''}
+                            </span>
+                            <div style={{ color: 'var(--muted)' }}>{cert.original_filename}</div>
+                          </div>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <a href={`/api/exhibitors/${exhibitorId}/documents/${cert.id}/download`}
+                              className="text-xs font-medium hover:underline" style={{ color: 'var(--accent)' }}>
+                              Download
+                            </a>
+                            {confirmDeleteCertId === cert.id ? (
+                              <span className="flex items-center gap-2">
+                                <span className="text-xs" style={{ color: 'var(--text-deep)' }}>Remove?</span>
+                                <button onClick={() => handleDeleteCert(cert.id)} disabled={deletingCertId === cert.id}
+                                  className="text-xs text-red-600 hover:text-red-800 disabled:opacity-50">
+                                  {deletingCertId === cert.id ? 'Removing…' : 'Yes'}
+                                </button>
+                                <button onClick={() => setConfirmDeleteCertId(null)}
+                                  className="text-xs hover:underline" style={{ color: 'var(--muted)' }}>Cancel</button>
+                              </span>
+                            ) : (
+                              <button onClick={() => setConfirmDeleteCertId(cert.id)}
+                                className="text-xs text-red-600 hover:text-red-800">Remove</button>
+                            )}
+                          </div>
+                        </div>
+                      ) : isUploadOpen ? null : (
+                        <button onClick={() => openUpload(reg.association_id)}
+                          className="text-xs font-medium hover:underline" style={{ color: 'var(--accent)' }}>
+                          + Attach certificate
+                        </button>
+                      )}
+
+                      {/* Inline upload form */}
+                      {isUploadOpen && (
+                        <div className="space-y-2 mt-1">
+                          <label className="flex flex-col items-center justify-center w-full rounded-lg border-2 border-dashed px-4 py-4 cursor-pointer transition-colors hover:bg-amber-50/40"
+                            style={{ borderColor: 'var(--border)' }}>
+                            <input type="file" accept=".pdf,image/*"
+                              onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
+                              className="sr-only" />
+                            {uploadFile ? (
+                              <span className="text-sm font-medium" style={{ color: 'var(--foreground)' }}>{uploadFile.name}</span>
+                            ) : (
+                              <>
+                                <span className="text-xl mb-1">📎</span>
+                                <span className="text-sm font-medium" style={{ color: 'var(--accent)' }}><TapOrClick word="Tap" /> to choose a file</span>
+                                <span className="text-xs mt-0.5" style={{ color: 'var(--text-dimmed)' }}>PDF or image — max 10 MB</span>
+                              </>
+                            )}
+                          </label>
+                          <div className="flex gap-2">
+                            <div className="flex-1">
+                              <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Issue date</label>
+                              <input type="date" value={uploadDates.issue_date}
+                                onChange={(e) => setUploadDates((p) => ({ ...p, issue_date: e.target.value }))}
+                                className="w-full border rounded px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }} />
+                            </div>
+                            <div className="flex-1">
+                              <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Expiry date</label>
+                              <input type="date" value={uploadDates.expiry_date}
+                                onChange={(e) => setUploadDates((p) => ({ ...p, expiry_date: e.target.value }))}
+                                className="w-full border rounded px-2 py-1 text-xs" style={{ borderColor: 'var(--border)' }} />
+                            </div>
+                          </div>
+                          {uploadError && <p className="text-red-600 text-xs">{uploadError}</p>}
+                          <div className="flex gap-2">
+                            <button onClick={() => handleUploadCert(reg)} disabled={uploading}
+                              className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
+                              style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
+                              {uploading ? 'Uploading…' : 'Upload'}
+                            </button>
+                            <button onClick={() => setUploadOpenFor(null)}
+                              className="px-3 py-1.5 rounded text-xs border"
+                              style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                    )}
+
+                      <div className="border-t pt-2 flex justify-end" style={{ borderColor: 'var(--bg-subtle)' }}>
+                        {confirmDeleteRegId === reg.id ? (
+                          <span className="flex items-center gap-2">
+                            <span className="text-xs" style={{ color: 'var(--text-deep)' }}>Remove this membership?</span>
+                            <button onClick={() => handleDeleteReg(reg.id)} disabled={deletingRegId === reg.id}
+                              className="text-xs text-red-600 hover:text-red-800 disabled:opacity-50">
+                              {deletingRegId === reg.id ? 'Removing…' : 'Yes'}
+                            </button>
+                            <button onClick={() => setConfirmDeleteRegId(null)}
+                              className="text-xs hover:underline" style={{ color: 'var(--muted)' }}>Cancel</button>
+                          </span>
+                        ) : (
+                          <button onClick={() => setConfirmDeleteRegId(reg.id)}
+                            aria-label={`Remove the ${reg.association_code} membership`}
+                            className="text-xs text-red-600 hover:text-red-800">Remove</button>
+                        )}
+                      </div>
+                  </>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

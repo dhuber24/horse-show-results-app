@@ -53,7 +53,6 @@ const ENTRY: EntryRequirements = {
       age_date_year_before: false,
       requires_relationship_to_owner: false,
       attestation_text: null,
-      rider_statuses: null,
     },
   ],
 };
@@ -141,7 +140,6 @@ describe('ShowRulesStepClient', () => {
         age_date_year_before: false,
         requires_relationship_to_owner: true,
         attestation_text: null,
-        rider_statuses: null,
       },
     ]);
   });

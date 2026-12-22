@@ -9,7 +9,6 @@ import type { StallCheck } from '@/lib/stall-periods';
 import type { TeamMember } from '@/lib/teams';
 import type { ClassRequirements } from '@/lib/relationship-options';
 import type { DeskAgeRule } from '@/lib/division-ages';
-import type { DeskStatusRule } from '@/lib/rider-status';
 import type { ClubPointsSetup, RiderClubs } from '@/lib/clubs';
 import type { VerificationCheck } from './CheckRow';
 import type { Bill, BillFuturityLine } from '@/lib/my-shows';
@@ -128,9 +127,6 @@ export interface ExhibitorContact {
    *  in `has_any`: here because the Contact form is where the office types it
    *  in, for a division's rider ages to be checked against. */
   date_of_birth?: string | null;
-  /** Youth, Amateur/Non-Pro or Open as this show holds it (migration 229), or
-   *  null: what a division's rider statuses are checked against. */
-  rider_status?: string | null;
   has_any: boolean;
 }
 
@@ -153,9 +149,6 @@ export interface DeskClass {
   /** The division's rider ages and the day they are counted on here
    *  (`lib/division-ages.ts`); null for a division without ages. */
   age_rule?: DeskAgeRule | null;
-  /** The rider statuses the division lets in (`lib/rider-status.ts`); null
-   *  for a division open to every status. */
-  status_rule?: DeskStatusRule | null;
   entry_count: number;
   /** Ridden by a team of this many riders (migration 192); null for one. */
   team_size?: number | null;

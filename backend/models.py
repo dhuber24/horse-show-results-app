@@ -37,14 +37,9 @@ judge_associations = Table(
 )
 
 
-#: A rider's status (migration 229): `rider_status.py`. One CHECK for the
-#: rider's own answer and the show's copy of it; one for the statuses a
-#: division lets in -- NULL is every status, and an empty list is refused.
+#: The rider status a membership card is filed under (migration 230,
+#: `association_cards.rider_status`): Youth, Amateur/Non-Pro or Open.
 RIDER_STATUS_CHECK = "rider_status IS NULL OR rider_status IN ('youth', 'amateur', 'open')"
-RIDER_STATUSES_CHECK = (
-    "rider_statuses IS NULL OR (cardinality(rider_statuses) > 0 "
-    "AND rider_statuses <@ ARRAY['youth', 'amateur', 'open']::TEXT[])"
-)
 
 
 class Association(Base):
@@ -80,9 +75,10 @@ class Association(Base):
     )
     is_active = Column(Boolean, nullable=False, server_default="true")
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
-    # How its memberships run (migration 232): 'calendar_year' -- they all end
-    # December 31 (PtHA, ApHC, NRHA), which the add form starts the date at --
-    # or 'from_purchase' (AQHA, APHA); NULL where nobody has said.
+    # How its base memberships run (migrations 232, 233): 'calendar_year' --
+    # they all end December 31 (PtHA, ApHC, NSBA, MNSPHC), which the add form
+    # starts the date at -- or 'from_purchase', from the day each was bought
+    # (AQHA, APHA, NRHA, FQHR); NULL where nobody has said.
     membership_term = Column(
         Text,
         CheckConstraint(
@@ -91,6 +87,10 @@ class Association(Base):
         ),
         nullable=True,
     )
+    # Whether it gives its members a number (migration 233): False for WSCA and
+    # MNSPHC, whose members may leave it blank. Ask `membership_terms.numbers_members`,
+    # which knows that a saddle club never does.
+    issues_member_numbers = Column(Boolean, nullable=False, server_default="true", default=True)
     # The body a saddle club belongs to -- WSCA (migration 193).
     member_of_association_id = Column(
         UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True
@@ -100,8 +100,9 @@ class Association(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
 
-    # The cards it issues, in its own order (migration 230); empty for a body
-    # with no list, whose members type their card's name. Loaded only where
+    # Its list, in its own order: the types of base membership it sells and the
+    # rider cards it issues (migrations 230, 233); empty for a body with no
+    # list, whose members type their card's name. Loaded only where
     # asked for (`selectinload`): associations are read everywhere, the cards
     # by the few screens that offer them.
     cards = relationship(
@@ -113,18 +114,25 @@ class Association(Base):
 
 
 class AssociationCard(Base):
-    """One card an association issues to an exhibitor: AQHA's General, Amateur
-    or Youth; APHA's Amateur Walk-Trot (migration 230).
+    """One row of an association's own list (migrations 230, 233): a type of
+    base membership it sells (`kind` `membership` -- APHA's Individual, AQHA's
+    General) or a rider card it issues on top of one (`card` -- APHA's Amateur
+    Walk-Trot).
 
-    The exhibitor picks theirs when they add a membership, so the show office
-    sees the exact card rather than just "a member". Each association's list is
-    the one its own pages give; a body with none (NSBA, WSCA, a saddle club)
-    takes the card's name as typed text instead (`card_name` on the membership).
+    The exhibitor picks theirs on each membership, so the show office sees the
+    exact card rather than just "a member". Each association's list is the one
+    its own pages and rule book give; a body with none (WSCA, a saddle club)
+    takes a card's name as typed text instead (`card_name` on the membership).
 
-    `rider_status` is which of the three rider statuses (migration 229) the card
-    counts as, NULL for one nobody rides on (NRHA General, Associate). No rule
-    reads it yet. Never deleted: a card an association retires is made
-    inactive, so a membership that holds it still says which card it was.
+    `rider_status` is which of the three rider statuses (Youth, Amateur/Non-Pro,
+    Open) a card counts as, NULL for one nobody rides on. A type has none, a
+    Youth one included (the owner, 2026-12-22). No rule reads it yet: the card
+    is to be what division rules use.
+
+    GaitDesk's admin keeps the list (the Breed Associations and Clubs pages,
+    2026-12-22, `association_lists`). A row riders hold is removed only once
+    they are moved to another row of its kind, or to none. `is_active` false
+    still leaves a row off the pickers, but nothing sets it now.
     """
     __tablename__ = "association_cards"
 
@@ -134,19 +142,30 @@ class AssociationCard(Base):
     )
     name = Column(Text, nullable=False)
     rider_status = Column(Text, nullable=True)
-    # How long it runs (migration 232): 'membership', until the membership's own
-    # date, or 'calendar_year', January 1 to December 31 of the year the
-    # membership says it is for (`card_year`) -- APHA's six show cards and
-    # AQHA's Level 1 Amateur and Level 1 Youth. `membership_cards.runs_by_year`.
-    runs = Column(Text, nullable=False, server_default="membership")
+    # A type of base membership, or a rider card on one (migration 233).
+    kind = Column(Text, nullable=False, server_default="card")
+    # When a rider card runs out, by its association's rule (migration 233,
+    # `membership_cards`): 'december_31', 'with_membership',
+    # 'with_dated_membership' or 'own_date'; NULL where the association does
+    # not say, and on a type, whose date is the membership's. Replaced `runs`.
+    ends = Column(Text, nullable=True)
     sort_order = Column(Integer, nullable=False, server_default="0")
     is_active = Column(Boolean, nullable=False, server_default="true")
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("association_id", "name", name="uq_association_cards_association_name"),
-        CheckConstraint("runs IN ('membership', 'calendar_year')", name="ck_association_cards_runs"),
+        CheckConstraint("kind IN ('membership', 'card')", name="ck_association_cards_kind"),
+        CheckConstraint(
+            "ends IS NULL OR (kind = 'card' AND ends IN "
+            "('december_31', 'with_membership', 'with_dated_membership', 'own_date'))",
+            name="ck_association_cards_ends",
+        ),
         CheckConstraint(RIDER_STATUS_CHECK, name="ck_association_cards_rider_status"),
+        CheckConstraint(
+            "kind = 'card' OR rider_status IS NULL",
+            name="ck_association_cards_type_status",
+        ),
         CheckConstraint("length(btrim(name)) BETWEEN 1 AND 60", name="ck_association_cards_name"),
     )
 
@@ -157,9 +176,6 @@ MEMBERSHIP_CARD_CHECK = (
     "(card_id IS NULL OR card_name IS NULL) "
     "AND (card_name IS NULL OR length(btrim(card_name)) BETWEEN 1 AND 60)"
 )
-
-#: The year a calendar-year card is for, when one is given (migration 232).
-MEMBERSHIP_CARD_YEAR_CHECK = "card_year IS NULL OR card_year BETWEEN 1900 AND 2100"
 
 #: A life membership has no date (migration 232).
 MEMBERSHIP_LIFE_CHECK = "NOT is_life OR expires_at IS NULL"
@@ -759,10 +775,6 @@ class Division(Base):
     # A card of a named kind ("Amateur"): retired for now (2026-12-17). Kept as
     # the organizer typed it, offered and checked nowhere.
     required_card = Column(Text, nullable=True)
-    # Which rider statuses may enter (migration 229, `rider_status.py`): a
-    # list of 'youth', 'amateur', 'open', or NULL for every status. Refuses,
-    # as the ages do.
-    rider_statuses = Column(ARRAY(Text), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("show_id", "name", name="uq_divisions_show_name"),
@@ -773,7 +785,6 @@ class Division(Base):
         ),
         CheckConstraint("age_as_of IN ('date', 'calendar_year', 'show_day')", name="ck_divisions_age_as_of"),
         CheckConstraint(AGE_DATE_CHECK, name="ck_divisions_age_date"),
-        CheckConstraint(RIDER_STATUSES_CHECK, name="ck_divisions_rider_statuses"),
     )
 
     show = relationship("Show", back_populates="divisions")
@@ -1582,10 +1593,6 @@ class Exhibitor(Base):
     amateur_card_expiry = Column(Date, nullable=True)
     amateur_novice_codes = Column(Text, nullable=True)
     date_of_birth = Column(Date, nullable=True)
-    # Youth, Amateur/Non-Pro or Open (migration 229): 'youth', 'amateur',
-    # 'open', or NULL for not given. The rider's own answer; a division may
-    # let in only some (`rider_status.py`). A show reads its copy first.
-    rider_status = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)
     address = Column(Text, nullable=True)
     city = Column(Text, nullable=True)
@@ -1596,8 +1603,6 @@ class Exhibitor(Base):
     parent_guardian_name = Column(Text, nullable=True)
     parent_guardian_phone = Column(Text, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
-
-    __table_args__ = (CheckConstraint(RIDER_STATUS_CHECK, name="ck_exhibitors_rider_status"),)
 
     user = relationship("User", back_populates="exhibitor", foreign_keys=[user_id])
     entries = relationship("Entry", back_populates="exhibitor")
@@ -1685,21 +1690,29 @@ class ExhibitorRegistration(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     exhibitor_id = Column(UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="CASCADE"), nullable=False)
     association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False)
-    member_number = Column(Text, nullable=True)  # NULL for a saddle club (migration 193)
-    # When the membership lapses (migration 117). NULL means unknown, not
+    # NULL where the association gives its members none: a saddle club
+    # (migration 193), WSCA and MNSPHC (233). `membership_terms.numbers_members`.
+    member_number = Column(Text, nullable=True)
+    # When the base membership lapses (migration 117). NULL means unknown, not
     # current. Judged against the show's end date wherever it is read — never
-    # against today, the same rule health paperwork follows.
+    # against today, the same rule health paperwork follows. The rider card on
+    # it has a date of its own (`card_expires_at`).
     expires_at = Column(Date, nullable=True)
-    # The card they hold (migration 230): one of the association's own
-    # (`association_cards`), or its name typed where the body has no list.
-    # Never both; neither is "not given". `membership_cards.card_label` reads it.
+    # What type it is, from the association's own list -- Individual, Youth --
+    # or NULL for not given (migration 233).
+    membership_type_id = Column(
+        UUID(as_uuid=True), ForeignKey("association_cards.id", ondelete="SET NULL"), nullable=True
+    )
+    # The rider card on it (migration 230): one of the association's own, or
+    # its name typed where the body has no list. Never both; neither is "not
+    # given". One at a time, so a new card takes the old one's place.
     card_id = Column(
         UUID(as_uuid=True), ForeignKey("association_cards.id", ondelete="SET NULL"), nullable=True
     )
     card_name = Column(Text, nullable=True)
-    # The year a calendar-year card is for (`association_cards.runs`, migration
-    # 232); NULL for any other card, or where the year was never given.
-    card_year = Column(SmallInteger, nullable=True)
+    # The card's own date (migration 233). NULL is "with the membership" where
+    # the card's `ends` says so, else not given: `membership_cards.card_end`.
+    card_expires_at = Column(Date, nullable=True)
     # A life membership (migration 232): no date, and never lapses.
     is_life = Column(Boolean, nullable=False, server_default="false", default=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
@@ -1707,7 +1720,6 @@ class ExhibitorRegistration(Base):
     __table_args__ = (
         UniqueConstraint("exhibitor_id", "association_id", name="uq_exhibitor_registrations_exhibitor_association"),
         CheckConstraint(MEMBERSHIP_CARD_CHECK, name="ck_exhibitor_registrations_card"),
-        CheckConstraint(MEMBERSHIP_CARD_YEAR_CHECK, name="ck_exhibitor_registrations_card_year"),
         CheckConstraint(MEMBERSHIP_LIFE_CHECK, name="ck_exhibitor_registrations_life"),
     )
 
@@ -1716,7 +1728,8 @@ class ExhibitorRegistration(Base):
     # Wanted with the row wherever it is read, as the show's copy wants its
     # association: an unloaded relationship in an async request is a
     # MissingGreenlet rather than a slow query.
-    card = relationship("AssociationCard", lazy="selectin")
+    membership_type = relationship("AssociationCard", foreign_keys=[membership_type_id], lazy="selectin")
+    card = relationship("AssociationCard", foreign_keys=[card_id], lazy="selectin")
 
 
 class ExhibitorCompetitionCard(Base):
@@ -2270,7 +2283,6 @@ class CompanyDivision(Base):
     attestation_text = Column(Text, nullable=True)
     # Retired for now, as on `Division.required_card`; still copied to a show.
     required_card = Column(Text, nullable=True)
-    rider_statuses = Column(ARRAY(Text), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
@@ -2284,7 +2296,6 @@ class CompanyDivision(Base):
             "age_as_of IN ('date', 'calendar_year', 'show_day')", name="ck_company_divisions_age_as_of"
         ),
         CheckConstraint(AGE_DATE_CHECK, name="ck_company_divisions_age_date"),
-        CheckConstraint(RIDER_STATUSES_CHECK, name="ck_company_divisions_rider_statuses"),
     )
 
 
@@ -3672,7 +3683,6 @@ class ShowRegistrationProfile(Base):
     )
     details_saved_at = Column(TIMESTAMP(timezone=True), nullable=True)
     date_of_birth = Column(Date, nullable=True)
-    rider_status = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)
     address = Column(Text, nullable=True)
     city = Column(Text, nullable=True)
@@ -3688,7 +3698,6 @@ class ShowRegistrationProfile(Base):
 
     __table_args__ = (
         UniqueConstraint("show_id", "exhibitor_id"),
-        CheckConstraint(RIDER_STATUS_CHECK, name="ck_show_registration_profiles_rider_status"),
     )
 
     horses = relationship(
@@ -3742,22 +3751,25 @@ class ShowRegistrationMembership(Base):
     association_id = Column(
         UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False
     )
-    member_number = Column(Text, nullable=True)  # NULL for a saddle club (migration 193)
+    # Each as on the profile's row: a number where the association gives one, the
+    # membership's type and date or Life, and the rider card with its own date
+    # (migrations 193, 230, 232, 233).
+    member_number = Column(Text, nullable=True)
     expires_at = Column(Date, nullable=True)
-    # The card, as on the profile's row (migration 230).
+    membership_type_id = Column(
+        UUID(as_uuid=True), ForeignKey("association_cards.id", ondelete="SET NULL"), nullable=True
+    )
     card_id = Column(
         UUID(as_uuid=True), ForeignKey("association_cards.id", ondelete="SET NULL"), nullable=True
     )
     card_name = Column(Text, nullable=True)
-    # The card's year and a life membership, as on the profile's row (migration 232).
-    card_year = Column(SmallInteger, nullable=True)
+    card_expires_at = Column(Date, nullable=True)
     is_life = Column(Boolean, nullable=False, server_default="false", default=False)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("registration_id", "association_id"),
         CheckConstraint(MEMBERSHIP_CARD_CHECK, name="ck_show_registration_memberships_card"),
-        CheckConstraint(MEMBERSHIP_CARD_YEAR_CHECK, name="ck_show_registration_memberships_card_year"),
         CheckConstraint(MEMBERSHIP_LIFE_CHECK, name="ck_show_registration_memberships_life"),
     )
 
@@ -3766,7 +3778,8 @@ class ShowRegistrationMembership(Base):
     # expiry rule by the association's type -- and an unloaded relationship in
     # an async request is a MissingGreenlet rather than a slow query.
     association = relationship("Association", lazy="selectin")
-    card = relationship("AssociationCard", lazy="selectin")
+    membership_type = relationship("AssociationCard", foreign_keys=[membership_type_id], lazy="selectin")
+    card = relationship("AssociationCard", foreign_keys=[card_id], lazy="selectin")
 
 
 class ShowSetupSkip(Base):

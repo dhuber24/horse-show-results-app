@@ -20,7 +20,7 @@ produce for you.
   adult to ring who is answerable for them. The row only exists once a date of
   birth says the exhibitor is a minor: an adult is never asked, and an
   exhibitor with no date of birth is already stopped on that row.
-* *Advisory* is association memberships. A membership number is a claim the
+* *Advisory* is association memberships. A membership is a claim the
   desk verifies against a card (`show_verifications`), so requiring one here
   would gate the entry on something the app cannot check and the exhibitor can
   buy at the counter. It is asked for, prominently, and never refused over.
@@ -101,7 +101,6 @@ def profile_checklist(
     associations: Iterable[tuple] = (),
     registered_association_ids: Optional[set] = None,
     as_of: Optional[date] = None,
-    rider_status_required: bool = False,
 ) -> list[dict]:
     """One row per thing the exhibitor is asked for.
 
@@ -112,11 +111,6 @@ def profile_checklist(
     `as_of` is the day a minor is judged on: the show's first day on every
     registration path, since that is when somebody has to be answerable for
     them. Today when omitted.
-
-    `rider_status_required` is a show with a division that lets in only some
-    rider statuses (`rider_status.show_limits_status`): there the status is
-    asked before sign-up, since without one every such class is refused.
-    Elsewhere it is asked and may be left.
     """
     address_missing = [
         label
@@ -156,14 +150,6 @@ def profile_checklist(
             # asked for a birthday with no reason given is one who types
             # anything.
             "hint": "Youth and amateur divisions are decided by age.",
-        },
-        {
-            "key": "rider_status",
-            "step": STEP_DETAILS,
-            "label": "Rider status",
-            "complete": getattr(exhibitor, "rider_status", None) is not None,
-            "blocking": rider_status_required,
-            "hint": "Youth, Amateur/Non-Pro or Open: the show's divisions say which may enter.",
         },
         {
             "key": "phone",
@@ -258,7 +244,8 @@ def profile_checklist(
                     # Ends with a full stop like every other hint: the screen
                     # runs a sentence on after it, and without one the line
                     # read "...APHA, WSCA, MNSPHC Optional - cards are checked".
-                    "Add your number for " + ", ".join(outstanding) + "."
+                    # "Membership" and not "number": WSCA and MNSPHC give none.
+                    "Add your membership with " + ", ".join(outstanding) + "."
                     if outstanding
                     else "On file for every association this show runs under."
                 ),

@@ -243,8 +243,7 @@ export default function AddClassEntry({
   // back as entered, or closed to this rider's age, must not leave it in the
   // next press.
   const tickedClasses = useMemo(
-    () =>
-      offered.filter((c) => ticked.includes(c.id) && !c.age_refusal && !c.status_refusal && !c.conflict_refusal),
+    () => offered.filter((c) => ticked.includes(c.id) && !c.age_refusal && !c.conflict_refusal),
     [offered, ticked],
   );
 
@@ -426,13 +425,12 @@ export default function AddClassEntry({
                   {formatDay(day)}
                 </legend>
                 {dayClasses.map((c) => {
-                  // Outside the division's rider ages (`age_refusal`), a rider
-                  // status it does not let in (`status_refusal`), or ruled out
-                  // by a class conflict (`conflict_refusal`): listed, greyed
-                  // out and not tickable, with the reason -- the entry door
-                  // refuses it anyway, and a class missing from the list reads
-                  // as the show having pulled it.
-                  const closed = c.age_refusal || c.status_refusal || c.conflict_refusal || null;
+                  // Outside the division's rider ages (`age_refusal`), or ruled
+                  // out by a class conflict (`conflict_refusal`): listed,
+                  // greyed out and not tickable, with the reason -- the entry
+                  // door refuses it anyway, and a class missing from the list
+                  // reads as the show having pulled it.
+                  const closed = c.age_refusal || c.conflict_refusal || null;
                   const on = !closed && ticked.includes(c.id);
                   const price = priceLabel(c);
                   // The only classes left that the exhibitor is already in are

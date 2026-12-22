@@ -12,10 +12,14 @@ rather than to a weekend. What the office may ask for is the intersection with
 the bodies the show actually runs under -- which `exhibitor_profile` and
 `horse_eligibility` had always used, and the desk had not.
 """
+import asyncio
 from types import SimpleNamespace
 from uuid import uuid4
 
-from show_associations import asked_of
+import pytest
+
+from models import Association
+from show_associations import asked_of, membership_associations, registration_associations
 
 
 def _reg(association_id):
@@ -56,3 +60,43 @@ def test_a_body_the_show_runs_under_that_nobody_holds_adds_no_row():
     registration screen's prompt and the horse picker's flag, not a desk
     sign-off against a number nobody has typed in."""
     assert asked_of([], {uuid4()}) == []
+
+
+# ── A body that numbers nobody ────────────────────────────────────────────────
+
+APHA = Association(id=uuid4(), code="APHA", association_type="breed", issues_member_numbers=True)
+WSCA = Association(id=uuid4(), code="WSCA", association_type="club", issues_member_numbers=False)
+MNSPHC = Association(id=uuid4(), code="MNSPHC", association_type="club", issues_member_numbers=False)
+
+
+def _codes(which, **rules):
+    """What an APHA show sanctioned by WSCA and MNSPHC asks for."""
+    show = SimpleNamespace(
+        show_type=SimpleNamespace(code="APHA"),
+        sanctioning=[_reg(WSCA.id), _reg(MNSPHC.id)],
+        **rules,
+    )
+    answers = iter([[APHA], [WSCA, MNSPHC]])
+
+    class _Db:
+        async def execute(self, _query):
+            rows = next(answers)
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: rows))
+
+    return [code for _id, code in asyncio.run(which(show, _Db()))]
+
+
+def test_a_horse_is_not_flagged_for_a_number_its_club_never_gives():
+    """Every horse at a WSCA show read "No WSCA registration number on file":
+    WSCA and MNSPHC number neither riders nor horses, so nobody could clear it.
+    Their riders are still asked for the membership itself."""
+    assert _codes(registration_associations) == ["APHA"]
+    assert _codes(membership_associations) == ["APHA", "WSCA", "MNSPHC"]
+
+
+@pytest.mark.parametrize("which, rule", [
+    (registration_associations, "requires_registration_papers_check"),
+    (membership_associations, "requires_membership_card_check"),
+])
+def test_a_check_the_show_turned_off_asks_about_nothing(which, rule):
+    assert _codes(which, **{rule: False}) == []

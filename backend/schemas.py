@@ -51,6 +51,11 @@ class AssociationUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=200)
     association_type: Optional[AssociationType] = None
     is_active: Optional[bool] = None
+    # How its base memberships run, null where it does not say, and whether it
+    # numbers its members (migrations 232, 233): kept on the admin's Breed
+    # Associations and Clubs pages (2026-12-22).
+    membership_term: Optional[Literal["calendar_year", "from_purchase"]] = None
+    issues_member_numbers: Optional[bool] = None
 
 
 class AssociationOut(BaseModel):
@@ -66,26 +71,80 @@ class AssociationOut(BaseModel):
 
 
 class AssociationCardOut(BaseModel):
-    """One card an association issues (migration 230): what the membership
-    picker offers, grouped by the rider status it counts as."""
+    """One row of an association's list: a rider card it issues, which the
+    picker groups by the rider status it counts as, or a type of base
+    membership it sells (migrations 230, 233)."""
     id: UUID
     name: str
-    # Which of the three rider statuses (migration 229) it counts as; None for
-    # a card nobody rides on (NRHA General, Associate). Read by no rule yet.
+    # Which rider status (Youth, Amateur/Non-Pro, Open) it counts as; None
+    # for a card nobody rides on (NRHA General, Associate). Read by no rule yet.
     rider_status: Optional[Literal["youth", "amateur", "open"]] = None
-    # How long it runs (migration 232): with the membership, or January 1 to
-    # December 31 of a year the membership names (`card_year`).
-    runs: Literal["membership", "calendar_year"] = "membership"
+    # When a rider card runs out (migration 233, `membership_cards`); None where
+    # the association does not say, and on a membership type.
+    ends: Optional[Literal["december_31", "with_membership", "with_dated_membership", "own_date"]] = None
 
     model_config = ConfigDict(from_attributes=True)
 
 
 class AssociationListOut(AssociationOut):
-    """An association as the pickers list it: with the cards it issues, in its
-    own order -- empty for a body whose members type their card's name -- and
-    how its memberships run, which the add form starts the date from."""
+    """An association as the pickers list it: the types of base membership it
+    sells, the rider cards it issues -- each in its own order, and empty for a
+    body whose members type their card's name -- and how its base memberships
+    run, which the add form starts the date from."""
+    membership_types: list[AssociationCardOut] = []
     cards: list[AssociationCardOut] = []
     membership_term: Optional[Literal["calendar_year", "from_purchase"]] = None
+    # False where members get no number, so theirs is optional (migration 233,
+    # `membership_terms.numbers_members`): WSCA, MNSPHC and every saddle club.
+    issues_member_numbers: bool = True
+
+
+RiderStatus = Literal["youth", "amateur", "open"]
+CardEnds = Literal["december_31", "with_membership", "with_dated_membership", "own_date"]
+
+
+class AssociationRowOut(BaseModel):
+    """One row of an association's list as GaitDesk's admin keeps it
+    (`association_lists`): a type of base membership or a rider card, and how
+    many riders hold it -- read only as whether anyone does, since removing a
+    held row has to say where they go, and never shown as a count."""
+    id: UUID
+    name: str
+    kind: Literal["membership", "card"]
+    rider_status: Optional[RiderStatus] = None
+    ends: Optional[CardEnds] = None
+    is_active: bool = True
+    held: int = 0
+
+
+class AssociationAdminOut(AssociationOut):
+    """An association on the admin's Breed Associations or Clubs page: how its
+    memberships run, whether it numbers its members, and its whole list."""
+    membership_term: Optional[Literal["calendar_year", "from_purchase"]] = None
+    issues_member_numbers: bool = True
+    membership_types: list[AssociationRowOut] = []
+    cards: list[AssociationRowOut] = []
+
+
+class AssociationRowCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    kind: Literal["membership", "card"]
+    # A card's: what it counts as. A type has none (`check_rider_status`).
+    rider_status: Optional[RiderStatus] = None
+    # A rider card's only; null where the association does not say.
+    ends: Optional[CardEnds] = None
+
+
+class AssociationRowUpdate(BaseModel):
+    """A change to one row. Its kind stays: a type is not a card. A field left
+    out stays as it is; rider_status or ends sent as null clears it."""
+    name: Optional[str] = Field(default=None, min_length=1, max_length=200)
+    rider_status: Optional[RiderStatus] = None
+    ends: Optional[CardEnds] = None
+
+
+class AssociationRowMove(BaseModel):
+    direction: Literal["up", "down"]
 
 
 # ── Venues ─────────────────────────────────────────────────────────────────────
@@ -3039,21 +3098,41 @@ class HorseRiderCreate(BaseModel):
 
 # ── Exhibitor Registrations ───────────────────────────────────────────────────
 
+class RiderCardIn(BaseModel):
+    """The rider card on a membership (migrations 230, 233): one of the
+    association's own, or its name typed where the body has no list, with the
+    card's own date. `membership_cards.resolve_card`."""
+    card_id: Optional[UUID] = None
+    card_name: Optional[str] = Field(default=None, max_length=60)
+    # Left out, the card goes with the membership where its association says it
+    # does, and has no date given otherwise.
+    expires_at: Optional[date] = None
+
+
+class RiderCardOut(BaseModel):
+    card_id: Optional[UUID] = None
+    name: str
+    # The date it was given, and the day it runs out: that date, or the
+    # membership's where the card goes with it (`with_membership`), or for life.
+    expires_at: Optional[date] = None
+    ends_on: Optional[date] = None
+    is_life: bool = False
+    with_membership: bool = False
+
+
 class ExhibitorRegistrationCreate(BaseModel):
     association_id: UUID
-    # Required everywhere but a saddle club, which issues none (migration 193);
-    # `people._member_number` says so per association.
+    # Required where the association gives its members one, which a saddle club,
+    # WSCA and MNSPHC do not (migrations 193, 233): `people._member_number`.
     member_number: Optional[str] = Field(default=None, max_length=50)
     # Migration 117. NULL means unknown, not current — see the column comment.
     expires_at: Optional[date] = None
     # A life membership (migration 232): no date, never lapses. Not with a date.
     is_life: bool = False
-    # The card they hold (migration 230): one of the association's own, or its
-    # name typed where the body has no list. `membership_cards.resolve_card`.
-    card_id: Optional[UUID] = None
-    card_name: Optional[str] = Field(default=None, max_length=60)
-    # The year a calendar-year card is for (migration 232); only with one.
-    card_year: Optional[int] = None
+    # What type of base membership it is, from the association's list, and the
+    # rider card held on it (migration 233). Neither is ever required.
+    membership_type_id: Optional[UUID] = None
+    rider_card: Optional[RiderCardIn] = None
 
 class ExhibitorRegistrationUpdate(BaseModel):
     """Correcting a membership already on file.
@@ -3065,17 +3144,17 @@ class ExhibitorRegistrationUpdate(BaseModel):
     field the caller did not mention -- and the router refuses the clear on a
     breed body for the same reason it refuses the blank on the way in.
     """
-    member_number: Optional[str] = Field(default=None, min_length=1, max_length=50)
+    # Sent blank or null, the number is taken off -- refused where the
+    # association gives its members one.
+    member_number: Optional[str] = Field(default=None, max_length=50)
     expires_at: Optional[date] = None
     # Life (migration 232): true clears the date; a date sent alone ends it.
     is_life: Optional[bool] = None
-    # The card (migration 230). Sent together, as the picker sends them: a card
-    # from the list, a typed name, or both null to say none was given. Left
-    # out, the card stands.
-    card_id: Optional[UUID] = None
-    card_name: Optional[str] = Field(default=None, max_length=60)
-    # Its year (migration 232), with the card or alone; null for none given.
-    card_year: Optional[int] = None
+    # Its type (migration 233); null for not given. Left out, it stands.
+    membership_type_id: Optional[UUID] = None
+    # The rider card on it, in place of the one it held; null takes that off.
+    # Left out, the card stands.
+    rider_card: Optional[RiderCardIn] = None
 
 
 class ExhibitorRegistrationOut(BaseModel):
@@ -3088,12 +3167,11 @@ class ExhibitorRegistrationOut(BaseModel):
     expires_at: Optional[date] = None
     # A life membership (migration 232): no date, never lapses.
     is_life: bool = False
-    # The card they hold (migration 230): `card_id` where it is one of the
-    # association's own, and `card_name` as it reads either way. Both None is
-    # "not given". `card_year`: the year a calendar-year card is for (232).
-    card_id: Optional[UUID] = None
-    card_name: Optional[str] = None
-    card_year: Optional[int] = None
+    # Its type and the rider card on it, with a date of its own (migration
+    # 233). Each is None for not given.
+    membership_type_id: Optional[UUID] = None
+    membership_type: Optional[str] = None
+    rider_card: Optional[RiderCardOut] = None
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -3143,23 +3221,12 @@ class StaffCertificationsReplace(BaseModel):
 
 # ── Exhibitors ────────────────────────────────────────────────────────────────
 
-#: A rider's status (migration 229, `rider_status.py`): Youth, Amateur/Non-Pro
-#: or Open. None is not given.
-RiderStatus = Literal["youth", "amateur", "open"]
-
-
-def blank_status(value):
-    """A rider status left unpicked arrives as "": none."""
-    return None if isinstance(value, str) and not value.strip() else value
-
-
 class ExhibitorCreate(BaseModel):
     full_name: str = Field(min_length=1, max_length=200)
     amateur_card_number: Optional[str] = Field(default=None, max_length=50)
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = Field(default=None, max_length=200)
     date_of_birth: Optional[date] = None
-    rider_status: Optional[RiderStatus] = None
     phone: Optional[str] = Field(default=None, max_length=30)
     address: Optional[str] = Field(default=None, max_length=200)
     city: Optional[str] = Field(default=None, max_length=100)
@@ -3169,8 +3236,6 @@ class ExhibitorCreate(BaseModel):
     emergency_contact_phone: Optional[str] = Field(default=None, max_length=30)
     parent_guardian_name: Optional[str] = Field(default=None, max_length=200)
     parent_guardian_phone: Optional[str] = Field(default=None, max_length=30)
-
-    _blank_status = field_validator("rider_status", mode="before")(blank_status)
 
 class ExhibitorUpdate(BaseModel):
     full_name: Optional[str] = Field(default=None, max_length=200)
@@ -3178,7 +3243,6 @@ class ExhibitorUpdate(BaseModel):
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = Field(default=None, max_length=200)
     date_of_birth: Optional[date] = None
-    rider_status: Optional[RiderStatus] = None
     phone: Optional[str] = Field(default=None, max_length=30)
     address: Optional[str] = Field(default=None, max_length=200)
     city: Optional[str] = Field(default=None, max_length=100)
@@ -3188,8 +3252,6 @@ class ExhibitorUpdate(BaseModel):
     emergency_contact_phone: Optional[str] = Field(default=None, max_length=30)
     parent_guardian_name: Optional[str] = Field(default=None, max_length=200)
     parent_guardian_phone: Optional[str] = Field(default=None, max_length=30)
-
-    _blank_status = field_validator("rider_status", mode="before")(blank_status)
 
 class ExhibitorOut(BaseModel):
     id: UUID
@@ -3199,7 +3261,6 @@ class ExhibitorOut(BaseModel):
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = None
     date_of_birth: Optional[date] = None
-    rider_status: Optional[RiderStatus] = None
     phone: Optional[str] = None
     address: Optional[str] = None
     city: Optional[str] = None
@@ -3336,9 +3397,6 @@ class ShowDeskExhibitorCreate(BaseModel):
     # walk-up typed in without one cannot be entered in a division with ages
     # unless the office enters them anyway.
     date_of_birth: Optional[date] = None
-    # What a division's rider statuses are checked against (`rider_status`),
-    # as the date of birth is against its ages.
-    rider_status: Optional[RiderStatus] = None
     # An email already on file is answered with `409 EMAIL_ON_FILE` naming the
     # records it belongs to. Set once staff have said this is somebody else --
     # a youth entered under a parent's address is the ordinary case.
@@ -3346,7 +3404,6 @@ class ShowDeskExhibitorCreate(BaseModel):
 
     _blank_born = field_validator("date_of_birth", mode="before")(blank_date)
     _born = field_validator("date_of_birth")(checked_date_of_birth)
-    _blank_status = field_validator("rider_status", mode="before")(blank_status)
 
 
 # ── Entries ────────────────────────────────────────────────────────────────────
@@ -3562,8 +3619,24 @@ class ShowVerificationOut(BaseModel):
         from_attributes = True
 
 
+class CheckCardOut(BaseModel):
+    """The rider card on a membership, as the office reads it (migration 233,
+    `membership_cards.card_at`)."""
+    name: str
+    ends_on: Optional[date] = None
+    is_life: bool = False
+    # Whether that is before the show's last day; None where the date is not
+    # known. Shown, never a flag.
+    ended: Optional[bool] = None
+
+
 class VerificationCheckOut(BaseModel):
-    """One line on the check-in sheet."""
+    """One line on the check-in sheet.
+
+    Everything `show_office._build_check` works out has to be named here: a
+    field that is not is dropped on the way to the screen without a word, which
+    is how the desk said "No expiry on file" of every membership.
+    """
 
     kind: VerificationKind
     status: VerificationStatus
@@ -3573,10 +3646,16 @@ class VerificationCheckOut(BaseModel):
     association_id: Optional[UUID] = None
     association_code: Optional[str] = None
     association_name: Optional[str] = None
-    # A membership's card (migration 230), shown beside the number so the
+    # When a membership runs out, whether that is before the show's last day
+    # (None where nobody gave a date), and one held for life, which never does.
+    expires_at: Optional[date] = None
+    lapsed: Optional[bool] = None
+    is_life: bool = False
+    # A membership's type and the rider card on it (migration 233), so the
     # office knows an Amateur from an Amateur Walk-Trot. Not part of what is
-    # signed off: changing it leaves a sign-off standing.
-    card: Optional[str] = None
+    # signed off: changing either leaves a sign-off standing.
+    membership_type: Optional[str] = None
+    rider_card: Optional[CheckCardOut] = None
     # Populated once signed off; verified_value is what was on file at the time,
     # and differs from current_value exactly when the check has gone stale.
     verification_id: Optional[UUID] = None
@@ -3739,8 +3818,6 @@ class ExhibitorContactOut(BaseModel):
     # desk's Contact form is where the office types it in, for a division's
     # rider ages to be checked against (`division_ages`).
     date_of_birth: Optional[date] = None
-    # The same, for a division's rider statuses (`rider_status`).
-    rider_status: Optional[RiderStatus] = None
     has_any: bool = False
 
 
@@ -3762,11 +3839,9 @@ class ExhibitorContactUpdate(BaseModel):
     guardian_phone: Optional[str] = Field(default=None, max_length=30)
     # Written to the show's copy with the rest; sent blank, it is cleared.
     date_of_birth: Optional[date] = None
-    rider_status: Optional[RiderStatus] = None
 
     _blank_born = field_validator("date_of_birth", mode="before")(blank_date)
     _born = field_validator("date_of_birth")(checked_date_of_birth)
-    _blank_status = field_validator("rider_status", mode="before")(blank_status)
 
 
 class VerificationExhibitorOut(BaseModel):
@@ -4710,7 +4785,6 @@ class ExhibitorCreateWithUser(BaseModel):
     amateur_card_expiry: Optional[date] = None
     amateur_novice_codes: Optional[str] = Field(default=None, max_length=200)
     date_of_birth: Optional[date] = None
-    rider_status: Optional[RiderStatus] = None
     phone: Optional[str] = Field(default=None, max_length=30)
     address: Optional[str] = Field(default=None, max_length=200)
     city: Optional[str] = Field(default=None, max_length=100)
@@ -4720,8 +4794,6 @@ class ExhibitorCreateWithUser(BaseModel):
     emergency_contact_phone: Optional[str] = Field(default=None, max_length=30)
     parent_guardian_name: Optional[str] = Field(default=None, max_length=200)
     parent_guardian_phone: Optional[str] = Field(default=None, max_length=30)
-
-    _blank_status = field_validator("rider_status", mode="before")(blank_status)
 
 
 # ── Side Pots ──────────────────────────────────────────────────────────────────
@@ -5893,14 +5965,6 @@ class ShowDeskAgeRuleOut(BaseModel):
     words: str
 
 
-class ShowDeskStatusRuleOut(BaseModel):
-    """The rider statuses a division lets in (`rider_status.status_limits`)."""
-
-    allowed: list[RiderStatus]
-    # "for Amateur/Non-Pro riders" -- the reason under a greyed-out class.
-    words: str
-
-
 class ShowDeskClassOut(BaseModel):
     """A class as the desk's entry picker needs it."""
 
@@ -5923,9 +5987,6 @@ class ShowDeskClassOut(BaseModel):
     # class its rider is outside; None for a division without ages. The desk may
     # still enter them anyway.
     age_rule: Optional[ShowDeskAgeRuleOut] = None
-    # The rider statuses its division lets in (`rider_status`), for the same;
-    # None for a division open to every status.
-    status_rule: Optional[ShowDeskStatusRuleOut] = None
     entry_count: int = 0
     # Ridden by a team of this many riders (migration 192); None for one rider.
     team_size: Optional[int] = None

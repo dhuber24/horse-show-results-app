@@ -131,7 +131,7 @@ export default function ExhibitorSetup({
           step={numberOf('memberships')}
           total={total}
           title="Your memberships"
-          blurb="Your own member numbers with the associations you show under. Shows read them when you enter an association class, and the office checks your card at the desk."
+          blurb="Your own memberships with the associations you show under. Shows read them when you enter an association class, and the office checks your card at the desk."
         />
         <ExhibitorRegistrations
           exhibitorId={exhibitor.id}
@@ -154,7 +154,7 @@ export default function ExhibitorSetup({
           </button>
         </StepNav>
         <p className={FOOTNOTE} style={{ color: 'var(--muted)' }}>
-          Add more, or change the card on one, any time under My Account → Memberships.
+          Add more, or change one, any time under My Account → Memberships.
         </p>
       </section>
 

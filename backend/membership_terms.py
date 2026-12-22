@@ -1,4 +1,10 @@
-"""When a membership runs out (migration 232).
+"""A base membership's number, and when it runs out (migrations 117, 232, 233).
+
+**A number is asked for where the association gives one** (`numbers_members`).
+A saddle club gives none (193), and neither do WSCA, which lists its riders by
+name, zip and birth year, and MNSPHC, whose application has none (233,
+`associations.issues_member_numbers`). A membership with one of those is saved
+without a number, and is on file like any other: `member_value`.
 
 A membership keeps one date, `expires_at`, judged against the show's last day
 wherever a show reads it (never today, migration 117). NULL there means
@@ -9,13 +15,16 @@ wherever a show reads it (never today, migration 117). NULL there means
 (GEN117), and until this a life member had to type a made-up date to satisfy
 the breed rule. A membership is a life one or has a date, never both.
 
-**An association may say how its memberships run** (`associations.membership_term`):
-`calendar_year` where every membership ends December 31 (PtHA, ApHC, NRHA),
-which the add form starts the date at, or `from_purchase` (AQHA, APHA). Only a
-starting value: whatever date is typed is the one kept.
+Any membership may be a life one, a youth one too: GaitDesk does not check a
+membership's type against Life (the owner, 2026-12-22).
 
-Display only, as the card's year is (`membership_cards`): nothing here refuses
-an entry.
+**An association may say how its memberships run** (`associations.membership_term`):
+`calendar_year` where every membership ends December 31 (PtHA, ApHC, NSBA,
+MNSPHC), which the add form starts the date at, or `from_purchase` (AQHA, APHA,
+NRHA, FQHR). Only a starting value: whatever date is typed is the one kept.
+
+The rider card on a membership runs out on a day of its own: `membership_cards`.
+Display only, as its date is: nothing here refuses an entry.
 """
 from __future__ import annotations
 
@@ -26,6 +35,18 @@ from fastapi import HTTPException
 
 CALENDAR_YEAR = "calendar_year"
 FROM_PURCHASE = "from_purchase"
+
+
+def numbers_members(association) -> bool:
+    """Whether an association gives its members a number, so a membership with
+    it needs one."""
+    return association.association_type != "saddle_club" and association.issues_member_numbers is not False
+
+
+def member_value(membership) -> str:
+    """What the desk signs a membership off against: its number, or that they
+    are a member where the association gives none."""
+    return membership.member_number or "member"
 
 
 def lapsed(expires_at: Optional[date], is_life: bool, as_of: Optional[date]) -> Optional[bool]:

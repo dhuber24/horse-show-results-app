@@ -28,9 +28,10 @@ export default function ExhibitorMembershipPanel({
   return (
     <div className="space-y-6">
       <div className="rounded-lg border p-5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-        <h2 className="text-lg font-semibold mb-1" style={{ color: 'var(--foreground)' }}>Association Memberships</h2>
+        <h2 className="text-lg font-semibold mb-1" style={{ color: 'var(--foreground)' }}>Individual Memberships</h2>
         <p className="text-sm mb-4" style={{ color: 'var(--muted)' }}>
-          Your membership IDs, the card you hold with each association, and its certificate.
+          Your membership with each association, and the rider card you hold on it. Each has its own
+          expiry date.
         </p>
         <ExhibitorRegistrations
           exhibitorId={exhibitorId}
@@ -40,8 +41,8 @@ export default function ExhibitorMembershipPanel({
           onCertificateDeleted={(certId) => setCerts((prev) => prev.filter((c) => c.id !== certId))}
         />
       </div>
-      {/* No Competition Cards box any more: the card is picked on the
-          membership it belongs to (migration 230). */}
+      {/* No Competition Cards box any more: a rider card is given on the
+          membership it belongs to (migrations 230, 233). */}
     </div>
   );
 }

@@ -59,7 +59,7 @@ from models import (
     Venue,
     judge_associations,
 )
-from membership_cards import card_label, runs_by_year
+from membership_cards import card_at, type_label
 from membership_terms import lapsed as membership_lapsed
 from division_names import division_label
 from schemas import ReportDefinitionOut, ReportOut
@@ -514,17 +514,15 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
             .where(Exhibitor.id.in_(exhibitor_ids))
         )).scalars().all():
             view = ShowExhibitorView(row, copies.get(row.id), hidden=row.id in hidden)
-            # Each with the card it carries (migration 230), which replaced
-            # the Competition Cards box.
+            # Each with its type and the rider card on it (migration 233),
+            # which replaced the Competition Cards box.
             memberships = {
                 reg.association_id: {
                     "number": reg.member_number,
                     "expires_at": reg.expires_at,
-                    "card": card_label(reg),
-                    # A life membership, and a calendar-year card's year
-                    # (migration 232), for the export's columns.
                     "is_life": bool(getattr(reg, "is_life", False)),
-                    "card_year": reg.card_year if runs_by_year(reg.card) else None,
+                    "type": type_label(reg),
+                    "card": card_at(reg, None),
                 }
                 for reg in view.registrations
             }

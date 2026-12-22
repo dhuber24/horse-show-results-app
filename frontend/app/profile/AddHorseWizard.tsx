@@ -24,6 +24,7 @@ import {
   SearchResultList,
 } from './horse-shared';
 import { TapOrClick } from '@/components/LayoutMode';
+import { useProfilePaths } from './profile-subject';
 
 /**
  * 'self'  — the exhibitor owns the horse and fills in its details directly.
@@ -286,6 +287,7 @@ export default function AddHorseWizard({
   initialName, initialRegAssociationId, initialRegNumber,
   onCreated, onLinked, onCancel, returnLabel = 'Back to My Horses',
 }: Props) {
+  const paths = useProfilePaths();
   const [breeds, setBreeds] = useState<Breed[]>([]);
   const [colors, setColors] = useState<HorseColor[]>([]);
   const [patterns, setPatterns] = useState<HorsePattern[]>([]);
@@ -1056,7 +1058,7 @@ export default function AddHorseWizard({
                 <p className="text-xs" style={{ color: 'var(--muted)' }}>
                   {kind === 'breed'
                     ? 'Registry numbers issued for this horse (AQHA, APHA, ...).'
-                    : 'Club membership numbers carried by this horse (NSBA, WSCA, ...).'}
+                    : 'Club membership numbers carried by this horse (NSBA, ...).'}
                 </p>
                 {noBreedRegistry && (
                   <p className="text-xs" style={{ color: 'var(--warning)' }}>
@@ -1207,7 +1209,7 @@ export default function AddHorseWizard({
         <div className="flex flex-wrap gap-2 pt-3">
           {pendingApproval ? null : createdHorseId ? (
             <Link
-              href={`/profile/horses/${createdHorseId}?section=health`}
+              href={paths.horse(createdHorseId, 'health')}
               className="px-4 py-2 rounded text-sm font-medium"
               style={PRIMARY_BUTTON}
             >

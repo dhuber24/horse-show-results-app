@@ -3,10 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
-import RiderStatusRadios from '@/components/RiderStatusRadios';
 import { errorMessage } from '@/lib/api-error';
 import { isMinorOn, todayIso } from '@/lib/minor';
-import { isRiderStatus, type RiderStatus } from '@/lib/rider-status';
 import type { ProfileStatus } from './types';
 
 /**
@@ -68,15 +66,6 @@ const REQUIRED_FIELDS = [
 const GUARDIAN_FIELDS = ['parent_guardian_name', 'parent_guardian_phone'] as const;
 
 type FieldName = (typeof REQUIRED_FIELDS)[number] | (typeof GUARDIAN_FIELDS)[number];
-
-/** The rider status picker's key among the outlined boxes. Required only where
- *  the backend's `rider_status` row is blocking: a show with a division that
- *  lets in only some statuses (migration 229). Elsewhere it may be left. */
-const STATUS = 'rider_status';
-
-function statusFrom(exhibitor: ProfileStatus['exhibitor']): RiderStatus | '' {
-  return isRiderStatus(exhibitor.rider_status) ? exhibitor.rider_status : '';
-}
 
 /** The boxes as the record has them, blank for anything not on file. */
 function formFrom(exhibitor: ProfileStatus['exhibitor']): Record<FieldName, string> {
@@ -222,10 +211,6 @@ export default function ProfileStep({
   // what it last saved. Only *Skip* reads it, to tell a form somebody started
   // filling in from one they never touched.
   const [stored, setStored] = useState(() => formFrom(exhibitor));
-  // The rider status, picked rather than typed, so kept beside the boxes.
-  const [status, setStatus] = useState<RiderStatus | ''>(() => statusFrom(exhibitor));
-  const [storedStatus, setStoredStatus] = useState<RiderStatus | ''>(() => statusFrom(exhibitor));
-  const statusRequired = Boolean(profile.checklist.find((i) => i.key === STATUS)?.blocking);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -243,9 +228,7 @@ export default function ProfileStep({
   // Only what is still required. A guardian box outlined while the exhibitor
   // was a minor stops being red when the date of birth is corrected to an
   // adult's, rather than scolding them for a box nobody wants any more.
-  const invalid = new Set(
-    [...rawInvalid].filter((f) => required.includes(f as FieldName) || (f === STATUS && statusRequired)),
-  );
+  const invalid = new Set([...rawInvalid].filter((f) => required.includes(f as FieldName)));
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
@@ -261,21 +244,8 @@ export default function ProfileStep({
     });
   };
 
-  const pickStatus = (value: RiderStatus) => {
-    setStatus(value);
-    setSaved(false);
-    setInvalid((prev) => {
-      if (!prev.has(STATUS)) return prev;
-      const next = new Set(prev);
-      next.delete(STATUS);
-      return next;
-    });
-  };
-
   const handleSave = async () => {
-    const missing: string[] = required.filter((f) => !form[f].trim());
-    // In the order the form shows them: the status comes after the date of birth.
-    if (statusRequired && !status) missing.splice(missing[0] === 'date_of_birth' ? 1 : 0, 0, STATUS);
+    const missing = required.filter((f) => !form[f].trim());
     if (missing.length > 0) {
       setInvalid(new Set(missing));
       setError(null);
@@ -307,7 +277,6 @@ export default function ProfileStep({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           date_of_birth: form.date_of_birth || null,
-          rider_status: status || null,
           phone: form.phone.trim() || null,
           address: form.address.trim() || null,
           city: form.city.trim() || null,
@@ -328,7 +297,6 @@ export default function ProfileStep({
       setSaved(true);
       setSaving(false);
       setStored(form);
-      setStoredStatus(status);
       // The checklist is server-side, so a refresh is what re-ticks the rows
       // and unlocks the step below.
       router.refresh();
@@ -340,8 +308,7 @@ export default function ProfileStep({
     }
   };
 
-  const changed =
-    (Object.keys(form) as FieldName[]).some((f) => form[f] !== stored[f]) || status !== storedStatus;
+  const changed = (Object.keys(form) as FieldName[]).some((f) => form[f] !== stored[f]);
 
   const handleSkip = async () => {
     if (changed && !(await write())) return;
@@ -398,43 +365,6 @@ export default function ProfileStep({
             invalid={invalid.has('date_of_birth')}
             hint="Sets your youth/amateur division."
           />
-          {/* One of three (migration 229). Required where a division here
-              lets in only some statuses — the backend's `rider_status` row is
-              blocking there; elsewhere it may be left. */}
-          <div className="sm:col-span-2">
-            <span
-              className="block text-xs font-medium mb-1"
-              style={{ color: invalid.has(STATUS) ? 'var(--error)' : 'var(--text-deep)' }}
-            >
-              Rider status
-              {statusRequired && (
-                <span aria-hidden="true" style={{ color: 'var(--error)' }}>
-                  {' '}
-                  *
-                </span>
-              )}
-            </span>
-            <RiderStatusRadios
-              id={`profile-${STATUS}`}
-              name={STATUS}
-              value={status}
-              onChange={pickStatus}
-              required={statusRequired}
-              invalid={invalid.has(STATUS)}
-              describedBy={`profile-${STATUS}-note`}
-            />
-            <p
-              id={`profile-${STATUS}-note`}
-              className="text-xs mt-0.5"
-              style={{ color: invalid.has(STATUS) ? 'var(--error)' : 'var(--muted)' }}
-            >
-              {invalid.has(STATUS)
-                ? 'Required — pick one.'
-                : statusRequired
-                  ? 'This show’s divisions say which statuses may enter them.'
-                  : 'Pick one. A show’s divisions may let in only some.'}
-            </p>
-          </div>
           <Field
             label="Phone"
             name="phone"

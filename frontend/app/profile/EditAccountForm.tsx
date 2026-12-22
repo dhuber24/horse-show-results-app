@@ -2,15 +2,12 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import RiderStatusRadios from '@/components/RiderStatusRadios';
-import { isRiderStatus, type RiderStatus } from '@/lib/rider-status';
+import { useProfilePaths } from './profile-subject';
 
 interface User { first_name: string; last_name: string; full_name: string; email: string; created_at: string; }
 interface Exhibitor {
   id: string;
   date_of_birth: string | null;
-  /** Youth, Amateur/Non-Pro or Open (migration 229), or null for not given. */
-  rider_status?: string | null;
   phone: string | null;
   address: string | null;
   city: string | null;
@@ -47,18 +44,14 @@ function SectionHeading({ children }: { children: React.ReactNode }) {
   );
 }
 
-function savedStatus(value: string | null | undefined): RiderStatus | '' {
-  return isRiderStatus(value) ? value : '';
-}
-
 export default function EditAccountForm({ user, exhibitor }: Props) {
   const router = useRouter();
+  const paths = useProfilePaths();
 
   const [userForm, setUserForm] = useState({ first_name: user.first_name, last_name: user.last_name, email: user.email });
   const [currentPassword, setCurrentPassword] = useState('');
   const [exForm, setExForm] = useState({
     date_of_birth: exhibitor?.date_of_birth ?? '',
-    rider_status: savedStatus(exhibitor?.rider_status),
     phone: exhibitor?.phone ?? '',
     address: exhibitor?.address ?? '',
     city: exhibitor?.city ?? '',
@@ -75,6 +68,9 @@ export default function EditAccountForm({ user, exhibitor }: Props) {
   const [success, setSuccess] = useState(false);
 
   const emailChanged = userForm.email.trim().toLowerCase() !== user.email.trim().toLowerCase();
+  // An admin changes the login email without the person's password, as the
+  // admin user page always has; the person confirms their own.
+  const needsPassword = emailChanged && !paths.isAdmin;
   const memberSince = new Date(user.created_at).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
 
   const handleUser = (e: React.ChangeEvent<HTMLInputElement>) =>
@@ -87,7 +83,7 @@ export default function EditAccountForm({ user, exhibitor }: Props) {
       setError('First name, last name, and email are required.');
       return;
     }
-    if (emailChanged && !currentPassword) {
+    if (needsPassword && !currentPassword) {
       setError('Confirm your password to change your email.');
       return;
     }
@@ -100,16 +96,15 @@ export default function EditAccountForm({ user, exhibitor }: Props) {
       last_name: userForm.last_name.trim(),
       email: userForm.email.trim(),
     };
-    if (emailChanged) userBody.current_password = currentPassword;
+    if (needsPassword) userBody.current_password = currentPassword;
 
     const requests: Promise<Response>[] = [
-      fetch('/api/profile', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(userBody) }),
+      fetch(paths.account, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(userBody) }),
     ];
 
     if (exhibitor) {
       const exBody: Record<string, string | null> = {
         date_of_birth: exForm.date_of_birth || null,
-        rider_status: exForm.rider_status || null,
         phone: exForm.phone.trim() || null,
         address: exForm.address.trim() || null,
         city: exForm.city.trim() || null,
@@ -179,7 +174,7 @@ export default function EditAccountForm({ user, exhibitor }: Props) {
               className={inputCls} style={inputStyle} />
           </Field>
         </div>
-        {emailChanged && (
+        {needsPassword && (
           <div className="space-y-2 rounded-lg p-3" style={{ backgroundColor: 'var(--warning-bg)', border: '1px solid var(--warning-border)' }}>
             <p className="text-sm" style={{ color: 'var(--warning-strong)' }}>
               This is also the email you log in with. Confirm your password to change it.
@@ -227,23 +222,6 @@ export default function EditAccountForm({ user, exhibitor }: Props) {
                 </Field>
               </div>
             </div>
-          </div>
-
-          {/* Rider status (migration 229): one of three. A show's divisions
-              may let in only some, so an Open rider is kept out of an
-              Amateur class. Each show keeps its own copy once changed there. */}
-          <div className="space-y-2 border-t pt-4" style={{ borderColor: 'var(--bg-subtle)' }}>
-            <SectionHeading>Rider Status</SectionHeading>
-            <RiderStatusRadios
-              id="profile-rider-status"
-              name="rider_status"
-              value={exForm.rider_status}
-              onChange={(value) => setExForm((p) => ({ ...p, rider_status: value }))}
-            />
-            <p className="text-xs" style={{ color: 'var(--text-dimmed)' }}>
-              Pick one. A show&apos;s divisions may let in only some — an Open rider cannot enter an Amateur/Non-Pro
-              division where the show says so.
-            </p>
           </div>
 
           {/* Emergency Contact */}

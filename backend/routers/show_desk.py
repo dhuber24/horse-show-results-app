@@ -44,7 +44,6 @@ excluded, as they are on Financials: the desk carries every exhibitor's balance.
 from __future__ import annotations
 
 from division_ages import age_limits
-from rider_status import status_limits
 from division_requirements import requirements_summary
 
 import logging
@@ -474,9 +473,6 @@ async def get_desk(
                 # out a class its rider is outside before the press. None for
                 # a division without ages.
                 "age_rule": age_limits(cls.division, show.start_date),
-                # The rider statuses it lets in (`rider_status.status_limits`),
-                # for the same: None for a division open to every status.
-                "status_rule": status_limits(cls.division),
                 "entry_count": entry_count_by_class.get(cls.id, 0),
                 "team_size": cls.team_size if is_team_class(cls) else None,
                 # The show lets a horse into this class more than once
@@ -782,8 +778,6 @@ async def create_exhibitor_at_desk(
         phone=(body.phone or "").strip() or None,
         # What a division's rider ages are checked against (`division_ages`).
         date_of_birth=body.date_of_birth,
-        # And its rider statuses (`rider_status`).
-        rider_status=body.rider_status,
         created_by_user_id=safe_uuid(x_user_id),
     )
     db.add(exhibitor)

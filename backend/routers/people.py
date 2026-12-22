@@ -15,8 +15,8 @@ from dependencies import require_admin, require_authenticated, require_api_key, 
 from routers.horse_access import approval_url, build_access_request, notify_request
 from routers.auth import clear_security_answer_throttle, hash_security_answer
 from staff_certifications import plan_certification_changes
-from membership_cards import card_fields, resolve_card, resolve_card_year, set_card
-from membership_terms import changed_dates, new_dates
+from membership_cards import card_fields, resolve_card, resolve_type, set_card, set_type
+from membership_terms import changed_dates, new_dates, numbers_members
 from welcome_email import send_welcome_email
 from models import User, Horse, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
 from schemas import (
@@ -1719,7 +1719,7 @@ async def get_exhibitor(exhibitor_id: UUID, db: AsyncSession = Depends(get_db)):
     return exhibitor
 
 _EXHIBITOR_SELF_SERVICE_FIELDS = {
-    'date_of_birth', 'rider_status', 'phone', 'address', 'city', 'state', 'zip',
+    'date_of_birth', 'phone', 'address', 'city', 'state', 'zip',
     'emergency_contact_name', 'emergency_contact_phone',
     'parent_guardian_name', 'parent_guardian_phone',
 }
@@ -1885,20 +1885,37 @@ async def _assert_horse_not_entered(exhibitor_id: UUID, horse_id: UUID, db: Asyn
     )
 
 
+async def _profile_exhibitor(
+    exhibitor_id: UUID, user_id: str, role: Optional[str], db: AsyncSession, refusal: str
+) -> Exhibitor:
+    """The exhibitor whose My Horses list is being changed: the caller's own, or
+    any one for a GaitDesk admin, who works the same screens from the admin user
+    page. Refuses everybody else with the route's own 403 message."""
+    if role == "ADMIN":
+        exhibitor = await db.get(Exhibitor, exhibitor_id)
+        if not exhibitor:
+            raise HTTPException(404, "Exhibitor not found")
+        return exhibitor
+    result = await db.execute(
+        select(Exhibitor).where(Exhibitor.id == exhibitor_id, Exhibitor.user_id == safe_uuid(user_id))
+    )
+    exhibitor = result.scalar_one_or_none()
+    if not exhibitor:
+        raise HTTPException(403, refusal)
+    return exhibitor
+
+
 @exhibitors_router.delete("/{exhibitor_id}/created-horses/{horse_id}", status_code=204)
 async def remove_created_horse_from_profile(
     exhibitor_id: UUID,
     horse_id: UUID,
     user_id: str = Depends(require_authenticated),
+    x_user_role: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
     """Remove a created horse from the calling exhibitor's profile without deleting the horse.
     Clears created_by_exhibitor_id (and owner_exhibitor_id if it matches this exhibitor)."""
-    result = await db.execute(
-        select(Exhibitor).where(Exhibitor.id == exhibitor_id, Exhibitor.user_id == safe_uuid(user_id))
-    )
-    if not result.scalar_one_or_none():
-        raise HTTPException(403, "You can only remove horses from your own profile")
+    await _profile_exhibitor(exhibitor_id, user_id, x_user_role, db, "You can only remove horses from your own profile")
     horse = await db.get(Horse, horse_id)
     if not horse or horse.created_by_exhibitor_id != exhibitor_id:
         raise HTTPException(404, "Horse not found on your profile")
@@ -1940,6 +1957,7 @@ async def link_existing_horse_to_self(
     exhibitor_id: UUID,
     body: LinkedHorseAttach,
     user_id: str = Depends(require_authenticated),
+    x_user_role: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
     """Self-service: link an existing horse to the calling exhibitor's profile.
@@ -1949,11 +1967,7 @@ async def link_existing_horse_to_self(
     show-registration picker, so it takes the owner's consent — the caller is
     sent to `POST /horse-access-requests` (migration 087) instead.
     """
-    result = await db.execute(
-        select(Exhibitor).where(Exhibitor.id == exhibitor_id, Exhibitor.user_id == safe_uuid(user_id))
-    )
-    if not result.scalar_one_or_none():
-        raise HTTPException(403, "You can only link horses to your own profile")
+    await _profile_exhibitor(exhibitor_id, user_id, x_user_role, db, "You can only link horses to your own profile")
     horse = await db.get(Horse, body.horse_id)
     if not horse:
         raise HTTPException(404, "Horse not found")
@@ -1989,15 +2003,12 @@ async def unlink_horse_from_self(
     exhibitor_id: UUID,
     horse_id: UUID,
     user_id: str = Depends(require_authenticated),
+    x_user_role: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
     """Self-service: remove a linked horse from the calling exhibitor's profile.
     Does not delete the horse — only removes the rider link."""
-    result = await db.execute(
-        select(Exhibitor).where(Exhibitor.id == exhibitor_id, Exhibitor.user_id == safe_uuid(user_id))
-    )
-    if not result.scalar_one_or_none():
-        raise HTTPException(403, "You can only unlink horses from your own profile")
+    await _profile_exhibitor(exhibitor_id, user_id, x_user_role, db, "You can only unlink horses from your own profile")
     result = await db.execute(
         select(ExhibitorHorse).where(
             ExhibitorHorse.exhibitor_id == exhibitor_id,
@@ -2017,6 +2028,7 @@ async def create_horse_for_exhibitor(
     exhibitor_id: UUID,
     body: HorseCreateWithRegistrations,
     user_id: str = Depends(require_authenticated),
+    x_user_role: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db),
 ):
     """Create a horse profile via self-service, either claiming it or filing one
@@ -2036,12 +2048,7 @@ async def create_horse_for_exhibitor(
         record with no account — there is nobody to ask and the caller is
         attached as before.
     """
-    result = await db.execute(
-        select(Exhibitor).where(Exhibitor.id == exhibitor_id, Exhibitor.user_id == safe_uuid(user_id))
-    )
-    caller = result.scalar_one_or_none()
-    if not caller:
-        raise HTTPException(403, "You can only create horses for your own profile")
+    caller = await _profile_exhibitor(exhibitor_id, user_id, x_user_role, db, "You can only create horses for your own profile")
 
     # Resolve owner from whichever mode was chosen.
     resolved_owner_id: Optional[UUID] = None
@@ -2343,20 +2350,18 @@ async def _require_expiry_for_breed(
 
 
 async def _member_number(association_id: UUID, member_number: Optional[str], db: AsyncSession) -> Optional[str]:
-    """The number to store on a membership, refused where one is needed.
-
-    A saddle club issues no numbers -- WSCA lists its riders by name, zip and
-    birth year -- so its membership is saved with none (migration 193). Every
-    other body is asked for one, as before.
-    """
+    """The number to store on a membership, refused blank where the association
+    gives its members one (`membership_terms.numbers_members`). WSCA, MNSPHC and
+    the saddle clubs give none, so a membership with them may be saved without
+    (migrations 193, 233)."""
     number = (member_number or "").strip() or None
     if number is not None:
         return number
     association = await db.get(Association, association_id)
     if association is None:
         raise HTTPException(422, "Association not found")
-    if association.association_type != "saddle_club":
-        raise HTTPException(422, f"A member number is required for a {association.code} membership.")
+    if numbers_members(association):
+        raise HTTPException(422, f"Enter the {association.code} membership ID.")
     return None
 
 
@@ -2370,8 +2375,8 @@ def _exhibitor_reg_out(reg: ExhibitorRegistration) -> ExhibitorRegistrationOut:
         member_number=reg.member_number,
         expires_at=reg.expires_at,
         is_life=bool(getattr(reg, "is_life", False)),
-        # The card they hold (migration 230), with its year where it runs by one
-        # (232). Also the shape of a show's copy of the row, which
+        # Its type and the rider card on it, with a date of its own (migration
+        # 233). Also the shape of a show's copy of the row, which
         # `show_registration._membership_out` serializes here.
         **card_fields(reg),
     )
@@ -2413,8 +2418,8 @@ async def add_exhibitor_registration(
     await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
     is_life, expires_at = new_dates(body.is_life, body.expires_at)
     await _require_expiry_for_breed(body.association_id, expires_at, db, is_life)
-    card, card_name = await resolve_card(db, body.association_id, body.card_id, body.card_name)
-    card_year = resolve_card_year(card, body.card_year)
+    membership_type = await resolve_type(db, body.association_id, body.membership_type_id)
+    card = await resolve_card(db, body.association_id, body.rider_card)
     reg = ExhibitorRegistration(
         exhibitor_id=exhibitor_id,
         association_id=body.association_id,
@@ -2422,7 +2427,8 @@ async def add_exhibitor_registration(
         expires_at=expires_at,
         is_life=is_life,
     )
-    set_card(reg, card, card_name, card_year)
+    set_type(reg, membership_type)
+    set_card(reg, card)
     db.add(reg)
     try:
         await db.commit()
@@ -2458,10 +2464,11 @@ async def update_exhibitor_registration(
     `exclude_unset` is what makes a deliberate `expires_at: null` different from
     a request that only renames the number, and the breed rule is re-applied to
     the resulting value so the clear is refused on the same terms as the blank.
-    The card (migration 230) is sent as a pair -- `card_id` or `card_name` --
-    and either one sent replaces it; both null says none was given. Its year
-    (232) comes with it, or alone to change only the year. A date and Life are
-    `membership_terms.changed_dates`: either one replaces the other.
+    The rider card (migration 233) works the same way: one sent takes the place
+    of the one on file, `rider_card: null` takes it off, and leaving it out
+    leaves it. So does the number, whose blank is refused where the association
+    gives its members one. A date and Life are `membership_terms.changed_dates`:
+    either one replaces the other.
     """
     await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
     reg = await db.get(ExhibitorRegistration, reg_id)
@@ -2469,20 +2476,17 @@ async def update_exhibitor_registration(
         raise HTTPException(404, "Registration not found")
 
     fields = body.model_dump(exclude_unset=True)
-    if "member_number" in fields and fields["member_number"] is not None:
-        reg.member_number = fields["member_number"].strip()
+    if "member_number" in fields:
+        reg.member_number = await _member_number(reg.association_id, fields["member_number"], db)
     dates = changed_dates(reg, fields)
     if dates is not None:
         is_life, expires_at = dates
         await _require_expiry_for_breed(reg.association_id, expires_at, db, is_life)
         reg.is_life, reg.expires_at = is_life, expires_at
-    if "card_id" in fields or "card_name" in fields:
-        card, card_name = await resolve_card(
-            db, reg.association_id, fields.get("card_id"), fields.get("card_name")
-        )
-        set_card(reg, card, card_name, resolve_card_year(card, fields.get("card_year")))
-    elif "card_year" in fields:
-        reg.card_year = resolve_card_year(reg.card, fields["card_year"])
+    if "membership_type_id" in fields:
+        set_type(reg, await resolve_type(db, reg.association_id, fields["membership_type_id"]))
+    if "rider_card" in fields:
+        set_card(reg, await resolve_card(db, reg.association_id, body.rider_card))
 
     await db.commit()
     result = await db.execute(

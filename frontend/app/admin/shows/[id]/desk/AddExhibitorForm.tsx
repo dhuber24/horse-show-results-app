@@ -4,7 +4,6 @@ import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { errorMessage } from '@/lib/api-error';
 import { todayIso } from '@/lib/minor';
-import { RIDER_STATUSES, RIDER_STATUS_LABELS } from '@/lib/rider-status';
 import { type AssociationOption, type LookupOption } from './StaffAddHorseForm';
 import { COLORS, type OnlineSignup } from './types';
 
@@ -110,8 +109,6 @@ export default function AddExhibitorForm({
     phone: string;
     /** "2012-04-03" or "": what a division's rider ages are checked against. */
     date_of_birth: string;
-    /** `youth`, `amateur`, `open` or "": what its rider statuses are. */
-    rider_status: string;
   } | null>(null);
 
   /** Set once the record exists, which is what turns the horse form on. */
@@ -182,7 +179,6 @@ export default function AddExhibitorForm({
       email: '',
       phone: '',
       date_of_birth: '',
-      rider_status: '',
     });
     setError(null);
   };
@@ -201,7 +197,6 @@ export default function AddExhibitorForm({
         email: draft.email.trim() || null,
         phone: draft.phone.trim() || null,
         date_of_birth: draft.date_of_birth || null,
-        rider_status: draft.rider_status || null,
         acknowledge_email_on_file: somebodyElse,
       }),
     });
@@ -340,9 +335,8 @@ export default function AddExhibitorForm({
           </label>
         </div>
 
-        {/* Checked against a division's rider ages and rider statuses: without
-            them, a division that asks refuses them until the office enters
-            them anyway. */}
+        {/* Checked against a division's rider ages: without one, a division
+            with ages refuses them until the office enters them anyway. */}
         <div className="grid grid-cols-2 gap-2">
           <label className="text-xs" style={{ color: COLORS.muted }}>
             Date of birth <span style={{ color: COLORS.muted }}>(optional)</span>
@@ -356,23 +350,6 @@ export default function AddExhibitorForm({
               className="w-full border rounded px-2 py-1.5 text-sm mt-0.5"
               style={{ borderColor: COLORS.border, color: COLORS.text }}
             />
-          </label>
-          <label className="text-xs" style={{ color: COLORS.muted }}>
-            Rider status <span style={{ color: COLORS.muted }}>(optional)</span>
-            <select
-              value={draft.rider_status}
-              onChange={(e) => setDraft({ ...draft, rider_status: e.target.value })}
-              title="Checked against the rider statuses a division lets in."
-              className="w-full border rounded px-2 py-1.5 text-sm mt-0.5"
-              style={{ borderColor: COLORS.border, color: COLORS.text, backgroundColor: 'var(--surface)' }}
-            >
-              <option value="">Not given</option>
-              {RIDER_STATUSES.map((status) => (
-                <option key={status} value={status}>
-                  {RIDER_STATUS_LABELS[status]}
-                </option>
-              ))}
-            </select>
           </label>
         </div>
 

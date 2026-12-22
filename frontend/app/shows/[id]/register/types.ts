@@ -59,10 +59,6 @@ export type PreviewClass = {
    *  (`backend/division_ages.py`). The list greys the class out with it; the
    *  POST refuses the same entry. Null or absent: open to them. */
   age_refusal?: string | null;
-  /** Why this rider may not enter it under the rider statuses its division
-   *  lets in (`backend/rider_status.py`, migration 229): their status is not
-   *  one of them, or they have none. Greyed out like `age_refusal`. */
-  status_refusal?: string | null;
   /** Why this rider's entries rule it out under the show's class conflicts
    *  (migration 228) — those that follow the rider; one that follows a horse
    *  waits for the POST. Greyed out like `age_refusal`. */
@@ -244,9 +240,6 @@ export type ProfileStatus = {
     id: string;
     full_name: string;
     date_of_birth: string | null;
-    /** Youth, Amateur/Non-Pro or Open (migration 229), or null. Optional for
-     *  a frontend deployed ahead of the backend that sends it. */
-    rider_status?: string | null;
     phone: string | null;
     address: string | null;
     city: string | null;

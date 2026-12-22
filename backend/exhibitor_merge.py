@@ -68,8 +68,7 @@ from models import (
     SidePotPayout,
     User,
 )
-from membership_cards import card_label, card_words, copy_card
-from rider_status import status_label
+from membership_cards import card_end, card_label, copy_card, set_type, type_label
 from stall_groups import tidy_groups
 
 # Profile columns an office record may hold and an account record may not, or
@@ -84,7 +83,6 @@ _PROFILE_FIELDS = (
     "state",
     "zip",
     "date_of_birth",
-    "rider_status",
     "emergency_contact_name",
     "emergency_contact_phone",
     "parent_guardian_name",
@@ -389,7 +387,6 @@ _PROFILE_LABELS = {
     "state": "State",
     "zip": "ZIP",
     "date_of_birth": "Date of birth",
-    "rider_status": "Rider status",
     "emergency_contact_name": "Emergency contact",
     "emergency_contact_phone": "Emergency contact phone",
     "parent_guardian_name": "Parent or guardian",
@@ -425,9 +422,7 @@ def _same(field: str, a, b) -> bool:
     return a == b
 
 
-def _shown(value, field: str = "") -> str:
-    if field == "rider_status":
-        return status_label(value) or str(value)
+def _shown(value) -> str:
     return value.isoformat() if isinstance(value, date) else str(value)
 
 
@@ -448,8 +443,8 @@ def field_conflicts(
             "key": f"{prefix}{field}",
             "label": label,
             "context": context,
-            "kept_value": _shown(a, field),
-            "other_value": _shown(b, field),
+            "kept_value": _shown(a),
+            "other_value": _shown(b),
         })
     return found
 
@@ -462,45 +457,74 @@ def _expiry(row):
 
 def _membership_text(row) -> str:
     parts = [(row.member_number or "").strip() or "no number"]
-    card = card_label(row)
-    if card:
-        # "Amateur card", or with the year a calendar-year card is for:
-        # "Amateur, 2026 card" (migration 232).
-        words = card_words(row)
-        parts.append(words if words != card else f"{card} card")
+    kind = type_label(row)
+    if kind:
+        parts.append(kind)
     expiry = _expiry(row)
     if expiry == "life":
         parts.append("life membership")
     elif expiry:
         parts.append(f"expires {expiry.isoformat()}")
+    card = card_label(row)
+    if card:
+        # The rider card with the day it runs out (migration 233): "Amateur
+        # card to 2026-12-31".
+        end = _card_ends(row)
+        parts.append(f"{card} card" + (f" {'for' if end == 'life' else 'to'} {end}" if end else ""))
     return " · ".join(parts)
 
 
-def card_choice(keep_row, remove_row) -> Optional[str]:
-    """The card on one association's membership, held by both records
-    (migration 230): `OTHER` where only the other record says which card --
-    or, for the same card, which year it is for (232) -- `"conflict"` where
-    they name different cards or years, None otherwise."""
-    kept, other = card_label(keep_row), card_label(remove_row)
-    if other is None:
-        return None
-    if kept is None:
-        return OTHER
-    if not _same("card_name", kept, other):
-        return "conflict"
-    kept_year = getattr(keep_row, "card_year", None)
-    other_year = getattr(remove_row, "card_year", None)
-    if other_year is None or kept_year == other_year:
-        return None
-    return OTHER if kept_year is None else "conflict"
+def _card_ends(row) -> Optional[str]:
+    """When a membership's rider card runs out, as a merge compares it."""
+    end = card_end(row)
+    if end.is_life:
+        return "life"
+    return end.ends_on.isoformat() if end.ends_on else None
+
+
+def _same_card(row, other) -> bool:
+    kept, theirs = card_label(row), card_label(other)
+    return kept is not None and theirs is not None and _same("card_name", kept, theirs)
+
+
+def cards_clash(keep_row, remove_row) -> bool:
+    """Whether two memberships with one association say different things about
+    their type, their rider card, or when the card they both name runs out
+    (migrations 230, 233). A rider holds one card at a time, so of two different
+    ones the office says which."""
+    kept, other = type_label(keep_row), type_label(remove_row)
+    if kept and other and kept != other:
+        return True
+    if card_label(keep_row) is None or card_label(remove_row) is None:
+        return False
+    if not _same_card(keep_row, remove_row):
+        return True
+    ours, theirs = _card_ends(keep_row), _card_ends(remove_row)
+    return bool(ours and theirs and ours != theirs)
+
+
+def fill_membership(row, other) -> None:
+    """Fill the blanks on the membership that stands from the one that goes:
+    its number, date and type, its rider card, and the date of the same card
+    held without one."""
+    if _blank(row.member_number):
+        row.member_number = other.member_number
+    if _expiry(row) is None:
+        row.expires_at, row.is_life = other.expires_at, bool(getattr(other, "is_life", False))
+    if type_label(row) is None and type_label(other) is not None:
+        set_type(row, other.membership_type)
+    if card_label(row) is None:
+        copy_card(row, other)
+    elif _same_card(row, other) and _card_ends(row) is None:
+        row.card_expires_at = other.card_expires_at
 
 
 def membership_choice(keep_row, remove_row) -> Optional[str]:
     """For one association both records hold a membership with: `OTHER` where
     the kept one is blank and the other is not (filling a blank), None where
-    they agree, and `"conflict"` where both say something different -- a
-    different card included."""
-    if card_choice(keep_row, remove_row) == "conflict":
+    they agree, and `"conflict"` where both say something different -- another
+    type, rider card or card date included."""
+    if cards_clash(keep_row, remove_row):
         return "conflict"
     kept_number, other_number = keep_row.member_number, remove_row.member_number
     kept_expiry, other_expiry = _expiry(keep_row), _expiry(remove_row)
@@ -973,7 +997,8 @@ async def merge_exhibitors(
     # A membership both records hold for one association: the kept one stands,
     # unless it is blank where the other is not, or the office picked the other
     # (`merge_conflicts`). Taking the other is dropping the kept row first, so
-    # the other's moves across in its place.
+    # the other's moves across in its place. Whichever stands takes what only
+    # the other said, a rider card included.
     kept_memberships = await _memberships_by_association(db, keep.id)
     for association_id, row in (await _memberships_by_association(db, remove.id)).items():
         held = kept_memberships.get(association_id)
@@ -983,15 +1008,10 @@ async def merge_exhibitors(
         if verdict == OTHER or (
             verdict == "conflict" and choices.get(f"membership.{association_id}") == OTHER
         ):
-            if card_label(row) is None and card_label(held) is not None:
-                # The other's number with no card, over a kept card with no
-                # number: the card is a blank on the other row, filled.
-                copy_card(row, held)
+            fill_membership(row, held)
             await db.delete(held)
-        elif card_choice(held, row) == OTHER:
-            # The kept membership stands, and said no card: it takes the other
-            # record's, which is a blank filled, not a disagreement.
-            copy_card(held, row)
+        else:
+            fill_membership(held, row)
     await db.flush()
     duplicates += await _move_unique_children(
         db, ExhibitorRegistration, ("association_id",), keep.id, remove.id

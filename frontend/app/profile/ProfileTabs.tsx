@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import EditAccountForm from './EditAccountForm';
 import ChangePasswordForm from './ChangePasswordForm';
 import SecurityQuestionForm from './SecurityQuestionForm';
@@ -11,6 +11,7 @@ import TrainerAffiliationsPanel from '@/components/TrainerAffiliationsPanel';
 import ExhibitorMembershipPanel from '@/components/ExhibitorMembershipPanel';
 import ShowHistoryPanel from './ShowHistoryPanel';
 import type { MyShow } from '@/lib/my-shows';
+import { ProfileSubjectProvider, type ProfileSubject } from './profile-subject';
 
 interface User { first_name: string; last_name: string; full_name: string; email: string; role: string; created_at: string; }
 interface Registration { id: string; association_id: string; association_code: string; association_name: string; association_type?: 'breed' | 'club' | 'saddle_club' | null; member_number: string | null; expires_at: string | null; }
@@ -25,7 +26,6 @@ interface TrainerHorse {
 interface Exhibitor {
   id: string;
   date_of_birth: string | null;
-  rider_status?: string | null;
   phone: string | null;
   address: string | null;
   city: string | null;
@@ -62,6 +62,12 @@ interface Props {
   trainerAffiliations: TrainerAffiliation[];
   showHistory: MyShow[];
   initialTab?: Tab;
+  /** Whose account this is. The signed-in person's own unless a GaitDesk admin
+   *  is viewing it from Admin → Users. */
+  subject?: ProfileSubject;
+  /** In place of the Change Password and Security Question cards, which take
+   *  the person's own password: the admin's reset and security panels. */
+  credentials?: ReactNode;
 }
 
 function TabButton({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
@@ -92,6 +98,8 @@ export default function ProfileTabs({
   trainerAffiliations,
   showHistory,
   initialTab,
+  subject = { kind: 'self' },
+  credentials,
 }: Props) {
   // The record, not the role — a show manager who also competes has horses and
   // a show history to reach, and holds one account to reach them from.
@@ -106,6 +114,7 @@ export default function ProfileTabs({
   const [activeTab, setActiveTab] = useState<Tab>(safeInitialTab);
 
   return (
+    <ProfileSubjectProvider value={subject}>
     <div>
       {(isExhibitor || isTrainer) && (
         <div className="flex border-b mb-6" style={{ borderColor: 'var(--border)' }}>
@@ -144,15 +153,19 @@ export default function ProfileTabs({
 
           {isTrainer && <TrainerProfileForm trainer={trainerProfile} disciplines={trainerDisciplines} />}
 
-          <div className="rounded-lg border p-5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-            <h2 className="text-lg font-semibold mb-4" style={{ color: 'var(--foreground)' }}>Change Password</h2>
-            <ChangePasswordForm />
-          </div>
+          {credentials ?? (
+            <>
+              <div className="rounded-lg border p-5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
+                <h2 className="text-lg font-semibold mb-4" style={{ color: 'var(--foreground)' }}>Change Password</h2>
+                <ChangePasswordForm />
+              </div>
 
-          <div className="rounded-lg border p-5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
-            <h2 className="text-lg font-semibold mb-1" style={{ color: 'var(--foreground)' }}>Security Question</h2>
-            <SecurityQuestionForm />
-          </div>
+              <div className="rounded-lg border p-5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
+                <h2 className="text-lg font-semibold mb-1" style={{ color: 'var(--foreground)' }}>Security Question</h2>
+                <SecurityQuestionForm />
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -206,5 +219,6 @@ export default function ProfileTabs({
         </div>
       )}
     </div>
+    </ProfileSubjectProvider>
   );
 }

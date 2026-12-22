@@ -63,6 +63,10 @@ const adminTiles: AdminSection[] = [
   { href: '/admin/subscriptions', title: 'Manage Subscriptions', description: "Every show management organization's plan and every trainer's Pro: what they owe, comps and free trials, and what GaitDesk charges.", icon: '$' },
   { href: '/admin/exhibitors', title: 'Exhibitor Records', description: 'Everyone who competes, including walk-ups the office typed in and who have no login.', icon: 'E' },
   { href: '/admin/standard-classes', title: 'Class Codes', description: "Load an association's approved class list from their published file.", icon: 'C' },
+  // Each association's memberships and rider cards, kept here instead of by a
+  // migration (2026-12-22); breeds and clubs apart, the owner's call.
+  { href: '/admin/breed-associations', title: 'Breed Associations', description: 'The breed registries, the membership types and rider cards each sells, and the show types.', icon: 'B' },
+  { href: '/admin/clubs', title: 'Clubs', description: 'The club bodies, such as NSBA and NRHA, and the membership types and rider cards each sells.', icon: 'L' },
   { href: '/admin/point-systems', title: 'Points Systems', description: "Every show management organization's high-point charts — how a posted placing becomes points.", icon: 'P' },
   { href: '/admin/circuits', title: 'Season Circuits', description: 'Several shows added together for a season high point.', icon: 'O' },
   CONTACT_MESSAGES_TILE,

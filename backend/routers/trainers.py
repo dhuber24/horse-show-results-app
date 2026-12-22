@@ -321,8 +321,51 @@ async def update_my_trainer_profile(
     db: AsyncSession = Depends(get_db),
 ):
     trainer = await _load_trainer_for_self(user_id, db)
+    return await _apply_trainer_profile_update(trainer, body, background, db, confirm_password=True)
+
+
+async def _load_trainer_by_id(trainer_id: UUID, db: AsyncSession) -> Trainer:
+    result = await db.execute(
+        select(Trainer).options(*_trainer_full_options).where(Trainer.id == trainer_id)
+    )
+    trainer = result.scalar_one_or_none()
+    if not trainer:
+        raise HTTPException(404, "Trainer not found")
+    return trainer
+
+
+@router.get("/{trainer_id}/profile", response_model=TrainerProfileOut, dependencies=[Depends(require_admin)])
+async def get_trainer_profile_for_admin(trainer_id: UUID, db: AsyncSession = Depends(get_db)):
+    """The record `GET /me` gives the trainer, for a GaitDesk admin opening their
+    account: the admin user page renders the trainer's own profile form."""
+    return await _load_trainer_by_id(trainer_id, db)
+
+
+@router.patch("/{trainer_id}/profile", response_model=TrainerProfileOut, dependencies=[Depends(require_admin)])
+async def update_trainer_profile_for_admin(
+    trainer_id: UUID,
+    body: TrainerProfileUpdate,
+    background: BackgroundTasks,
+    db: AsyncSession = Depends(get_db),
+):
+    """The trainer's own save, run by a GaitDesk admin. Same rules, except that a
+    new login email needs no password: the admin does not hold the trainer's, and
+    already changes any account's email from the user page."""
+    trainer = await _load_trainer_by_id(trainer_id, db)
+    return await _apply_trainer_profile_update(trainer, body, background, db, confirm_password=False)
+
+
+async def _apply_trainer_profile_update(
+    trainer: Trainer,
+    body: TrainerProfileUpdate,
+    background: BackgroundTasks,
+    db: AsyncSession,
+    *,
+    confirm_password: bool,
+):
     if not trainer.user:
         raise HTTPException(404, "Trainer profile not found")
+    user_id = str(trainer.user_id)
     was_public = bool(trainer.is_public)
 
     updates = body.model_dump(exclude_unset=True)
@@ -338,13 +381,14 @@ async def update_my_trainer_profile(
         raise HTTPException(400, "Private email is required")
 
     if "private_email" in updates and next_private_email != trainer.user.email:
-        current_password = updates.get("current_password")
-        if not current_password:
-            raise HTTPException(400, "Confirm your password to change private email")
-        if not trainer.user.hashed_password or not bcrypt.checkpw(
-            current_password.encode(), trainer.user.hashed_password.encode()
-        ):
-            raise HTTPException(400, "Password is incorrect")
+        if confirm_password:
+            current_password = updates.get("current_password")
+            if not current_password:
+                raise HTTPException(400, "Confirm your password to change private email")
+            if not trainer.user.hashed_password or not bcrypt.checkpw(
+                current_password.encode(), trainer.user.hashed_password.encode()
+            ):
+                raise HTTPException(400, "Password is incorrect")
         trainer.user.email = next_private_email
 
     trainer.first_name = next_first_name
@@ -493,6 +537,25 @@ async def unlink_horse_from_my_trainer_profile(
     horse.trainer_id = None
     # Also clear the free-text fallback so the horse doesn't keep claiming this
     # trainer by name after the registry link is removed.
+    horse.trainer_name = None
+    await db.commit()
+
+
+@router.delete("/{trainer_id}/horses/{horse_id}", status_code=204)
+async def unlink_horse_from_trainer(
+    trainer_id: UUID,
+    horse_id: UUID,
+    user_id: str = Depends(require_authenticated),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """`DELETE /me/horses/{horse_id}` by trainer id, for the trainer's Horses tab
+    on the admin user page."""
+    trainer = await _check_admin_or_self(trainer_id, user_id, x_user_role, db)
+    horse = await db.get(Horse, horse_id)
+    if not horse or horse.trainer_id != trainer.id:
+        raise HTTPException(404, "Horse is not linked to this trainer profile")
+    horse.trainer_id = None
     horse.trainer_name = None
     await db.commit()
 

@@ -2,16 +2,15 @@ import Link from 'next/link';
 import { auth } from '@/auth';
 import { notFound, redirect } from 'next/navigation';
 import { API_URL } from '@/lib/backend-fetch';
-import EditUserForm from './EditUserForm';
 import ChangeRoleForm from './ChangeRoleForm';
 import ResetPasswordForm from './ResetPasswordForm';
 import SecurityQuestionPanel from './SecurityQuestionPanel';
 import DeleteUserButton from './DeleteUserButton';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import TestingOnlyToggle from '@/components/TestingOnlyToggle';
-import AdminTrainerDetail from '@/app/admin/trainers/[id]/AdminTrainerDetail';
-import { coatDescription } from '@/lib/horse-coat';
+import ProfileTabs from '@/app/profile/ProfileTabs';
 import type { ShowCompany } from '@/lib/show-companies';
+import type { MyShow } from '@/lib/my-shows';
 
 async function getUser(id: string, headers: Record<string, string>) {
   const res = await fetch(`${API_URL}/users/${id}`, { headers, cache: 'no-store' });
@@ -33,10 +32,31 @@ async function getExhibitorByUser(userId: string, headers: Record<string, string
   return res.json();
 }
 
-async function getExhibitorHorses(exhibitorId: string, headers: Record<string, string>): Promise<any[]> {
-  const res = await fetch(`${API_URL}/exhibitors/${exhibitorId}/owned-horses`, { headers, cache: 'no-store' });
+/** A list the person's own /profile reads, or empty when it can't be read. */
+async function getList(url: string, headers: Record<string, string>): Promise<any[]> {
+  const res = await fetch(url, { headers, cache: 'no-store' });
   if (!res.ok) return [];
   return res.json();
+}
+
+/** Their Show History, as the My Shows payload gives it on their own profile. */
+async function getShowHistory(userId: string, headers: Record<string, string>): Promise<MyShow[]> {
+  const res = await fetch(`${API_URL}/my-shows/for-user/${userId}`, { headers, cache: 'no-store' });
+  if (!res.ok) return [];
+  return ((await res.json())?.shows ?? []) as MyShow[];
+}
+
+/** The trainer record their own profile form edits (`GET /trainers/me`). */
+async function getTrainerProfile(trainerId: string, headers: Record<string, string>) {
+  const res = await fetch(`${API_URL}/trainers/${trainerId}/profile`, { headers, cache: 'no-store' });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+async function getTrainerDisciplines(): Promise<string[]> {
+  const res = await fetch(`${API_URL}/trainers/registry/options`, { cache: 'no-store' });
+  if (!res.ok) return [];
+  return (await res.json())?.disciplines ?? [];
 }
 
 async function getTrainerByUser(userId: string, headers: Record<string, string>) {
@@ -44,12 +64,6 @@ async function getTrainerByUser(userId: string, headers: Record<string, string>)
   if (!res.ok) return null;
   const trainers = await res.json();
   return trainers.find((t: { user_id: string | null }) => t.user_id === userId) ?? null;
-}
-
-async function getTrainerAffiliations(trainerId: string, headers: Record<string, string>): Promise<any[]> {
-  const res = await fetch(`${API_URL}/trainers/${trainerId}/registrations`, { headers, cache: 'no-store' });
-  if (!res.ok) return [];
-  return res.json();
 }
 
 type Certification = { association_code: string; association_name: string; completed_on?: string | null };
@@ -68,18 +82,24 @@ async function getCompanies(userId: string, headers: Record<string, string>): Pr
   return res.json();
 }
 
-async function getTrainerHorses(trainerId: string, headers: Record<string, string>): Promise<any[]> {
-  const res = await fetch(`${API_URL}/trainers/${trainerId}/horses`, { headers, cache: 'no-store' });
-  if (!res.ok) return [];
-  return res.json();
-}
+type Tab = 'account' | 'memberships' | 'horses' | 'affiliations' | 'history';
+const TABS: Tab[] = ['account', 'memberships', 'horses', 'affiliations', 'history'];
 
+/**
+ * A user's record, as a GaitDesk admin sees it: the same My Account tabs and
+ * forms that person sees on /profile (exhibitor, trainer, show office alike),
+ * saving to their records rather than the admin's, with the admin's own
+ * controls -- testing-only shows, role, organizations, delete -- around it.
+ */
 export default async function UserDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string }>;
 }) {
   const { id } = await params;
+  const { tab } = await searchParams;
   const session = await auth();
   if (!session?.user) redirect('/login');
   const sessionUser = session.user as any;
@@ -95,32 +115,44 @@ export default async function UserDetailPage({
   const [user, isTester] = await Promise.all([getUser(id, headers), getIsTester(id, headers)]);
   if (!user) notFound();
 
-  let exhibitor: any = null;
-  let exhibitorHorses: any[] = [];
-  let trainer: any = null;
-  let trainerAffiliations: any[] = [];
-  let trainerHorses: any[] = [];
   const isShowOffice = user.role === 'SHOW_MANAGER' || user.role === 'SHOW_SECRETARY';
+  const isTrainer = user.role === 'TRAINER';
   const [companies, certifications] = isShowOffice
     ? await Promise.all([getCompanies(user.id, headers), getCertifications(user.id, headers)])
     : [[], []];
 
-  if (user.role === 'EXHIBITOR') {
-    exhibitor = await getExhibitorByUser(user.id, headers);
-    if (exhibitor) {
-      exhibitorHorses = await getExhibitorHorses(exhibitor.id, headers);
-    }
+  // The exhibitor tabs follow the exhibitor record, not the role, as on
+  // /profile. Unlike /profile this never creates one: an EXHIBITOR account
+  // with no row gets it the first time they open their own profile.
+  const exhibitor: any = await getExhibitorByUser(user.id, headers);
+  let horses: any[] = [];
+  let exhibitorDocs: any[] = [];
+  let exhibitorRegs: any[] = [];
+  let showHistory: MyShow[] = [];
+  if (exhibitor) {
+    [horses, exhibitorDocs, exhibitorRegs, showHistory] = await Promise.all([
+      getList(`${API_URL}/exhibitors/${exhibitor.id}/my-horses`, headers),
+      getList(`${API_URL}/exhibitors/${exhibitor.id}/documents`, headers),
+      getList(`${API_URL}/exhibitors/${exhibitor.id}/registrations`, headers),
+      getShowHistory(user.id, headers),
+    ]);
   }
 
-  if (user.role === 'TRAINER') {
-    trainer = await getTrainerByUser(user.id, headers);
-    if (trainer) {
-      [trainerAffiliations, trainerHorses] = await Promise.all([
-        getTrainerAffiliations(trainer.id, headers),
-        getTrainerHorses(trainer.id, headers),
-      ]);
-    }
+  let trainerProfile: any = null;
+  let trainerHorses: any[] = [];
+  let trainerAffiliations: any[] = [];
+  let trainerDisciplines: string[] = [];
+  const trainer = isTrainer ? await getTrainerByUser(user.id, headers) : null;
+  if (trainer) {
+    [trainerProfile, trainerHorses, trainerAffiliations, trainerDisciplines] = await Promise.all([
+      getTrainerProfile(trainer.id, headers),
+      getList(`${API_URL}/trainers/${trainer.id}/horses`, headers),
+      getList(`${API_URL}/trainers/${trainer.id}/registrations`, headers),
+      getTrainerDisciplines(),
+    ]);
   }
+
+  const sectionStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--surface)' };
 
   return (
     <main className="max-w-2xl mx-auto p-4 md:p-6 space-y-8">
@@ -167,29 +199,68 @@ export default async function UserDetailPage({
         />
       </section>
 
-      {user.role === 'TRAINER' ? (
-        <section className="p-5 rounded-lg border space-y-1" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
-          <h2 className="text-base font-semibold mb-3" style={{ color: 'var(--foreground)' }}>Trainer Profile</h2>
-          {trainer ? (
-            <AdminTrainerDetail
-              trainer={trainer}
-              initialAffiliations={trainerAffiliations}
-              initialHorses={trainerHorses}
-            />
-          ) : (
-            <p className="text-sm" style={{ color: 'var(--muted)' }}>
+      {/* What this person sees on their own My Account page. */}
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-lg font-semibold" style={{ color: 'var(--foreground)' }}>Their account, as they see it</h2>
+          <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
+            The My Account screens {user.first_name || user.full_name} sees. Changes here save to their records.
+            Password and security question are the admin&apos;s versions; horse access requests and transfers are theirs
+            to send.
+          </p>
+          {user.role === 'EXHIBITOR' && !exhibitor && (
+            <p className="text-sm mt-2" style={{ color: 'var(--warning-strong)' }}>
+              No exhibitor profile yet. It is made the first time they open their own profile.
+            </p>
+          )}
+          {isTrainer && !trainer && (
+            <p className="text-sm mt-2" style={{ color: 'var(--warning-strong)' }}>
               No trainer registry row is linked to this account.
             </p>
           )}
-        </section>
-      ) : (
-        <section className="p-5 rounded-lg border space-y-1" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
-          <h2 className="text-base font-semibold mb-3" style={{ color: 'var(--foreground)' }}>Profile</h2>
-          <EditUserForm user={user} />
-        </section>
-      )}
+          {trainer && (
+            <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
+              Registry plan and Pro:{' '}
+              <Link href={`/admin/trainers/${trainer.id}`} className="underline" style={{ color: 'var(--accent)' }}>
+                trainer registry page →
+              </Link>
+            </p>
+          )}
+        </div>
+        <ProfileTabs
+          user={user}
+          role={user.role}
+          exhibitor={exhibitor}
+          initialRegistrations={exhibitorRegs}
+          initialDocuments={exhibitorDocs}
+          initialHorses={horses}
+          trainerProfile={trainerProfile}
+          trainerDisciplines={trainerDisciplines}
+          trainerHorses={trainerHorses}
+          trainerAffiliations={trainerAffiliations}
+          showHistory={showHistory}
+          initialTab={TABS.includes(tab as Tab) ? (tab as Tab) : 'account'}
+          subject={{ kind: 'admin', userId: user.id, trainerId: trainer?.id ?? null }}
+          credentials={
+            <>
+              <div className="rounded-lg border p-5" style={sectionStyle}>
+                <h2 className="text-lg font-semibold mb-4" style={{ color: 'var(--foreground)' }}>Reset Password</h2>
+                <ResetPasswordForm userId={user.id} />
+              </div>
+              <div className="rounded-lg border p-5" style={sectionStyle}>
+                <h2 className="text-lg font-semibold mb-1" style={{ color: 'var(--foreground)' }}>Security Question</h2>
+                <SecurityQuestionPanel userId={user.id} />
+              </div>
+            </>
+          }
+        />
+      </section>
 
-      <section className="p-5 rounded-lg border" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
+      <h2 className="text-lg font-semibold pt-2 border-t" style={{ color: 'var(--foreground)', borderColor: 'var(--border)' }}>
+        GaitDesk admin
+      </h2>
+
+      <section className="p-5 rounded-lg border" style={sectionStyle}>
         <h2 className="text-base font-semibold mb-3" style={{ color: 'var(--foreground)' }}>Role</h2>
         <ChangeRoleForm user={user} />
       </section>
@@ -230,58 +301,6 @@ export default async function UserDetailPage({
           )}
         </section>
       )}
-
-      {user.role === 'EXHIBITOR' && (
-        <section className="p-5 rounded-lg border" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
-          <h2 className="text-base font-semibold mb-3" style={{ color: 'var(--foreground)' }}>Horses</h2>
-          {!exhibitor ? (
-            <p className="text-sm" style={{ color: 'var(--muted)' }}>No exhibitor profile linked to this account.</p>
-          ) : exhibitorHorses.length === 0 ? (
-            <p className="text-sm" style={{ color: 'var(--muted)' }}>No horses registered to this exhibitor.</p>
-          ) : (
-            <ul className="divide-y" style={{ borderColor: 'var(--bg-subtle)' }}>
-              {exhibitorHorses.map((horse: any) => (
-                <li key={horse.id} className="flex items-center justify-between py-3 first:pt-0 last:pb-0">
-                  <div>
-                    <div className="font-medium text-sm" style={{ color: 'var(--foreground)' }}>
-                      {horse.name}
-                      {horse.sex && (
-                        <span className="ml-2 text-xs px-1.5 py-0.5 rounded" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent)' }}>
-                          {horse.sex}
-                        </span>
-                      )}
-                    </div>
-                    <div className="text-xs mt-0.5 flex gap-x-2" style={{ color: 'var(--muted)' }}>
-                      {horse.breed_name && <span>{horse.breed_name}</span>}
-                      {coatDescription(horse.color_name, horse.pattern_name) && (
-                                              <span>{coatDescription(horse.color_name, horse.pattern_name)}</span>
-                                            )}
-                      {horse.age !== null && horse.age !== undefined && <span>Age: {horse.age}</span>}
-                    </div>
-                  </div>
-                  <Link
-                    href={`/admin/horses/${horse.id}`}
-                    className="text-sm ml-4 shrink-0 hover:underline"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    Edit →
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-      )}
-
-      <section className="p-5 rounded-lg border" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
-        <h2 className="text-base font-semibold mb-3" style={{ color: 'var(--foreground)' }}>Reset Password</h2>
-        <ResetPasswordForm userId={user.id} />
-      </section>
-
-      <section className="p-5 rounded-lg border" style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}>
-        <h2 className="text-base font-semibold mb-3" style={{ color: 'var(--foreground)' }}>Security Question</h2>
-        <SecurityQuestionPanel userId={user.id} />
-      </section>
 
       <section className="p-5 rounded-lg border" style={{ borderColor: 'var(--error-border)', backgroundColor: 'var(--error-bg)' }}>
         <h2 className="text-base font-semibold mb-3" style={{ color: 'var(--error-strong)' }}>Danger Zone</h2>

@@ -105,7 +105,6 @@ describe('EntryRequirementsEditor', () => {
         age_date_year_before: false,
         requires_relationship_to_owner: false,
         attestation_text: null,
-        rider_statuses: null,
       },
       {
         id: 'd-am',
@@ -119,7 +118,6 @@ describe('EntryRequirementsEditor', () => {
         age_date_year_before: false,
         requires_relationship_to_owner: false,
         attestation_text: null,
-        rider_statuses: null,
       },
     ],
   };
@@ -170,7 +168,6 @@ describe('EntryRequirementsEditor', () => {
           age_date_year_before: false,
           requires_relationship_to_owner: true,
           attestation_text: 'I am eligible.',
-          rider_statuses: null,
         },
         {
           id: 'd-am',
@@ -180,7 +177,6 @@ describe('EntryRequirementsEditor', () => {
           age_date_year_before: false,
           requires_relationship_to_owner: false,
           attestation_text: null,
-          rider_statuses: null,
         },
       ],
     });
@@ -202,46 +198,7 @@ describe('EntryRequirementsEditor', () => {
       age_date_year_before: false,
       requires_relationship_to_owner: true,
       attestation_text: null,
-      rider_statuses: null,
     });
-  });
-
-  it('keeps Open riders out of the Amateur division once Open is unticked', async () => {
-    const user = userEvent.setup();
-    const onSave = saveAs();
-    render(<EntryRequirementsEditor owner="show" initial={REQ} onSave={onSave} />);
-    const open = screen.getByLabelText('Amateur: Open riders may enter') as HTMLInputElement;
-    expect(open.checked).toBe(true);
-    await user.click(open);
-    await user.click(screen.getByLabelText('Amateur: Youth riders may enter'));
-    await user.click(screen.getByRole('button', { name: SAVE }));
-    // All three is every rider, and goes as null.
-    expect(onSave.mock.calls[0][0].divisions.map((d) => d.rider_statuses)).toEqual([null, ['amateur']]);
-    expect(await screen.findByText('1 of 2 divisions lets in only some rider statuses')).toBeTruthy();
-  });
-
-  it('opens with the statuses a division lets in', () => {
-    const limited: EntryRequirements = {
-      ...REQ,
-      divisions: REQ.divisions.map((d) => (d.id === 'd-am' ? { ...d, rider_statuses: ['amateur'] } : d)),
-    };
-    render(<EntryRequirementsEditor owner="show" initial={limited} onSave={saveAs()} />);
-    const ticked = (label: string) => (screen.getByLabelText(label) as HTMLInputElement).checked;
-    expect(ticked('Amateur: Youth riders may enter')).toBe(false);
-    expect(ticked('Amateur: Amateur/Non-Pro riders may enter')).toBe(true);
-    expect(ticked('Amateur: Open riders may enter')).toBe(false);
-    expect(ticked('Open: Open riders may enter')).toBe(true);
-  });
-
-  it('will not save a division nobody may enter', async () => {
-    const user = userEvent.setup();
-    const onSave = saveAs();
-    render(<EntryRequirementsEditor owner="show" initial={REQ} onSave={onSave} />);
-    for (const status of ['Youth', 'Amateur/Non-Pro', 'Open'])
-      await user.click(screen.getByLabelText(`Open: ${status} riders may enter`));
-    await user.click(screen.getByRole('button', { name: SAVE }));
-    expect(onSave).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert').textContent).toMatch(/^Open: tick at least one rider status/);
   });
 
   it('says where divisions come from when there are none', () => {
@@ -316,7 +273,6 @@ describe('EntryRequirementsEditor', () => {
       age_date_year_before: true,
       requires_relationship_to_owner: false,
       attestation_text: null,
-      rider_statuses: null,
     });
     // Folded once saved, to a line saying how the ages are counted.
     expect(

@@ -35,7 +35,7 @@ from cancellations import (
     self_cancel_days_before,
 )
 from database import get_db
-from dependencies import require_authenticated, safe_uuid
+from dependencies import require_admin, require_authenticated, safe_uuid
 from models import (
     Class,
     Entry,
@@ -51,7 +51,6 @@ from models import (
     ShowWaiverSignature,
 )
 from exhibitor_profile import missing_blocking, profile_checklist
-from rider_status import show_limits_status
 from placings import is_placed, place_key
 from self_entry import SELF_ENTRY_STATUSES, signup_open
 from routers.futurities import load_billable_futurities
@@ -222,7 +221,6 @@ async def _started_registrations(exhibitor: Exhibitor, db: AsyncSession) -> list
             associations=await membership_associations(show, db),
             registered_association_ids=held,
             as_of=show.start_date,
-            rider_status_required=await show_limits_status(db, show.id),
         )
         next_step = resume_step(checklist, horse_count, offers_lodging(show.fees or []))
         out.append(
@@ -254,13 +252,27 @@ async def list_my_shows(
     user_id: str = Depends(require_authenticated),
     db: AsyncSession = Depends(get_db),
 ):
+    return await _list_shows_for_user(safe_uuid(user_id), db)
+
+
+@router.get("/for-user/{target_user_id}", dependencies=[Depends(require_admin)])
+async def list_shows_for_user(
+    target_user_id: UUID,
+    db: AsyncSession = Depends(get_db),
+):
+    """The same list, for a GaitDesk admin looking at somebody's account: the
+    admin user page shows the Show History tab that person sees on /profile."""
+    return await _list_shows_for_user(target_user_id, db)
+
+
+async def _list_shows_for_user(user_uuid, db: AsyncSession):
     exhibitor_result = await db.execute(
         select(Exhibitor)
         # `_started_registrations` reads these to work out which of this show's
         # associations the exhibitor still owes a membership number for. A lazy
         # relationship in an async request is a MissingGreenlet, not a slow query.
         .options(selectinload(Exhibitor.registrations))
-        .where(Exhibitor.user_id == safe_uuid(user_id))
+        .where(Exhibitor.user_id == user_uuid)
     )
     exhibitor = exhibitor_result.scalar_one_or_none()
     if not exhibitor:

@@ -57,15 +57,6 @@ export default async function AdminShowsPage({
             {role === 'SHOW_SECRETARY' ? 'My Shows' : 'Shows'}
           </h1>
           <div className="flex items-center gap-2">
-            {role === 'ADMIN' && (
-              <Link
-                href="/admin/shows/types"
-                className="text-sm px-4 py-2 rounded font-medium border"
-                style={{ borderColor: 'var(--border)', color: 'var(--foreground)' }}
-              >
-                Manage Show Types
-              </Link>
-            )}
             {/* On GaitDesk Free (migration 169) the button still leads there --
                 the New Show page is where the plan is chosen. */}
             <Link

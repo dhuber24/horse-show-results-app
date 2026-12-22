@@ -1,179 +1,273 @@
-"""The card an exhibitor holds with an association (migration 230).
+"""The base membership's type and the rider card on it (migrations 230, 233).
 
-Adding a membership offers the card, so one that is given is the exact card
--- an APHA Amateur Walk-Trot, not just an APHA member. A body with a list
-(`association_cards`: AQHA, APHA, PtHA, ApHC and NRHA, each as its own pages
-give it) is picked from; any other body (NSBA, WSCA, a saddle club) takes the
-card's name as typed text. A membership holds one or the other, never both, and
-neither is "not given" -- which is an ordinary answer: **the card is always
-optional** (2026-12-18, the owner's call), since plenty of shows ask for none
-(an open show, grade horses). Nothing here refuses a membership without one.
+An association sells two different things, and each runs out on a day of its own
+(the owner's request, 2026-12-21; only WSCA and MNSPHC sell no rider card):
 
-The card replaced the Competition Cards box (migration 134). **No rule reads a
-card yet** (2026-12-17, the owner's call): it counts toward no division, and the
-rider status each listed card is filed under (`association_cards.rider_status`)
-only groups the picker. The owner will bring cards into Show Rules later, for
-organizers to choose what to enforce; until then a division's required card is
-retired (`division_requirements`).
+* **The base membership**: its number, its type (Individual, General, Youth)
+  and its own date or Life -- `membership_terms`.
+* **A rider card** on top of it, for a division: an APHA Amateur, a PtHA Youth
+  Walk-Trot. **A rider holds one with an association at a time** (the owner's
+  call), so a new card takes the old one's place: an AQHA Level 1 rider's card
+  is their Level 1 one. It has a date of its own.
 
-**A card runs one of two ways** (migration 232, `association_cards.runs`):
-until the membership's own date -- an AQHA Amateur card is a converted
-membership with the membership's date (GEN116.1) -- or for a calendar year,
-apart from the membership: APHA's six show cards ("Amateur cards run January
-1-December 31 ... Show cards are separate from the APHA membership") and AQHA's
-Level 1 cards, assigned per show year (SHW245.3). A calendar-year card says
-which year it is for (`card_year`), which travels with the card wherever the
-card goes. Display only: nothing refuses or flags a card for a past year.
+Both are picked from the association's own list where it has one
+(`association_cards`, told apart by `kind`: AQHA, APHA, PtHA, ApHC, NRHA, NSBA
+and FQHR). Any other body (WSCA, MNSPHC) takes a card's name as typed text. A
+type and a card are **always optional** (2026-12-18, the owner's call): plenty
+of shows ask for neither (an open show, grade horses).
+
+**When a listed card runs out is its association's rule** (`association_cards.ends`):
+
+* `december_31` -- of the year it is for, whatever the membership's date: APHA's,
+  PtHA's and ApHC's, and AQHA's Level 1.
+* `with_membership` -- as long as the membership, for life on a life one: NRHA's
+  Non Pro, declared once.
+* `with_dated_membership` -- with the membership too, but sold for a set time,
+  so on a life membership it has its own date: AQHA's Amateur (GEN116.1),
+  NRHA's Professional.
+* `own_date` -- the date on the card: FQHR's, one year from the day issued.
+* None -- the association does not say (NSBA's): the date on the card, as for a
+  typed one.
+
+A card that goes with the membership may still be given a date of its own
+(NRHA's Professional is also a one-year upgrade on a three-year membership).
+
+**Display only.** Nothing refuses or flags a card for its date, and no rule
+reads a card yet: the owner will bring cards into Show Rules later
+(`docs/design/show-rules.md`, Rider Card Rules). GaitDesk never verifies one.
 """
 from __future__ import annotations
 
 from datetime import date
-from typing import Optional
+from typing import NamedTuple, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import select
 
+from membership_terms import lapsed
 from models import Association, AssociationCard
 
 #: The longest card name anyone may type. Mirrors the CHECK (migration 230).
 MAX_CARD_NAME_LENGTH = 60
 
-#: How long a card runs (`association_cards.runs`, migration 232).
-RUNS_WITH_MEMBERSHIP = "membership"
-RUNS_BY_YEAR = "calendar_year"
+#: What a row of an association's list is (`association_cards.kind`).
+KIND_MEMBERSHIP = "membership"
+KIND_CARD = "card"
 
-#: The years the picker offers around this one: last year's card, still on a
-#: profile, and next year's, bought in December. The server takes any year
-#: from `FIRST_CARD_YEAR` to next year, so a card's older year (one recovered
-#: from the Competition Cards box) saves again as it stands.
-CARD_YEARS_BACK = 1
-CARD_YEARS_AHEAD = 1
+#: When a listed rider card runs out (`association_cards.ends`).
+ENDS_DECEMBER_31 = "december_31"
+ENDS_WITH_MEMBERSHIP = "with_membership"
+ENDS_WITH_DATED_MEMBERSHIP = "with_dated_membership"
+ENDS_OWN_DATE = "own_date"
+_WITH_MEMBERSHIP = {ENDS_WITH_MEMBERSHIP, ENDS_WITH_DATED_MEMBERSHIP}
+
+#: The years a December 31 card may be for: any from the first, so an older one
+#: saves again as it stands, to next year's, bought in December.
 FIRST_CARD_YEAR = 1990
+CARD_YEARS_AHEAD = 1
 
 
-def runs_by_year(card) -> bool:
-    """Whether a listed card runs January 1 to December 31 of a year of its own."""
-    return card is not None and getattr(card, "runs", None) == RUNS_BY_YEAR
+class CardPick(NamedTuple):
+    """A rider card as it is to be stored: a listed one, or a typed name."""
+
+    card: Optional[AssociationCard]
+    name: Optional[str]
+    expires_at: Optional[date]
 
 
-def card_years(today: Optional[date] = None) -> range:
-    """The years the picker offers: last year to next."""
-    year = (today or date.today()).year
-    return range(year - CARD_YEARS_BACK, year + CARD_YEARS_AHEAD + 1)
+class CardEnd(NamedTuple):
+    """The day a rider card runs out: a date, or for life, or neither where
+    nobody has said. `with_membership` where that is the membership's answer
+    rather than a date the card was given."""
+
+    ends_on: Optional[date]
+    is_life: bool = False
+    with_membership: bool = False
+
+
+# ── Reading ───────────────────────────────────────────────────────────────────
+#
+# `membership` is a profile row (`ExhibitorRegistration`) or a show's copy of
+# one (`ShowRegistrationMembership`); both load their type and card with the row.
+
+
+def type_label(membership) -> Optional[str]:
+    """The base membership's type as it reads on screen, or None."""
+    kind = getattr(membership, "membership_type", None)
+    return kind.name if kind is not None else None
 
 
 def card_label(membership) -> Optional[str]:
-    """The card a membership holds, as it reads on screen, or None.
-
-    `membership` is a profile row (`ExhibitorRegistration`) or a show's copy of
-    one (`ShowRegistrationMembership`); both load `card` with the row.
-    """
+    """The rider card on a membership as it reads on screen -- the list's name
+    for it, or as typed -- or None."""
     card = getattr(membership, "card", None)
     if card is not None:
         return card.name
-    name = (getattr(membership, "card_name", None) or "").strip()
-    return name or None
+    return (getattr(membership, "card_name", None) or "").strip() or None
 
 
-def card_words(membership) -> Optional[str]:
-    """The card as the office reads it, with its year where it runs by one --
-    "Amateur, 2026 card" -- or None. A calendar-year card whose year was never
-    given reads "Amateur, year not given"."""
-    label = card_label(membership)
-    if label is None or not runs_by_year(getattr(membership, "card", None)):
-        return label
-    year = getattr(membership, "card_year", None)
-    return f"{label}, {year} card" if year else f"{label}, year not given"
+def card_end(membership) -> CardEnd:
+    """The day the rider card on a membership runs out.
+
+    Its own date where it was given one. Otherwise the membership's, where the
+    association's card goes with it -- for life too, unless the card is sold
+    for a set time -- and not known for any other card.
+    """
+    own = getattr(membership, "card_expires_at", None)
+    if own is not None:
+        return CardEnd(own)
+    ends = getattr(getattr(membership, "card", None), "ends", None)
+    if ends not in _WITH_MEMBERSHIP:
+        return CardEnd(None)
+    if getattr(membership, "is_life", False):
+        return CardEnd(None, is_life=True, with_membership=True) if ends == ENDS_WITH_MEMBERSHIP else CardEnd(None)
+    until = getattr(membership, "expires_at", None)
+    return CardEnd(until, with_membership=until is not None)
 
 
-def card_fields(membership) -> dict:
-    """What a membership payload says about its card: the listed card's id, if
-    it is one, its name either way, and the year a calendar-year card is for."""
+def card_at(membership, as_of: Optional[date]) -> Optional[dict]:
+    """The rider card as an office reads it: its name, the day it runs out, and
+    whether that is before `as_of`, the show's last day (None where either is
+    unknown). Shown, never a flag. None where the membership has no card."""
+    name = card_label(membership)
+    if name is None:
+        return None
+    end = card_end(membership)
     return {
-        "card_id": getattr(membership, "card_id", None),
-        "card_name": card_label(membership),
-        "card_year": getattr(membership, "card_year", None),
+        "name": name,
+        "ends_on": end.ends_on,
+        "is_life": end.is_life,
+        "ended": lapsed(end.ends_on, end.is_life, as_of),
     }
 
 
-def set_card(membership, card, card_name: Optional[str], card_year: Optional[int] = None) -> None:
-    """Give a membership this card -- an `AssociationCard`, or None -- or this
-    typed name, and the year a calendar-year card is for. The relationship is
-    set with the column, so the row reads its new card before the next load. A
-    card that runs with the membership keeps no year."""
+def card_fields(membership) -> dict:
+    """What a membership payload says about its type and its rider card."""
+    name = card_label(membership)
+    end = card_end(membership)
+    return {
+        "membership_type_id": getattr(membership, "membership_type_id", None),
+        "membership_type": type_label(membership),
+        "rider_card": None if name is None else {
+            "card_id": getattr(membership, "card_id", None),
+            "name": name,
+            "expires_at": getattr(membership, "card_expires_at", None),
+            "ends_on": end.ends_on,
+            "is_life": end.is_life,
+            "with_membership": end.with_membership,
+        },
+    }
+
+
+# ── Writing ───────────────────────────────────────────────────────────────────
+
+
+def set_type(membership, card) -> None:
+    """Give a membership this type -- an `AssociationCard`, or None. The
+    relationship is set with the column, so the row reads its new type before
+    the next load."""
+    membership.membership_type = card
+    membership.membership_type_id = card.id if card is not None else None
+
+
+def set_card(membership, pick: Optional[CardPick]) -> None:
+    """Make `pick` the rider card on a membership, in place of any it held.
+    None takes that off."""
+    card, name, expires_at = pick or CardPick(None, None, None)
     membership.card = card
     membership.card_id = card.id if card is not None else None
-    membership.card_name = None if card is not None else card_name
-    membership.card_year = card_year if runs_by_year(card) else None
+    membership.card_name = None if card is not None else name
+    membership.card_expires_at = expires_at
 
 
 def copy_card(target, source) -> None:
-    """Put `source`'s card on `target`, with its year, as a show's copy takes
-    the profile's."""
+    """Put `source`'s rider card on `target`, with its date."""
     card = getattr(source, "card", None)
-    card_id = getattr(source, "card_id", None)
-    if card is None and card_id is not None:
-        # A card not loaded with the source goes across by its id alone. Setting
+    if card is not None:
+        target.card, target.card_id = card, card.id
+    else:
+        # A card not loaded with its row goes across by its id alone. Setting
         # the relationship to None as well would undo it: the flush syncs the
-        # column from a changed relationship, and None clears it. Its year goes
-        # with it as it stands: the source's own write already checked it.
-        target.card_id = card_id
-        target.card_name = None
-        target.card_year = getattr(source, "card_year", None)
-        return
-    set_card(target, card, getattr(source, "card_name", None), getattr(source, "card_year", None))
+        # column from a changed relationship, and None clears it.
+        target.card_id = getattr(source, "card_id", None)
+    target.card_name = getattr(source, "card_name", None)
+    target.card_expires_at = getattr(source, "card_expires_at", None)
 
 
-def resolve_card_year(card, card_year: Optional[int], today: Optional[date] = None) -> Optional[int]:
-    """The year to store with `card`, refused where wrong: only a calendar-year
-    card takes one, and none after next year. None is "not given"."""
-    if card_year is None:
-        return None
-    if not runs_by_year(card):
-        name = card.name if card is not None else "That card"
-        raise HTTPException(
-            422, f"{name} runs with the membership, so it takes no year of its own."
-        )
-    last = (today or date.today()).year + CARD_YEARS_AHEAD
-    if not FIRST_CARD_YEAR <= card_year <= last:
-        raise HTTPException(422, f"A card's year is {FIRST_CARD_YEAR} to {last}.")
-    return card_year
+def copy_type_and_card(target, source) -> None:
+    """Put `source`'s type and rider card on `target`, as a show's copy takes
+    the profile's. `target` holds neither yet."""
+    kind = getattr(source, "membership_type", None)
+    if kind is not None:
+        set_type(target, kind)
+    else:
+        target.membership_type_id = getattr(source, "membership_type_id", None)
+    copy_card(target, source)
 
 
-async def resolve_card(
-    db,
-    association_id: UUID,
-    card_id: Optional[UUID],
-    card_name: Optional[str],
-) -> tuple[Optional[AssociationCard], Optional[str]]:
-    """The card to store on a membership -- `(card, None)`, `(None, name)` or
-    `(None, None)` for "not given" -- refused where wrong.
+# ── Checking what somebody sent ───────────────────────────────────────────────
 
-    Where the association has a list, one of its own cards: a typed name is
-    refused there, because the office needs the exact card, and a card of
-    another association would say something false. Where it has none, the name
-    as typed.
-    """
-    name = (card_name or "").strip() or None
-    if card_id is None and name is None:
-        return None, None
-    if card_id is not None and name is not None:
-        raise HTTPException(422, "Pick the card from the list or type its name, not both.")
-    cards = (
+
+async def _the_list(db, association_id: UUID, kind: str) -> list[AssociationCard]:
+    rows = (
         await db.execute(
             select(AssociationCard).where(AssociationCard.association_id == association_id)
         )
     ).scalars().all()
-    if card_id is not None:
-        card = next((card for card in cards if card.id == card_id), None)
+    return [row for row in rows if row.kind == kind]
+
+
+async def _code(db, association_id: UUID) -> str:
+    association = await db.get(Association, association_id)
+    return association.code if association is not None else "this association"
+
+
+async def resolve_type(db, association_id: UUID, type_id: Optional[UUID]) -> Optional[AssociationCard]:
+    """The type to store on a base membership, refused unless it is one of that
+    association's. None is "not given"."""
+    if type_id is None:
+        return None
+    for row in await _the_list(db, association_id, KIND_MEMBERSHIP):
+        if row.id == type_id:
+            return row
+    raise HTTPException(422, f"That is not a type of {await _code(db, association_id)} membership.")
+
+
+async def resolve_card(db, association_id: UUID, sent, today: Optional[date] = None) -> Optional[CardPick]:
+    """The rider card to store on a membership, refused where it is wrong.
+    None is no card.
+
+    One of the association's own where it has a list: a typed name is refused
+    there, because the office needs the exact card, and another association's
+    card would say something false. Where it has none, the name as typed.
+    """
+    if sent is None:
+        return None
+    name = (sent.card_name or "").strip() or None
+    if (sent.card_id is None) == (name is None):
+        raise HTTPException(422, "Pick the rider card from the list or type its name, one or the other.")
+    cards = await _the_list(db, association_id, KIND_CARD)
+    if sent.card_id is not None:
+        card = next((row for row in cards if row.id == sent.card_id), None)
         if card is None:
-            raise HTTPException(422, "That card is not one this association issues.")
-        return card, None
-    if any(card.is_active for card in cards):
-        association = await db.get(Association, association_id)
-        code = association.code if association is not None else "this association"
-        raise HTTPException(422, f"Pick the card from {code}'s list.")
+            raise HTTPException(422, f"That is not a rider card {await _code(db, association_id)} issues.")
+        return CardPick(card, None, _checked_date(card, sent.expires_at, today))
+    if any(row.is_active for row in cards):
+        raise HTTPException(422, f"Pick the card from {await _code(db, association_id)}'s list.")
     if len(name) > MAX_CARD_NAME_LENGTH:
         raise HTTPException(422, f"A card's name is at most {MAX_CARD_NAME_LENGTH} characters.")
-    return None, name
+    return CardPick(None, name, sent.expires_at)
+
+
+def _checked_date(card, expires_at: Optional[date], today: Optional[date]) -> Optional[date]:
+    """A card's own date, refused where its association's rule makes it wrong:
+    a card that runs to December 31 ends on one, no later than next year's."""
+    if expires_at is None or getattr(card, "ends", None) != ENDS_DECEMBER_31:
+        return expires_at
+    if (expires_at.month, expires_at.day) != (12, 31):
+        raise HTTPException(422, f"The {card.name} card ends December 31. Pick the year it is for.")
+    last = (today or date.today()).year + CARD_YEARS_AHEAD
+    if not FIRST_CARD_YEAR <= expires_at.year <= last:
+        raise HTTPException(422, f"The {card.name} card's year is {FIRST_CARD_YEAR} to {last}.")
+    return expires_at

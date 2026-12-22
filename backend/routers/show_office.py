@@ -120,8 +120,8 @@ from registration_profile import (
     take_details,
 )
 from show_associations import asked_of, show_associations
-from membership_cards import card_label, runs_by_year
-from membership_terms import lapsed as membership_lapsed
+from membership_cards import card_at, type_label
+from membership_terms import lapsed as membership_lapsed, member_value
 from club_points import competing_club_ids
 
 router = APIRouter(prefix="/shows/{show_id}", tags=["Show Office"])
@@ -373,8 +373,6 @@ def _build_contact(exhibitor) -> dict:
         # office types it in; a division's rider ages are checked against it.
         # Not a way to reach anybody, so not in `has_any` below.
         "date_of_birth": exhibitor.date_of_birth,
-        # The same for a division's rider statuses (`rider_status`).
-        "rider_status": getattr(exhibitor, "rider_status", None),
     }
     # One definition of "there is nothing here", so the screen's empty state and
     # any future count cannot disagree about it.
@@ -384,11 +382,6 @@ def _build_contact(exhibitor) -> dict:
     return contact
 
 
-def _is_saddle_club(reg) -> bool:
-    """A saddle-club membership (migration 193), which carries no number."""
-    return bool(reg.association and reg.association.association_type == "saddle_club")
-
-
 def _build_check(
     kind: str,
     current_value: Optional[str],
@@ -396,9 +389,9 @@ def _build_check(
     association=None,
     expires_at=None,
     as_of=None,
-    card=None,
     is_life: bool = False,
-    card_year: Optional[int] = None,
+    membership_type: Optional[str] = None,
+    rider_card: Optional[dict] = None,
 ) -> dict:
     """One line on the check-in sheet.
 
@@ -418,9 +411,9 @@ def _build_check(
     precisely what the desk needs to chase, and comparing against today calls it
     current right up until it is too late.
 
-    A life membership (migration 232) never lapses. A calendar-year card says
-    its year (`card_year`), and whether that year ended before the show's
-    (`card_year_ended`): shown to the office, never a flag.
+    A life membership (migration 232) never lapses. The rider card on it
+    (migration 233, `membership_cards.card_at`) says the day it runs out and
+    whether that is before the show ends: shown to the office, never a flag.
     """
     if current_value is None:
         status = "not_on_file"
@@ -444,16 +437,12 @@ def _build_check(
         "association_id": association.id if association else None,
         "association_code": association.code if association else None,
         "association_name": association.name if association else None,
-        # A membership's card (migration 230), beside the number: the office
-        # needs an Amateur told from an Amateur Walk-Trot. Not part of what is
-        # signed off, so changing it leaves the sign-off standing.
-        "card": card,
-        # The year a calendar-year card is for (migration 232), and whether it
-        # ended before the show's year did -- the office reads it; nothing flags.
-        "card_year": card_year,
-        "card_year_ended": (
-            None if card_year is None or as_of is None else card_year < as_of.year
-        ),
+        # A membership's type, and the rider card on it with its own date
+        # (migration 233): the office needs an Amateur told from an Amateur
+        # Walk-Trot. Not part of what is signed off, so changing either leaves
+        # the sign-off standing.
+        "membership_type": membership_type,
+        "rider_card": rider_card,
         "verification_id": verification.id if verification else None,
         "verified_value": verification.verified_value if verification else None,
         "verified_by_name": verification.verified_by_name if verification else None,
@@ -521,7 +510,9 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
     # MNSPHC cards and counted each one as outstanding -- a check nobody at
     # that show could ever clear, sitting beside the ones that matter. The same
     # list the registration screen prompts from and the horse picker flags
-    # against, so the exhibitor's card and the horse's papers cannot drift.
+    # against (less the bodies that number nothing), so the exhibitor's card
+    # and the horse's papers cannot drift. Only papers a horse holds are listed,
+    # so a body with no numbers asks for none here either.
     # Empty at an Open show with no clubs, which drops both sections entirely.
     asked_association_ids = {
         association_id for association_id, _code in await show_associations(show, db)
@@ -592,14 +583,14 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
             )
             memberships.append(record(key, _build_check(
                 "exhibitor_membership",
-                reg.member_number or ("member" if _is_saddle_club(reg) else None),
+                member_value(reg),
                 by_key.get(key),
                 reg.association,
                 expires_at=reg.expires_at,
                 as_of=show.end_date,
-                card=card_label(reg),
                 is_life=bool(getattr(reg, "is_life", False)),
-                card_year=reg.card_year if runs_by_year(reg.card) else None,
+                membership_type=type_label(reg),
+                rider_card=card_at(reg, show.end_date),
             )))
 
         horses_out = []
@@ -998,10 +989,8 @@ async def _current_value_for(
     view = ShowExhibitorView(exhibitor, await load_copy(show.id, body.exhibitor_id, db))
     membership = membership_for(view, body.association_id)
     if membership is None:
-        raise HTTPException(422, "No membership number on file for that association")
-    # A saddle club issues no number (migration 193): what is signed off is that
-    # they are a member, against the club's roster.
-    return membership.member_number or "member"
+        raise HTTPException(422, "No membership on file for that association")
+    return member_value(membership)
 
 
 @router.post(
@@ -1195,10 +1184,9 @@ async def set_contact(
     somebody the office reaches another way -- so every field is optional and a
     blank clears it.
 
-    Telephone, postal address, a youth exhibitor's guardian, the date of
+    Telephone, postal address, a youth exhibitor's guardian and the date of
     birth -- what a division's rider ages are checked against (`division_ages`)
-    -- and the rider status -- what its rider statuses are (`rider_status`) --
-    go to this show's copy of the exhibitor's details, never to the profile
+    -- go to this show's copy of the exhibitor's details, never to the profile
     (migration 145), exactly as the emergency contact beside them does. The email is the
     one field the copy does not hold: it is `exhibitors.email`, the address the
     office takes at the counter (migration 140) and which only the office
@@ -1224,12 +1212,9 @@ async def set_contact(
     ).scalar_one()
 
     sent = body.model_dump(exclude_unset=True)
-    # The fields that are not free text: a date, and a rider status already
-    # checked against the three -- or None to clear either.
+    # The one field that is not text: already a date, or None to clear it.
     born_sent = "date_of_birth" in sent
     born = sent.pop("date_of_birth", None)
-    status_sent = "rider_status" in sent
-    status = sent.pop("rider_status", None)
     values = {key: (value or "").strip() or None for key, value in sent.items()}
 
     if "email" in values:
@@ -1243,8 +1228,6 @@ async def set_contact(
     }
     if born_sent:
         copy_values["date_of_birth"] = born
-    if status_sent:
-        copy_values["rider_status"] = status
     copy = await load_copy(show_id, exhibitor_id, db)
     if copy_values:
         copy = await get_or_create_copy(show_id, exhibitor_id, db)

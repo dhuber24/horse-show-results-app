@@ -57,7 +57,7 @@ export default function ShowTypeForm({ showType }: { showType?: ShowType }) {
       if (isEdit) {
         router.refresh();
       } else {
-        router.push('/admin/shows/types');
+        router.push('/admin/breed-associations');
       }
     } else {
       const err = await res.json().catch(() => ({}));
@@ -71,7 +71,7 @@ export default function ShowTypeForm({ showType }: { showType?: ShowType }) {
     const res = await fetch(`/api/show-types/${showType.id}`, { method: 'DELETE' });
     setDeleting(false);
     if (res.ok) {
-      router.push('/admin/shows/types');
+      router.push('/admin/breed-associations');
     } else {
       const err = await res.json().catch(() => ({}));
       setError(err.detail ?? 'Failed to delete show type. It may be in use by existing shows.');
