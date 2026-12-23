@@ -7,7 +7,11 @@ export type CatalogSummary = {
   breed_association_id: string;
   breed_association_code: string;
   breed_association_name?: string;
+  /** breed or club: a club's list (NRHA's) is offered where it sanctions a show. */
+  association_type?: string;
   active_count: number;
+  /** Of `active_count`, the classes the list gives no code (migration 239). */
+  uncoded_count?: number;
   divisions: string[];
   pdf_supported: boolean;
   last_import: ImportRecord | null;
@@ -26,14 +30,18 @@ type ImportRecord = {
 };
 
 type Row = {
-  code: string;
+  /** Its code, or on a list without codes its division and name: what the
+   *  apply step is told to retire. */
+  key: string;
+  /** Null where the list gives its classes no code (ApHC, FQHR, NRHA, NSBA). */
+  code: string | null;
   name: string;
   division: string;
   sort_order: number;
   notes: string | null;
 };
 
-type Change = { code: string; before: Row; after: Row; fields: string[] };
+type Change = { key: string; code: string | null; before: Row; after: Row; fields: string[] };
 
 type Preview = {
   breed_association_id: string;
@@ -131,7 +139,7 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
     try {
       const body = new FormData();
       body.append('file', file);
-      body.append('retire_codes', Array.from(retire).join(','));
+      body.append('retire_keys', JSON.stringify(Array.from(retire)));
       if (sourceYear.trim()) body.append('source_year', sourceYear.trim());
       const res = await fetch(`/api/admin/standard-classes/${associationId}/apply`, {
         method: 'POST',
@@ -206,7 +214,10 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
               <strong style={{ color: COLORS.text }}>
                 {catalog.active_count.toLocaleString()}
               </strong>{' '}
-              approved {catalog.active_count === 1 ? 'code' : 'codes'} on file
+              {catalog.uncoded_count && catalog.uncoded_count === catalog.active_count
+                ? `approved ${catalog.active_count === 1 ? 'class' : 'classes'}, without codes,`
+                : `approved ${catalog.active_count === 1 ? 'code' : 'codes'}`}{' '}
+              on file
               {catalog.divisions.length > 0 &&
                 ` across ${catalog.divisions.length} ${
                   catalog.divisions.length === 1 ? 'division' : 'divisions'
@@ -268,7 +279,9 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
           <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
             {catalog?.pdf_supported
               ? `The ${catalog.breed_association_code} PDF can be read directly. A CSV with code, name, and division columns also works.`
-              : `Upload a CSV with code, name, and division columns. The app has not been taught ${catalog?.breed_association_code}'s PDF layout.`}
+              : catalog && catalog.active_count > 0 && catalog.uncoded_count === catalog.active_count
+                ? `Upload a CSV with name and division columns. ${catalog.breed_association_code} gives its classes no codes, so the file has no code column.`
+                : `Upload a CSV with code, name, and division columns, or name and division alone for a body that gives its classes no codes. The app has not been taught ${catalog?.breed_association_code}'s PDF layout.`}
           </p>
         </div>
 
@@ -363,10 +376,10 @@ function PreviewPanel({
   busy: boolean;
   nothingToDo: boolean;
 }) {
-  function toggle(code: string) {
+  function toggle(key: string) {
     const next = new Set(retire);
-    if (next.has(code)) next.delete(code);
-    else next.add(code);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
     setRetire(next);
   }
 
@@ -380,7 +393,7 @@ function PreviewPanel({
           {preview.filename}
         </h2>
         <p className="text-sm mt-1" style={{ color: COLORS.muted }}>
-          {preview.parsed_count.toLocaleString()} codes read —{' '}
+          {preview.parsed_count.toLocaleString()} classes read —{' '}
           <strong style={{ color: COLORS.added }}>{preview.added.length} new</strong>,{' '}
           <strong style={{ color: COLORS.warn }}>{preview.changed.length} changed</strong>,{' '}
           <strong style={{ color: COLORS.retired }}>
@@ -402,13 +415,13 @@ function PreviewPanel({
       )}
 
       {preview.added.length > 0 && (
-        <Group title={`New codes (${preview.added.length})`}>
+        <Group title={`New classes (${preview.added.length})`}>
           <table className="w-full text-sm">
             <tbody>
               {preview.added.map((row) => (
-                <tr key={row.code} style={{ borderTop: `1px solid ${COLORS.borderSoft}` }}>
+                <tr key={row.key} style={{ borderTop: `1px solid ${COLORS.borderSoft}` }}>
                   <td className="py-1 pr-3 font-mono align-top" style={{ color: COLORS.added }}>
-                    {row.code}
+                    {row.code ?? '—'}
                   </td>
                   <td className="py-1 pr-3" style={{ color: COLORS.text }}>
                     {row.name}
@@ -432,11 +445,11 @@ function PreviewPanel({
             <tbody>
               {preview.changed.map((change) => (
                 <tr
-                  key={change.code}
+                  key={change.key}
                   style={{ borderTop: `1px solid ${COLORS.borderSoft}` }}
                 >
                   <td className="py-2 pr-3 font-mono align-top" style={{ color: COLORS.warn }}>
-                    {change.code}
+                    {change.code ?? '—'}
                   </td>
                   <td className="py-2">
                     <div style={{ color: COLORS.muted }}>
@@ -470,12 +483,12 @@ function PreviewPanel({
       {preview.retired.length > 0 && (
         <Group
           title={`In the catalog, not in this file (${preview.retired.length})`}
-          hint="Nothing here is retired unless you tick it. A code an earlier show ran under still has to resolve on that show's program."
+          hint="Nothing here is retired unless you tick it. A class an earlier show ran under still has to resolve on that show's program."
         >
           <div className="flex items-center gap-3 mb-2">
             <button
               type="button"
-              onClick={() => setRetire(new Set(preview.retired.map((r) => r.code)))}
+              onClick={() => setRetire(new Set(preview.retired.map((r) => r.key)))}
               className="text-xs underline"
               style={{ color: COLORS.link }}
             >
@@ -493,17 +506,17 @@ function PreviewPanel({
           <table className="w-full text-sm">
             <tbody>
               {preview.retired.map((row) => (
-                <tr key={row.code} style={{ borderTop: `1px solid ${COLORS.borderSoft}` }}>
+                <tr key={row.key} style={{ borderTop: `1px solid ${COLORS.borderSoft}` }}>
                   <td className="py-1 pr-2 w-6 align-top">
                     <input
                       type="checkbox"
-                      checked={retire.has(row.code)}
-                      onChange={() => toggle(row.code)}
-                      aria-label={`Retire ${row.code} ${row.name}`}
+                      checked={retire.has(row.key)}
+                      onChange={() => toggle(row.key)}
+                      aria-label={`Retire ${row.code ?? row.division} ${row.name}`}
                     />
                   </td>
                   <td className="py-1 pr-3 font-mono align-top" style={{ color: COLORS.retired }}>
-                    {row.code}
+                    {row.code ?? '—'}
                   </td>
                   <td className="py-1 pr-3" style={{ color: COLORS.text }}>
                     {row.name}

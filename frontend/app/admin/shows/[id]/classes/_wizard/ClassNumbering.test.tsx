@@ -66,6 +66,12 @@ function mockBackend(afterSwitch: ClassItem[] = []): Call[] {
   const calls: Call[] = [];
   global.fetch = jest.fn(async (input: unknown, init?: unknown) => {
     const url = String(input);
+    // The class-list panel asks for the show's lists (`ClassListPicker`, with
+    // tests of its own in lib/class-catalogs.test.ts): answered with none, and
+    // not counted among the calls this file pins.
+    if (url.endsWith('/classes/catalog')) {
+      return { ok: true, status: 200, json: async () => [] } as unknown as Response;
+    }
     const opts = (init ?? {}) as { method?: string; body?: string };
     const method = opts.method ?? 'GET';
     calls.push({ method, url, body: opts.body ? JSON.parse(opts.body) : null });

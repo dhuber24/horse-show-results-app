@@ -138,7 +138,14 @@ export type ResolvedShowbill = {
     club_association_ids: string[];
     unknown_club_codes: string[];
   }[];
+  /** Per breed association whose list gives codes, keyed on its id: the row
+   *  of that list each class on the bill is, in the bill's order, or null
+   *  where nothing matched (2026-12-23). Missing on a read from before. */
+  class_codes?: Record<string, (ClassCodeMatch | null)[]>;
 };
+
+/** A class on the bill matched to a row of a breed association's list. */
+export type ClassCodeMatch = { code: string; name: string; division: string };
 
 export type DraftedNotes = {
   public_notes: string | null;
@@ -212,6 +219,11 @@ export type StartForm = {
   venue: VenueChoice;
   public_notes: string;
   office_notes: string;
+  /** The code each class on the bill is created with, in the bill's order,
+   *  null for none — once the office changes one on the Class codes section.
+   *  Null until then, and again whenever the breed association changes: the
+   *  bill's own codes and the matches on that association's list stand. */
+  class_codes: (string | null)[] | null;
 };
 
 export const PUBLIC_NOTES_MAX = 5000;
@@ -262,7 +274,34 @@ export function startDefaults(imp: ShowBillImport): StartForm {
     venue: imp.resolved?.venue_id ? { kind: 'directory', venue_id: imp.resolved.venue_id } : { kind: 'none' },
     public_notes: imp.drafted?.public_notes ?? '',
     office_notes: imp.drafted?.office_notes ?? '',
+    class_codes: null,
   };
+}
+
+/** The code each class on the bill gets under a breed association, left
+ *  alone: the code the bill printed, else the match on the association's
+ *  list. Null where that association keeps no list with codes, or for an Open
+ *  show, which keeps none. */
+export function defaultClassCodes(imp: ShowBillImport, breedAssociationId: string): (string | null)[] | null {
+  const matches = breedAssociationId ? imp.resolved?.class_codes?.[breedAssociationId] : undefined;
+  if (!matches) return null;
+  return (imp.extracted?.classes ?? []).map(
+    (c, i) => c.association_class_code?.trim() || matches[i]?.code || null,
+  );
+}
+
+/** How the codes stand, for the Class codes section's folded line. */
+export function classCodeSummary(
+  imp: ShowBillImport,
+  codes: (string | null)[],
+  associationCode: string,
+): string {
+  const total = codes.length;
+  const coded = codes.filter(Boolean).length;
+  const printed = (imp.extracted?.classes ?? []).filter((c) => c.association_class_code?.trim()).length;
+  const parts = [`${associationCode ? `${associationCode} codes` : 'Codes'} on ${coded} of ${total} class${total === 1 ? '' : 'es'}`];
+  if (printed > 0) parts.push(`${printed} printed on the bill`);
+  return parts.join(', ');
 }
 
 /** Whether the bill names a venue somebody has to settle. */
@@ -342,6 +381,7 @@ export function startBody(form: StartForm) {
         : form.venue.kind === 'new'
           ? { new: { name: form.venue.name, address: form.venue.address, city: form.venue.city, state: form.venue.state, zip: form.venue.zip } }
           : null,
+    ...(form.class_codes ? { class_codes: form.class_codes } : {}),
     public_notes: form.public_notes.trim() || null,
     office_notes: form.office_notes.trim() || null,
   };

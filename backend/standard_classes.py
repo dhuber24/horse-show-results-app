@@ -1,18 +1,29 @@
-"""Reading an association's approved class codes.
+"""Reading an association's class list: its approved classes, and their codes
+where it gives them.
 
 One place, because the catalog is a view over a Type 2 dimension and every
 caller that wrote its own query would eventually forget that the versions
 table holds retired codes too. Everything here reads
 `association_standard_classes` (the open versions); the importer in
 `imports/class_codes.py` is the only thing that writes the versions table.
+
+**A show is offered the lists of the bodies it runs under** (`lists_for_show`,
+2026-12-23, the owner's request): its breed association's, and the list of any
+club that sanctions it and keeps one (NRHA). The Class Builder creates a picked
+class under the show's own division and event, and **only the breed
+association's code goes onto the class** (`class_associations`, the owner's
+call): a club's code, where one ever exists, is not written. A body with no
+list leaves the show as it was -- classes typed in, or read off the bill.
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from division_names import division_key
 from models import Association, AssociationStandardClass
 
 
@@ -90,3 +101,49 @@ async def lookup_many(
     )
     rows = (await db.execute(stmt)).scalars().all()
     return {r.code: r for r in rows}
+
+
+async def lists_for_show(db: AsyncSession, show) -> list[tuple[Association, list[AssociationStandardClass]]]:
+    """Every list the show is offered, the breed association's first: one per
+    body it runs under that keeps one. `show` needs `breed_association` and
+    `sanctioning` loaded, as `show_associations` does."""
+    from show_associations import show_bodies
+
+    out = []
+    for body in await show_bodies(show, db):
+        rows = await list_classes(db, body.id)
+        if rows:
+            out.append((body, rows))
+    return out
+
+
+def gives_codes(show, association_id: UUID) -> bool:
+    """Whether a class picked from this body's list carries its code: only the
+    breed association the show runs under (the owner's call, 2026-12-23)."""
+    return show.breed_association_id is not None and show.breed_association_id == association_id
+
+
+def show_class_names(rows: list[AssociationStandardClass]) -> dict[UUID, str]:
+    """What a picked class is called on the show's schedule, by catalog row.
+
+    The list's own name, as printed -- except where one list prints the same
+    name in two of its divisions (AQHA's "WESTERN PLEASURE" under Amateur and
+    under Youth). The schedule is read by day, not by division, so those are
+    named with their division in front ("Amateur WESTERN PLEASURE"), or the
+    show would run two classes nobody could tell apart. A list whose names say
+    their division (APHA's "Am", PtHA's "OP - ") is never touched.
+    """
+    divisions_by_name: dict[str, set[str]] = defaultdict(set)
+    for row in rows:
+        divisions_by_name[_name_key(row.name)].add(division_key(row.division))
+    names: dict[UUID, str] = {}
+    for row in rows:
+        name = " ".join(row.name.split())
+        if len(divisions_by_name[_name_key(row.name)]) > 1:
+            name = f"{row.division.strip()} {name}"
+        names[row.id] = name
+    return names
+
+
+def _name_key(name: str) -> str:
+    return " ".join((name or "").lower().split())

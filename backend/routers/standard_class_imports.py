@@ -13,9 +13,16 @@ that gets applied because it is recomputed from the same bytes.
 
 Nothing is updated in place. A changed row closes its version and opens a new
 one, and a retirement only closes -- see migration 114 for why.
+
+A row is matched across uploads by its code, or -- on a list that gives its
+classes no codes (ApHC, NRHA, FQHR, migration 239) -- by its division and name
+(`row_key`). So a code-less class renamed by the association is one class
+missing and one added, never a "change": there is nothing else to say it is the
+same class.
 """
 from __future__ import annotations
 
+import json
 from datetime import date
 from uuid import UUID
 
@@ -31,6 +38,7 @@ from imports.class_codes import (
     ParsedClass,
     duplicate_codes,
     parse_upload,
+    row_key,
 )
 from models import (
     AssociationClassImport,
@@ -49,6 +57,9 @@ from schemas import (
 )
 import standard_classes
 
+#: How a key with no code joins division and name (`row_key`), shown as ": ".
+SEPARATOR = "\u241f"
+
 router = APIRouter(
     prefix="/standard-class-imports",
     tags=["Standard Class Imports"],
@@ -59,13 +70,14 @@ router = APIRouter(
 #: enough that a mis-picked file fails fast instead of filling a worker.
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
-async def _get_breed_association(db: AsyncSession, association_id: UUID) -> Association:
-    """The breed association whose catalog this is (migration 236, in place of
-    the show type). Clubs keep no catalog: an NSBA-sanctioned show runs APHA or
-    AQHA classes under APHA or AQHA codes."""
+async def _get_association(db: AsyncSession, association_id: UUID) -> Association:
+    """The association whose class list this is: a breed association, or a
+    club with a list of its own (NRHA, migration 239). The Class Builder offers
+    a club's list when the club sanctions the show; only a breed association's
+    code is ever written onto a class."""
     association = await db.get(Association, association_id)
-    if not association or association.association_type != "breed":
-        raise HTTPException(404, "Breed association not found")
+    if not association:
+        raise HTTPException(404, "Association not found")
     return association
 
 
@@ -90,15 +102,20 @@ def _parse(file: UploadFile, data: bytes, association: Association):
         more = f" (and {len(dupes) - 10} more)" if len(dupes) > 10 else ""
         raise HTTPException(
             422,
-            f"The file lists the same code more than once: {shown}{more}. "
-            "The catalog holds one entry per code, so this needs fixing in the "
-            "file first.",
+            f"The file lists the same class more than once: {shown}{more}. "
+            "The catalog holds one entry per code, or per division and name on a "
+            "list without codes, so this needs fixing in the file first.",
         )
     return result
 
 
+def _key(obj) -> str:
+    return row_key(obj.code, obj.division, obj.name)
+
+
 def _row(obj) -> StandardClassRowOut:
     return StandardClassRowOut(
+        key=_key(obj),
         code=obj.code,
         name=obj.name,
         division=obj.division,
@@ -118,15 +135,15 @@ def _differing_fields(current, incoming: ParsedClass) -> list[str]:
     return fields
 
 
-async def _current_by_code(db: AsyncSession, association_id: UUID) -> dict[str, object]:
+async def _current_by_key(db: AsyncSession, association_id: UUID) -> dict[str, object]:
     rows = await standard_classes.list_classes(db, association_id)
-    return {row.code: row for row in rows}
+    return {_key(row): row for row in rows}
 
 
 def _diff(current: dict, parsed: list[ParsedClass]):
     added, changed, unchanged = [], [], 0
     for item in parsed:
-        existing = current.get(item.code)
+        existing = current.get(_key(item))
         if existing is None:
             added.append(item)
             continue
@@ -135,27 +152,35 @@ def _diff(current: dict, parsed: list[ParsedClass]):
             changed.append((existing, item, fields))
         else:
             unchanged += 1
-    incoming_codes = {c.code for c in parsed}
-    retired = [row for code, row in current.items() if code not in incoming_codes]
-    retired.sort(key=lambda r: (r.division, r.sort_order or 0, r.code))
+    incoming_keys = {_key(c) for c in parsed}
+    retired = [row for key, row in current.items() if key not in incoming_keys]
+    retired.sort(key=lambda r: (r.division, r.sort_order or 0, r.code or "", r.name))
     return added, changed, retired, unchanged
 
 
 @router.get("/{association_id}", response_model=StandardClassCatalogOut)
 async def get_catalog(association_id: UUID, db: AsyncSession = Depends(get_db)):
     """What the catalog holds now, and when it was last loaded."""
-    association = await _get_breed_association(db, association_id)
+    association = await _get_association(db, association_id)
     active = await db.execute(
         select(func.count())
         .select_from(AssociationStandardClass)
         .where(AssociationStandardClass.breed_association_id == association_id)
+    )
+    uncoded = await db.execute(
+        select(func.count())
+        .select_from(AssociationStandardClass)
+        .where(AssociationStandardClass.breed_association_id == association_id)
+        .where(AssociationStandardClass.code.is_(None))
     )
     divisions = await standard_classes.list_divisions(db, association_id)
     last = await _recent_imports(db, association_id, limit=1)
     return StandardClassCatalogOut(
         breed_association_id=association_id,
         breed_association_code=association.code,
+        association_type=association.association_type,
         active_count=active.scalar_one(),
+        uncoded_count=uncoded.scalar_one(),
         divisions=divisions,
         pdf_supported=association.code.upper() in PDF_PARSERS,
         last_import=last[0] if last else None,
@@ -195,7 +220,7 @@ async def _recent_imports(
 
 @router.get("/{association_id}/history", response_model=list[AssociationClassImportOut])
 async def list_imports(association_id: UUID, db: AsyncSession = Depends(get_db)):
-    await _get_breed_association(db, association_id)
+    await _get_association(db, association_id)
     return await _recent_imports(db, association_id)
 
 
@@ -206,11 +231,11 @@ async def preview_import(
     db: AsyncSession = Depends(get_db),
 ):
     """Parse the file and diff it against the catalog. Writes nothing."""
-    association = await _get_breed_association(db, association_id)
+    association = await _get_association(db, association_id)
     data = await _read_upload(file)
     parsed = _parse(file, data, association)
 
-    current = await _current_by_code(db, association_id)
+    current = await _current_by_key(db, association_id)
     added, changed, retired, unchanged = _diff(current, parsed.classes)
 
     return StandardClassImportPreviewOut(
@@ -222,6 +247,7 @@ async def preview_import(
         added=[_row(item) for item in added],
         changed=[
             StandardClassChangeOut(
+                key=_key(existing),
                 code=existing.code,
                 before=_row(existing),
                 after=_row(incoming),
@@ -240,18 +266,22 @@ async def apply_import(
     association_id: UUID,
     file: UploadFile = File(...),
     retire_codes: str = Form(default=""),
+    retire_keys: str = Form(default=""),
     source_year: str = Form(default=""),
     x_user_id: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
     """Apply the file.
 
-    `retire_codes` is the comma-separated list the admin ticked. A code missing
-    from the file but *not* ticked is left alone: the file is this year's
-    approved list, not a statement that last year's codes never existed, and a
-    show that ran under one still has to render its program.
+    `retire_keys` is the list the admin ticked, as JSON: each row's `key`
+    from the preview, its code or (on a list without codes) its division and
+    name. `retire_codes`, comma-separated codes, is what the screen sent before
+    migration 239 and is still read. A row missing from the file but *not*
+    ticked is left alone: the file is this year's approved list, not a
+    statement that last year's codes never existed, and a show that ran under
+    one still has to render its program.
     """
-    association = await _get_breed_association(db, association_id)
+    association = await _get_association(db, association_id)
     data = await _read_upload(file)
     parsed = _parse(file, data, association)
 
@@ -261,22 +291,31 @@ async def apply_import(
             raise HTTPException(400, "Source year must be a year, e.g. 2026.")
         year = int(source_year.strip())
 
-    current = await _current_by_code(db, association_id)
+    current = await _current_by_key(db, association_id)
     added, changed, retired, unchanged = _diff(current, parsed.classes)
 
     requested = {c.strip() for c in retire_codes.split(",") if c.strip()}
-    retirable = {row.code for row in retired}
-    unknown = requested - retirable
+    if retire_keys.strip():
+        try:
+            keys = json.loads(retire_keys)
+        except ValueError as exc:
+            raise HTTPException(400, "retire_keys must be a JSON list.") from exc
+        if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys):
+            raise HTTPException(400, "retire_keys must be a JSON list.")
+        requested |= {k for k in keys if k}
+    retirable = {_key(row): row for row in retired}
+    unknown = requested - set(retirable)
     if unknown:
         # The catalog moved between preview and apply, so the diff on screen is
         # not the diff being applied. Refusing beats retiring something the
         # admin never saw.
+        shown = sorted(k.replace(SEPARATOR, ": ") for k in unknown)
         raise HTTPException(
             409,
-            "These codes are no longer missing from the catalog: "
-            f"{', '.join(sorted(unknown))}. Preview the file again.",
+            "These classes are no longer missing from the catalog: "
+            f"{', '.join(shown)}. Preview the file again.",
         )
-    to_retire = [row for row in retired if row.code in requested]
+    to_retire = [retirable[key] for key in sorted(requested)]
 
     today = date.today()
     record = AssociationClassImport(
@@ -310,7 +349,7 @@ async def apply_import(
     # Close then open, in that order: the partial unique index allows one open
     # version per code, so opening first would fail.
     for existing, incoming, _fields in changed:
-        await _close(db, association_id, existing.code, today)
+        await _close(db, association_id, existing, today)
         db.add(
             AssociationStandardClassVersion(
                 breed_association_id=association_id,
@@ -326,7 +365,7 @@ async def apply_import(
         )
 
     for row in to_retire:
-        await _close(db, association_id, row.code, today)
+        await _close(db, association_id, row, today)
 
     await db.commit()
 
@@ -346,20 +385,16 @@ async def apply_import(
     )
 
 
-async def _close(db: AsyncSession, association_id: UUID, code: str, on: date) -> None:
-    """Close the open version of one code.
+async def _close(db: AsyncSession, association_id: UUID, current, on: date) -> None:
+    """Close the open version of one class: the view row `current` is.
 
     `inactive_date` is clamped to the version's own `effective_date` so a row
     opened and superseded on the same day does not violate the date check.
     """
-    version = (
-        await db.execute(
-            select(AssociationStandardClassVersion)
-            .where(AssociationStandardClassVersion.breed_association_id == association_id)
-            .where(AssociationStandardClassVersion.code == code)
-            .where(AssociationStandardClassVersion.inactive_date.is_(None))
-        )
-    ).scalars().first()
+    # The view row's id is its version's id.
+    version = await db.get(AssociationStandardClassVersion, current.id)
+    if version is not None and version.inactive_date is not None:
+        version = None
     if version is None:
         return
     version.inactive_date = max(on, version.effective_date)
@@ -370,7 +405,7 @@ async def class_history(
     association_id: UUID, code: str, db: AsyncSession = Depends(get_db)
 ):
     """Every version of one code, oldest first — including retired ones."""
-    await _get_breed_association(db, association_id)
+    await _get_association(db, association_id)
     rows = (
         await db.execute(
             select(AssociationStandardClassVersion)

@@ -486,6 +486,24 @@ schedule with it, day for day.
   `backend/class_numbers.py` and [design/show-setup.md](design/show-setup.md).
 - A class code is kept only at a breed show. An Open show has no catalogue to
   hold one against.
+- **The bill's classes and names are kept; a missing code is matched from the
+  breed association's list** (2026-12-23, the owner: "match codes, keep the
+  bill"). `resolve_read` adds `class_codes`: for each breed association whose
+  list gives codes, the list row each bill class is, or none
+  (`catalog_matches`, `class_catalog_match.py`). Every such list is matched,
+  not only the one the bill names, because the confirm page may change the
+  show's breed association. A printed code is the bill's and is looked up by
+  code, never replaced. A class without one matches only when exactly one row
+  says the same words, read with its division or alone, abbreviations spelled
+  out ("Am", "Y", "NA", "Jr", "W/T") and "All Ages" and "at Halter" left out;
+  anything less certain is left unmatched, since a wrong code goes out on the
+  body's results.
+- **The office settles the codes on the confirm page** (*Class codes*): each
+  class with its code, where the code came from (printed on the bill, matched,
+  chosen, no code) and the list row it names. `class_codes` in the create body
+  is the office's list, one per class; `settled_class_codes` takes it over the
+  printed code and the match, and refuses a code that is neither the printed
+  one nor on the list (400).
 - **One class of a name per show day**, the Class Builder's rule.
   `apply_problems` refuses a payload that breaks it; `draft_from_read` never
   sends one.

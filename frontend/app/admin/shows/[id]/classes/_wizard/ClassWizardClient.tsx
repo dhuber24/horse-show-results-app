@@ -15,6 +15,7 @@ import { TEAM_SIZE_CHOICES, teamSizeLabel } from '@/lib/teams';
 import { UNASSIGNED_LABEL } from '@/lib/class-order';
 import { divisionKey as divisionNameKey } from '@/lib/division-label';
 import { useLayoutMode, useTapOrClick } from '@/components/LayoutMode';
+import ClassListPicker from './ClassListPicker';
 
 export type DisciplineItem = {
   id: string;
@@ -65,6 +66,9 @@ export type ClassItem = {
    *  class cannot be swept up in a bulk delete — a class cascades to its
    *  entries, and forty ticks is not the deliberate act one Delete button is. */
   entry_count?: number;
+  /** The class's code in its breed association's list, where it has one: set
+   *  by a class picked from the list or matched off the bill (2026-12-23). */
+  associations?: { breed_association_code?: string | null; association_class_code?: string | null }[];
 };
 
 const COLORS = {
@@ -208,6 +212,21 @@ export default function ClassWizardClient({
     }
   }
 
+  const showDates = useMemo(() => enumerateDates(showStartDate, showEndDate), [showStartDate, showEndDate]);
+
+  /** Classes came from a list: the schedule, and the divisions and events the
+   *  add may have put on Divisions & Events, read again. */
+  async function reloadAfterListAdd() {
+    const [c, d, v] = await Promise.all([
+      fetch(`/api/shows/${showId}/classes`, { cache: 'no-store' }),
+      fetch(`/api/shows/${showId}/disciplines`, { cache: 'no-store' }),
+      fetch(`/api/shows/${showId}/divisions`, { cache: 'no-store' }),
+    ]);
+    if (c.ok) setClasses((await c.json()) as ClassItem[]);
+    if (d.ok) setDisciplines((await d.json()) as DisciplineItem[]);
+    if (v.ok) setDivisions((await v.json()) as DivisionItem[]);
+  }
+
   return (
     <div className="space-y-4">
       {error && (
@@ -219,6 +238,14 @@ export default function ClassWizardClient({
           {error}
         </div>
       )}
+
+      <ClassListPicker
+        showId={showId}
+        dates={showDates}
+        defaultDate={showDates[0] ?? showStartDate}
+        classes={classes}
+        onAdded={reloadAfterListAdd}
+      />
 
       <ClassBuilder
         showId={showId}
@@ -2474,6 +2501,18 @@ function ClassRow({
         <span className="truncate" title={cls.class_name}>
           {cls.class_name}
         </span>
+        {(cls.associations ?? [])
+          .filter((a) => a.association_class_code)
+          .map((a) => (
+            <span
+              key={`${a.breed_association_code}-${a.association_class_code}`}
+              className="font-mono text-xs shrink-0 rounded border px-1"
+              style={{ color: COLORS.muted, borderColor: COLORS.border }}
+              title={`The class's code in ${a.breed_association_code ?? 'its association'}'s list`}
+            >
+              {a.breed_association_code} {a.association_class_code}
+            </span>
+          ))}
         {entered > 0 && (
           <span className="text-xs shrink-0" style={{ color: COLORS.muted }}>
             · {entered} entered

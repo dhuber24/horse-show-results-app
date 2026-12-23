@@ -49,6 +49,9 @@ from schemas import (
     ClassSanctioningReplace, ClassSanctioningOut,
     BulkClassCreate,
     ClassesFromLibraryCreate,
+    ClassCatalogOut,
+    ClassCatalogRowOut,
+    ClassesFromCatalogCreate,
 )
 from routers.shows import _assert_show_access
 import standard_classes
@@ -520,6 +523,159 @@ async def replace_class_sanctioning(
         fee_unit=club.fee_unit,
         class_ids=sorted(wanted, key=str),
     )
+
+
+# ── The class lists of the bodies the show runs under (2026-12-23) ────────────
+#
+# Declared above the "/{class_id}" routes for the same reason as sanctioning.
+
+
+@router.get("/catalog", response_model=list[ClassCatalogOut])
+async def list_show_class_catalogs(
+    show_id: UUID,
+    x_api_key: str = Header(...),
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """The class lists the Class Builder offers this show: its breed
+    association's, then each sanctioning club's that keeps one. Empty for an
+    Open show with no such club, and for a body with no list -- the office
+    types its classes in, or reads them off the bill, as before."""
+    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
+    show = await _get_show_or_404(show_id, db)
+    out = []
+    for body, rows in await standard_classes.lists_for_show(db, show):
+        names = standard_classes.show_class_names(rows)
+        has_codes = any(row.code for row in rows)
+        out.append(
+            ClassCatalogOut(
+                association_id=body.id,
+                association_code=body.code,
+                association_name=body.name,
+                association_type=body.association_type,
+                gives_codes=has_codes and standard_classes.gives_codes(show, body.id),
+                source_year=max((row.source_year for row in rows if row.source_year), default=None),
+                classes=[
+                    ClassCatalogRowOut(
+                        id=row.id,
+                        code=row.code,
+                        name=row.name,
+                        division=row.division,
+                        sort_order=row.sort_order or 0,
+                        notes=row.notes,
+                        class_name=names[row.id],
+                    )
+                    for row in rows
+                ],
+            )
+        )
+    return out
+
+
+@router.post(
+    "/from-catalog",
+    response_model=list[ClassOut],
+    status_code=201,
+    dependencies=[Depends(require_admin_or_show_admin)],
+)
+async def create_classes_from_catalog(
+    show_id: UUID,
+    body: ClassesFromCatalogCreate,
+    x_api_key: str = Header(...),
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Create the classes the office ticked on a list, on one day.
+
+    Each class takes the name `show_class_names` gives it, files under the
+    show's division of the list's name and the event its name reads as
+    (`_create_classes_auto_routed`, which adds either to Divisions & Events
+    where the show has not got it), and carries its code where the list is the
+    breed association's and gives one. All or nothing: a class whose name the
+    show already runs that day refuses the lot, naming it, as the single create
+    refuses one."""
+    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
+    show = await _get_show_or_404(show_id, db)
+    if body.class_date < show.start_date or body.class_date > show.end_date:
+        raise HTTPException(
+            400,
+            f"Class date must be between {show.start_date} and {show.end_date}",
+        )
+    if body.ring_id is not None:
+        await _assert_show_ring(show_id, body.ring_id, db)
+
+    wanted = list(dict.fromkeys(body.catalog_ids))
+    wanted_set = set(wanted)
+    picked: dict = {}
+    for association, rows in await standard_classes.lists_for_show(db, show):
+        names = standard_classes.show_class_names(rows)
+        for row in rows:
+            if row.id in wanted_set:
+                picked[row.id] = (association, row, names[row.id])
+    if any(i not in picked for i in wanted):
+        raise HTTPException(
+            400,
+            "Some of those classes are not on a list this show is offered any more. "
+            "Reload the page and pick again.",
+        )
+
+    new_names = [picked[i][2] for i in wanted]
+    keys = [" ".join(n.lower().split()) for n in new_names]
+    twice = sorted({n for n, k in zip(new_names, keys) if keys.count(k) > 1})
+    if twice:
+        # "; " between names: PtHA's own names have commas in them.
+        raise HTTPException(409, f"Picked twice for the same day: {'; '.join(twice)}.")
+    taken = (
+        await db.execute(
+            select(Class.class_name)
+            .where(Class.show_id == show_id)
+            .where(Class.class_date == body.class_date)
+            .where(func.lower(func.btrim(Class.class_name)).in_(keys))
+        )
+    ).scalars().all()
+    if taken:
+        raise HTTPException(
+            409,
+            f"Already on the schedule on {body.class_date:%A, %B} {body.class_date.day}: "
+            f"{'; '.join(sorted(taken))}. "
+            f"Untick {'it' if len(taken) == 1 else 'them'}, or pick another day.",
+        )
+
+    items = []
+    for i in wanted:
+        association, row, name = picked[i]
+        items.append(
+            {
+                "name": name,
+                "bracket": row.division,
+                "association_code": (
+                    row.code if row.code and standard_classes.gives_codes(show, association.id) else None
+                ),
+            }
+        )
+    created = await _create_classes_auto_routed(
+        show_id=show_id,
+        items=items,
+        breed_association_id=show.breed_association_id,
+        class_date=body.class_date,
+        db=db,
+        ring_id=body.ring_id,
+    )
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(409, "One or more class numbers already exist in this show")
+    await _renumber_classes(show_id, db)
+    result = await db.execute(
+        select(Class)
+        .options(selectinload(Class.associations).selectinload(ClassAssociation.association))
+        .where(Class.id.in_([c.id for c in created]))
+        .order_by(Class.sort_order)
+    )
+    return result.scalars().all()
 
 
 @router.get("/")

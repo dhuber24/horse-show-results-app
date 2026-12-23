@@ -2032,6 +2032,10 @@ class ShowBillImportStart(BaseModel):
     # The company that runs it, for somebody who could run it under more than
     # one (`show_companies.show_setup_companies`); left out, their default.
     company_id: Optional[UUID] = None
+    # The code each class on the bill is created with, in the bill's order,
+    # None for none: the matches the confirm page showed, as the office left
+    # them (2026-12-23). Left out, the bill's own codes and the matches stand.
+    class_codes: Optional[list[Optional[str]]] = Field(default=None, max_length=2000)
 
     @model_validator(mode="after")
     def validate_date_range(self):
@@ -4726,6 +4730,42 @@ class BulkClassCreate(BaseModel):
     classes: list[BulkClassItem] = Field(min_length=1)
 
 
+# ── A body's class list, offered in the Class Builder (2026-12-23) ─────────────
+
+class ClassCatalogRowOut(BaseModel):
+    """One class on an association's list."""
+    id: UUID
+    #: None where the list gives its classes no code (migration 239).
+    code: Optional[str] = None
+    name: str
+    division: str
+    sort_order: int = 0
+    notes: Optional[str] = None
+    #: What the class is called on the show's schedule when picked
+    #: (`standard_classes.show_class_names`).
+    class_name: str
+
+
+class ClassCatalogOut(BaseModel):
+    """One body's list, as a show is offered it."""
+    association_id: UUID
+    association_code: str
+    association_name: str
+    association_type: str
+    #: Whether a class picked from this list carries its code: only the breed
+    #: association the show runs under, and only where the list gives codes.
+    gives_codes: bool
+    source_year: Optional[int] = None
+    classes: list[ClassCatalogRowOut] = Field(default_factory=list)
+
+
+class ClassesFromCatalogCreate(BaseModel):
+    """Classes picked from the lists the show is offered, run on one day."""
+    class_date: date
+    catalog_ids: list[UUID] = Field(min_length=1, max_length=500)
+    ring_id: Optional[UUID] = None
+
+
 # ── Standard Library Class Picker ──────────────────────────────────────────────
 # Quick-start picker for any show type: cartesian product of selected disciplines
 # and divisions drawn from `standard_disciplines` / `standard_divisions`. The
@@ -6269,7 +6309,12 @@ class ShowDeskRosterRow(BaseModel):
 # ── Association class-code imports ──────────────────────────────────────────
 
 class StandardClassRowOut(BaseModel):
-    code: str
+    #: What tells the row from the others on its list: its code, or on a list
+    #: without codes its division and name (`imports.class_codes.row_key`).
+    #: The apply step takes the keys to retire.
+    key: str
+    #: None where the association's list gives its classes no code (migration 239).
+    code: Optional[str] = None
     name: str
     division: str
     sort_order: int = 0
@@ -6277,8 +6322,9 @@ class StandardClassRowOut(BaseModel):
 
 
 class StandardClassChangeOut(BaseModel):
-    """One code the file states differently from the catalog."""
-    code: str
+    """One class the file states differently from the catalog."""
+    key: str
+    code: Optional[str] = None
     before: StandardClassRowOut
     after: StandardClassRowOut
     #: Which of name / division / sort_order differ, so the reviewer can tell a
@@ -6333,7 +6379,11 @@ class AssociationClassImportOut(BaseModel):
 class StandardClassCatalogOut(BaseModel):
     breed_association_id: UUID
     breed_association_code: str
+    #: breed or club: a club's list (NRHA's) is offered where it sanctions a show.
+    association_type: str = "breed"
     active_count: int
+    #: Of `active_count`, the classes the list gives no code (migration 239).
+    uncoded_count: int = 0
     divisions: list[str] = Field(default_factory=list)
     pdf_supported: bool = False
     last_import: Optional[AssociationClassImportOut] = None

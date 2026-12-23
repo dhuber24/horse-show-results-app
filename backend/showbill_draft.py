@@ -279,6 +279,7 @@ def draft_from_read(
     end_date: date,
     judge_choices: list[dict[str, Any]],
     venue_choice: Optional[dict[str, Any]],
+    class_codes: Optional[list[Optional[str]]] = None,
 ) -> Draft:
     """The show a read becomes.
 
@@ -286,7 +287,9 @@ def draft_from_read(
     for a registry judge, `{"new": {...}}` for one to add, `{"leave_off": True}`,
     or `{}` -- not settled yet, which the confirm page's preview allows and the
     create refuses before it gets here. `venue_choice` is `{"venue_id"}`,
-    `{"new": {...}}` or None.
+    `{"new": {...}}` or None. `class_codes`, one per class on the bill, is
+    the code each is created with (`showbill_import.settled_class_codes`);
+    None keeps the codes the bill printed.
     """
     from routers.show_fees import _assert_early_rate_valid, _assert_min_quantity_valid
     from fastapi import HTTPException
@@ -422,7 +425,11 @@ def draft_from_read(
                 "class_name": _cut(name, 200),
                 "discipline": _cut(routed.get("discipline") or cls.get("discipline"), 100),
                 "bracket": _cut(cls.get("bracket"), 100),
-                "association_class_code": _cut(cls.get("association_class_code"), 50),
+                "association_class_code": _cut(
+                    class_codes[i] if class_codes is not None and i < len(class_codes)
+                    else cls.get("association_class_code"),
+                    50,
+                ),
                 "entry_fee_cents": cents,
                 "club_association_ids": [a for a in routed.get("club_association_ids") or [] if a in sanctioned],
                 "entered_by_qualification": bool(

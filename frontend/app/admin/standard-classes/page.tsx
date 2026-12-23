@@ -5,10 +5,31 @@ import { fetchAssociations } from '@/lib/api';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import ClassCodeImporter, { type CatalogSummary } from './ClassCodeImporter';
 
-/** Breed associations that publish a class-code catalog. Clubs do not have
- *  one — an NSBA-sanctioned show runs APHA or AQHA classes under APHA or AQHA
- *  codes. */
-const CATALOG_CODES = ['APHA', 'AQHA', 'ApHC', 'FQHR'];
+/** The bodies known to publish a class list, first, in this order: AQHA,
+ *  APHA and PtHA give codes; ApHC, FQHR and NRHA print a list without them
+ *  (migration 239). Every other association follows, so one that starts
+ *  publishing a list can be loaded without a code change. A club's list is
+ *  offered on the shows it sanctions; only the breed body's codes go on a
+ *  class. */
+const KNOWN_LISTS = ['AQHA', 'APHA', 'PtHA', 'ApHC', 'FQHR', 'NRHA', 'NSBA'];
+
+type AssociationRow = {
+  id: string;
+  code: string;
+  name: string;
+  association_type?: string;
+  is_active?: boolean;
+};
+
+function listOrder(a: AssociationRow, b: AssociationRow): number {
+  const ia = KNOWN_LISTS.indexOf(a.code);
+  const ib = KNOWN_LISTS.indexOf(b.code);
+  if (ia !== ib) return (ia < 0 ? Infinity : ia) - (ib < 0 ? Infinity : ib);
+  if ((a.association_type ?? '') !== (b.association_type ?? '')) {
+    return a.association_type === 'breed' ? -1 : 1;
+  }
+  return a.code.localeCompare(b.code);
+}
 
 async function fetchCatalog(
   associationId: string,
@@ -22,7 +43,8 @@ async function fetchCatalog(
   return res.json();
 }
 
-/** Loading the associations' published class-code lists.
+/** Loading the associations' published class lists, with codes where the
+ *  body gives them.
  *
  *  Admin-only: these codes go on entry forms and into association reporting, so
  *  the person changing them is the one who owns the relationship with the
@@ -34,12 +56,12 @@ export default async function StandardClassesPage() {
   if (role !== 'ADMIN') redirect('/admin');
 
   const headers = await getAuthHeaders();
-  const breedAssociations: { id: string; code: string; name: string }[] = headers
-    ? await fetchAssociations(headers, 'breed').catch(() => [])
+  const associations: AssociationRow[] = headers
+    ? await fetchAssociations(headers).catch(() => [])
     : [];
-  const catalogAssociations = breedAssociations
-    .filter((a) => CATALOG_CODES.includes(a.code))
-    .sort((a, b) => CATALOG_CODES.indexOf(a.code) - CATALOG_CODES.indexOf(b.code));
+  const catalogAssociations = associations
+    .filter((a) => a.is_active !== false)
+    .sort(listOrder);
 
   const catalogs = headers
     ? (
@@ -73,7 +95,7 @@ export default async function StandardClassesPage() {
           className="rounded border p-4 text-sm"
           style={{ borderColor: 'var(--border)', backgroundColor: 'var(--warning-bg)', color: 'var(--text-deep)' }}
         >
-          No breed association with a class-code catalog is active, so there is no catalog to load.
+          No association is active, so there is no class list to load.
         </p>
       ) : (
         <ClassCodeImporter catalogs={catalogs} />

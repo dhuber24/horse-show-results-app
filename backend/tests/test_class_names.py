@@ -144,3 +144,48 @@ def test_no_keyword_is_shadowed_by_an_earlier_substring():
         "these rows can never match — an earlier keyword already covers them: "
         + ", ".join(f"{later!r} shadowed by {earlier!r}" for earlier, later in shadowed)
     )
+
+
+@pytest.mark.parametrize(
+    "name, discipline, score_type",
+    [
+        # The code-less lists (ApHC, FQHR, NSBA; migration 239), whose events
+        # routed nowhere before.
+        ("Junior Saddle Seat Pleasure", "Saddle Seat Pleasure", "placement"),
+        ("Youth Saddle Seat Equitation 13 & Under", "Saddle Seat Equitation", "pattern"),
+        ("Pre-Green Hunter", "Hunter Over Fences", "pattern"),
+        ("Non-Pro Judged Heading", "Judged Heading", "pattern"),
+        ("Youth Steer Daubing 14-18", "Steer Daubing", "time"),
+        ("Camas Prairie Stump Race", "Stump Race", "time"),
+        ("Senior Youth Ranch Doctoring", "Ranch Doctoring", "pattern"),
+        ("Prime Two Man Feedlot Sorting", "Feedlot Sorting", "time"),
+        ("Calf Roping", "Tie-Down Roping", "time"),
+        ("Amateur Team Roping", "Team Roping", "time"),
+        ("3-5 Yr Old Herd Work", "Herd Work", "pattern"),
+        ("Limited Junior Youth Handy Ranch Horse", "Handy Ranch Horse", "pattern"),
+        ("Youth Ranch Rail", "Ranch Rail Pleasure", "placement"),
+        ("Leadline 6 & Under", "Lead Line", "placement"),
+        ("Weanling Colts", "Halter", "placement"),
+        ("Small Horse Most Colorful at Halter", "Halter", "placement"),
+        ("Versatility Conformation", "Halter", "placement"),
+    ],
+)
+def test_classes_from_the_code_less_lists_find_their_event(name, discipline, score_type):
+    assert classify_class_name(name) == (discipline, score_type)
+
+
+@pytest.mark.parametrize(
+    "name, discipline",
+    [
+        # Those rows sit last, so nothing that routed before them moves.
+        ("Green Hunter Under Saddle", "Hunter Under Saddle"),
+        ("Showmanship at Halter", "Showmanship"),
+        ("Timed Team Roping", "Team Roping"),
+        ("Ranch Rail Pleasure", "Ranch Rail Pleasure"),
+        ("Yearling Longe Line", "Longe Line"),
+        ("Hunter in Hand, Mares", "Halter"),
+        ("Ranch Conformation", "Ranch Conformation"),
+    ],
+)
+def test_the_code_less_rows_move_nothing_that_routed_before(name, discipline):
+    assert classify_class_name(name)[0] == discipline

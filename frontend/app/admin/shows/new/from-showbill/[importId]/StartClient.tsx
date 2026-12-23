@@ -1,14 +1,17 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { errorMessage } from '@/lib/api-error';
+import FoldingSection from '@/components/FoldingSection';
 import { useRegisterUnsavedChanges } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
 import {
   OFFICE_NOTES_MAX,
   PUBLIC_NOTES_MAX,
   billNamesVenue,
+  classCodeSummary,
+  defaultClassCodes,
   newJudgeFromBill,
   newVenueFromBill,
   notesFile,
@@ -357,7 +360,8 @@ export default function StartClient({
             className={input}
             style={inputStyle}
             value={form.breed_association_id}
-            onChange={(e) => set({ breed_association_id: e.target.value })}
+            // The codes are the association's: another one starts from its own.
+            onChange={(e) => set({ breed_association_id: e.target.value, class_codes: null })}
           >
             <option value="">Open (no breed association)</option>
             {breedAssociations.map((a) => (
@@ -403,6 +407,14 @@ export default function StartClient({
           </span>
         </label>
       </section>
+
+      <ClassCodesBox
+        imp={imp}
+        breedAssociationId={form.breed_association_id}
+        associationCode={breedAssociations.find((a) => a.id === form.breed_association_id)?.code ?? ''}
+        chosen={form.class_codes}
+        onChange={(codes) => set({ class_codes: codes })}
+      />
 
       {billJudges.length > 0 && (
         <section className="p-4 rounded-lg border space-y-3" style={box}>
@@ -970,6 +982,140 @@ function NotesField({
         {value.length.toLocaleString()} / {max.toLocaleString()}
       </p>
     </div>
+  );
+}
+
+type CatalogRow = { code: string | null; name: string; division: string };
+
+/**
+ * The code each class is created with (2026-12-23, "match codes, keep the
+ * bill"). Shown only where the show runs under a breed association whose list
+ * gives codes: the classes keep the bill's names, and each is matched to the
+ * list — the code the bill printed, else the one row of the list that says the
+ * same thing. Folded to how many classes carry a code; open, every class with
+ * its code, which the office may change to another on the list or clear. A
+ * class nothing matched carries no code unless the office gives it one.
+ */
+function ClassCodesBox({
+  imp,
+  breedAssociationId,
+  associationCode,
+  chosen,
+  onChange,
+}: {
+  imp: ShowBillImport;
+  breedAssociationId: string;
+  associationCode: string;
+  chosen: (string | null)[] | null;
+  onChange: (codes: (string | null)[]) => void;
+}) {
+  const listId = useId();
+  const [rows, setRows] = useState<CatalogRow[] | null>(null);
+  const defaults = defaultClassCodes(imp, breedAssociationId);
+
+  useEffect(() => {
+    setRows(null);
+    if (!breedAssociationId || !defaults) return;
+    let live = true;
+    fetch(`/api/class-catalogs/${breedAssociationId}`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => live && setRows(json?.classes ?? []))
+      .catch(() => live && setRows([]));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [breedAssociationId]);
+
+  if (!defaults) return null;
+  const classes = imp.extracted?.classes ?? [];
+  const codes = chosen ?? defaults;
+  const matches = imp.resolved?.class_codes?.[breedAssociationId] ?? [];
+  const byCode = new Map((rows ?? []).filter((r) => r.code).map((r) => [r.code!.toUpperCase(), r]));
+
+  const setCode = (i: number, value: string | null) =>
+    onChange(codes.map((c, n) => (n === i ? value : c)));
+
+  return (
+    <FoldingSection
+      title="Class codes"
+      hint={`Each class keeps the name on the bill. Its ${associationCode} code is the one the bill printed, or the one class on ${associationCode}'s list that says the same thing. Change or clear any of them; a class with no code is created without one.`}
+      summary={classCodeSummary(imp, codes, associationCode)}
+    >
+      <datalist id={listId}>
+        {(rows ?? [])
+          .filter((r) => r.code)
+          .map((r) => (
+            <option key={r.code!} value={r.code!}>
+              {r.name} ({r.division})
+            </option>
+          ))}
+      </datalist>
+      <div className="max-h-96 overflow-y-auto">
+        <table className="w-full text-sm">
+          <thead className="sticky top-0" style={{ backgroundColor: 'var(--surface)' }}>
+            <tr className="text-left text-xs" style={muted}>
+              <th className="py-1 pr-2">#</th>
+              <th className="py-1 pr-2">Class on the bill</th>
+              <th className="py-1 pr-2 w-32">{associationCode} code</th>
+              <th className="py-1">On {associationCode}&rsquo;s list</th>
+            </tr>
+          </thead>
+          <tbody>
+            {classes.map((cls, i) => {
+              const code = codes[i] ?? '';
+              const printed = cls.association_class_code?.trim() || '';
+              const listed = code ? byCode.get(code.toUpperCase()) : undefined;
+              const unknown = Boolean(code) && rows !== null && !listed && code !== printed;
+              const how = !code
+                ? 'No code'
+                : code === printed
+                  ? 'Printed on the bill'
+                  : chosen === null && matches[i]?.code === code
+                    ? 'Matched'
+                    : 'Chosen';
+              return (
+                <tr key={i} className="border-t align-top" style={{ borderColor: 'var(--bg-subtle)' }}>
+                  <td className="py-1 pr-2 font-mono text-xs" style={muted}>{cls.number ?? ''}</td>
+                  <td className="py-1 pr-2" style={text}>
+                    {cls.name}
+                    {cls.bracket ? <span className="text-xs" style={muted}> · {cls.bracket}</span> : null}
+                  </td>
+                  <td className="py-1 pr-2">
+                    <input
+                      list={listId}
+                      value={code}
+                      onChange={(e) => setCode(i, e.target.value.trim() || null)}
+                      aria-label={`${associationCode} code for ${cls.name}`}
+                      className="w-full border rounded px-2 py-0.5 font-mono text-xs"
+                      style={unknown ? { ...inputStyle, borderColor: 'var(--error)' } : inputStyle}
+                    />
+                  </td>
+                  <td className="py-1 text-xs" style={unknown ? { color: 'var(--error-strong)' } : muted}>
+                    {unknown
+                      ? `Not a code on ${associationCode}'s list`
+                      : listed
+                        ? `${listed.name} (${listed.division}) · ${how}`
+                        : how}
+                    {code && (
+                      <button
+                        type="button"
+                        className="ml-2 underline"
+                        style={muted}
+                        onClick={() => setCode(i, null)}
+                        aria-label={`Clear the code for ${cls.name}`}
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </FoldingSection>
   );
 }
 

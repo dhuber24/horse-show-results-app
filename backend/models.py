@@ -4382,11 +4382,15 @@ class AssociationStandardClassVersion(Base):
     __tablename__ = "association_standard_class_versions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    # Migration 236, in place of show_type_id.
+    # Migration 236, in place of show_type_id. The association whose list this
+    # is: a breed association, or a club with a list of its own (NRHA,
+    # migration 239), despite the column's name.
     breed_association_id = Column(
         UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False
     )
-    code = Column(Text, nullable=False)
+    # NULL where the association's list gives the class no code (ApHC, NRHA,
+    # FQHR, migration 239); such a row is told apart by division and name.
+    code = Column(Text, nullable=True)
     name = Column(Text, nullable=False)
     division = Column(Text, nullable=False)
     sort_order = Column(Integer, nullable=False, default=0)
@@ -4410,7 +4414,7 @@ class AssociationStandardClass(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True)
     breed_association_id = Column(UUID(as_uuid=True), nullable=False)
-    code = Column(Text, nullable=False)
+    code = Column(Text, nullable=True)  # migration 239
     name = Column(Text, nullable=False)
     division = Column(Text, nullable=False)
     sort_order = Column(Integer, nullable=False)

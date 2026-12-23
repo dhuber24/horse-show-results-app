@@ -1128,18 +1128,88 @@ async def apply_import(
 
 
 async def resolve_read(db: AsyncSession, extracted: dict[str, Any]) -> dict[str, Any]:
-    """`prepare_draft` against what the app holds now."""
+    """`prepare_draft` against what the app holds now, with each class matched
+    to every breed association's list of codes (`catalog_matches`)."""
     associations = (
         await db.execute(select(Association).where(Association.is_active.is_(True)))
     ).scalars().all()
     judges = (await db.execute(select(Judge).where(Judge.is_active.is_(True)))).scalars().all()
     venues = (await db.execute(select(Venue))).scalars().all()
-    return prepare_draft(
+    resolved = prepare_draft(
         extracted,
         associations=associations,
         judges=judges,
         venues=venues,
     )
+    resolved["class_codes"] = await catalog_matches(
+        db, extracted, [a for a in associations if a.association_type == "breed"]
+    )
+    return resolved
+
+
+async def catalog_matches(
+    db: AsyncSession, extracted: dict[str, Any], breed_associations: list[Any]
+) -> dict[str, list[Optional[dict[str, Any]]]]:
+    """For each breed association whose list gives codes, the row each class
+    on the bill is, in the bill's order: `{"code", "name", "division"}`, or
+    None where nothing matched (`class_catalog_match`). Every such list, not
+    only the one the bill names, because the confirm page may change the breed
+    association the show runs under (2026-12-23, "match codes, keep the bill").
+    """
+    import class_catalog_match
+    import standard_classes
+
+    classes = extracted.get("classes") or []
+    if not classes:
+        return {}
+    out: dict[str, list[Optional[dict[str, Any]]]] = {}
+    for association in breed_associations:
+        rows = await standard_classes.list_classes(db, association.id)
+        if not any(row.code for row in rows):
+            continue
+        out[str(association.id)] = [
+            {"code": row.code, "name": row.name, "division": row.division} if row else None
+            for row in class_catalog_match.match_codes(classes, rows)
+        ]
+    return out
+
+
+def settled_class_codes(
+    extracted: dict[str, Any],
+    resolved: dict[str, Any],
+    breed_association_id: Optional[UUID],
+    chosen: Optional[list[Optional[str]]],
+    listed: set[str],
+) -> Optional[list[Optional[str]]]:
+    """The code each class on the bill is created with, in the bill's order.
+
+    The office's choice from the confirm page where it sent one (`chosen`, None
+    for no code); otherwise the code the bill printed, then the match on the
+    breed association's list. An Open show keeps no code (`apply_import`). A
+    code the office chose must be on the list, or be the one the bill printed:
+    the confirm page offers nothing else, and a typed code would go out on the
+    association's results unchecked.
+    """
+    classes = extracted.get("classes") or []
+    if breed_association_id is None:
+        return None
+    matches = (resolved.get("class_codes") or {}).get(str(breed_association_id)) or []
+    out: list[Optional[str]] = []
+    for i, cls in enumerate(classes):
+        printed = (cls.get("association_class_code") or "").strip() or None
+        if chosen is not None and i < len(chosen):
+            code = (chosen[i] or "").strip() or None
+            if code and code != printed and code.upper() not in listed:
+                raise HTTPException(
+                    400,
+                    f"{code} is not a code on the list this show runs under. Pick one from the list, "
+                    "or leave the class without a code.",
+                )
+            out.append(code)
+            continue
+        match = matches[i] if i < len(matches) else None
+        out.append(printed or (match or {}).get("code"))
+    return out
 
 
 def drafted_notes(extracted: dict[str, Any]) -> dict[str, Optional[str]]:
@@ -1209,6 +1279,18 @@ async def create_show_from_read(
 
     _reject(start_problems(start, row.extracted, user_role))
     resolved = await resolve_read(db, row.extracted)
+    listed: set[str] = set()
+    if start.breed_association_id is not None and start.class_codes is not None:
+        import standard_classes
+
+        listed = {
+            r.code.strip().upper()
+            for r in await standard_classes.list_classes(db, start.breed_association_id)
+            if r.code
+        }
+    class_codes = settled_class_codes(
+        row.extracted, resolved, start.breed_association_id, start.class_codes, listed
+    )
     draft = draft_from_read(
         row.extracted,
         resolved,
@@ -1218,6 +1300,7 @@ async def create_show_from_read(
         end_date=start.end_date,
         judge_choices=[c.model_dump(exclude_none=True) for c in start.judges],
         venue_choice=start.venue.model_dump(exclude_none=True) if start.venue else None,
+        class_codes=class_codes,
     )
     payload = ShowBillImportApply.model_validate(
         draft.payload(

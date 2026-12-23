@@ -55,6 +55,12 @@ async def _bodies(show, db: AsyncSession) -> list[Association]:
     return [row for row in rows if not (row.id in seen or seen.add(row.id))]
 
 
+async def show_bodies(show, db: AsyncSession) -> list[Association]:
+    """The `associations` rows themselves, the breed body first: whose class
+    lists the Class Builder offers (`standard_classes.lists_for_show`)."""
+    return await _bodies(show, db)
+
+
 async def show_associations(show, db: AsyncSession) -> list[tuple]:
     """`(association_id, code)` for the breed body and every sanctioning club."""
     return [(body.id, body.code) for body in await _bodies(show, db)]

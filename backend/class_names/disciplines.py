@@ -234,6 +234,40 @@ DISCIPLINE_KEYWORDS: list[tuple[str, str, ScoreType]] = [
     ("LAZO DE PANAMA",               "Lazo de Panama",      "time"),
     ("CALAS",                        "Calas",               "placement"),
     ("COLAS",                        "Colas",               "placement"),
+
+    # ── Classes from the code-less lists (ApHC, FQHR, NSBA; migration 239) ──
+    # Last on purpose: first hit wins, so a row down here only files a name
+    # that no row above it matches, and nothing that routed before moves.
+    ("SADDLE SEAT EQUITATION",       "Saddle Seat Equitation", "pattern"),
+    ("SADDLE SEAT PLEASURE",         "Saddle Seat Pleasure", "placement"),
+    ("SIDE SADDLE",                  "Side Saddle",         "placement"),
+    ("PRE-GREEN HUNTER",             "Hunter Over Fences",  "pattern"),
+    ("GREEN HUNTER",                 "Hunter Over Fences",  "pattern"),
+    ("JUDGED HEADING",               "Judged Heading",      "pattern"),
+    ("JUDGED HEELING",               "Judged Heeling",      "pattern"),
+    ("STEER DAUBING",                "Steer Daubing",       "time"),
+    ("STUMP RACE",                   "Stump Race",          "time"),
+    ("ROPE RACE",                    "Rope Race",           "time"),
+    ("DOWN AND BACK",                "Down and Back",       "time"),
+    ("HERITAGE",                     "Heritage",            "placement"),
+    ("HANDY RANCH",                  "Handy Ranch Horse",   "pattern"),
+    ("RANCH HORSE CHALLENGE",        "Ranch Horse Challenge", "pattern"),
+    ("RANCH DOCTORING",              "Ranch Doctoring",     "pattern"),
+    ("RANCH ROPING",                 "Ranch Roping",        "time"),
+    ("HERD ROPING",                  "Herd Roping",         "pattern"),
+    ("HERD WORK",                    "Herd Work",           "pattern"),
+    ("TEAM SORTING",                 "Team Sorting",        "time"),
+    ("FEEDLOT SORTING",              "Feedlot Sorting",     "time"),
+    ("TEAM ROPING",                  "Team Roping",         "time"),
+    ("CALF ROPING",                  "Tie-Down Roping",     "time"),
+    ("RANCH RAIL",                   "Ranch Rail Pleasure", "placement"),
+    ("LEADLINE",                     "Lead Line",           "placement"),
+    ("LONGELINE",                    "Longe Line",          "placement"),
+    ("MOST COLORFUL",                "Halter",              "placement"),
+    ("CONFORMATION",                 "Halter",              "placement"),
+    ("HALTER",                       "Halter",              "placement"),
+    ("COLTS",                        "Halter",              "placement"),
+    ("FILLIES",                      "Halter",              "placement"),
 ]
 
 

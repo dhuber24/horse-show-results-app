@@ -9,6 +9,8 @@
 import { describe, expect, it } from '@jest/globals';
 
 import {
+  classCodeSummary,
+  defaultClassCodes,
   MAX_SUPPORTING_DOCUMENTS,
   MAX_UPLOAD_TOTAL_BYTES,
   newJudgeFromBill,
@@ -122,6 +124,7 @@ describe('where the confirm page starts', () => {
       venue: { kind: 'none' },
       public_notes: 'No dogs.',
       office_notes: 'To check, from the show bill:',
+      class_codes: null,
     });
   });
 
@@ -218,6 +221,44 @@ describe('what Create sends', () => {
     const text = notesFile(startDefaults(anImport()), 'bill.pdf');
     expect(text).toContain('SHOW NOTES (exhibitors see these)\n\nNo dogs.');
     expect(text).toContain('OFFICE NOTES (only the show office)\n\nTo check, from the show bill:');
+  });
+});
+
+describe('the class codes (2026-12-23, "match codes, keep the bill")', () => {
+  function withMatches(): ShowBillImport {
+    const imp = anImport();
+    imp.extracted!.classes[1].association_class_code = 'HLT1';
+    imp.resolved!.class_codes = {
+      'a-apha': [
+        { code: 'TRL1', name: 'Trail All Ages', division: 'Open' },
+        { code: 'HLT9', name: 'Halter Mares', division: 'Open' },
+      ],
+      'a-ptha': [null, null],
+    };
+    return imp;
+  }
+
+  it('starts each class on the code the bill printed, else on its match', () => {
+    expect(defaultClassCodes(withMatches(), 'a-apha')).toEqual(['TRL1', 'HLT1']);
+    expect(defaultClassCodes(withMatches(), 'a-ptha')).toEqual([null, 'HLT1']);
+  });
+
+  it('offers no codes for an Open show or a list with no codes', () => {
+    expect(defaultClassCodes(withMatches(), '')).toBeNull();
+    expect(defaultClassCodes(withMatches(), 'a-aphc')).toBeNull();
+  });
+
+  it('says how many classes will carry a code, and how many the bill printed', () => {
+    expect(classCodeSummary(withMatches(), ['TRL1', 'HLT1'], 'APHA')).toBe(
+      'APHA codes on 2 of 2 classes, 1 printed on the bill',
+    );
+    expect(classCodeSummary(anImport(), [null, null], 'APHA')).toBe('APHA codes on 0 of 2 classes');
+  });
+
+  it('sends the codes only once the office has a set of them', () => {
+    const form = settled(startDefaults(anImport()));
+    expect(startBody(form)).not.toHaveProperty('class_codes');
+    expect(startBody({ ...form, class_codes: ['TRL1', null] }).class_codes).toEqual(['TRL1', null]);
   });
 });
 
