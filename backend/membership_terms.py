@@ -20,8 +20,10 @@ membership's type against Life (the owner, 2026-12-22).
 
 **An association may say how its memberships run** (`associations.membership_term`):
 `calendar_year` where every membership ends December 31 (PtHA, ApHC, NSBA,
-MNSPHC), which the add form starts the date at, or `from_purchase` (AQHA, APHA,
-NRHA, FQHR). Only a starting value: whatever date is typed is the one kept.
+MNSPHC), which the add form starts the date at, `from_purchase` (AQHA, APHA,
+NRHA, FQHR), or `life` where every one is for life, which starts the form with
+Life ticked (migration 238). Only a starting value: whatever date is typed is
+the one kept.
 
 The rider card on a membership runs out on a day of its own: `membership_cards`.
 Display only, as its date is: nothing here refuses an entry.
@@ -35,6 +37,7 @@ from fastapi import HTTPException
 
 CALENDAR_YEAR = "calendar_year"
 FROM_PURCHASE = "from_purchase"
+LIFE = "life"
 
 
 def numbers_members(association) -> bool:

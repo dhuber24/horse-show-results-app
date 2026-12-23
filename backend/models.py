@@ -73,14 +73,15 @@ class Association(Base):
     )
     is_active = Column(Boolean, nullable=False, server_default="true")
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
-    # How its base memberships run (migrations 232, 233): 'calendar_year' --
+    # How its base memberships run (migrations 232, 233, 238): 'calendar_year' --
     # they all end December 31 (PtHA, ApHC, NSBA, MNSPHC), which the add form
-    # starts the date at -- or 'from_purchase', from the day each was bought
-    # (AQHA, APHA, NRHA, FQHR); NULL where nobody has said.
+    # starts the date at -- 'from_purchase', from the day each was bought
+    # (AQHA, APHA, NRHA, FQHR), or 'life', which starts the form with Life
+    # ticked; NULL where nobody has said.
     membership_term = Column(
         Text,
         CheckConstraint(
-            "membership_term IS NULL OR membership_term IN ('calendar_year', 'from_purchase')",
+            "membership_term IS NULL OR membership_term IN ('calendar_year', 'from_purchase', 'life')",
             name="ck_associations_membership_term",
         ),
         nullable=True,

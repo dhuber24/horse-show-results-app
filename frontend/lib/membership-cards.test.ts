@@ -14,6 +14,7 @@ import {
   pickCard,
   standing,
   startingExpiry,
+  startsLife,
   withMembershipText,
   type AssociationCard,
   type CardEnds,
@@ -71,11 +72,19 @@ describe('the base membership', () => {
     expect(startingExpiry('calendar_year', TODAY)).toBe('2026-12-31');
     expect(startingExpiry('from_purchase', TODAY)).toBe('');
     expect(startingExpiry(null, TODAY)).toBe('');
+    expect(startingExpiry('life', TODAY)).toBe('');
+  });
+
+  it('starts with Life ticked only where every membership is for life', () => {
+    expect(startsLife('life')).toBe(true);
+    expect(startsLife('calendar_year')).toBe(false);
+    expect(startsLife(null)).toBe(false);
   });
 
   it('says how the association’s memberships run', () => {
     expect(membershipHint('PtHA', 'calendar_year')).toBe('PtHA memberships end December 31.');
     expect(membershipHint('NRHA', 'from_purchase')).toMatch(/run from when you join/);
+    expect(membershipHint('LIFE', 'life')).toBe('LIFE memberships are for life, with no expiry date.');
     expect(membershipHint('WSCA', null)).toBeNull();
   });
 });

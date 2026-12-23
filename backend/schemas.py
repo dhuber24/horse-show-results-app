@@ -15,6 +15,9 @@ from terms_acceptance import AcceptsTerms
 # `saddle_club` (migration 193): a local club a rider rides for, never a
 # sanctioning body -- WSCA's member saddle clubs.
 AssociationType = Literal["breed", "club", "saddle_club"]
+# How an association's base memberships run (`associations.membership_term`,
+# migrations 232, 238): a starting value for the add form, never a rule.
+MembershipTerm = Literal["calendar_year", "from_purchase", "life"]
 
 
 class AssociationCreate(BaseModel):
@@ -31,7 +34,7 @@ class AssociationUpdate(BaseModel):
     # How its base memberships run, null where it does not say, and whether it
     # numbers its members (migrations 232, 233): kept on the admin's Breed
     # Associations and Clubs pages (2026-12-22).
-    membership_term: Optional[Literal["calendar_year", "from_purchase"]] = None
+    membership_term: Optional[MembershipTerm] = None
     issues_member_numbers: Optional[bool] = None
 
 
@@ -70,7 +73,7 @@ class AssociationListOut(AssociationOut):
     run, which the add form starts the date from."""
     membership_types: list[AssociationCardOut] = []
     cards: list[AssociationCardOut] = []
-    membership_term: Optional[Literal["calendar_year", "from_purchase"]] = None
+    membership_term: Optional[MembershipTerm] = None
     # False where members get no number, so theirs is optional (migration 233,
     # `membership_terms.numbers_members`): WSCA, MNSPHC and every saddle club.
     issues_member_numbers: bool = True
@@ -97,7 +100,7 @@ class AssociationRowOut(BaseModel):
 class AssociationAdminOut(AssociationOut):
     """An association on the admin's Breed Associations or Clubs page: how its
     memberships run, whether it numbers its members, and its whole list."""
-    membership_term: Optional[Literal["calendar_year", "from_purchase"]] = None
+    membership_term: Optional[MembershipTerm] = None
     issues_member_numbers: bool = True
     membership_types: list[AssociationRowOut] = []
     cards: list[AssociationRowOut] = []

@@ -68,6 +68,14 @@ export const ENDS_LABELS: Record<CardEnds, string> = {
 const TERM_LABELS: Record<MembershipTerm, string> = {
   from_purchase: 'From the day each is bought',
   calendar_year: 'The calendar year, to December 31',
+  life: 'For life, with no expiry date',
+};
+
+/** How its memberships run, on its folded line. */
+const TERM_SUMMARY: Record<MembershipTerm, string> = {
+  from_purchase: 'Runs from the day bought',
+  calendar_year: 'Runs by the calendar year',
+  life: 'Life memberships',
 };
 
 const COLORS = {
@@ -104,9 +112,9 @@ export function rowDetail(row: ListRow): string {
 export function associationSummary(a: AdminAssociation): string {
   const parts = [
     a.membership_types.length ? a.membership_types.map((t) => t.name).join(', ') : 'No membership types',
-    a.cards.length ? plural(a.cards.length, 'rider card') : 'No rider cards',
+    a.cards.length ? plural(a.cards.length, 'tier') : 'No tiers',
   ];
-  if (a.membership_term) parts.push(a.membership_term === 'calendar_year' ? 'Runs by the calendar year' : 'Runs from the day bought');
+  if (a.membership_term) parts.push(TERM_SUMMARY[a.membership_term]);
   if (!a.issues_member_numbers) parts.push('No member numbers');
   if (!a.is_active) parts.push('Not offered');
   return parts.join(' · ');
@@ -326,6 +334,7 @@ function Details({ association: a, run, busy }: { association: AdminAssociation;
             onChange={(e) => setTerm(e.target.value)}>
             <option value="from_purchase">{TERM_LABELS.from_purchase}</option>
             <option value="calendar_year">{TERM_LABELS.calendar_year}</option>
+            <option value="life">{TERM_LABELS.life}</option>
             <option value="">Not said</option>
           </select>
         </Field>
@@ -333,9 +342,9 @@ function Details({ association: a, run, busy }: { association: AdminAssociation;
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" className="mt-1" checked={numbers} onChange={(e) => setNumbers(e.target.checked)} />
         <span>
-          Gives its members a number
+          Provides exhibitors with a membership number
           <span className="block text-xs" style={{ color: COLORS.muted }}>
-            Unticked, a rider may save a membership without one.
+            Leave unchecked if this association does not provide membership IDs/Numbers
           </span>
         </span>
       </label>
@@ -371,10 +380,12 @@ function RowList({
   const shown = dropped ?? rows;
   const reorderable = shown.length > 1;
   const base = `/api/admin/associations/${a.id}/list`;
-  const heading = kind === 'membership' ? 'Membership types' : 'Rider cards';
+  // The admin pages call a rider card a tier (the owner, 2026-12-22); a
+  // rider's profile and the desk still say rider card.
+  const heading = kind === 'membership' ? 'Membership types' : 'Tiers';
   // A type and a card may share a name (migration 237), so each button says
   // which of the two it changes or removes.
-  const what = kind === 'membership' ? 'membership type' : 'rider card';
+  const what = kind === 'membership' ? 'membership type' : 'tier';
 
   // Saved on the drop, the kind's whole order at once, as the Class Builder
   // saves its running order; the server refuses it if a row came or went since.
@@ -414,7 +425,7 @@ function RowList({
       </div>
       {shown.length === 0 ? (
         <p className="text-sm" style={{ color: COLORS.muted }}>
-          {kind === 'card' ? 'None listed: riders type their card’s name.' : 'None listed.'}
+          {kind === 'card' ? 'None listed: riders type their tier’s name.' : 'None listed.'}
         </p>
       ) : (
         <DragDropContext onDragEnd={drop}>
@@ -523,7 +534,7 @@ function RowList({
       ) : (
         <button type="button" className={SECONDARY} style={{ borderColor: COLORS.border }} disabled={busy}
           onClick={() => setAdding(true)}>
-          {kind === 'membership' ? '+ Add a membership type' : '+ Add a rider card'}
+          {kind === 'membership' ? '+ Add a membership type' : '+ Add a tier'}
         </button>
       )}
     </div>
@@ -549,7 +560,7 @@ function RowForm({
   const [status, setStatus] = useState<string>(row?.rider_status ?? '');
   const [ends, setEnds] = useState<string>(row ? (row.ends ?? '') : 'december_31');
   const [error, setError] = useState<string | null>(null);
-  const what = kind === 'membership' ? 'membership type' : 'rider card';
+  const what = kind === 'membership' ? 'membership type' : 'tier';
 
   const save = async () => {
     // A type has no rider status: only its name is sent.
@@ -641,7 +652,7 @@ function RemoveRow({
       ) : (
         <>
           <p>
-            Riders hold {row.name}. Move them to another {isCard ? 'card' : 'membership type'} first, on their
+            Riders hold {row.name}. Move them to another {isCard ? 'tier' : 'membership type'} first, on their
             profile and at every show.
           </p>
           <label className="block space-y-1">
@@ -654,12 +665,12 @@ function RemoveRow({
                   {r.name}
                 </option>
               ))}
-              <option value="none">{isCard ? 'No card' : 'No membership type'}</option>
+              <option value="none">{isCard ? 'No tier' : 'No membership type'}</option>
             </select>
           </label>
           {isCard && moveTo && (
             <p className="text-xs" style={{ color: COLORS.muted }}>
-              {moveTo === 'none' ? 'Their card and its date come off.' : 'Their card keeps its date.'}
+              {moveTo === 'none' ? 'Their tier and its date come off.' : 'Their tier keeps its date.'}
             </p>
           )}
         </>

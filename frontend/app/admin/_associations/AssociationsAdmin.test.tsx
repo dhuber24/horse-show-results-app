@@ -87,12 +87,15 @@ const card = (name: string) => screen.getByText(name, { selector: 'span.font-med
 
 describe('the lines that say where an association stands', () => {
   it('folds an association to its types, how many cards, and how it runs', () => {
-    expect(associationSummary(APHA)).toBe('Individual, Youth · 3 rider cards · Runs from the day bought');
+    expect(associationSummary(APHA)).toBe('Individual, Youth · 3 tiers · Runs from the day bought');
     expect(
       associationSummary({
         ...APHA, membership_types: [], cards: [], membership_term: null, issues_member_numbers: false, is_active: false,
       }),
-    ).toBe('No membership types · No rider cards · No member numbers · Not offered');
+    ).toBe('No membership types · No tiers · No member numbers · Not offered');
+    expect(associationSummary({ ...APHA, membership_term: 'life' })).toBe(
+      'Individual, Youth · 3 tiers · Life memberships',
+    );
   });
 
   it('gives a card its rider status and end, a type nothing, and never who holds a row', () => {
@@ -107,31 +110,32 @@ describe('the Breed Associations page', () => {
   it('starts each association folded, and opens it to its types and cards', () => {
     render(<AssociationsAdmin type="breed" initial={[APHA]} />);
     expect(screen.getByText('1 breed association on file')).toBeTruthy();
-    expect(screen.getByText('Individual, Youth · 3 rider cards · Runs from the day bought')).toBeTruthy();
-    expect(screen.queryByText('Rider cards')).toBeNull();
+    expect(screen.getByText('Individual, Youth · 3 tiers · Runs from the day bought')).toBeTruthy();
+    expect(screen.queryByText('Tiers')).toBeNull();
     press(/^APHA · American Paint Horse Association/);
     expect(screen.getByText('Membership types')).toBeTruthy();
+    expect(screen.getByText('Tiers')).toBeTruthy();
     expect(within(card('Amateur')).getByText('· Amateur/Non-Pro · Runs out: December 31 of its year')).toBeTruthy();
     // A type is its name alone, and no row says how many riders hold it.
     expect(card('Individual').querySelector('span.text-xs')).toBeNull();
     expect(document.body.textContent).not.toMatch(/\d riders? holds?|holds? it/);
   });
 
-  it('adds a rider card, December 31 unless it is said otherwise', async () => {
+  it('adds a tier, December 31 unless it is said otherwise', async () => {
     open();
-    press('+ Add a rider card');
-    fireEvent.change(screen.getByLabelText('New rider card'), { target: { value: ' Youth Walk-Trot ' } });
+    press('+ Add a tier');
+    fireEvent.change(screen.getByLabelText('New tier'), { target: { value: ' Youth Walk-Trot ' } });
     expect(screen.queryByLabelText('Counts as')).toBeNull();
     const category = screen.getAllByLabelText('Category')[0] as HTMLSelectElement;
     expect(Array.from(category.options, (o) => o.text)).toEqual(['Open', 'Amateur/Non-Pro', 'Youth', 'None']);
     fireEvent.change(screen.getAllByLabelText('Category')[0], { target: { value: 'youth' } });
-    press('Add rider card');
+    press('Add tier');
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({
       url: '/api/admin/associations/apha/list', method: 'POST',
       body: { name: 'Youth Walk-Trot', rider_status: 'youth', ends: 'december_31', kind: 'card' },
     });
-    await waitFor(() => expect(screen.queryByLabelText('New rider card')).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText('New tier')).toBeNull());
   });
 
   it('adds a membership type with no end and no rider status of its own', async () => {
@@ -157,7 +161,7 @@ describe('the Breed Associations page', () => {
     expect(sent[0]).toEqual({ url: '/api/admin/associations/apha/list/youth', method: 'PATCH', body: { name: 'Youth' } });
   });
 
-  it('tells a membership type and a rider card of the same name apart', async () => {
+  it('tells a membership type and a tier of the same name apart', async () => {
     const shared = { ...APHA, membership_types: [...APHA.membership_types, row('amateur-type', 'Amateur', {
       kind: 'membership', rider_status: null, ends: null,
     })] };
@@ -169,17 +173,17 @@ describe('the Breed Associations page', () => {
     press('Save');
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0].url).toBe('/api/admin/associations/apha/list/amateur-type');
-    expect(screen.getByRole('button', { name: 'Remove Amateur rider card' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove Amateur tier' })).toBeTruthy();
   });
 
   it('changes a card in place and keeps the form open with the reason when it is refused', async () => {
     open();
-    refuse = 'APHA already has a rider card called Amateur.';
-    press('Change Amateur Walk-Trot rider card');
+    refuse = 'APHA already has a tier called Amateur.';
+    press('Change Amateur Walk-Trot tier');
     fireEvent.change(screen.getByDisplayValue('Amateur Walk-Trot'), { target: { value: 'Amateur' } });
     fireEvent.change(screen.getByLabelText('Runs out'), { target: { value: '' } });
     press('Save');
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('APHA already has a rider card called Amateur.'));
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('APHA already has a tier called Amateur.'));
     expect(sent[0]).toEqual({
       url: '/api/admin/associations/apha/list/walk-trot', method: 'PATCH',
       body: { name: 'Amateur', rider_status: 'amateur', ends: null },
@@ -212,7 +216,7 @@ describe('the Breed Associations page', () => {
 
   it('puts the saved order back, with the reason, when a drop is refused', async () => {
     open();
-    refuse = 'The rider cards have changed since this page was opened. Reload it and drag again.';
+    refuse = 'The tiers have changed since this page was opened. Reload it and drag again.';
     await act(() => dropCard(0, 2));
     expect(screen.getByRole('alert').textContent).toBe(refuse);
     expect(order()).toEqual(['individual', 'youth', 'amateur', 'novice', 'walk-trot']);
@@ -229,9 +233,9 @@ describe('the Breed Associations page', () => {
     open();
     expect(handles()).toEqual(['individual', 'youth', 'amateur', 'novice', 'walk-trot']);
     expect(card('Amateur').getAttribute('title')).toBe('Tap and hold, then drag to change the order');
-    press('Change Amateur rider card');
+    press('Change Amateur tier');
     expect(handles()).toEqual(['individual', 'youth', 'novice', 'walk-trot']);
-    press('Remove Novice Amateur rider card');
+    press('Remove Novice Amateur tier');
     expect(handles()).toEqual(['individual', 'youth', 'amateur', 'walk-trot']);
   });
 
@@ -262,7 +266,7 @@ describe('the Breed Associations page', () => {
 
   it('removes a card nobody holds once asked', async () => {
     open();
-    press('Remove Amateur Walk-Trot rider card');
+    press('Remove Amateur Walk-Trot tier');
     expect(screen.getByText('Remove Amateur Walk-Trot? Nobody holds it.')).toBeTruthy();
     press('Yes, remove');
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -271,16 +275,16 @@ describe('the Breed Associations page', () => {
 
   it('removes a held card only once it is said where its riders go', async () => {
     open();
-    press('Remove Amateur rider card');
-    expect(screen.getByText(/^Riders hold Amateur\. Move them to another card first/)).toBeTruthy();
+    press('Remove Amateur tier');
+    expect(screen.getByText(/^Riders hold Amateur\. Move them to another tier first/)).toBeTruthy();
     const go = screen.getByRole('button', { name: 'Move them and remove' }) as HTMLButtonElement;
     expect(go.disabled).toBe(true);
     const to = screen.getByLabelText('Move them to') as HTMLSelectElement;
-    expect([...to.options].map((o) => o.text)).toEqual(['Choose…', 'Novice Amateur', 'Amateur Walk-Trot', 'No card']);
+    expect([...to.options].map((o) => o.text)).toEqual(['Choose…', 'Novice Amateur', 'Amateur Walk-Trot', 'No tier']);
     fireEvent.change(to, { target: { value: 'novice' } });
-    expect(screen.getByText('Their card keeps its date.')).toBeTruthy();
+    expect(screen.getByText('Their tier keeps its date.')).toBeTruthy();
     fireEvent.change(to, { target: { value: 'none' } });
-    expect(screen.getByText('Their card and its date come off.')).toBeTruthy();
+    expect(screen.getByText('Their tier and its date come off.')).toBeTruthy();
     press('Move them and remove');
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({
@@ -300,7 +304,7 @@ describe('the Breed Associations page', () => {
     const save = screen.getByRole('button', { name: 'Save details' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('Memberships run'), { target: { value: 'calendar_year' } });
-    fireEvent.click(screen.getByLabelText(/Gives its members a number/));
+    fireEvent.click(screen.getByLabelText(/Provides exhibitors with a membership number/));
     press('Save details');
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({
@@ -311,10 +315,24 @@ describe('the Breed Associations page', () => {
     });
   });
 
+  it('offers memberships for life, which have no expiry date', async () => {
+    open();
+    const runs = screen.getByLabelText('Memberships run') as HTMLSelectElement;
+    expect(Array.from(runs.options, (o) => o.text)).toEqual([
+      'From the day each is bought', 'The calendar year, to December 31', 'For life, with no expiry date', 'Not said',
+    ]);
+    fireEvent.change(runs, { target: { value: 'life' } });
+    press('Save details');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0].body).toEqual({
+      name: 'American Paint Horse Association', membership_term: 'life', issues_member_numbers: true,
+    });
+  });
+
   it('puts back the association as saved', async () => {
     answer = { ...APHA, cards: APHA.cards.filter((c) => c.id !== 'walk-trot') };
     open();
-    press('Remove Amateur Walk-Trot rider card');
+    press('Remove Amateur Walk-Trot tier');
     press('Yes, remove');
     await waitFor(() => expect(screen.queryByText('Amateur Walk-Trot', { selector: 'span.font-medium' })).toBeNull());
     expect(screen.queryByText(/Nobody holds it/)).toBeNull();

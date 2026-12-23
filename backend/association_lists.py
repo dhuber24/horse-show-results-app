@@ -51,8 +51,9 @@ ORDER_STEP = 10
 
 
 def what(kind: str) -> str:
-    """A row's kind as the admin reads it."""
-    return "membership type" if kind == KIND_MEMBERSHIP else "rider card"
+    """A row's kind as the admin reads it: the admin pages call a rider card a
+    tier (the owner, 2026-12-22)."""
+    return "membership type" if kind == KIND_MEMBERSHIP else "tier"
 
 
 def clean_name(name: str) -> str:
@@ -89,7 +90,7 @@ def check_rider_status(kind: str, status: Optional[str]) -> Optional[str]:
     on a type."""
     if kind == KIND_MEMBERSHIP and status is not None:
         raise HTTPException(
-            422, "A membership type has no rider status: only a rider card counts as Open, Amateur/Non-Pro or Youth.",
+            422, "A membership type has no rider status: only a tier counts as Open, Amateur/Non-Pro or Youth.",
         )
     return status
 

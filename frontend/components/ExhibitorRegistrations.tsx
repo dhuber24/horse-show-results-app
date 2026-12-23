@@ -12,6 +12,7 @@ import {
   isDateAlone,
   standing,
   startingExpiry,
+  startsLife,
   type AssociationCard,
   type CardDraft,
   type HeldCard,
@@ -507,11 +508,15 @@ export default function ExhibitorRegistrations({
               onChange={(e) => {
                 // Another body is another membership, so nothing carries over.
                 // One whose memberships all end December 31 starts the date
-                // there (migration 232); any date typed is the one kept.
+                // there (migration 232), and one whose memberships are all for
+                // life starts with Life ticked (238), except a saddle club,
+                // which is offered no Life; any date typed is the one kept.
+                const body = bodyOf(e.target.value);
                 setNewReg({
                   ...BLANK_NEW,
                   association_id: e.target.value,
-                  expires_at: startingExpiry(bodyOf(e.target.value)?.membership_term, today),
+                  expires_at: startingExpiry(body?.membership_term, today),
+                  is_life: body?.association_type !== 'saddle_club' && startsLife(body?.membership_term),
                 });
                 setAddError(null);
               }}

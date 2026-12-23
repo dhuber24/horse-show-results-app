@@ -30,8 +30,8 @@ export default async function BreedAssociationsPage() {
           Breed Associations
         </h1>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-          The breed registries a rider holds a membership with, the membership types and rider cards each sells, and
-          when those cards run out. Riders pick from these lists on their memberships, and a show runs under one of
+          The breed registries a rider holds a membership with, the membership types and tiers each sells, and
+          when those tiers run out. Riders pick from these lists on their memberships, and a show runs under one of
           these associations or none (Open).
         </p>
       </div>

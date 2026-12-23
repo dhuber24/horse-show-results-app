@@ -27,8 +27,8 @@ export default async function ClubsPage() {
           Clubs
         </h1>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-          The club bodies a rider holds a membership with, the membership types and rider cards each sells, and when
-          those cards run out. Riders pick from these lists on their memberships.
+          The club bodies a rider holds a membership with, the membership types and tiers each sells, and when
+          those tiers run out. Riders pick from these lists on their memberships.
         </p>
       </div>
 

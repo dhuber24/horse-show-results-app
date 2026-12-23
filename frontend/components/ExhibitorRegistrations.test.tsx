@@ -41,6 +41,11 @@ const ASSOCIATIONS = [
     id: 'wsca', code: 'WSCA', name: 'Western Saddle Clubs Association', association_type: 'club',
     issues_member_numbers: false,
   },
+  // A club whose memberships are all for life (migration 238).
+  {
+    id: 'lifers', code: 'LIFE', name: 'Life Members Club', association_type: 'club',
+    membership_term: 'life', issues_member_numbers: false,
+  },
   { id: 'ranch', code: 'SC-RANCH', name: 'Ranch Riders', association_type: 'saddle_club', issues_member_numbers: false },
 ];
 
@@ -101,6 +106,7 @@ const APHA = 'APHA — American Paint Horse Association';
 const AQHA = 'AQHA — American Quarter Horse Association';
 const PTHA = 'PtHA — Pinto Horse Association of America';
 const WSCA = 'WSCA — Western Saddle Clubs Association';
+const LIFERS = 'LIFE — Life Members Club';
 
 const card = () => screen.getByLabelText('Rider card (optional)') as HTMLSelectElement;
 const cardDate = () => screen.getByLabelText('Card expires') as HTMLSelectElement;
@@ -248,6 +254,18 @@ describe('adding a membership', () => {
     expect(screen.getByText('PtHA memberships end December 31.')).toBeTruthy();
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Association or club' }), APHA);
     expect(membershipDate().value).toBe('');
+  });
+
+  it('starts with Life ticked where every membership is for life, and lets it be unticked', async () => {
+    await add(LIFERS);
+    const life = screen.getByRole('checkbox', { name: 'Life' }) as HTMLInputElement;
+    expect(life.checked).toBe(true);
+    expect(membershipDate().disabled).toBe(true);
+    await userEvent.click(life);
+    expect(screen.getByText('LIFE memberships are for life, with no expiry date.')).toBeTruthy();
+    await userEvent.click(life);
+    await press('Save membership');
+    expect((await saved()).body).toMatchObject({ association_id: 'lifers', is_life: true, expires_at: null });
   });
 
   it('takes a typed card for a body with no list, and says when a date has no card', async () => {

@@ -42,8 +42,9 @@ export const RIDER_STATUS_LABELS: Record<RiderStatus, string> = {
  */
 export type CardEnds = 'december_31' | 'with_membership' | 'with_dated_membership' | 'own_date';
 
-/** How an association's base memberships run (`associations.membership_term`). */
-export type MembershipTerm = 'calendar_year' | 'from_purchase';
+/** How an association's base memberships run (`associations.membership_term`):
+ *  `life` for a body whose memberships never run out (migration 238). */
+export type MembershipTerm = 'calendar_year' | 'from_purchase' | 'life';
 
 /** One row of an association's list, as `GET /api/associations` gives it: a
  *  type of base membership it sells, or a rider card it issues. */
@@ -119,10 +120,17 @@ export function startingExpiry(term: MembershipTerm | null | undefined, today: D
   return term === 'calendar_year' ? december31(today.getFullYear()) : '';
 }
 
+/** Whether the add form starts with Life ticked: where every membership of the
+ *  body is for life (migration 238). A starting value only, as the date is. */
+export function startsLife(term: MembershipTerm | null | undefined): boolean {
+  return term === 'life';
+}
+
 /** What to say about a membership's own date, or null for nothing. */
 export function membershipHint(code: string, term: MembershipTerm | null | undefined): string | null {
   if (term === 'calendar_year') return `${code} memberships end December 31.`;
   if (term === 'from_purchase') return `${code} memberships run from when you join, so use the date on yours.`;
+  if (term === 'life') return `${code} memberships are for life, with no expiry date.`;
   return null;
 }
 

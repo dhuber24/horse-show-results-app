@@ -13,6 +13,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 
 import routers.associations as associations
@@ -79,7 +80,7 @@ def test_an_association_lists_each_name_once_among_its_kind_case_and_spacing_asi
     with pytest.raises(HTTPException) as refused:
         check_name_free(rows, "AMATEUR WALK-TROT", "card", "APHA")
     assert (refused.value.status_code, refused.value.detail) == (
-        409, "APHA already has a rider card called Amateur Walk-Trot.",
+        409, "APHA already has a tier called Amateur Walk-Trot.",
     )
     with pytest.raises(HTTPException) as refused:
         check_name_free(rows, "individual", "membership", "APHA")
@@ -144,7 +145,7 @@ def test_an_order_that_is_not_every_card_once_is_refused_and_changes_nothing(ids
     with pytest.raises(HTTPException) as refused:
         reordered(rows, "card", ids(rows))
     assert (refused.value.status_code, refused.value.detail) == (
-        409, "The rider cards have changed since this page was opened. Reload it and drag again.",
+        409, "The tiers have changed since this page was opened. Reload it and drag again.",
     )
     assert names(rows) == before
 
@@ -195,7 +196,7 @@ def test_a_row_riders_hold_is_not_removed_until_it_is_said_where_they_go():
         move_target(rows, rows[3], None, 3, "APHA")
     assert refused.value.status_code == 409
     # That riders hold it, not how many (the owner, 2026-12-22).
-    assert refused.value.detail == "Riders hold Novice Amateur. Say which rider card they move to, or none."
+    assert refused.value.detail == "Riders hold Novice Amateur. Say which tier they move to, or none."
 
 
 def test_riders_move_to_another_of_the_same_kind_or_to_none():
@@ -328,7 +329,7 @@ def test_a_card_may_be_added_under_a_type_s_name_but_not_under_another_card_s():
     assert [(r.name, r.kind) for r in db.added] == [("youth", "card")]
     with pytest.raises(HTTPException) as refused:
         asyncio.run(associations.add_list_row(APHA.id, AssociationRowCreate(name="Amateur", kind="card"), db=FakeDb(rows)))
-    assert refused.value.detail == "APHA already has a rider card called Amateur."
+    assert refused.value.detail == "APHA already has a tier called Amateur."
 
 
 def test_a_type_is_renamed_to_a_card_s_name_by_its_own_kind():
@@ -392,3 +393,18 @@ def test_an_association_says_how_its_memberships_run_and_whether_it_numbers_memb
     # A null for a column that is never null leaves it as it was.
     asyncio.run(associations.update_association(association.id, AssociationUpdate(name=None, is_active=None), db=db))
     assert (association.name, association.is_active) == ("National Snaffle Bit Association", True)
+
+
+def test_an_association_s_memberships_may_all_be_for_life():
+    """Migration 238: 'life' is a term like the other two, and nothing else is."""
+    association = Association(
+        id=uuid4(), code="LIFE", name="Life Members Club", association_type="club",
+        is_active=True, issues_member_numbers=False, membership_term=None,
+    )
+    out = asyncio.run(associations.update_association(
+        association.id, AssociationUpdate(membership_term="life"), db=FakeDb(association=association),
+    ))
+    assert association.membership_term == "life"
+    assert out.membership_term == "life"
+    with pytest.raises(ValidationError):
+        AssociationUpdate(membership_term="forever")
