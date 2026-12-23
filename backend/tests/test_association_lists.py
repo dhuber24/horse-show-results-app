@@ -74,13 +74,29 @@ def test_a_name_is_never_empty_or_longer_than_a_card_name_may_be(name):
     assert refused.value.status_code == 422
 
 
-def test_an_association_lists_each_name_once_case_and_spacing_aside():
+def test_an_association_lists_each_name_once_among_its_kind_case_and_spacing_aside():
     rows = the_list()
     with pytest.raises(HTTPException) as refused:
-        check_name_free(rows, "AMATEUR WALK-TROT", "APHA")
-    assert (refused.value.status_code, refused.value.detail) == (409, "APHA already lists Amateur Walk-Trot.")
+        check_name_free(rows, "AMATEUR WALK-TROT", "card", "APHA")
+    assert (refused.value.status_code, refused.value.detail) == (
+        409, "APHA already has a rider card called Amateur Walk-Trot.",
+    )
+    with pytest.raises(HTTPException) as refused:
+        check_name_free(rows, "individual", "membership", "APHA")
+    assert refused.value.detail == "APHA already has a membership type called Individual."
     # Its own name is no clash: renaming a row to itself in another case.
-    check_name_free(rows, "AMATEUR", "APHA", other_than=rows[2].id)
+    check_name_free(rows, "AMATEUR", "card", "APHA", other_than=rows[2].id)
+
+
+def test_a_membership_type_and_a_rider_card_may_share_a_name():
+    """The owner, 2026-12-22: a base membership of Amateur as well as a rider
+    card of Amateur. Each picker offers one kind, so they are never mixed up."""
+    rows = the_list()
+    check_name_free(rows, "Amateur", "membership", "APHA")
+    check_name_free(rows, "Youth", "card", "APHA")
+    # Renaming a type to a card's name, and a card to a type's.
+    check_name_free(rows, "Novice Amateur", "membership", "APHA", other_than=rows[1].id)
+    check_name_free(rows, "Individual", "card", "APHA", other_than=rows[4].id)
 
 
 def test_a_membership_type_takes_no_end_of_its_own_and_a_card_may_leave_it_unsaid():
@@ -303,6 +319,27 @@ def test_a_card_is_added_last_and_answered_with_the_whole_list():
         "Youth Walk-Trot", "card", "december_31", 60, True,
     )
     assert db.commits == 1
+
+
+def test_a_card_may_be_added_under_a_type_s_name_but_not_under_another_card_s():
+    rows = the_list()
+    db = FakeDb(rows)
+    asyncio.run(associations.add_list_row(APHA.id, AssociationRowCreate(name="youth", kind="card"), db=db))
+    assert [(r.name, r.kind) for r in db.added] == [("youth", "card")]
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(associations.add_list_row(APHA.id, AssociationRowCreate(name="Amateur", kind="card"), db=FakeDb(rows)))
+    assert refused.value.detail == "APHA already has a rider card called Amateur."
+
+
+def test_a_type_is_renamed_to_a_card_s_name_by_its_own_kind():
+    rows = the_list()
+    asyncio.run(associations.update_list_row(APHA.id, rows[1].id, AssociationRowUpdate(name="Amateur"), db=FakeDb(rows)))
+    assert (rows[1].name, rows[1].kind) == ("Amateur", "membership")
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(associations.update_list_row(
+            APHA.id, rows[1].id, AssociationRowUpdate(name="Individual"), db=FakeDb(rows),
+        ))
+    assert refused.value.detail == "APHA already has a membership type called Individual."
 
 
 def test_a_card_is_renamed_and_its_end_changed_but_its_kind_stays():

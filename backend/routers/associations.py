@@ -204,7 +204,7 @@ async def add_list_row(association_id: UUID, body: AssociationRowCreate, db: Asy
     association = await _association(db, association_id)
     rows = await _rows(db, [association.id])
     name = clean_name(body.name)
-    check_name_free(rows, name, association.code)
+    check_name_free(rows, name, body.kind, association.code)
     new = AssociationCard(
         id=uuid4(), association_id=association.id, name=name, kind=body.kind,
         rider_status=check_rider_status(body.kind, body.rider_status), ends=check_ends(body.kind, body.ends),
@@ -229,7 +229,7 @@ async def update_list_row(
     changes = body.model_dump(exclude_unset=True)
     if changes.get("name") is not None:
         name = clean_name(changes["name"])
-        check_name_free(rows, name, association.code, other_than=row.id)
+        check_name_free(rows, name, row.kind, association.code, other_than=row.id)
         row.name = name
     if "rider_status" in changes:
         row.rider_status = check_rider_status(row.kind, changes["rider_status"])

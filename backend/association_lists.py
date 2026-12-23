@@ -11,8 +11,11 @@ changes what it sells.
   Individual membership needs no Open, Amateur/Non-Pro, Youth or none, and
   GaitDesk validates nothing with a Youth one). Only a card counts as one.
   `ck_association_cards_type_status` (migration 233) holds the table to it.
-* **Names are the association's own**, one of each per association, told apart
-  as a person reads them: case and spacing aside ("Non Pro" is "non  pro").
+* **Names are the association's own**, each once among its kind, told apart as
+  a person reads them: case and spacing aside ("Non Pro" is "non  pro"). A type
+  and a card may share one (the owner, 2026-12-22: a base membership of Amateur
+  as well as a rider card of Amateur), since every picker offers one kind; two
+  cards of one name could not be told apart, so they may not.
 * **Order is the association's**: types first, then cards, each as the admin
   drags them. The pickers list them so.
 * **Removing a row nobody holds just removes it. One that riders hold moves
@@ -62,12 +65,15 @@ def clean_name(name: str) -> str:
     return cleaned
 
 
-def check_name_free(rows: Iterable[AssociationCard], name: str, code: str, *, other_than=None) -> None:
-    """Refuse a name the association already lists, case aside."""
+def check_name_free(
+    rows: Iterable[AssociationCard], name: str, kind: str, code: str, *, other_than=None,
+) -> None:
+    """Refuse a name the association already gives a row of this kind, case
+    aside. The other kind's names don't count."""
     key = name.casefold()
     for row in rows:
-        if row.id != other_than and " ".join(row.name.split()).casefold() == key:
-            raise HTTPException(409, f"{code} already lists {row.name}.")
+        if row.id != other_than and row.kind == kind and " ".join(row.name.split()).casefold() == key:
+            raise HTTPException(409, f"{code} already has a {what(kind)} called {row.name}.")
 
 
 def check_ends(kind: str, ends: Optional[str]) -> Optional[str]:

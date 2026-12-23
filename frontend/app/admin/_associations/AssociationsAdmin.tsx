@@ -372,6 +372,9 @@ function RowList({
   const reorderable = shown.length > 1;
   const base = `/api/admin/associations/${a.id}/list`;
   const heading = kind === 'membership' ? 'Membership types' : 'Rider cards';
+  // A type and a card may share a name (migration 237), so each button says
+  // which of the two it changes or removes.
+  const what = kind === 'membership' ? 'membership type' : 'rider card';
 
   // Saved on the drop, the kind's whole order at once, as the Class Builder
   // saves its running order; the server refuses it if a row came or went since.
@@ -481,7 +484,7 @@ function RowList({
                             </div>
                             <div className="flex flex-wrap gap-1">
                               <button type="button" className={SMALL} style={{ borderColor: COLORS.border }}
-                                aria-label={`Change ${row.name}`} disabled={busy}
+                                aria-label={`Change ${row.name} ${what}`} disabled={busy}
                                 onClick={() => {
                                   setEditing(row.id);
                                   setRemoving(null);
@@ -490,7 +493,7 @@ function RowList({
                               </button>
                               <button type="button" className={`${SMALL} text-red-600`}
                                 style={{ borderColor: COLORS.border }}
-                                aria-label={`Remove ${row.name}`} disabled={busy}
+                                aria-label={`Remove ${row.name} ${what}`} disabled={busy}
                                 onClick={() => {
                                   setRemoving(row.id);
                                   setEditing(null);

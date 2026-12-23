@@ -152,7 +152,9 @@ class AssociationCard(Base):
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
-        UniqueConstraint("association_id", "name", name="uq_association_cards_association_name"),
+        # A name once among its kind: a type and a card may share one
+        # (migration 237).
+        UniqueConstraint("association_id", "kind", "name", name="uq_association_cards_association_kind_name"),
         CheckConstraint("kind IN ('membership', 'card')", name="ck_association_cards_kind"),
         CheckConstraint(
             "ends IS NULL OR (kind = 'card' AND ends IN "
