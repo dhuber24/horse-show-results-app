@@ -90,7 +90,7 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 
 ## Rider status
 
-**Removed 2026-12-18** (the owner's request). Migration 229 had every rider pick Youth, Amateur/Non-Pro or Open — on their profile, on a registration's details step, and at the desk — and let each division say which of them may enter. All of it is gone: nothing asks a rider's status, and no division limits by it. The exhibitor's breed association membership card (migration 230, `association_cards.rider_status`) is to take its place in division rules later; until then no rule reads a card either. Migration 231 drops the columns.
+**Removed 2026-12-18** (the owner's request). Migration 229 had every rider pick Youth, Amateur/Non-Pro or Open — on their profile, on a registration's details step, and at the desk — and let each division say which of them may enter. All of it is gone: nothing asks a rider's status, and no division limits by it. The exhibitor's breed association membership card (migration 230, `association_cards.rider_status`) is to take its place in division rules later; until then no rule reads a card either. Migration 231 dropped the columns on 2026-12-22.
 
 ## Rider Card Rules — planned, not built
 
