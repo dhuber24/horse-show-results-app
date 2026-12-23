@@ -1,6 +1,6 @@
 // Globals are imported rather than declared ambiently: see `safe-next.test.ts`.
 import { describe, expect, it, jest } from '@jest/globals';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import AddClassEntry from './AddClassEntry';
@@ -89,5 +89,93 @@ describe("a class the rider's entries rule out", () => {
     const lope = screen.getByRole('checkbox', { name: /Youth Western Pleasure/ }) as HTMLInputElement;
     expect(lope.disabled).toBe(true);
     expect(screen.getByText(conflict)).toBeTruthy();
+  });
+});
+
+// Levels (migration 240): a class that asks about the horse's level, where
+// nothing on file answers it, is entered only once the rider answers it here.
+// The rider's own question is asked and may be left.
+describe('a class that asks about levels', () => {
+  const rookie = cls('c-rookie', '12', 'Amateur Western Pleasure Rookie', {
+    levels: {
+      association_id: 'aqha',
+      association_code: 'AQHA',
+      level: 'rookie',
+      division: 'Amateur',
+      class_key: 'WESTERN PLEASURE',
+      class_name: 'Western Pleasure',
+      asks_exhibitor: true,
+      asks_horse: true,
+    },
+  });
+
+  it('holds the entry until the horse question is answered, and sends the answer', async () => {
+    const user = userEvent.setup();
+    const fetchMock = jest.fn(async () => ({ ok: true, json: async () => ({ created_entries: [] }) }));
+    global.fetch = fetchMock as unknown as typeof fetch;
+    render(
+      <AddClassEntry
+        showId="s1"
+        classes={[rookie]}
+        horses={[{ id: 'h1', name: 'Dusty', owns_horse: false }]}
+        existingEntries={[]}
+        knownLevels={[]}
+        levelYear={2027}
+        onAdded={jest.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('checkbox', { name: /Western Pleasure Rookie/ }));
+    expect(screen.getByText('Is Dusty eligible for AQHA Rookie in Western Pleasure for 2027?')).toBeTruthy();
+    expect(screen.getByText('Are you eligible for AQHA Rookie in Western Pleasure for 2027?')).toBeTruthy();
+    expect(screen.getByText(/kept for this show only/)).toBeTruthy();
+    const enter = screen.getByRole('button', { name: /^Enter class/ }) as HTMLButtonElement;
+    expect(enter.disabled).toBe(true);
+
+    const horseQuestion = screen.getByRole('group', { name: /Is Dusty eligible/ });
+    await user.click(within(horseQuestion).getByLabelText('Yes'));
+    expect(enter.disabled).toBe(false);
+    await user.click(enter);
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const body = JSON.parse(init.body as string);
+    expect(body.level_answers).toEqual([
+      {
+        association_id: 'aqha',
+        subject: 'horse',
+        horse_id: 'h1',
+        division: null,
+        class_key: 'WESTERN PLEASURE',
+        level: 'rookie',
+        eligible: true,
+      },
+    ]);
+  });
+
+  it('asks nothing that the profiles already answer', async () => {
+    const user = userEvent.setup();
+    const known = (subject: 'exhibitor' | 'horse', horse_id: string | null) => ({
+      association_id: 'aqha',
+      subject,
+      horse_id,
+      division: null,
+      class_key: 'WESTERN PLEASURE',
+      level: 'rookie' as const,
+      eligible: true,
+      source: 'profile',
+    });
+    render(
+      <AddClassEntry
+        showId="s1"
+        classes={[rookie]}
+        horses={[{ id: 'h1', name: 'Dusty', owns_horse: true }]}
+        existingEntries={[]}
+        knownLevels={[known('exhibitor', null), known('horse', 'h1')]}
+        levelYear={2027}
+        onAdded={jest.fn()}
+      />,
+    );
+    await user.click(screen.getByRole('checkbox', { name: /Western Pleasure Rookie/ }));
+    expect(screen.queryByText(/eligible for AQHA Rookie/)).toBeNull();
+    expect((screen.getByRole('button', { name: /^Enter class/ }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

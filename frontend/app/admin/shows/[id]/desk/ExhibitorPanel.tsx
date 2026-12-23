@@ -36,6 +36,7 @@ import { formatMoney } from '@/lib/financials';
 import { isTeamClass, riderLabel, teamShortLabel, teamSizeLabel, type TeamSeat } from '@/lib/teams';
 import type { BillClassLine } from '@/lib/my-shows';
 import { stallCheckText } from '@/lib/stall-periods';
+import { answerLine, type ShowLevelAnswer } from '@/lib/levels';
 
 /** The subject of a paperwork sign-off, as the backend wants it posted. */
 type Subject = {
@@ -1539,6 +1540,10 @@ export default function ExhibitorPanel({
         </>
         )}
 
+        {(exhibitor.levels ?? []).length > 0 && (
+          <LevelsReported answers={exhibitor.levels!} spaced={checksMemberships} />
+        )}
+
         {/* Adding a horse lives under the Horses heading, where somebody looks
             for it — it used to sit at the foot of the whole Paperwork section,
             below the releases, where nobody did. */}
@@ -2114,6 +2119,54 @@ export default function ExhibitorPanel({
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+
+/**
+ * What the exhibitor and their horses said about Levels at this show
+ * (migration 240). Reference only: GaitDesk checks none of it and the office
+ * decides what to do with it, so it is listed, never counted as a check.
+ */
+function LevelsReported({ answers, spaced }: { answers: ShowLevelAnswer[]; spaced: boolean }) {
+  const groups = new Map<string, { title: string; answers: ShowLevelAnswer[] }>();
+  for (const a of answers) {
+    const code = a.association_code ?? 'Levels';
+    const key = `${code}|${a.subject}|${a.horse_id ?? ''}`;
+    const title = a.subject === 'horse' ? `${code} — ${a.horse_name ?? 'Horse'}` : `${code} — rider`;
+    const group = groups.get(key) ?? { title, answers: [] };
+    group.answers.push(a);
+    groups.set(key, group);
+  }
+  return (
+    <div className={spaced ? 'mt-4' : ''}>
+      <p className="text-xs font-semibold uppercase tracking-wide mb-1" style={{ color: COLORS.accent }}>
+        Levels
+      </p>
+      <p className="text-xs mb-1" style={{ color: COLORS.muted }}>
+        As they reported them. GaitDesk does not check levels.
+      </p>
+      {Array.from(groups.entries()).map(([key, group]) => (
+        <div key={key} className="text-sm mb-1">
+          <span className="font-medium" style={{ color: COLORS.text }}>
+            {group.title}
+          </span>
+          <ul className="pl-4 list-disc">
+            {group.answers.map((a) => (
+              <li key={`${a.division ?? ''}|${a.class_key}|${a.level}`} style={{ color: COLORS.text }}>
+                {answerLine(a)}
+                {a.source === 'registration' && (
+                  <span className="text-xs" style={{ color: COLORS.muted }}>
+                    {' '}
+                    · said at registration{a.reported_by_name ? ` by ${a.reported_by_name}` : ''}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </div>
   );
 }

@@ -7,6 +7,13 @@ import Link from 'next/link';
 import { STATEMENT_KIND } from '@/lib/relationship-options';
 import { warningLines } from '@/lib/association-warnings';
 import {
+  entryQuestions,
+  questionKey,
+  questionText,
+  unansweredQuestions,
+  type KnownLevelAnswer,
+} from '@/lib/levels';
+import {
   formatMoney,
   healthWarnings,
   unmetSidePots,
@@ -113,12 +120,19 @@ export default function AddClassEntry({
   classes,
   horses,
   existingEntries,
+  knownLevels = [],
+  levelYear,
   onAdded,
 }: {
   showId: string;
   classes: PreviewClass[];
   horses: PreviewHorse[];
   existingEntries: ExistingEntry[];
+  /** The Levels this show's copy and the profiles already answer (migration
+   *  240); a ticked class's question not among them is asked here. */
+  knownLevels?: KnownLevelAnswer[];
+  /** The show's year, which is the year a level is for (SHW251). */
+  levelYear?: number;
   /** Re-reads the preview so the entered list, the bill, and this form's own
    *  remaining-classes list all move together. */
   onAdded: () => void;
@@ -135,6 +149,8 @@ export default function AddClassEntry({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
+  // Levels answered here, by question: true, false. Unanswered is absent.
+  const [levelPicks, setLevelPicks] = useState<Record<string, boolean>>({});
 
   const selectedHorse = horses.find((h) => h.id === horseId);
   // A horse taken off the registration since it was picked is no horse.
@@ -281,6 +297,19 @@ export default function AddClassEntry({
     .reduce((sum, pot) => sum + pot.entry_fee_cents, 0);
   const classTotalCents = tickedClasses.reduce((sum, c) => sum + classCostCents(c), 0);
 
+  // Levels (migration 240): what the ticked classes ask that nothing on file
+  // answers. A horse's question must be answered — by its owner on the horse's
+  // profile, or here by whoever enters it; the rider's own is asked and may be
+  // left (the show office may ask).
+  const levelQuestions = useMemo(
+    () => unansweredQuestions(entryQuestions(tickedClasses, activeHorseId || null), knownLevels),
+    [tickedClasses, activeHorseId, knownLevels],
+  );
+  const missingHorseLevel = levelQuestions.some(
+    (q) => q.subject === 'horse' && levelPicks[questionKey(q)] === undefined,
+  );
+  const shownYear = levelYear ?? new Date().getFullYear();
+
   const setTicks = (next: string[]) => {
     setTicked(next);
     setError(null);
@@ -323,11 +352,25 @@ export default function AddClassEntry({
       return entry;
     });
 
+    // Only the questions still on screen: one whose class was unticked is not
+    // this press's to answer.
+    const level_answers = levelQuestions
+      .filter((q) => levelPicks[questionKey(q)] !== undefined)
+      .map((q) => ({
+        association_id: q.association_id,
+        subject: q.subject,
+        horse_id: q.horse_id,
+        division: q.division,
+        class_key: q.class_key,
+        level: q.level,
+        eligible: levelPicks[questionKey(q)],
+      }));
+
     try {
       const res = await fetch(`/api/shows/${showId}/register`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entries }),
+        body: JSON.stringify(level_answers.length > 0 ? { entries, level_answers } : { entries }),
       });
       setSaving(false);
       if (!res.ok) {
@@ -355,6 +398,8 @@ export default function AddClassEntry({
       // next class in it asks for nothing.
       setPotIds([]);
       setSigned([]);
+      // On file now: the reload brings them back as answered.
+      setLevelPicks({});
       onAdded();
     } catch {
       setSaving(false);
@@ -369,7 +414,9 @@ export default function AddClassEntry({
       ? 'Tick the classes to enter'
       : missingPotChoice
         ? 'A ticked class comes with a side pot — tick the pot you are buying into'
-        : null;
+        : missingHorseLevel
+          ? `Say whether ${selectedHorse?.name ?? 'the horse'} is eligible for the level a ticked class asks`
+          : null;
 
   return (
     <div
@@ -583,6 +630,57 @@ export default function AddClassEntry({
         </div>
       )}
 
+      {/* Levels (migration 240): what a ticked class asks that nothing on file
+          answers, as the association's own Find Your Level shows it. */}
+      {levelQuestions.length > 0 && (
+        <div
+          className="rounded border p-2 space-y-2"
+          style={
+            missingHorseLevel
+              ? { borderColor: 'var(--warning-border)', backgroundColor: 'var(--warning-bg)' }
+              : { borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }
+          }
+        >
+          <p className="text-xs font-semibold" style={{ color: 'var(--text-deep)' }}>
+            Levels for {shownYear} — answer as {levelQuestions[0].association_code}&rsquo;s Find Your Level shows them
+          </p>
+          {levelQuestions.map((q) => {
+            const key = questionKey(q);
+            const pick = levelPicks[key];
+            const horseQuestion = q.subject === 'horse';
+            const owned = Boolean(selectedHorse?.owns_horse);
+            return (
+              <fieldset key={key} className="space-y-1">
+                <legend className="text-xs" style={{ color: 'var(--text-deep)' }}>
+                  {questionText(q, selectedHorse?.name ?? null, shownYear)}
+                </legend>
+                <div className="flex gap-4">
+                  {[true, false].map((value) => (
+                    <label key={String(value)} className="flex items-center gap-1 text-xs" style={{ color: 'var(--text-deep)' }}>
+                      <input
+                        type="radio"
+                        name={key}
+                        checked={pick === value}
+                        onChange={() => setLevelPicks((prev) => ({ ...prev, [key]: value }))}
+                        className="h-4 w-4"
+                      />
+                      {value ? 'Yes' : 'No'}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                  {horseQuestion
+                    ? owned
+                      ? `Needed to enter. Saved to ${selectedHorse?.name ?? 'the horse'}'s profile too.`
+                      : `Needed to enter. You don't own ${selectedHorse?.name ?? 'this horse'}, so your answer is kept for this show only.`
+                    : 'Saved to your profile too. You may leave it; the show office may ask you.'}
+                </p>
+              </fieldset>
+            );
+          })}
+        </div>
+      )}
+
       {/* The show's own words, one tick per statement: what the app cannot
           check (points, earnings), so the entry carries a signed statement. */}
       {statements.map((statement) => (
@@ -651,7 +749,7 @@ export default function AddClassEntry({
               </span>
             )}
           </div>
-          {tickedClasses.length > 0 && blocked && missingPotChoice && (
+          {tickedClasses.length > 0 && blocked && (missingPotChoice || missingHorseLevel) && (
             <p className="text-xs" style={{ color: 'var(--warning)' }}>
               {blocked} — under the class list.
             </p>

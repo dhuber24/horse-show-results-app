@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from backnumbers import back_numbers_for_show
+from class_levels import show_level_answers
 from data_export import build_data_export
 from database import get_db
 from dependencies import require_admin_or_show_admin
@@ -497,6 +498,7 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
     if exhibitor_ids:
         copies = await load_copies_for_show(show_id, db, exhibitor_ids)
         hidden = await hidden_at_show(db, show_id, role)
+        levels_by_exhibitor = await show_level_answers(show_id, db)
         # A login's address is the authority where there is one;
         # `exhibitors.email` is what the office was given at the counter.
         login_emails = dict((await db.execute(
@@ -523,6 +525,8 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
                 for reg in view.registrations
             }
             exhibitors[row.id] = {
+                # The Levels their registration holds (migration 240).
+                "levels": levels_by_exhibitor.get(row.id, []),
                 "date_of_birth": view.date_of_birth,
                 "city": view.city,
                 "state": view.state,

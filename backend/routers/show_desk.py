@@ -372,6 +372,8 @@ async def get_desk(
             # False where they never registered, so none of the above is shown
             # (`exhibitor_reach.py`) and the panel says why it is blank.
             "details_shared": paperwork["details_shared"] if paperwork else True,
+            # What they and their horses said about Levels (migration 240).
+            "levels": paperwork["levels"] if paperwork else [],
             "paperwork_outstanding": paperwork["outstanding"] if paperwork else 0,
             "billed_cents": account["bill"]["total_cents"],
             "net_paid_cents": account["net_paid_cents"],

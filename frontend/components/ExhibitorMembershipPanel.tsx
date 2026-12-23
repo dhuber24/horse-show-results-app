@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import ExhibitorRegistrations, { type Registration } from './ExhibitorRegistrations';
+import LevelsGrid from './LevelsGrid';
 
 interface Certificate {
   id: string;
@@ -43,6 +44,13 @@ export default function ExhibitorMembershipPanel({
       </div>
       {/* No Competition Cards box any more: a rider card is given on the
           membership it belongs to (migrations 230, 233). */}
+      {/* Levels (migration 240), for an association that levels its classes
+          and that they belong to, or have already answered for. */}
+      <LevelsGrid
+        url={`/api/exhibitors/${exhibitorId}/levels`}
+        subject="exhibitor"
+        codes={initialRegistrations.map((r) => r.association_code).filter((c): c is string => Boolean(c))}
+      />
     </div>
   );
 }

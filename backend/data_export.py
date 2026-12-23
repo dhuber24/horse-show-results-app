@@ -39,6 +39,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Iterable, Optional
 
+from class_levels import READERS as LEVEL_READERS, answers_text
 from show_reports import OUTCOME_LABEL, _class_sort, _judge_name
 
 PLACINGS = "placings"
@@ -172,6 +173,12 @@ def _member_card_expires_key(code: str) -> str:
     return f"member_card_expires:{code}"
 
 
+def _member_levels_key(code: str) -> str:
+    """The Levels the registration holds with that body (migration 240), the
+    exhibitor's and the entry's horse's."""
+    return f"member_levels:{code}"
+
+
 def _registration_key(code: str) -> str:
     return f"registration:{code}"
 
@@ -230,7 +237,9 @@ def fields_for(record: dict) -> list[dict]:
     type_held: set = set()
     card_held: set = set()
     card_expiry_held: set = set()
+    levels_held: set = set()
     for person in extras["exhibitors"].values():
+        levels_held.update(a["association_id"] for a in person.get("levels", []))
         for association_id, membership in person["memberships"].items():
             member_held.add(association_id)
             if membership.get("expires_at") or membership.get("is_life"):
@@ -285,6 +294,11 @@ def fields_for(record: dict) -> list[dict]:
                 default=body["id"] in card_expiry_held,
             )
         )
+        # Only a body that levels its classes, or one somebody answered for.
+        if code in LEVEL_READERS or body["id"] in levels_held:
+            member_fields.append(
+                _field(_member_levels_key(code), f"{code} levels", "memberships", default=body["id"] in levels_held)
+            )
         registration_fields.append(
             _field(
                 _registration_key(code),
@@ -388,6 +402,11 @@ def _entry_cells(record: dict, entry: dict, bodies: list[dict]) -> dict:
         card = membership.get("card") or {}
         cells[_member_card_key(body["code"])] = card.get("name")
         cells[_member_card_expires_key(body["code"])] = "Life" if card.get("is_life") else card.get("ends_on")
+        cells[_member_levels_key(body["code"])] = answers_text([
+            a for a in person.get("levels", [])
+            if a["association_id"] == body["id"]
+            and (a["subject"] == "exhibitor" or a["horse_id"] == entry["horse_id"])
+        ]) or None
         cells[_registration_key(body["code"])] = registrations.get(body["id"])
     return cells
 

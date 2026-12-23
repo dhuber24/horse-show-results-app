@@ -219,3 +219,36 @@ it('does not say an account was typed in', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Remove from this show' }));
   expect(screen.getByText(/^Remove Pat Lee from this show\?/).textContent).toContain('It cannot be undone.');
 });
+
+// Levels (migration 240): what the rider reported, by rider and by horse, never checked.
+describe('levels reported', () => {
+  const answer = {
+    association_id: 'aqha',
+    association_code: 'AQHA',
+    division: null,
+    class_key: 'WESTERN PLEASURE',
+    class_name: 'Western Pleasure',
+    reported_at: '2026-12-23T21:22:52Z',
+  };
+
+  it('lists the rider’s and each horse’s, and says who answered at registration', () => {
+    draw({
+      ...PAT,
+      levels: [
+        { ...answer, subject: 'exhibitor', horse_id: null, horse_name: null, level: 'rookie', eligible: true, source: 'profile', reported_by_name: 'Pat Lee' },
+        { ...answer, subject: 'exhibitor', horse_id: null, horse_name: null, division: 'Amateur', level: 'level_1', eligible: false, source: 'profile', reported_by_name: 'Pat Lee' },
+        { ...answer, subject: 'horse', horse_id: 'h-1', horse_name: 'Dusty', level: 'rookie', eligible: true, source: 'registration', reported_by_name: 'Pat Lee' },
+      ],
+    });
+    expect(screen.getByText('AQHA — rider')).toBeTruthy();
+    expect(screen.getByText('AQHA — Dusty')).toBeTruthy();
+    expect(screen.getByText(/Amateur Western Pleasure Level 1: No/)).toBeTruthy();
+    expect(screen.getByText(/said at registration by Pat Lee/)).toBeTruthy();
+    expect(screen.getByText('As they reported them. GaitDesk does not check levels.')).toBeTruthy();
+  });
+
+  it('says nothing when nobody reported any', () => {
+    draw(PAT);
+    expect(screen.queryByText(/GaitDesk does not check levels/)).toBeNull();
+  });
+});

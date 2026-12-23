@@ -173,7 +173,18 @@ from division_requirements import (
     requirements_summary,
     wants_statement,
 )
-from attestations import build_attestations
+from attestations import _attester_name, build_attestations
+from class_levels import (
+    LEVEL_LABELS,
+    answer_key,
+    class_levelings,
+    known_answers,
+    known_out,
+    leveling_out,
+    missing_horse_answers,
+    questions_for,
+    record_entry_answers,
+)
 from backnumbers import (
     PER_EXHIBITOR,
     assign_back_number_if_missing,
@@ -222,6 +233,7 @@ from schemas import (
     EntryOut,
     ExhibitorRegistrationCreate,
     ExhibitorRegistrationUpdate,
+    RegistrationLevelAnswerIn,
     StallCheckOut,
     TeamReplace,
 )
@@ -264,6 +276,10 @@ class ShowRegistrationItem(BaseModel):
 
 class ShowRegistrationCreate(BaseModel):
     entries: list[ShowRegistrationItem] = Field(min_length=1)
+    # Levels answered while entering (migration 240), for the questions the
+    # preview said these classes ask (`classes[].levels`). Each is kept only
+    # where a class in this batch asks it.
+    level_answers: list[RegistrationLevelAnswerIn] = Field(default_factory=list, max_length=200)
 
 
 class FeeBreakdownItem(BaseModel):
@@ -1964,6 +1980,24 @@ async def preview_registration(
     # uses (`build_bill` via `breed_judge_count`).
     breed_judges, _breed_code = breed_judge_count(show)
 
+    # Levels (migration 240): what each leveled class asks, and what this
+    # show's copy and the profiles already answer for the show's year, so the
+    # screen asks only the rest.
+    preview_levelings = await class_levelings(classes, db)
+    preview_level_answers = (
+        known_out(
+            await known_answers(
+                exhibitor_id=exhibitor.id,
+                horse_ids=horse_ids,
+                show_year=show.start_date.year,
+                registration_id=copy.id if copy else None,
+                db=db,
+            )
+        )
+        if preview_levelings
+        else []
+    )
+
     return {
         # Null until show sign-up is done. The screen reads this to send the
         # exhibitor to sign-up first rather than letting them fill in a class
@@ -2018,6 +2052,10 @@ async def preview_registration(
             "id": str(exhibitor.id),
             "full_name": exhibitor.full_name,
         },
+        # The Levels already answered for this show's year (migration 240):
+        # this show's copy first, then the exhibitor's and the horses'
+        # profiles. A question a ticked class asks that is not here is asked.
+        "levels": {"show_year": show.start_date.year, "answers": preview_level_answers},
         "classes": [
             {
                 "id": str(c.id),
@@ -2058,6 +2096,12 @@ async def preview_registration(
                 # signed statement in the organizer's words, a competition
                 # card. None when it asks nothing. Flags, never a refusal.
                 "requirements": requirements_summary(c.division),
+                # What the class asks about the rider's and the horse's level
+                # (migration 240, `class_levels`), or None. A horse's question
+                # must be answered, an exhibitor's is asked.
+                "levels": (
+                    leveling_out(*preview_levelings[c.id]) if c.id in preview_levelings else None
+                ),
                 # Why this rider may not enter it -- outside the division's
                 # rider ages as the division counts them, or no date of birth
                 # to count from (`division_ages`) -- or None. The picker greys
@@ -2222,6 +2266,34 @@ async def preview_registration(
             billed_pots(preview_pots, show_entry.id if show_entry else None),
             list(show_entry.adjustments) if show_entry else [],
         ),
+    }
+
+
+def _level_refusal(unanswered: list, horses_by_id: dict, show_year: int) -> dict:
+    """The 409 for a horse's level nobody has answered, naming each question
+    so the screen can ask it. Levels run by calendar year (SHW251), and the
+    show's is the one asked: a January show is entered in December."""
+    first = unanswered[0]
+    horse = horses_by_id.get(first.horse_id)
+    horse_name = horse.name if horse is not None else "this horse"
+    return {
+        "code": "LEVEL_ANSWER_REQUIRED",
+        "message": (
+            f"Say whether {horse_name} is eligible for {LEVEL_LABELS[first.level]} in "
+            f"{first.class_name} for {show_year}. Its profile does not say, and the class asks."
+        ),
+        "questions": [
+            {
+                "association_id": str(q.association_id),
+                "subject": q.subject,
+                "horse_id": str(q.horse_id) if q.horse_id else None,
+                "division": q.division,
+                "class_key": q.class_key,
+                "class_name": q.class_name,
+                "level": q.level,
+            }
+            for q in unanswered
+        ],
     }
 
 
@@ -2417,6 +2489,57 @@ async def register_for_show(
                         "class_id": str(cls.id),
                     },
                 )
+
+    # Levels (migration 240). What each leveled class in the batch asks the
+    # rider and the horse. A horse's question nobody has answered -- not now,
+    # not on this show's copy, not on its profile -- refuses the batch: the
+    # rider must answer it (the owner, 2026-12-23). The exhibitor's own is
+    # asked and never required (SHW250.3 puts somebody who names no level in
+    # Level 3). Written before the entries are added, because a query flushes
+    # the session and a duplicate entry must surface at the commit below.
+    level_questions = []
+    levelings = await class_levelings(classes_by_id.values(), db)
+    for item in body.entries:
+        if item.class_id in levelings:
+            association_id, _code, leveling = levelings[item.class_id]
+            level_questions.extend(questions_for(association_id, leveling, item.horse_id))
+    if level_questions:
+        level_year = show.start_date.year
+        known_levels = await known_answers(
+            exhibitor_id=exhibitor.id,
+            horse_ids=requested_horse_ids,
+            show_year=level_year,
+            registration_id=copy.id if copy else None,
+            db=db,
+        )
+        asked = {q.key for q in level_questions}
+        given_levels = {}
+        for answer in body.level_answers:
+            key = answer_key(
+                answer.association_id,
+                answer.subject,
+                answer.horse_id if answer.subject == "horse" else None,
+                answer.division,
+                answer.class_key,
+                answer.level,
+            )
+            if key in asked:
+                given_levels[key] = answer.eligible
+        unanswered = missing_horse_answers(level_questions, given_levels, known_levels)
+        if unanswered:
+            raise HTTPException(409, _level_refusal(unanswered, horses_by_id, level_year))
+        await record_entry_answers(
+            db,
+            copy=copy or await get_or_create_copy(show.id, exhibitor.id, db),
+            exhibitor_id=exhibitor.id,
+            owned_horse_ids={h.id for h in horses_by_id.values() if owns_horse(h, exhibitor.id)},
+            questions=level_questions,
+            given=given_levels,
+            known=known_levels,
+            show_year=level_year,
+            user_id=user_uuid,
+            user_name=await _attester_name(x_user_id, db),
+        )
 
     created: list[Entry] = []
     fee_breakdown: list[FeeBreakdownItem] = []

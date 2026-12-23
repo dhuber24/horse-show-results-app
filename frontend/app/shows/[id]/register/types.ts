@@ -15,6 +15,7 @@ import type { RegistrationWindow } from '@/lib/registration-window';
 import type { BackNumberPer } from '@/lib/back-numbers';
 import type { StallCheck } from '@/lib/stall-periods';
 import type { ClassRequirements } from '@/lib/relationship-options';
+import type { ClassLevels, KnownLevelAnswer } from '@/lib/levels';
 
 export type PreviewClass = {
   id: string;
@@ -63,6 +64,11 @@ export type PreviewClass = {
    *  (migration 228) — those that follow the rider; one that follows a horse
    *  waits for the POST. Greyed out like `age_refusal`. */
   conflict_refusal?: string | null;
+  /** What the class asks about the rider's and the horse's level (migration
+   *  240, `backend/class_levels.py`), or null. A horse's question must be
+   *  answered before the entry goes in; the rider's is asked. Optional for a
+   *  frontend deployed ahead of the backend that sends it. */
+  levels?: ClassLevels | null;
   sanctioning_codes: string[];
   sanction_cents: number;
   /** The show's own per-class fees one entry here would be charged — a "$5
@@ -322,6 +328,10 @@ export type PreviewData = {
     offers_lodging?: boolean;
   };
   exhibitor: { id: string; full_name: string };
+  /** The Levels already answered for the show's year (migration 240): this
+   *  show's copy, then the profiles. Optional for a frontend deployed ahead of
+   *  the backend that sends it. */
+  levels?: { show_year: number; answers: KnownLevelAnswer[] };
   classes: PreviewClass[];
   /** The horses on this show's registration — the profile's until the horses
    *  step is changed here. */

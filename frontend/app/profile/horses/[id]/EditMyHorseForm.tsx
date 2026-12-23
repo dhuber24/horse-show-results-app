@@ -6,6 +6,7 @@ import BreedCheckboxGroup from '@/components/BreedCheckboxGroup';
 import { registrableAssociations, registrationsWithoutBreed } from '@/lib/breed-associations';
 import TrainerSelect from '@/components/TrainerSelect';
 import RiderInvites from './RiderInvites';
+import LevelsGrid from '@/components/LevelsGrid';
 import AssociationSelect, { AssociationTypeBadge, AssociationType } from '@/components/AssociationSelect';
 import HorseDocuments, {
   HorseDocument,
@@ -44,7 +45,7 @@ interface Horse {
 }
 
 /** The page is a tab set; `?section=` deep-links to one tab. */
-export type HorseSectionKey = 'details' | 'people' | 'health' | 'associations';
+export type HorseSectionKey = 'details' | 'people' | 'health' | 'associations' | 'levels';
 
 /** Which form fields each Save button is responsible for. */
 type SaveOrigin = 'details' | 'people';
@@ -54,6 +55,9 @@ interface Props {
   registrations: Registration[];
   documents: HorseDocument[];
   isOwner: boolean;
+  /** The associations that level their classes this horse is registered with
+   *  (migration 240): a Levels tab, empty for none. */
+  levelCodes?: string[];
   initialSection?: HorseSectionKey;
 }
 
@@ -63,6 +67,8 @@ const TABS: { key: HorseSectionKey; label: string; ownerOnly?: boolean }[] = [
   // Documents are only returned by the API for the owner, so non-owners get no tab.
   { key: 'health', label: 'Health', ownerOnly: true },
   { key: 'associations', label: 'Associations' },
+  // Shown only for a horse registered with a body that levels its classes.
+  { key: 'levels', label: 'Levels' },
 ];
 
 const CARD_STYLE = { borderColor: 'var(--border)', backgroundColor: 'var(--surface)' };
@@ -131,6 +137,7 @@ export default function EditMyHorseForm({
   registrations: initialRegs,
   documents,
   isOwner,
+  levelCodes = [],
   initialSection,
 }: Props) {
   const router = useRouter();
@@ -167,7 +174,7 @@ export default function EditMyHorseForm({
   const [addingReg, setAddingReg] = useState(false);
   const [confirmRemoveRiderId, setConfirmRemoveRiderId] = useState<string | null>(null);
 
-  const tabs = TABS.filter((t) => !t.ownerOnly || isOwner);
+  const tabs = TABS.filter((t) => (!t.ownerOnly || isOwner) && (t.key !== 'levels' || levelCodes.length > 0));
   // A `?section=` pointing at a tab this viewer can't see falls back to Details.
   const [activeTab, setActiveTab] = useState<HorseSectionKey>(
     initialSection && tabs.some((t) => t.key === initialSection) ? initialSection : 'details'
@@ -623,6 +630,20 @@ export default function EditMyHorseForm({
           </div>
         )}
       </TabPanel>
+
+      {levelCodes.length > 0 && (
+        <TabPanel id="levels" active={activeTab === 'levels'}>
+          {/* The owner reports them; registration asks a rider who is not the
+              owner only where this does not answer (migration 240). */}
+          <LevelsGrid
+            url={`/api/horses/${horse.id}/levels`}
+            subject="horse"
+            codes={levelCodes}
+            subjectName={horse.name}
+            framed={false}
+          />
+        </TabPanel>
+      )}
     </div>
   );
 }

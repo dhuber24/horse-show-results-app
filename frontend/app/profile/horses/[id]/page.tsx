@@ -13,6 +13,7 @@ const SECTION_ALIASES: Record<string, HorseSectionKey> = {
   health: 'health',
   documents: 'health',
   associations: 'associations',
+  levels: 'levels',
 };
 
 export default async function ExhibitorHorsePage({
@@ -36,14 +37,25 @@ export default async function ExhibitorHorsePage({
   if (!exhibitor) redirect('/profile');
   const exhibitorId: string | null = exhibitor.id;
 
-  const [horseRes, regsRes] = await Promise.all([
+  const [horseRes, regsRes, levelsRes] = await Promise.all([
     fetch(`${API_URL}/horses/${id}`, { headers: headers!, cache: 'no-store' }),
     fetch(`${API_URL}/horses/${id}/registrations`, { headers: headers!, cache: 'no-store' }),
+    fetch(`${API_URL}/horses/${id}/levels`, { headers: headers!, cache: 'no-store' }),
   ]);
 
   if (!horseRes.ok) notFound();
   const horse = await horseRes.json();
   const registrations = regsRes.ok ? await regsRes.json() : [];
+  // The associations that level their classes (migration 240) this horse is
+  // registered with, or has answers for: they get a Levels tab.
+  const levels = levelsRes.ok ? await levelsRes.json().catch(() => null) : null;
+  const registeredCodes = new Set<string>(registrations.map((r: { association_code: string }) => r.association_code));
+  const levelCodes: string[] = (levels?.associations ?? [])
+    .filter(
+      (a: { association_code: string; answers: unknown[] }) =>
+        registeredCodes.has(a.association_code) || a.answers.length > 0,
+    )
+    .map((a: { association_code: string }) => a.association_code);
 
   const isOwner = !!exhibitorId && horse.owner_exhibitor_id === exhibitorId;
 
@@ -78,6 +90,7 @@ export default async function ExhibitorHorsePage({
         registrations={registrations}
         documents={docs}
         isOwner={isOwner}
+        levelCodes={levelCodes}
         initialSection={section ? SECTION_ALIASES[section] : undefined}
       />
     </main>

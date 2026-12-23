@@ -11,6 +11,7 @@ import type { ClassRequirements } from '@/lib/relationship-options';
 import type { DeskAgeRule } from '@/lib/division-ages';
 import type { ClubPointsSetup, RiderClubs } from '@/lib/clubs';
 import type { VerificationCheck } from './CheckRow';
+import type { ShowLevelAnswer } from '@/lib/levels';
 import type { Bill, BillFuturityLine } from '@/lib/my-shows';
 import { formatMoney } from '@/lib/financials';
 import { signupIsOpen } from '@/lib/show-signup';
@@ -271,6 +272,10 @@ export interface DeskExhibitor {
   clubs?: RiderClubs | null;
   side_pot_ids: string[];
   memberships: VerificationCheck[];
+  /** What they and their horses reported about Levels for this show
+   *  (migration 240). Reference, never a check. Optional for a frontend
+   *  deployed ahead of the backend that sends it. */
+  levels?: ShowLevelAnswer[];
   horses: DeskHorse[];
   waivers: WaiverCheck[];
   emergency_contact: EmergencyContact;

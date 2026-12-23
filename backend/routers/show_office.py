@@ -62,6 +62,7 @@ from sqlalchemy.sql import func
 
 from backnumbers import ShowBackNumbers, back_numbers_for_show
 from cancellations import is_on_roster
+from class_levels import show_level_answers
 from database import get_db
 from dependencies import require_admin_or_show_admin, safe_uuid
 from exhibitor_reach import assert_details_shared, hidden_at_show
@@ -563,6 +564,10 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
         distinct_status[key] = check["status"]
         return check
 
+    # What each registration says about Levels (migration 240). Shown beside
+    # the checks, never one of them.
+    levels_by_exhibitor = await show_level_answers(show_id, db)
+
     exhibitors_out = []
     for exhibitor_id, exhibitor in roster.exhibitors.items():
         # What the exhibitor gave *this show* -- a phone number or a membership
@@ -691,6 +696,7 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
             # Reference, not a check — deliberately assembled after
             # `outstanding` is counted so it cannot creep into the tally.
             "contact": _build_contact(view),
+            "levels": levels_by_exhibitor.get(exhibitor_id, []),
             "outstanding": outstanding,
         })
 

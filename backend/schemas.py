@@ -3971,6 +3971,10 @@ class VerificationExhibitorOut(BaseModel):
     # False where they never registered for this show, so the rows above are left
     # out rather than missing (`exhibitor_reach.py`).
     details_shared: bool = True
+    # The Levels they and their horses reported for this show (migration 240).
+    # Reference, never a check: GaitDesk does not verify them, and they are
+    # not counted in `outstanding`.
+    levels: list["ShowLevelAnswerOut"] = Field(default_factory=list)
     outstanding: int = 0
 
 
@@ -6294,6 +6298,9 @@ class ShowDeskExhibitorOut(BaseModel):
     # everything about them reads as blank here, and the screen says why
     # (`exhibitor_reach.hidden_at_show`).
     details_shared: bool = True
+    # The Levels they and their horses reported for this show (migration 240),
+    # from the check-in sheet's builder. Reference, never a check.
+    levels: list["ShowLevelAnswerOut"] = Field(default_factory=list)
     paperwork_outstanding: int = 0
     # From `build_account`, never re-derived: the running total the desk reads
     # out has to match the bill the exhibitor sees on My Shows.
@@ -6514,4 +6521,94 @@ class StandardClassCatalogOut(BaseModel):
     last_import: Optional[AssociationClassImportOut] = None
 
 
+
+# ── Levels (migration 240) ────────────────────────────────────────────────────
+
+LevelName = Literal["rookie", "level_1", "level_2"]
+
+
+class LevelQuestionOut(BaseModel):
+    """One Yes/No question a profile's grid can answer: in this class, is the
+    exhibitor (or horse) eligible for this level? A Rookie question, and every
+    horse's, has no division."""
+
+    division: Optional[str] = None
+    class_key: str
+    class_name: str
+    level: LevelName
+
+
+class LevelAnswerOut(LevelQuestionOut):
+    eligible: bool
+    reported_at: Optional[datetime] = None
+
+
+class AssociationLevelsOut(BaseModel):
+    association_id: UUID
+    association_code: str
+    association_name: str
+    questions: list[LevelQuestionOut]
+    answers: list[LevelAnswerOut]
+
+
+class LevelsOut(BaseModel):
+    """A profile's Levels for one show year, for every association that levels
+    its classes. `can_edit` is False for somebody reading a horse they do not
+    own."""
+
+    show_year: int
+    years: list[int]
+    can_edit: bool = True
+    associations: list[AssociationLevelsOut]
+
+
+class LevelAnswerIn(BaseModel):
+    division: Optional[str] = Field(default=None, max_length=40)
+    class_key: str = Field(min_length=1, max_length=200)
+    level: LevelName
+    # None takes the answer away.
+    eligible: Optional[bool] = None
+
+
+class LevelsUpdate(BaseModel):
+    association_id: UUID
+    show_year: int = Field(ge=2000, le=2100)
+    answers: list[LevelAnswerIn] = Field(max_length=500)
+
+
+class RegistrationLevelAnswerIn(BaseModel):
+    """An answer given while entering classes, for a question the preview said
+    a ticked class asks."""
+
+    association_id: UUID
+    subject: Literal["exhibitor", "horse"]
+    horse_id: Optional[UUID] = None
+    division: Optional[str] = Field(default=None, max_length=40)
+    class_key: str = Field(min_length=1, max_length=200)
+    level: LevelName
+    eligible: bool
+
+
+class ShowLevelAnswerOut(BaseModel):
+    """One answer on a show's copy, for the desk and the preview."""
+
+    association_id: UUID
+    association_code: Optional[str] = None
+    subject: Literal["exhibitor", "horse"]
+    horse_id: Optional[UUID] = None
+    horse_name: Optional[str] = None
+    division: Optional[str] = None
+    class_key: str
+    class_name: str
+    level: LevelName
+    eligible: bool
+    # `profile`, `registration`; the preview also says `show` for this show's copy.
+    source: str
+    reported_by_name: Optional[str] = None
+    reported_at: Optional[datetime] = None
+
+
 ShowCompanyOut.model_rebuild()
+VerificationExhibitorOut.model_rebuild()
+VerificationChecklistOut.model_rebuild()
+ShowDeskExhibitorOut.model_rebuild()

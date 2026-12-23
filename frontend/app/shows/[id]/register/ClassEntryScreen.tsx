@@ -620,6 +620,8 @@ export default function ClassEntryScreen({
                     classes={classes}
                     horses={horses}
                     existingEntries={existing_entries}
+                    knownLevels={preview.levels?.answers ?? []}
+                    levelYear={preview.levels?.show_year ?? Number(show.start_date.slice(0, 4))}
                     onAdded={() => router.refresh()}
                   />
                 )}

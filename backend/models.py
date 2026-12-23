@@ -3908,6 +3908,89 @@ class ShowRegistrationMembership(Base):
     card = relationship("AssociationCard", foreign_keys=[card_id], lazy="selectin")
 
 
+class ExhibitorLevel(Base):
+    """One answer on an exhibitor's Levels (migration 240): in this class, for
+    this show year, are they eligible for this level?
+
+    Self-reported, never checked: the exhibitor reads it off their
+    association's own page (AQHA's Find Your Level) and says Yes or No. Level 3
+    is never asked, since anybody may enter it. A Rookie answer has no division
+    (SHW252.1 counts every division); a Level 1 or 2 answer has the class's.
+    `class_levels.py` reads which classes ask what.
+    """
+    __tablename__ = "exhibitor_levels"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    exhibitor_id = Column(UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="CASCADE"), nullable=False)
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False)
+    show_year = Column(Integer, nullable=False)
+    division = Column(Text, nullable=True)
+    class_key = Column(Text, nullable=False)
+    class_name = Column(Text, nullable=False)
+    level = Column(Text, nullable=False)
+    eligible = Column(Boolean, nullable=False)
+    reported_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reported_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+
+class HorseLevel(Base):
+    """One answer on a horse's Levels (migration 240), reported by its owner
+    on the horse's profile, or at registration by the owner entering it.
+
+    No division: a horse's Rookie and Level 1 Horse Non-Pro count every
+    division, and its Level 1 and 2 exist only in the Open division.
+    """
+    __tablename__ = "horse_levels"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    horse_id = Column(UUID(as_uuid=True), ForeignKey("horses.id", ondelete="CASCADE"), nullable=False)
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False)
+    show_year = Column(Integer, nullable=False)
+    class_key = Column(Text, nullable=False)
+    class_name = Column(Text, nullable=False)
+    level = Column(Text, nullable=False)
+    eligible = Column(Boolean, nullable=False)
+    reported_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    reported_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+
+class ShowRegistrationLevel(Base):
+    """One show's copy of a Levels answer (migration 240), taken when a leveled
+    class is entered: copied from a profile (`source = profile`) or answered
+    while entering (`registration`).
+
+    A rider who does not own the horse answers for it here, and the answer
+    stays on this copy: only the owner reports on the horse's profile.
+    """
+    __tablename__ = "show_registration_levels"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    registration_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("show_registration_profiles.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False)
+    show_year = Column(Integer, nullable=False)
+    # `exhibitor` or `horse`; a horse's answer names the horse.
+    subject = Column(Text, nullable=False)
+    horse_id = Column(UUID(as_uuid=True), ForeignKey("horses.id", ondelete="CASCADE"), nullable=True)
+    division = Column(Text, nullable=True)
+    class_key = Column(Text, nullable=False)
+    class_name = Column(Text, nullable=False)
+    level = Column(Text, nullable=False)
+    eligible = Column(Boolean, nullable=False)
+    source = Column(Text, nullable=False)
+    reported_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Snapshotted like an attestation's, so the record outlives the account.
+    reported_by_name = Column(Text, nullable=True)
+    reported_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+
+# The answer indexes use COALESCE, which a column list cannot say, so they are
+# the migration's alone (as the uncoded class index of 239 is).
+
+
 class ShowSetupSkip(Base):
     """A setup step the show office said does not apply to this show (migration
     154). Counted only while the step is still empty -- that is decided on read.
