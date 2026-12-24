@@ -3,14 +3,14 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import JudgeCertificationsInput from '@/components/JudgeCertificationsInput';
+import JudgeListsInput from '@/components/JudgeListsInput';
 import {
   EMPTY_JUDGE_DETAILS,
+  JUDGE_LISTS,
   JUDGE_LOCATION_FIELDS,
-  certificationLabel,
   judgeDetailsPayload,
-  judgeDetailsProblem,
   judgeDetailsToForm,
+  judgeListText,
   judgeLocation,
   type JudgeDetails,
 } from '@/lib/judge-details';
@@ -56,6 +56,8 @@ const PAGE_SIZE = 50;
 
 const inputStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--background)' } as const;
 const labelStyle = { color: 'var(--text-deep)' } as const;
+/** The look of `FieldRow`'s label and this page's boxes. */
+const listLook = { nameClass: 'uppercase tracking-wide', boxClass: 'py-2 bg-[var(--background)]' };
 
 const emptyForm = { first_name: '', last_name: '', email: '', phone: '', ...EMPTY_JUDGE_DETAILS, association_ids: [] as string[] };
 type FormState = typeof emptyForm;
@@ -221,11 +223,6 @@ export default function JudgesManager({ options, associations }: Props) {
 
   const handleCreate = async () => {
     if (!form.first_name.trim() || !form.last_name.trim()) return;
-    const problem = judgeDetailsProblem(form);
-    if (problem) {
-      setError(problem);
-      return;
-    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -259,7 +256,8 @@ export default function JudgesManager({ options, associations }: Props) {
     setNotice(null);
     setAccountFor(null);
     hold(judge);
-    setEditingId(judge.id);
+    // Filled, then opened: a judge it can't read, from an older backend, must
+    // not open it blank to be saved over them.
     setEditForm({
       first_name: judge.first_name,
       last_name: judge.last_name,
@@ -268,15 +266,11 @@ export default function JudgesManager({ options, associations }: Props) {
       ...judgeDetailsToForm(judge),
       association_ids: judge.associations.map((a) => a.id),
     });
+    setEditingId(judge.id);
   };
 
   const handleSaveEdit = async (judge: Judge) => {
     if (!editForm.first_name.trim() || !editForm.last_name.trim()) return;
-    const problem = judgeDetailsProblem(editForm);
-    if (problem) {
-      setError(problem);
-      return;
-    }
     setBusy(true);
     setError(null);
     const res = await fetch(`/api/judges/${judge.id}`, {
@@ -444,10 +438,10 @@ export default function JudgesManager({ options, associations }: Props) {
                 </FieldRow>
               ))}
             </div>
-            <JudgeCertificationsInput
-              nameClass="uppercase tracking-wide"
-              value={form.certifications}
-              onChange={(certifications) => setForm((p) => ({ ...p, certifications }))}
+            <JudgeListsInput
+              {...listLook}
+              value={form}
+              onChange={(changed) => setForm((p) => ({ ...p, ...changed }))}
             />
             <FieldRow
               label="Carded with"
@@ -614,10 +608,10 @@ export default function JudgesManager({ options, associations }: Props) {
                         </FieldRow>
                       ))}
                     </div>
-                    <JudgeCertificationsInput
-                      nameClass="uppercase tracking-wide"
-                      value={editForm.certifications}
-                      onChange={(certifications) => setEditForm((p) => ({ ...p, certifications }))}
+                    <JudgeListsInput
+                      {...listLook}
+                      value={editForm}
+                      onChange={(changed) => setEditForm((p) => ({ ...p, ...changed }))}
                     />
                     <FieldRow label="Carded with" htmlFor={`edit-cards-${judge.id}`}>
                       <div id={`edit-cards-${judge.id}`}>
@@ -669,16 +663,12 @@ export default function JudgesManager({ options, associations }: Props) {
                           <dt className="inline text-xs uppercase tracking-wide mr-1" style={{ color: 'var(--muted)' }}>Location:</dt>
                           <dd className="inline">{judgeLocation(judge) || <span style={{ color: 'var(--muted)' }}>&mdash;</span>}</dd>
                         </div>
-                        <div className="sm:col-span-2">
-                          <dt className="inline text-xs uppercase tracking-wide mr-1" style={{ color: 'var(--muted)' }}>Type and certification:</dt>
-                          <dd className="inline">
-                            {judge.certifications.length > 0 ? (
-                              judge.certifications.map(certificationLabel).join(' · ')
-                            ) : (
-                              <span style={{ color: 'var(--muted)' }}>&mdash;</span>
-                            )}
-                          </dd>
-                        </div>
+                        {JUDGE_LISTS.map(({ key, name }) => (
+                          <div key={key} className="sm:col-span-2">
+                            <dt className="inline text-xs uppercase tracking-wide mr-1" style={{ color: 'var(--muted)' }}>{name}:</dt>
+                            <dd className="inline">{judgeListText(judge, key) || <span style={{ color: 'var(--muted)' }}>&mdash;</span>}</dd>
+                          </div>
+                        ))}
                         <div title="What this app has on record — not a statement that the association has approved them.">
                           <dt className="inline text-xs uppercase tracking-wide mr-1" style={{ color: 'var(--muted)' }}>Carded with:</dt>
                           <dd className="inline">

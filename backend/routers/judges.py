@@ -22,9 +22,8 @@ from uuid import UUID
 
 from database import get_db
 from dependencies import require_admin, require_admin_or_show_admin, safe_uuid
-from models import Association, Judge, JudgeCertification, User
+from models import Association, Judge, JudgeCertification, JudgeType, User
 from schemas import (
-    JudgeCertificationIn,
     JudgeCreate,
     JudgeOut,
     JudgeSearchOptions,
@@ -56,7 +55,8 @@ async def _fetch(db: AsyncSession, judge_id: UUID) -> Judge:
         .where(Judge.id == judge_id)
         .options(
             selectinload(Judge.associations),
-            selectinload(Judge.certifications),
+            selectinload(Judge.type_rows),
+            selectinload(Judge.certification_rows),
             selectinload(Judge.user),
         )
         .execution_options(populate_existing=True)
@@ -64,25 +64,30 @@ async def _fetch(db: AsyncSession, judge_id: UUID) -> Judge:
     return result.scalar_one()
 
 
-def _certifications(
-    on_file: list[JudgeCertification], wanted: list[JudgeCertificationIn]
-) -> list[JudgeCertification]:
-    """The judge's lines as asked for, each once whatever its capitals. A line
-    already on file keeps its row: the unit of work inserts before it deletes,
-    so replacing one with its twin would trip the unique index."""
-
-    def key(line) -> tuple[str, str]:
-        return line.judge_type.lower(), (line.certification or "").lower()
-
-    rows = {key(line): line for line in on_file}
-    kept: dict[tuple[str, str], JudgeCertification] = {}
-    for line in wanted:
-        if key(line) in kept:
+def _rows(model, column: str, on_file: list, wanted: list[str]) -> list:
+    """One of a judge's lists as asked for, each entry once whatever its capitals.
+    One already on file keeps its row: the unit of work inserts before it
+    deletes, so replacing one with its twin would trip the unique index."""
+    rows = {getattr(row, column).lower(): row for row in on_file}
+    kept: dict = {}
+    for name in wanted:
+        if name.lower() in kept:
             continue
-        row = rows.get(key(line)) or JudgeCertification()
-        row.judge_type, row.certification = line.judge_type, line.certification
-        kept[key(line)] = row
+        row = rows.get(name.lower()) or model()
+        setattr(row, column, name)
+        kept[name.lower()] = row
     return list(kept.values())
+
+
+def _set_lists(judge: Judge, body: JudgeCreate | JudgeUpdate) -> None:
+    """The judge's types and their certifications, each on its own: a list the
+    request says nothing of is left alone."""
+    if body.judge_types is not None:
+        judge.type_rows = _rows(JudgeType, "judge_type", judge.type_rows, body.judge_types)
+    if body.certifications is not None:
+        judge.certification_rows = _rows(
+            JudgeCertification, "certification", judge.certification_rows, body.certifications
+        )
 
 
 def _identity_clause(first_name: str, last_name: str, email: str | None):
@@ -140,7 +145,8 @@ def _word_clause(word: str):
 
     found = [
         has(Judge.first_name, Judge.last_name, Judge.email, Judge.phone, Judge.city, Judge.state, Judge.country),
-        Judge.certifications.any(has(JudgeCertification.judge_type, JudgeCertification.certification)),
+        Judge.type_rows.any(has(JudgeType.judge_type)),
+        Judge.certification_rows.any(has(JudgeCertification.certification)),
         Judge.associations.any(has(Association.code, Association.name)),
         Judge.user.has(has(User.email)),
     ]
@@ -164,9 +170,7 @@ def _search_conditions(
     if association_id:
         conditions.append(Judge.associations.any(Association.id == association_id))
     if judge_type.strip():
-        conditions.append(
-            Judge.certifications.any(func.lower(JudgeCertification.judge_type) == judge_type.strip().lower())
-        )
+        conditions.append(Judge.type_rows.any(func.lower(JudgeType.judge_type) == judge_type.strip().lower()))
     if state.strip():
         conditions.append(func.lower(Judge.state) == state.strip().lower())
     if status:
@@ -219,7 +223,7 @@ async def judge_search_options(db: AsyncSession = Depends(get_db)):
     return {
         "total": total,
         "active": active,
-        "judge_types": await on_file(JudgeCertification.judge_type),
+        "judge_types": await on_file(JudgeType.judge_type),
         "states": await on_file(Judge.state),
     }
 
@@ -250,7 +254,7 @@ async def create_judge(
         created_by_user_id=safe_uuid(x_user_id),
     )
     judge.associations = await _load_associations(db, body.association_ids)
-    judge.certifications = _certifications([], body.certifications)
+    _set_lists(judge, body)
     db.add(judge)
     await db.commit()
     return await _fetch(db, judge.id)
@@ -267,6 +271,7 @@ async def update_judge(judge_id: UUID, body: JudgeUpdate, db: AsyncSession = Dep
 
     data = body.model_dump(exclude_unset=True)
     association_ids = data.pop("association_ids", None)
+    data.pop("judge_types", None)
     data.pop("certifications", None)
     for key, value in data.items():
         setattr(judge, key, value.strip() or None if isinstance(value, str) else value)
@@ -284,8 +289,7 @@ async def update_judge(judge_id: UUID, body: JudgeUpdate, db: AsyncSession = Dep
 
     if association_ids is not None:
         judge.associations = await _load_associations(db, association_ids)
-    if body.certifications is not None:
-        judge.certifications = _certifications(judge.certifications, body.certifications)
+    _set_lists(judge, body)
     await db.commit()
     return await _fetch(db, judge_id)
 

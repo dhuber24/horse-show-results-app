@@ -1,26 +1,22 @@
-/** What a judges' directory prints beside a judge's name, email and phone
- *  (migration 241). A judge has as many types and certifications as the
- *  directory lists, in their association's own words; who they are carded
- *  with is `associations`. */
-export interface JudgeCertification {
-  judge_type: string;
-  certification: string | null;
-}
-
+/** What a judges' directory prints beside a judge's name, email and phone. A
+ *  judge has any number of types and of certifications, in their association's
+ *  own words: two lists, neither needing the other (migration 242). Who they
+ *  are carded with is `associations`. */
 export interface JudgeDetails {
   city: string | null;
   state: string | null;
   country: string | null;
-  certifications: JudgeCertification[];
+  judge_types: string[];
+  certifications: string[];
 }
 
-export type CertificationForm = { judge_type: string; certification: string };
-
+/** The same as a form holds it: a box each, and an empty box is ''. */
 export type JudgeDetailsForm = {
   city: string;
   state: string;
   country: string;
-  certifications: CertificationForm[];
+  judge_types: string[];
+  certifications: string[];
 };
 
 /** `max` matches `JudgeCreate`. */
@@ -30,54 +26,76 @@ export const JUDGE_LOCATION_FIELDS: { key: 'city' | 'state' | 'country'; label: 
   { key: 'country', label: 'Country', max: 100 },
 ];
 
-/** One empty line, so there is a Type and a Certification box to type in. */
+type JudgeList = 'judge_types' | 'certifications';
+
+/** The two lists, as every screen names them. `max` matches `JudgeCreate`; the
+ *  examples are AQHA's words, and the boxes take any association's. */
+export const JUDGE_LISTS: {
+  key: JudgeList;
+  name: string;
+  one: string;
+  example: string;
+  help: string;
+  max: number;
+}[] = [
+  {
+    key: 'judge_types',
+    name: 'Types',
+    one: 'Type',
+    example: 'e.g. Specialized',
+    help: 'All-around, Specialized, Versatility Ranch Horse, International or Progressive, for example.',
+    max: 100,
+  },
+  {
+    key: 'certifications',
+    name: 'Certifications',
+    one: 'Certification',
+    example: 'e.g. Reining',
+    help: 'Reining, Cutting or Western Dressage R, for example, or a club card such as NSBA or NRHA.',
+    max: 200,
+  },
+];
+
+/** One empty box in each list, so there is one to type in. */
 export const EMPTY_JUDGE_DETAILS: JudgeDetailsForm = {
   city: '',
   state: '',
   country: '',
-  certifications: [{ judge_type: '', certification: '' }],
+  judge_types: [''],
+  certifications: [''],
 };
 
 export function judgeDetailsToForm(judge: JudgeDetails): JudgeDetailsForm {
+  const boxes = (list: string[]) => (list.length > 0 ? list : ['']);
   return {
     city: judge.city ?? '',
     state: judge.state ?? '',
     country: judge.country ?? '',
-    certifications:
-      judge.certifications.length > 0
-        ? judge.certifications.map((c) => ({ judge_type: c.judge_type, certification: c.certification ?? '' }))
-        : EMPTY_JUDGE_DETAILS.certifications,
+    judge_types: boxes(judge.judge_types),
+    certifications: boxes(judge.certifications),
   };
 }
 
-/** What the API is sent: trimmed, a blank box is null, and a line with
- *  nothing in it is left out. */
+/** What the API is sent: trimmed, a blank box is null, and an empty one in a
+ *  list is left out. */
 export function judgeDetailsPayload(form: JudgeDetailsForm): JudgeDetails {
+  const typed = (boxes: string[]) => boxes.map((text) => text.trim()).filter(Boolean);
   return {
     city: form.city.trim() || null,
     state: form.state.trim() || null,
     country: form.country.trim() || null,
-    certifications: form.certifications
-      .map((c) => ({ judge_type: c.judge_type.trim(), certification: c.certification.trim() || null }))
-      .filter((c) => c.judge_type || c.certification),
+    judge_types: typed(form.judge_types),
+    certifications: typed(form.certifications),
   };
 }
 
-/** Why the form can't be saved yet, or null. */
-export function judgeDetailsProblem(form: JudgeDetailsForm): string | null {
-  return judgeDetailsPayload(form).certifications.some((c) => !c.judge_type)
-    ? 'Give each certification a type.'
-    : null;
+/** "NSBA · Reining" -- one of the lists as a screen prints it. An older backend
+ *  sends no types, and pairs for certifications: those print as nothing. */
+export function judgeListText(judge: JudgeDetails, list: JudgeList): string {
+  return (judge[list] ?? []).filter((text) => typeof text === 'string').join(' · ');
 }
 
 /** "Ocala, FL, US" -- whichever parts are on file. */
 export function judgeLocation(judge: Pick<JudgeDetails, 'city' | 'state' | 'country'>): string {
   return [judge.city, judge.state, judge.country].filter(Boolean).join(', ');
-}
-
-/** "Specialized: Reining", or the type alone -- also where the directory
- *  repeats it, as in "Versatility Ranch Horse / Versatility Ranch Horse". */
-export function certificationLabel(c: JudgeCertification): string {
-  const covers = c.certification ?? '';
-  return !covers || covers.toLowerCase() === c.judge_type.toLowerCase() ? c.judge_type : `${c.judge_type}: ${covers}`;
 }

@@ -1,52 +1,54 @@
 import { describe, expect, it } from '@jest/globals';
 import {
   EMPTY_JUDGE_DETAILS,
-  certificationLabel,
   judgeDetailsPayload,
-  judgeDetailsProblem,
   judgeDetailsToForm,
+  judgeListText,
   judgeLocation,
+  type JudgeDetails,
 } from './judge-details';
 
 describe('judge details', () => {
-  it('sends a blank box as null and leaves out a blank line', () => {
+  it('sends a blank box as null and leaves an empty one out of its list', () => {
     expect(judgeDetailsPayload({ ...EMPTY_JUDGE_DETAILS, city: ' Ocala ' })).toEqual({
       city: 'Ocala',
       state: null,
       country: null,
+      judge_types: [],
       certifications: [],
     });
   });
 
-  it('survives an edit that changes nothing, every certification with it', () => {
-    const judge = {
-      city: 'Ocala',
-      state: 'FL',
-      country: null,
-      certifications: [
-        { judge_type: 'All-around', certification: null },
-        { judge_type: 'Specialized', certification: 'Reining' },
-      ],
-    };
-    expect(judgeDetailsPayload(judgeDetailsToForm(judge))).toEqual(judge);
+  it('sends either list without the other', () => {
+    expect(judgeDetailsPayload({ ...EMPTY_JUDGE_DETAILS, judge_types: [' All-around ', ''] })).toMatchObject({
+      judge_types: ['All-around'],
+      certifications: [],
+    });
+    expect(judgeDetailsPayload({ ...EMPTY_JUDGE_DETAILS, certifications: ['', 'Reining'] })).toMatchObject({
+      judge_types: [],
+      certifications: ['Reining'],
+    });
   });
 
-  it('asks for a type where only the certification was typed', () => {
-    const line = { judge_type: ' ', certification: 'Reining' };
-    expect(judgeDetailsProblem({ ...EMPTY_JUDGE_DETAILS, certifications: [line] })).not.toBeNull();
-    expect(judgeDetailsProblem(EMPTY_JUDGE_DETAILS)).toBeNull();
+  it('survives an edit that changes nothing, whatever is on file', () => {
+    const judge = { city: 'Ocala', state: 'FL', country: null, judge_types: ['All-around'], certifications: ['NSBA', 'Reining'] };
+    expect(judgeDetailsPayload(judgeDetailsToForm(judge))).toEqual(judge);
+    const bare = { city: null, state: null, country: null, judge_types: [], certifications: [] };
+    expect(judgeDetailsPayload(judgeDetailsToForm(bare))).toEqual(bare);
+  });
+
+  it('prints a list, and nothing for what an older backend sends', () => {
+    const judge = { city: null, state: null, country: null, judge_types: ['All-around'], certifications: ['NSBA', 'Reining'] };
+    expect(judgeListText(judge, 'judge_types')).toBe('All-around');
+    expect(judgeListText(judge, 'certifications')).toBe('NSBA · Reining');
+    // The website and the API deploy apart, so a page can be the newer of the two.
+    const older = { certifications: [{ judge_type: 'All-around', certification: 'NSBA' }] } as unknown as JudgeDetails;
+    expect(judgeListText(older, 'judge_types')).toBe('');
+    expect(judgeListText(older, 'certifications')).toBe('');
   });
 
   it('prints only the parts of the location on file', () => {
     expect(judgeLocation({ city: 'Calgary', state: null, country: 'Canada' })).toBe('Calgary, Canada');
     expect(judgeLocation({ city: null, state: null, country: null })).toBe('');
-  });
-
-  it('prints a type the directory repeats once', () => {
-    expect(certificationLabel({ judge_type: 'Specialized', certification: 'Reining' })).toBe('Specialized: Reining');
-    expect(certificationLabel({ judge_type: 'All-around', certification: null })).toBe('All-around');
-    expect(
-      certificationLabel({ judge_type: 'Versatility Ranch Horse', certification: 'Versatility Ranch Horse' }),
-    ).toBe('Versatility Ranch Horse');
   });
 });

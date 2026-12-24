@@ -226,7 +226,8 @@ def _judge():
         city="Ocala",
         state="FL",
         country="US",
-        certifications=[SimpleNamespace(judge_type="Specialized", certification="Reining")],
+        judge_types=["Specialized"],
+        certifications=["Reining"],
         is_active=True,
         associations=[],
         user_id=uuid4(),
@@ -245,7 +246,7 @@ def test_any_office_reads_a_judges_contact_details_but_not_their_login(role):
     answer = _judges(role, _judge())[0]
     assert answer.email == "pat@example.com" and answer.phone == "555-0100"
     assert (answer.city, answer.state, answer.country) == ("Ocala", "FL", "US")
-    assert [(c.judge_type, c.certification) for c in answer.certifications] == [("Specialized", "Reining")]
+    assert (answer.judge_types, answer.certifications) == (["Specialized"], ["Reining"])
     assert answer.user_id is None and answer.user_email is None
 
 
@@ -268,7 +269,7 @@ def test_the_office_reads_the_contact_details_of_a_judge_on_its_show(role, monke
     )
     assert answer[0]["email"] == "pat@example.com" and answer[0]["phone"] == "555-0100"
     assert (answer[0]["city"], answer[0]["state"], answer[0]["country"]) == ("Ocala", "FL", "US")
-    assert answer[0]["certifications"] == [{"judge_type": "Specialized", "certification": "Reining"}]
+    assert (answer[0]["judge_types"], answer[0]["certifications"]) == (["Specialized"], ["Reining"])
     assert "user_email" not in answer[0]
 
 

@@ -71,3 +71,13 @@ def test_a_phone_number_is_found_however_it_is_punctuated():
 
 def test_a_wildcard_is_only_a_character():
     assert "a/%%b" in _sql(q="a%b")
+
+
+def test_a_word_is_looked_for_in_types_and_certifications_alike():
+    sql = _sql(q="reining")
+    assert "judge_types" in sql and "judge_certifications" in sql
+
+
+def test_the_type_filter_reads_types_alone():
+    sql = _sql(judge_type="Specialized")
+    assert "judge_types" in sql and "judge_certifications" not in sql

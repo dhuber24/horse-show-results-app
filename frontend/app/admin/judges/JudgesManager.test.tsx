@@ -22,10 +22,8 @@ const PAT: Judge = {
   city: 'Ocala',
   state: 'FL',
   country: 'US',
-  certifications: [
-    { judge_type: 'All-around', certification: 'NSBA' },
-    { judge_type: 'Specialized', certification: 'Reining' },
-  ],
+  judge_types: ['All-around', 'Specialized'],
+  certifications: ['NSBA', 'Reining'],
   is_active: true,
   associations: [],
   user_id: null,
@@ -66,12 +64,13 @@ const choose = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 
 describe('JudgesManager', () => {
-  it('prints where a judge is based, their type and certification', async () => {
+  it('prints where a judge is based, their types and their certifications', async () => {
     serve([PAT]);
     show();
     search('pat');
     await screen.findByText('Ocala, FL, US');
-    expect(screen.queryByText('All-around: NSBA · Specialized: Reining')).not.toBeNull();
+    expect(screen.queryByText('All-around · Specialized')).not.toBeNull();
+    expect(screen.queryByText('NSBA · Reining')).not.toBeNull();
   });
 
   it('sends every directory field for a new judge', async () => {
@@ -85,11 +84,12 @@ describe('JudgesManager', () => {
       ['State', 'FL'],
       ['Country', 'US'],
       ['Type 1', 'All-around'],
-      ['Certification 1', 'NSBA'],
       ['Type 2', 'Specialized'],
+      ['Certification 1', 'NSBA'],
       ['Certification 2', 'Reining'],
     ];
     fireEvent.click(screen.getByText('+ Add a type'));
+    fireEvent.click(screen.getByText('+ Add a certification'));
     for (const [label, value] of typed) fireEvent.change(screen.getByLabelText(label), { target: { value } });
     fireEvent.click(screen.getByText('Add Judge'));
     await waitFor(() => expect(screen.queryByText('Ocala, FL, US')).not.toBeNull());
@@ -97,20 +97,47 @@ describe('JudgesManager', () => {
       city: 'Ocala',
       state: 'FL',
       country: 'US',
+      judge_types: PAT.judge_types,
       certifications: PAT.certifications,
     });
   });
 
-  it('keeps the other certifications when one is removed', async () => {
-    const left = [{ judge_type: 'Specialized', certification: 'Reining' }];
-    const { sent } = serve([PAT], { ...PAT, certifications: left });
+  it.each([
+    ['a type with no certification', 'Type 1', { judge_types: ['Progressive'], certifications: [] }],
+    ['a certification with no type', 'Certification 1', { judge_types: [], certifications: ['Progressive'] }],
+  ])('saves %s', async (_what, box, lists) => {
+    const { sent } = serve([]);
+    show();
+    fireEvent.click(screen.getByText('Add Judge'));
+    for (const [label, value] of [['First name *', 'Pat'], ['Last name *', 'Lane'], [box, 'Progressive']]) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    fireEvent.click(screen.getByText('Add Judge'));
+    await screen.findByText('Pat Lane');
+    expect(sent()).toMatchObject(lists);
+  });
+
+  it('adds a box to one list and not the other', () => {
+    show();
+    fireEvent.click(screen.getByText('Add Judge'));
+    fireEvent.click(screen.getByText('+ Add a type'));
+    expect(screen.queryByLabelText('Type 2')).not.toBeNull();
+    expect(screen.queryByLabelText('Certification 2')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Remove type 2'));
+    fireEvent.click(screen.getByText('+ Add a certification'));
+    expect(screen.queryByLabelText('Type 2')).toBeNull();
+    expect(screen.queryByLabelText('Certification 2')).not.toBeNull();
+  });
+
+  it('leaves the types alone when a certification is removed', async () => {
+    const { sent } = serve([PAT], { ...PAT, certifications: ['Reining'] });
     show();
     search('pat');
     fireEvent.click(await screen.findByText('Edit'));
-    fireEvent.click(screen.getByLabelText('Remove line 1'));
+    fireEvent.click(screen.getByLabelText('Remove certification 1'));
     fireEvent.click(screen.getByText('Save'));
-    await waitFor(() => expect(screen.queryByText('Specialized: Reining')).not.toBeNull());
-    expect(sent()).toMatchObject({ city: 'Ocala', state: 'FL', certifications: left });
+    await waitFor(() => expect(screen.queryByText('Reining')).not.toBeNull());
+    expect(sent()).toMatchObject({ city: 'Ocala', state: 'FL', judge_types: PAT.judge_types, certifications: ['Reining'] });
   });
 
   it('leaves a judge just retired on screen, and asks for the counts again', async () => {
@@ -124,16 +151,15 @@ describe('JudgesManager', () => {
     expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it('names the type and certification boxes on screen, with an example in each', () => {
+  it('names both lists on screen, with an example in each box', () => {
     show();
     fireEvent.click(screen.getByText('Add Judge'));
-    for (const [name, example] of [
-      ['Type', 'e.g. Specialized'],
-      ['Certification', 'e.g. Reining'],
+    for (const [name, box, example] of [
+      ['Types', 'Type 1', 'e.g. Specialized'],
+      ['Certifications', 'Certification 1', 'e.g. Reining'],
     ]) {
       expect(screen.queryByText(name)).not.toBeNull();
-      expect(screen.getByLabelText(name)).toBe(screen.getByLabelText(`${name} 1`));
-      expect(screen.getByLabelText(name).getAttribute('placeholder')).toBe(example);
+      expect(screen.getByLabelText(box).getAttribute('placeholder')).toBe(example);
     }
   });
 
@@ -143,23 +169,12 @@ describe('JudgesManager', () => {
     search('pat');
     fireEvent.click(await screen.findByText('Edit'));
     expect(screen.queryByDisplayValue('Reining')).not.toBeNull();
-    expect(screen.queryByText('Type')).not.toBeNull();
-    expect(screen.queryByText('Certification')).not.toBeNull();
-  });
-
-  it('will not save a certification with no type', async () => {
-    const { sent } = serve([PAT]);
-    show();
-    search('pat');
-    fireEvent.click(await screen.findByText('Edit'));
-    fireEvent.change(screen.getByLabelText('Type 1'), { target: { value: '' } });
-    fireEvent.click(screen.getByText('Save'));
-    expect(screen.queryByText('Give each certification a type.')).not.toBeNull();
-    expect(sent()).toBeUndefined();
+    expect(screen.queryByText('Types')).not.toBeNull();
+    expect(screen.queryByText('Certifications')).not.toBeNull();
   });
 
   describe('search', () => {
-    const LEE: Judge = { ...PAT, id: 'lee', first_name: 'Lee', last_name: 'Moss', email: 'lee@example.com', certifications: [] };
+    const LEE: Judge = { ...PAT, id: 'lee', first_name: 'Lee', last_name: 'Moss', email: 'lee@example.com', judge_types: [], certifications: [] };
 
     it('reads no judge until something is asked for, and none once it is cleared', async () => {
       const { fetchMock } = serve([PAT]);

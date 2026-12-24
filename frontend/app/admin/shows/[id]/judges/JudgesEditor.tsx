@@ -3,13 +3,13 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '../setup/_lib/StepAutosave';
-import JudgeCertificationsInput from '@/components/JudgeCertificationsInput';
+import JudgeListsInput from '@/components/JudgeListsInput';
 import {
   EMPTY_JUDGE_DETAILS,
+  JUDGE_LISTS,
   JUDGE_LOCATION_FIELDS,
-  certificationLabel,
   judgeDetailsPayload,
-  judgeDetailsProblem,
+  judgeListText,
   judgeLocation,
   type JudgeDetails,
 } from '@/lib/judge-details';
@@ -89,6 +89,15 @@ function AssociationBadges({ associations }: { associations: JudgeAssociation[] 
   );
 }
 
+/** "Types: All-around" and "Certifications: NSBA · Reining", whichever are on
+ *  file. Named, since neither says which it is. */
+function TypesAndCertifications({ judge }: { judge: JudgeDetails }) {
+  return JUDGE_LISTS.map(({ key, name }) => {
+    const text = judgeListText(judge, key);
+    return text && <span key={key}>{`${name}: ${text}`}</span>;
+  });
+}
+
 export default function JudgesEditor({
   showId,
   initialJudges,
@@ -123,7 +132,7 @@ export default function JudgesEditor({
       newJudge.email,
       newJudge.phone,
       ...JUDGE_LOCATION_FIELDS.map((field) => newJudge[field.key]),
-      ...newJudge.certifications.flatMap((c) => [c.judge_type, c.certification]),
+      ...JUDGE_LISTS.flatMap((list) => newJudge[list.key]),
     ].some((typed) => typed.trim());
   const newJudgeNamed = () =>
     showNewJudgeForm && Boolean(newJudge.first_name.trim() && newJudge.last_name.trim());
@@ -203,9 +212,7 @@ export default function JudgesEditor({
    *  added; false with the reason on screen. */
   async function handleCreateAndAdd(e?: React.FormEvent): Promise<boolean> {
     e?.preventDefault();
-    const problem = judgeDetailsProblem(newJudge);
-    setError(problem);
-    if (problem) return false;
+    setError(null);
     setSaving(true);
     try {
       const res = await fetch('/api/judges', {
@@ -298,9 +305,7 @@ export default function JudgesEditor({
                     {judge.email && <span>{judge.email}</span>}
                     {judge.phone && <span>{judge.phone}</span>}
                     {judgeLocation(judge) && <span>{judgeLocation(judge)}</span>}
-                    {judge.certifications.length > 0 && (
-                      <span>{judge.certifications.map(certificationLabel).join(' · ')}</span>
-                    )}
+                    <TypesAndCertifications judge={judge} />
                   </div>
                 </div>
                 <span className="flex items-center gap-3 shrink-0">
@@ -406,9 +411,7 @@ export default function JudgesEditor({
                 <span>{picked.email || 'No email on file'}</span>
                 <span>{picked.phone || 'No phone on file'}</span>
                 {judgeLocation(picked) && <span>{judgeLocation(picked)}</span>}
-                {picked.certifications.length > 0 && (
-                  <span>{picked.certifications.map(certificationLabel).join(' · ')}</span>
-                )}
+                <TypesAndCertifications judge={picked} />
               </div>
             </div>
           )}
@@ -532,9 +535,10 @@ export default function JudgesEditor({
             ))}
           </div>
 
-          <JudgeCertificationsInput
-            value={newJudge.certifications}
-            onChange={(certifications) => setNewJudge((f) => ({ ...f, certifications }))}
+          <JudgeListsInput
+            boxClass="py-1.5"
+            value={newJudge}
+            onChange={(changed) => setNewJudge((f) => ({ ...f, ...changed }))}
           />
 
           {associations.length > 0 && (

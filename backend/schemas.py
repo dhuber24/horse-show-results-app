@@ -1,6 +1,15 @@
-from pydantic import AliasChoices, BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    EmailStr,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy import inspect as sa_inspect
-from typing import Optional, Any, Literal
+from typing import Annotated, Optional, Any, Literal
 from datetime import date, datetime, time
 from uuid import UUID
 
@@ -1476,26 +1485,10 @@ class JudgeAssociationOut(BaseModel):
         from_attributes = True
 
 
-class JudgeCertificationIn(BaseModel):
-    """One line of a judge's directory listing (migration 241)."""
-    judge_type: str = Field(min_length=1, max_length=100)
-    certification: Optional[str] = Field(default=None, max_length=200)
-
-    @field_validator("judge_type", "certification")
-    @classmethod
-    def _trimmed(cls, value: Optional[str], info) -> Optional[str]:
-        value = (value or "").strip() or None
-        if value is None and info.field_name == "judge_type":
-            raise ValueError("Give each certification a type.")
-        return value
-
-
-class JudgeCertificationOut(BaseModel):
-    judge_type: str
-    certification: Optional[str] = None
-
-    class Config:
-        from_attributes = True
+# One of a judge's types, and one of their certifications, as their association
+# words it. Two lists, neither needing the other (migration 242).
+JudgeTypeName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+JudgeCertificationName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
 class JudgeCreate(BaseModel):
@@ -1506,7 +1499,8 @@ class JudgeCreate(BaseModel):
     city: Optional[str] = Field(default=None, max_length=100)
     state: Optional[str] = Field(default=None, max_length=50)
     country: Optional[str] = Field(default=None, max_length=100)
-    certifications: list[JudgeCertificationIn] = Field(default_factory=list, max_length=50)
+    judge_types: list[JudgeTypeName] = Field(default_factory=list, max_length=50)
+    certifications: list[JudgeCertificationName] = Field(default_factory=list, max_length=50)
     association_ids: list[UUID] = []
 
 
@@ -1518,8 +1512,9 @@ class JudgeUpdate(BaseModel):
     city: Optional[str] = Field(default=None, max_length=100)
     state: Optional[str] = Field(default=None, max_length=50)
     country: Optional[str] = Field(default=None, max_length=100)
-    # The whole list when sent; left alone when not.
-    certifications: Optional[list[JudgeCertificationIn]] = Field(default=None, max_length=50)
+    # Each the whole list when sent; left alone when not.
+    judge_types: Optional[list[JudgeTypeName]] = Field(default=None, max_length=50)
+    certifications: Optional[list[JudgeCertificationName]] = Field(default=None, max_length=50)
     association_ids: Optional[list[UUID]] = None
     is_active: Optional[bool] = None
 
@@ -1533,7 +1528,8 @@ class JudgeOut(BaseModel):
     city: Optional[str] = None
     state: Optional[str] = None
     country: Optional[str] = None
-    certifications: list[JudgeCertificationOut] = []
+    judge_types: list[str] = []
+    certifications: list[str] = []
     is_active: bool = True
     associations: list[JudgeAssociationOut] = []
     # The login, if this judge has one (migration 135). `user_email` is the
@@ -1614,7 +1610,8 @@ class ShowJudgeOut(BaseModel):
     city: Optional[str] = None
     state: Optional[str] = None
     country: Optional[str] = None
-    certifications: list[JudgeCertificationOut] = []
+    judge_types: list[str] = []
+    certifications: list[str] = []
     associations: list[JudgeAssociationOut] = []
     sort_order: Optional[int] = None
     created_at: datetime

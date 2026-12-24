@@ -3535,19 +3535,39 @@ class Judge(Base):
         lazy="selectin",
         order_by="Association.code",
     )
-    # What a directory lists them as (migration 241). Never who they are carded
-    # with: that is `associations`, which is what a per-judge fee counts by.
-    certifications = relationship(
-        "JudgeCertification",
+    # What a directory lists them as, and what they are certified in: two lists,
+    # neither needing the other (migration 242). Never who they are carded with:
+    # that is `associations`, which is what a per-judge fee counts by.
+    type_rows = relationship(
+        "JudgeType",
         lazy="selectin",
         cascade="all, delete-orphan",
         passive_deletes=True,
-        order_by="(JudgeCertification.judge_type, JudgeCertification.certification)",
+        order_by="JudgeType.judge_type",
+    )
+    certification_rows = relationship(
+        "JudgeCertification",
+        # A row without one was a type alone, from when the two were pairs
+        # (migration 241). `judge_types` holds it now.
+        primaryjoin="and_(Judge.id == JudgeCertification.judge_id, JudgeCertification.certification.isnot(None))",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="JudgeCertification.certification",
     )
     # Eager, like `associations`: the registry list renders the account beside
     # the judge, and an unloaded relationship in an async request is a
     # MissingGreenlet 500 rather than a missing column.
     user = relationship("User", lazy="selectin", foreign_keys=[user_id])
+
+    @property
+    def judge_types(self) -> "list[str]":
+        return [row.judge_type for row in self.type_rows]
+
+    @property
+    def certifications(self) -> "list[str]":
+        """Once each: the pairs of migration 241 could repeat one under two types."""
+        return list(dict.fromkeys(row.certification for row in self.certification_rows))
 
     @property
     def user_email(self) -> "str | None":
@@ -3557,15 +3577,26 @@ class Judge(Base):
         return self.user.email if self.user else None
 
 
-class JudgeCertification(Base):
-    """One line of a judge's directory listing (migration 241): a type and what
-    it covers -- "Specialized / Reining", "All-around / NSBA". A judge has as
-    many as the directory lists. Free text, as the association words it."""
-    __tablename__ = "judge_certifications"
+class JudgeType(Base):
+    """One of a judge's types -- "Specialized", "All-around" -- once whatever its
+    capitals (migration 242). Free text, as their association words it."""
+    __tablename__ = "judge_types"
 
     id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
     judge_id = Column(UUID(as_uuid=True), ForeignKey("judges.id", ondelete="CASCADE"), nullable=False)
     judge_type = Column(Text, nullable=False)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+
+class JudgeCertification(Base):
+    """One of a judge's certifications -- "Reining", "NSBA". Free text, as their
+    association words it, and apart from their types (migration 242). The table
+    still has the `judge_type` of migration 241's pairs, mapped by nothing and
+    waiting for 242's contract to drop it."""
+    __tablename__ = "judge_certifications"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    judge_id = Column(UUID(as_uuid=True), ForeignKey("judges.id", ondelete="CASCADE"), nullable=False)
     certification = Column(Text, nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
