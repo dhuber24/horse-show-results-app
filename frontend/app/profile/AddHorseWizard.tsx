@@ -45,13 +45,17 @@ type StepKey = 'owner' | 'horse' | 'trainer' | 'health' | 'registrations' | 'rev
  * has its trainer set from the owner's side.
  */
 const STEPS: { key: StepKey; label: string; optional?: boolean; ownerOnly?: boolean }[] = [
-  { key: 'owner', label: 'Owner' },
+  { key: 'owner', label: 'Owner & Breed' },
   { key: 'horse', label: 'Horse' },
   { key: 'trainer', label: 'Trainer', optional: true, ownerOnly: true },
   { key: 'health', label: 'Health', optional: true, ownerOnly: true },
   { key: 'registrations', label: 'Registrations', optional: true },
   { key: 'review', label: 'Review' },
 ];
+
+function stepsFor(mode: OwnerMode) {
+  return STEPS.filter((s) => !s.ownerOnly || mode === 'self');
+}
 
 /**
  * What `POST /exhibitors/{id}/created-horses` returns: the horse, plus the
@@ -122,9 +126,18 @@ type HorseDraft = {
   form: typeof emptyForm;
   owner: typeof emptyOwner;
   pendingRegs: PendingReg[];
-  stepIndex: number;
-  furthest: number;
+  /** Kept by name, not by number: which steps there are depends on the answers,
+   *  so a number can come back pointing at a different step. */
+  step: StepKey;
+  furthest: StepKey;
 };
+
+/** A step saved in a draft, by name; a draft from before 2026-12-24 holds its
+ *  number. The first step for anything else. */
+function savedStep(value: unknown, steps: { key: StepKey }[]): StepKey {
+  if (typeof value === 'number') return steps[value]?.key ?? 'owner';
+  return steps.find((s) => s.key === value)?.key ?? 'owner';
+}
 
 const draftKey = (exhibitorId: string) => `gaitdesk:add-horse:${exhibitorId}`;
 
@@ -132,17 +145,19 @@ function readDraft(exhibitorId: string): HorseDraft | null {
   try {
     const raw = window.localStorage.getItem(draftKey(exhibitorId));
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<HorseDraft>;
+    const parsed = JSON.parse(raw) as Partial<HorseDraft> & { stepIndex?: number };
     if (!parsed || typeof parsed !== 'object' || !parsed.form) return null;
+    const owner = { ...emptyOwner, ...(parsed.owner ?? {}) };
+    const steps = stepsFor(owner.mode);
     return {
       // Spread over the empty shapes rather than trusting what came back: a
       // draft written by an older build is missing whatever has been added
       // since, and `form.breed_ids.includes` on an undefined throws.
       form: { ...emptyForm, ...parsed.form },
-      owner: { ...emptyOwner, ...(parsed.owner ?? {}) },
+      owner,
       pendingRegs: Array.isArray(parsed.pendingRegs) ? parsed.pendingRegs : [],
-      stepIndex: typeof parsed.stepIndex === 'number' ? parsed.stepIndex : 0,
-      furthest: typeof parsed.furthest === 'number' ? parsed.furthest : 0,
+      step: savedStep(parsed.step ?? parsed.stepIndex, steps),
+      furthest: savedStep(parsed.furthest, steps),
     };
   } catch {
     return null;
@@ -311,6 +326,9 @@ export default function AddHorseWizard({
   const [rideMessage, setRideMessage] = useState<string | null>(null);
   const [manualEntry, setManualEntry] = useState(false);
   const [linkingId, setLinkingId] = useState<string | null>(null);
+  // A search result somebody else owns: adding it takes their say-so.
+  const [approvalNeeded, setApprovalNeeded] = useState<{ horseId: string; horseName: string; ownerName: string } | null>(null);
+  const [requestingApproval, setRequestingApproval] = useState(false);
 
   const [pendingRegs, setPendingRegs] = useState<PendingReg[]>([]);
   const [newReg, setNewReg] = useState(emptyNewReg);
@@ -328,6 +346,8 @@ export default function AddHorseWizard({
     approverName: string;
     url: string;
     emailSent: boolean | null;
+    /** Already on file and only asked for, rather than added just now. */
+    onFile?: boolean;
   } | null>(null);
 
 
@@ -344,8 +364,9 @@ export default function AddHorseWizard({
       setForm(initialName ? { ...saved.form, name: initialName } : saved.form);
       setOwner(saved.owner);
       setPendingRegs(saved.pendingRegs);
-      setStepIndex(saved.stepIndex);
-      setFurthest(saved.furthest);
+      const keys = stepsFor(saved.owner.mode).map((s) => s.key);
+      setStepIndex(keys.indexOf(saved.step));
+      setFurthest(keys.indexOf(saved.furthest));
       if (draftHasContent(saved)) setDraftRestored(true);
     }
     setDraftLoaded(true);
@@ -356,9 +377,11 @@ export default function AddHorseWizard({
   // is about to load.
   useEffect(() => {
     if (!draftLoaded) return;
-    if (createdHorseId) return;
-    writeDraft(exhibitorId, { form, owner, pendingRegs, stepIndex, furthest });
-  }, [draftLoaded, createdHorseId, exhibitorId, form, owner, pendingRegs, stepIndex, furthest]);
+    if (createdHorseId || pendingApproval) return;
+    const keys = stepsFor(owner.mode).map((s) => s.key);
+    const at = (index: number) => keys[Math.min(index, keys.length - 1)];
+    writeDraft(exhibitorId, { form, owner, pendingRegs, step: at(stepIndex), furthest: at(furthest) });
+  }, [draftLoaded, createdHorseId, pendingApproval, exhibitorId, form, owner, pendingRegs, stepIndex, furthest]);
 
   /** Throw the draft away and start from an empty form. */
   const discardDraft = () => {
@@ -396,17 +419,14 @@ export default function AddHorseWizard({
 
   // Ride mode drops the owner-only Health step, so the list — and every index
   // into it — depends on the answer given back on step 1.
-  const steps = useMemo(
-    () => STEPS.filter((s) => !s.ownerOnly || owner.mode === 'self'),
-    [owner.mode]
-  );
+  const steps = useMemo(() => stepsFor(owner.mode), [owner.mode]);
   const lastIndex = steps.length - 1;
   const safeIndex = Math.min(stepIndex, lastIndex);
   const step = steps[safeIndex];
   const isLast = safeIndex === lastIndex;
 
   const usedAssociationIds = new Set(pendingRegs.map((r) => r.association_id));
-  // A breed registry is offered only for a breed ticked on the Horse step
+  // A breed registry is offered only for a breed ticked on the first step
   // (`registrableAssociations`); clubs always. A number queued for a breed
   // since unticked is held until it is removed or the breed ticked again.
   const tickedBreeds = breeds.filter((b) => form.breed_ids.includes(b.id));
@@ -415,7 +435,7 @@ export default function AddHorseWizard({
   );
   const regsWithoutBreed = registrationsWithoutBreed(pendingRegs, tickedBreeds, associations);
 
-  // The registry the breeds ticked on the Horse step imply and that has no
+  // The registry the breeds ticked on the first step imply and that has no
   // number against it yet. Somebody who has just said "American Paint Horse"
   // should not have to find APHA again, two steps later, in a dropdown of every
   // body the app knows.
@@ -454,7 +474,7 @@ export default function AddHorseWizard({
     }
     if (key === 'horse' && !form.name.trim()) return 'Registered name is required.';
     if (key === 'registrations' && regsWithoutBreed.length > 0) {
-      return `${regsWithoutBreed.map((r) => r.association_code).join(', ')} is not a registry of a breed ticked on the Horse step. Tick the breed there, or remove the number.`;
+      return `${regsWithoutBreed.map((r) => r.association_code).join(', ')} is not a registry of a breed ticked on the Owner & Breed step. Tick the breed there, or remove the number.`;
     }
     if (key === 'health') {
       const incomplete = pendingDocs.find((d) => !d.document_type || !d.issue_date || !d.expiry_date);
@@ -512,6 +532,7 @@ export default function AddHorseWizard({
     setRideQuery('');
     setRideResults(null);
     setRideMessage(null);
+    setApprovalNeeded(null);
     setManualEntry(false);
   };
 
@@ -524,6 +545,7 @@ export default function AddHorseWizard({
     }
     setRideSearching(true);
     setRideMessage(null);
+    setApprovalNeeded(null);
     const res = await fetch(`/api/horses/search?q=${encodeURIComponent(term)}`);
     setRideSearching(false);
     if (!res.ok) {
@@ -538,6 +560,7 @@ export default function AddHorseWizard({
 
   const handleLinkExisting = async (horseId: string) => {
     setLinkingId(horseId);
+    setApprovalNeeded(null);
     const res = await fetch(`/api/exhibitors/${exhibitorId}/linked-horses`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -550,7 +573,42 @@ export default function AddHorseWizard({
       return;
     }
     const err = await res.json().catch(() => ({}));
-    setRideMessage(err.detail ?? 'Failed to add horse to your profile.');
+    const detail = err?.detail;
+    // The horse belongs to somebody: offer to ask them, as My Horses does.
+    if (detail?.code === 'OWNER_APPROVAL_REQUIRED') {
+      setApprovalNeeded({ horseId: detail.horse_id, horseName: detail.horse_name, ownerName: detail.owner_name });
+      setRideMessage(detail.message);
+      return;
+    }
+    setRideMessage(typeof detail === 'string' ? detail : 'Failed to add horse to your profile.');
+  };
+
+  const handleRequestApproval = async () => {
+    if (!approvalNeeded) return;
+    setRequestingApproval(true);
+    const res = await fetch('/api/horse-access-requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ horse_id: approvalNeeded.horseId, kind: 'link' }),
+    });
+    setRequestingApproval(false);
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setRideMessage(
+        typeof json?.detail === 'string' ? json.detail : json?.detail?.message || 'Could not send the request.',
+      );
+      return;
+    }
+    clearDraft(exhibitorId);
+    setRideMessage(null);
+    setPendingApproval({
+      horseName: approvalNeeded.horseName,
+      approverName: json.approver_name,
+      url: json.approval_url,
+      emailSent: json.email_sent ?? null,
+      onFile: true,
+    });
+    setApprovalNeeded(null);
   };
 
   const handleAddReg = async () => {
@@ -703,6 +761,7 @@ export default function AddHorseWizard({
     // but it doesn't reach this profile until they say yes. Stop here rather
     // than handing the caller a horse the list won't show.
     if (horse.pending_owner_approval) {
+      clearDraft(exhibitorId);
       setSaving(false);
       setPendingApproval({
         horseName: horse.name,
@@ -845,6 +904,21 @@ export default function AddHorseWizard({
 
               {rideMessage && <p className="text-xs" style={{ color: 'var(--accent)' }}>{rideMessage}</p>}
 
+              {approvalNeeded && (paths.isAdmin ? (
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                  The request has to come from this account: ask them to send it from their own My Horses.
+                </p>
+              ) : (
+                <button
+                  onClick={handleRequestApproval}
+                  disabled={requestingApproval}
+                  className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
+                  style={PRIMARY_BUTTON}
+                >
+                  {requestingApproval ? 'Sending…' : `Ask ${approvalNeeded.ownerName} for approval`}
+                </button>
+              ))}
+
               {rideResults && (
                 <button
                   onClick={() => {
@@ -881,6 +955,23 @@ export default function AddHorseWizard({
                   this horse, and it joins your list once they approve.
                 </p>
               </div>
+            </div>
+          )}
+
+          {/* Asked first (the owner, 2026-12-24): the breeds decide which
+              registries the rest of the wizard asks about. Not while the horse
+              is still being searched for, where it may turn out to be on file. */}
+          {(owner.mode === 'self' || manualEntry) && (
+            <div className="space-y-1 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+              <BreedCheckboxGroup
+                breeds={breeds}
+                selectedIds={form.breed_ids}
+                onChange={(breed_ids) => { setStepError(null); setForm((prev) => ({ ...prev, breed_ids })); }}
+                label="Horse’s breed"
+              />
+              <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                Tick every breed the horse is registered as.
+              </p>
             </div>
           )}
         </div>
@@ -924,9 +1015,6 @@ export default function AddHorseWizard({
             <div>
               <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Dam</label>
               <input name="dam_name" value={form.dam_name} onChange={handleChange} maxLength={200} placeholder="Registered name" className="w-full border rounded px-3 py-2 text-sm" style={{ borderColor: 'var(--border)' }} />
-            </div>
-            <div className="col-span-full">
-              <BreedCheckboxGroup breeds={breeds} selectedIds={form.breed_ids} onChange={(breed_ids) => setForm((prev) => ({ ...prev, breed_ids }))} />
             </div>
             <div>
               <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Color</label>
@@ -1063,8 +1151,8 @@ export default function AddHorseWizard({
                 {noBreedRegistry && (
                   <p className="text-xs" style={{ color: 'var(--warning)' }}>
                     {tickedBreeds.length === 0
-                      ? 'Tick the horse’s breed on the Horse step to add its registry number.'
-                      : 'None of the breeds ticked on the Horse step has a registry here.'}
+                      ? 'Tick the horse’s breed on the Owner & Breed step to add its registry number.'
+                      : 'None of the breeds ticked on the Owner & Breed step has a registry here.'}
                   </p>
                 )}
 
@@ -1192,7 +1280,7 @@ export default function AddHorseWizard({
       {pendingApproval && (
         <div className="space-y-2">
           <p className="text-sm" style={{ color: 'var(--foreground)' }}>
-            <strong>{pendingApproval.horseName}</strong> was added, and{' '}
+            <strong>{pendingApproval.horseName}</strong> {pendingApproval.onFile ? 'is already in GaitDesk' : 'was added'}, and{' '}
             {pendingApproval.approverName} has been asked to confirm you ride it. It
             joins your horses once they approve.
           </p>

@@ -102,6 +102,10 @@ class Association(Base):
         ),
         nullable=True,
     )
+    # GaitDesk's admin lets exhibitors upload its certificates to be read
+    # (migration 243). Ask `extraction.certificates.reads_now`, which knows
+    # whether a reader is built.
+    reads_certificates = Column(Boolean, nullable=False, server_default="false", default=False)
     # The body a saddle club belongs to -- WSCA (migration 193).
     member_of_association_id = Column(
         UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True
@@ -1965,11 +1969,55 @@ class HorseDocument(Base):
     file_size = Column(Integer, nullable=False)
     issue_date = Column(Date, nullable=True)
     expiry_date = Column(Date, nullable=True)
+    # Which registry a certificate is from (migration 243). NULL on health
+    # paperwork, and on certificates uploaded from the horse's own page.
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True)
     uploaded_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     horse = relationship("Horse", back_populates="documents")
     uploaded_by = relationship("User")
+
+
+class CertificateRead(Base):
+    """One breed certificate an exhibitor uploaded while adding a horse, and what
+    was read off it (migration 243). `extracted` is the read, `accepted` what the
+    horse was saved with. `horse_id` is NULL until Create Horse, which moves the
+    pages to the horse's documents -- see `backend/certificate_reads.py`."""
+    __tablename__ = "certificate_reads"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
+    exhibitor_id = Column(UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="CASCADE"), nullable=False)
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False)
+    horse_id = Column(UUID(as_uuid=True), ForeignKey("horses.id", ondelete="SET NULL"), nullable=True)
+    uploaded_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    status = Column(Text, nullable=False)
+    extracted = Column(JSONB(none_as_null=True), nullable=True)
+    accepted = Column(JSONB(none_as_null=True), nullable=True)
+    error_message = Column(Text, nullable=True)
+    model = Column(Text, nullable=True)
+    input_tokens = Column(Integer, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (Index("ix_certificate_reads_exhibitor_created", "exhibitor_id", "created_at"),)
+
+
+class CertificateReadFile(Base):
+    """A page of an uploaded certificate, until its horse exists (migration 243)."""
+    __tablename__ = "certificate_read_files"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
+    certificate_read_id = Column(
+        UUID(as_uuid=True), ForeignKey("certificate_reads.id", ondelete="CASCADE"), nullable=False
+    )
+    page_order = Column(Integer, nullable=False, server_default="0", default=0)
+    original_filename = Column(Text, nullable=False)
+    mime_type = Column(Text, nullable=False)
+    file_size = Column(Integer, nullable=False)
+    file_data = Column(LargeBinary, nullable=False)
+
+    __table_args__ = (Index("ix_certificate_read_files_read", "certificate_read_id"),)
 
 
 class ShowBillImport(Base):

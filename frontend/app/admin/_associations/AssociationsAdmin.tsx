@@ -73,6 +73,10 @@ export interface AdminAssociation {
   eligibility_name: string | null;
   /** The levels its classes ask, lowest first (AQHA's); empty for none. */
   class_levels: string[];
+  /** Exhibitors may upload its certificates to be read (migration 243). */
+  reads_certificates: boolean;
+  /** Whether a reader is built for it. Without one it cannot be switched on. */
+  has_certificate_reader: boolean;
   membership_types: ListRow[];
   cards: ListRow[];
 }
@@ -143,6 +147,7 @@ export function associationSummary(a: AdminAssociation): string {
   ];
   if (a.membership_term) parts.push(TERM_SUMMARY[a.membership_term]);
   if (!a.issues_member_numbers) parts.push('No member numbers');
+  if (a.reads_certificates) parts.push('Reads certificates');
   if (!a.is_active) parts.push('Not offered');
   return parts.join(' · ');
 }
@@ -437,12 +442,14 @@ function Details({ association: a, run, busy }: { association: AdminAssociation;
   const [name, setName] = useState(a.name);
   const [term, setTerm] = useState<string>(a.membership_term ?? '');
   const [numbers, setNumbers] = useState(a.issues_member_numbers);
+  const [reads, setReads] = useState(a.reads_certificates);
   const [error, setError] = useState<string | null>(null);
 
   const dirty =
     name.trim() !== a.name ||
     (term || null) !== a.membership_term ||
-    numbers !== a.issues_member_numbers;
+    numbers !== a.issues_member_numbers ||
+    reads !== a.reads_certificates;
 
   const save = async () => {
     setError(
@@ -450,9 +457,14 @@ function Details({ association: a, run, busy }: { association: AdminAssociation;
         name: name.trim(),
         membership_term: term || null,
         issues_member_numbers: numbers,
+        // Only when changed: switching it on is refused where no reader is
+        // built, which must not stop the name being saved.
+        ...(reads !== a.reads_certificates && { reads_certificates: reads }),
       }),
     );
   };
+  // One left on whose reader has since gone can still be switched off.
+  const canRead = a.has_certificate_reader || a.reads_certificates;
 
   return (
     <div className="space-y-3">
@@ -480,6 +492,20 @@ function Details({ association: a, run, busy }: { association: AdminAssociation;
           </span>
         </span>
       </label>
+      {a.association_type === 'breed' && (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" className="mt-1" checked={reads} disabled={!canRead}
+            onChange={(e) => setReads(e.target.checked)} />
+          <span>
+            Read certificates with AI
+            <span className="block text-xs" style={{ color: COLORS.muted }}>
+              {canRead
+                ? 'An exhibitor adding a horse can upload its certificate and have the details filled in. Unchecked, they enter them by hand.'
+                : `No reader for ${a.code} certificates yet. Exhibitors enter the details by hand.`}
+            </span>
+          </span>
+        </label>
+      )}
       <ErrorLine error={error} />
       <button type="button" className={PRIMARY} style={PRIMARY_STYLE} disabled={busy || !dirty || !name.trim()}
         onClick={save}>

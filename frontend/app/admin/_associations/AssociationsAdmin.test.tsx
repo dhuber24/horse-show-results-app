@@ -52,6 +52,7 @@ const APHA: AdminAssociation = {
   id: 'apha', code: 'APHA', name: 'American Paint Horse Association', association_type: 'breed',
   is_active: true, membership_term: 'from_purchase', issues_member_numbers: true,
   eligibility_name: 'Rider Card', class_levels: [],
+  reads_certificates: false, has_certificate_reader: true,
   membership_types: [
     row('individual', 'Individual', { kind: 'membership', rider_status: null, ends: null, held: 4 }),
     row('youth', 'Youth', { kind: 'membership', rider_status: null, ends: null }),
@@ -140,6 +141,33 @@ describe('the lines that say where an association stands', () => {
 });
 
 describe('the Breed Associations page', () => {
+  it('switches the reading of certificates on with the rest of the details', async () => {
+    open('memberships');
+    const box = screen.getByRole('checkbox', { name: /Read certificates with AI/ }) as HTMLInputElement;
+    expect([box.checked, box.disabled]).toEqual([false, false]);
+    fireEvent.click(box);
+    answer = { ...APHA, reads_certificates: true };
+    press('Save details');
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({
+      url: '/api/admin/associations/apha', method: 'PATCH', body: { reads_certificates: true },
+    });
+    expect(associationSummary(answer)).toContain('Reads certificates');
+  });
+
+  it('greys the switch out, and says why, where no reader is built', () => {
+    render(<AssociationsAdmin type="breed" initial={[{ ...APHA, has_certificate_reader: false }]} />);
+    press(/^APHA · American Paint Horse Association/);
+    expect((screen.getByRole('checkbox', { name: /Read certificates with AI/ }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(/No reader for APHA certificates yet/)).toBeTruthy();
+  });
+
+  it('asks a club nothing about certificates', () => {
+    render(<AssociationsAdmin type="club" initial={[{ ...APHA, association_type: 'club' }]} />);
+    press(/^APHA · American Paint Horse Association/);
+    expect(screen.queryByRole('checkbox', { name: /Read certificates/ })).toBeNull();
+  });
+
   it('opens on Memberships, each association folded, and opens one to its types alone', () => {
     render(<AssociationsAdmin type="breed" initial={[APHA]} />);
     expect(screen.getByRole('tab', { name: 'Memberships' }).getAttribute('aria-selected')).toBe('true');

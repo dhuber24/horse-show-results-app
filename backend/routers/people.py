@@ -10,6 +10,7 @@ from pydantic import BaseModel, EmailStr
 from datetime import date, datetime, timezone
 import bcrypt
 
+from certificate_reads import attach_to_horse, waiting_reads
 from database import get_db
 from dependencies import require_admin, require_authenticated, require_api_key, safe_uuid
 from routers.horse_access import approval_url, build_access_request, notify_request
@@ -2320,6 +2321,8 @@ async def create_horse_for_exhibitor(
         raise HTTPException(400, "Specify an owner: claim ownership, select an existing owner, or enter owner details.")
 
     claiming = resolved_owner_id == exhibitor_id
+    if body.certificate_read_ids and not claiming:
+        raise HTTPException(403, "Only a horse's owner can save its registration certificate.")
 
     # Somebody who can actually answer: an owner record with no user account
     # behind it — the standalone row the owner-details branch above just wrote —
@@ -2345,6 +2348,7 @@ async def create_horse_for_exhibitor(
 
     # Pre-validate every registration before inserting anything.
     await assert_registrations_available(body.registrations, db)
+    certificates = await waiting_reads(body.certificate_read_ids, exhibitor_id, db)
 
     horse = await build_horse_with_registrations(
         body,
@@ -2357,6 +2361,8 @@ async def create_horse_for_exhibitor(
         created_by_user_id=safe_uuid(user_id),
         db=db,
     )
+
+    await attach_to_horse(certificates, horse.id, safe_uuid(user_id), body, db)
 
     request = None
     if approver is not None:

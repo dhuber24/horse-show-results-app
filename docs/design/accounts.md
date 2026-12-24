@@ -122,3 +122,108 @@ New Show Secretary, Show Manager, Trainer, and Exhibitor registrations are curre
 - **A registration certificate is uploaded with no dates required** (`DATES_OPTIONAL_DOC_TYPES` in `components/HorseDocuments.tsx`, 2026-11-13): breed papers carry no issue or expiry date to copy, so both boxes are optional for `REGISTRATION`, and it uploads on an Upload button rather than by itself. Health paperwork still needs both. The backend never required either. The reader that used to suggest these values was removed in November 2026.
 - `document_extractions` (migrations 083, 084) is that reader's record of each read. Nothing maps, reads or writes it now. It stays until a migration drops it, and that migration has to come in a release after the code that stopped using it.
 - The add-a-horse wizard attaches a health document the moment it is chosen, and attaching is not saving. Its type and dates are entered on the attached row; nothing uploads until **Create Horse**, and the Review step lists each document's type and expiry because that press is the save. The Health step will not be left with an attached file missing its type or dates.
+
+## Certificate reader — steps 1 and 2 built, no reader yet
+
+**The owner's request, 2026-12-24.** An exhibitor adding a horse uploads its breed registration certificate, GaitDesk reads it, fills in the horse and asks only for what it could not read. It replaces nothing: typing the horse in works as it does today. Built in five steps, [below](#build-order): the switch and the storage are in, and every association is still entered by hand until its reader is.
+
+### The owner's decisions (2026-12-24)
+
+- **GaitDesk's admin turns the reader on or off for each breed association**, on the Breed Associations page. Off: that association's horses are entered by hand.
+- **Each association has its own reader**, because each prints its own certificate.
+- **The breed checkboxes move from the Horse step to the first step**, which then offers an upload for each breed ticked.
+- **A certificate that is read is also saved** to the exhibitor's profile.
+- **Whatever is missing or unreadable is asked for, and can be skipped** and entered later.
+- **AQHA and APHA only, to start.**
+- **Owners only.** Somebody who rides a horse they do not own types it in: only a horse's owner may add or open its documents.
+- **Free for every exhibitor**, not a paid feature.
+
+### What a reader is, and what it costs
+
+**A reader is instructions, not a trained model.** All of them call Claude. What each association has of its own is the description of its certificate, the fields it prints, the shape of its registration numbers and the names of its registration types.
+
+**That buys accuracy, not a lower price.** Most of a read's price is the photos and the answer. Leaving the other associations' instructions out saves under a cent a read. The Claude model used is what moves the price:
+
+| Model | One certificate, front and back | 1,000 certificates |
+|---|---|---|
+| Opus 5 (the show bill and pattern readers today) | about 9¢ | about $90 |
+| Opus 5.6 | about 7¢ | about $72 |
+| Sonnet 5.6 | about 4¢ | about $36 |
+| Haiku 5.5 | about 0.2¢ | about $2 |
+
+*An estimate, not a measurement: Anthropic's prices on 2026-12-24, two photos at 2000px (4,032 tokens each), 2,500 tokens of instructions, 1,500 of answer. Step 3 measures it.*
+
+**So each reader names its own model, chosen by test:** the cheapest that reads that association's samples correctly. One wrong digit in a registration number is another horse, so number, name and foaling date decide it. **With a couple of samples from each of AQHA and APHA, a test can rule a model out but not prove one**, so the first readers start on the more careful model where two agree on the samples, and move to a cheaper one once `certificate_reads` shows how often exhibitors correct what was read. Opus 5.6 requires Anthropic to keep requests for 30 days, which counts against it for a page with an owner's name and address on it.
+
+### The admin's switch
+
+- ***Read certificates with AI***, a checkbox among the association's details, off to start. Folded, the association's line adds *Reads certificates*.
+- **It can be ticked only where a reader has been built.** Otherwise it is greyed out: *No reader for PtHA certificates yet.* An association the admin adds has none until one is built.
+- **Switching it off takes effect at the next upload.** Horses and certificates already saved stay.
+- Not on the Clubs page: a club issues no breed certificate.
+
+### The wizard
+
+**Step 1 becomes *Owner & Breed*:** whose horse it is, then the breed checkboxes, then a line for each registry of a ticked breed:
+
+- **Reader on:** *Upload the certificate* or *Enter it by hand*. An upload takes a PDF or up to four photos, and asks for the front and the back.
+- **Reader off, or a breed with no registry here** (Arabian, Morgan): *You'll enter this one by hand.*
+- American Quarter Horse has two registries, AQHA and FQHR, so it can have two lines. `registrableAssociations` already gives the list.
+- A phone photo is shrunk before it is sent, as a judge's card is (`shrinkPhoto`), which also drops its location.
+
+**When the read finishes:**
+
+- **The number is already on file:** say so before anything else and offer that horse. It is added to their profile, or its owner is asked, as *Find a horse* does. No second record is made.
+- **It is another association's certificate, or not a certificate:** say which, and fill in nothing.
+- **Otherwise the Horse and Registrations steps are filled in.** A value the reader doubts is filled in too, with *Check this against the certificate* beside it. Nothing has to be accepted one by one.
+- **Two certificates for one horse** each give their own number and type. The first fills the shared details, and any difference is written beside the box: *The APHA certificate says 4/12/2019.*
+
+**A *Missing details* step follows, only when something is missing.** It shows just those boxes and why each is there: *Not on the page you uploaded* or *Couldn't be read*.
+
+- *Add another photo* reads the certificate again with the new page, before they type anything.
+- *Skip for now* leaves the rest blank. Review lists them as not entered, and the horse's page says *Still to add: sire, foaling date* until they are.
+- **The registered name cannot be skipped**, because a horse cannot be saved without one. A skipped registration number saves the certificate and adds no registration.
+
+**A read that fails** (an outage, a bad scan) says so, keeps the certificate and goes on to the empty boxes. The reader is never why somebody cannot add a horse.
+
+### What is read
+
+Registered name, registration number and type, sex, foaling date, sire, dam, color and pattern. **The owner's name and address, breeder, markings and photos are not asked for.**
+
+- **Each field says read, unreadable or not on the page**, which is what *Missing details* is built from.
+- **Color and pattern are two boxes here and often one line on paper.** "Bay Tobiano" is split, and matched to GaitDesk's own lists. A color with no match is left as missing, showing what was printed.
+- **Filly is Mare and Colt is Stallion.** Papers can predate a gelding, so sex is always marked to check.
+- **A number keeps its prefix.** ApHC's N, F and CN are part of it and say how the horse is registered.
+- Dates are checked again on the server, and a number the wrong shape for its registry is marked to check.
+
+### Data (migration 243)
+
+- `associations.reads_certificates`: the switch, off by default.
+- `certificate_reads`: one row per read: exhibitor, association, horse once created, what was read, what was saved, model and tokens. **Comparing read with saved shows which fields a reader gets wrong**, by association.
+- `certificate_read_files`: the pages, held until the horse exists (`backend/certificate_reads.py`).
+- `horse_documents.association_id`: which registry a certificate is from, so a horse with two shows *AQHA* and *APHA*.
+- **Adding only**, so it releases in one step. The old reader's `document_extractions` is not reused.
+
+**Create Horse saves the horse, its registrations and its certificates together**, so a horse never exists without the certificate it was read from. Pages never attached to a horse are deleted after 7 days, by a loop like `renewal_reminder_loop`.
+
+**20 reads a day per exhibitor**, counted from `certificate_reads`. A limit by address would not work: the backend sees every browser as the Next server.
+
+Code: `backend/extraction/certificates/`, whose `READERS` lists the readers built, one file per association, on `extraction/common.py`. Ask `reads_now(association)` whether an upload is offered: a reader built, the switch on, and `ANTHROPIC_API_KEY` set. The upload is `POST /exhibitors/{id}/certificates`, and Create Horse takes it by `certificate_read_ids`.
+
+### Where the certificate is seen
+
+On the horse's page, under Associations, where registration certificates are now. The owner, and the office of a show they sign up for, can open it, as today.
+
+### Build order
+
+1. **Built 2026-12-24: breeds move to the first step.** No AI. The Registrations step's wording follows, and a saved draft remembers its step by name rather than by number, since steps now come and go.
+2. **Built 2026-12-24: migration 243, the admin's switch, and saving certificates with the horse.** Every switch is greyed out until step 3.
+3. **The AQHA and APHA readers**, tested on real samples across the models above. Needs the samples.
+4. **The upload, the fill-in, *Missing details* and *Still to add*.** Checked in a browser at phone width.
+5. **ApHC, PtHA and FQHR**, if wanted, as samples arrive.
+
+It ships with every switch off, and each is turned on once its reader is checked on production.
+
+**Samples** go in `docs/sources/certificates/`, which git ignores: they carry people's names and addresses. Automated tests use made-up ones. Beyond the first couple, the useful ones are older designs (AQHA has redesigned its certificate and moved the photo to the back), poor phone photos and fronts alone.
+
+**Fixed along the way:** choosing a horse somebody else owns, in the wizard's *I ride this horse* search, put the refusal's object on the page as if it were text. It now offers to ask the owner, as My Horses does.

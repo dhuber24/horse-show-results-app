@@ -21,6 +21,7 @@ from association_lists import (
 from class_levels import level_names
 from database import get_db
 from dependencies import require_admin, require_authenticated
+from extraction.certificates import has_reader, reads_now
 from membership_cards import KIND_CARD, KIND_MEMBERSHIP, eligibility_name
 from membership_terms import numbers_members
 from models import Association, AssociationCard
@@ -84,6 +85,7 @@ async def list_associations(
             issues_member_numbers=numbers_members(row),
             eligibility_name=eligibility_name(row),
             class_levels=level_names(row.code),
+            reads_certificates=reads_now(row),
         )
         for row in (await db.execute(query)).scalars().all()
     ]
@@ -119,6 +121,8 @@ def _admin_view(association: Association, rows, held: dict) -> AssociationAdminO
         # As given, so the page's box is blank where nobody has named it.
         eligibility_name=association.eligibility_name,
         class_levels=level_names(association.code),
+        reads_certificates=bool(association.reads_certificates),
+        has_certificate_reader=has_reader(association.code),
         membership_types=[out(r) for r in mine if r.kind == KIND_MEMBERSHIP],
         cards=[out(r) for r in mine if r.kind == KIND_CARD],
     )
@@ -189,11 +193,14 @@ async def update_association(
     db: AsyncSession = Depends(get_db),
 ):
     """Its name, whether it is offered, how its memberships run (null: it
-    does not say), whether it numbers its members, and its own name for what
-    its riders hold (blank or null: Rider Card)."""
+    does not say), whether it numbers its members, its own name for what its
+    riders hold (blank or null: Rider Card), and whether its certificates are
+    read, which takes a reader built for it."""
     row = await db.get(Association, association_id)
     if not row:
         raise HTTPException(404, "Association not found")
+    if body.reads_certificates and not has_reader(row.code):
+        raise HTTPException(409, f"No reader for {row.code} certificates yet.")
     changes = body.model_dump(exclude_unset=True)
     if "eligibility_name" in changes:
         row.eligibility_name = clean_eligibility_name(changes.pop("eligibility_name"))

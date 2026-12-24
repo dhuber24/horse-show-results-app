@@ -50,6 +50,7 @@ from models import (
     ExhibitorHorse,
     ExhibitorRegistration,
     Association,
+    CertificateRead,
     Horse,
     HorseAccessRequest,
     JointMembershipRequest,
@@ -1032,6 +1033,12 @@ async def merge_exhibitors(
     await db.execute(
         update(ExhibitorDocument)
         .where(ExhibitorDocument.exhibitor_id == remove.id)
+        .values(exhibitor_id=keep.id)
+        .execution_options(synchronize_session=False)
+    )
+    await db.execute(
+        update(CertificateRead)
+        .where(CertificateRead.exhibitor_id == remove.id)
         .values(exhibitor_id=keep.id)
         .execution_options(synchronize_session=False)
     )

@@ -14,6 +14,7 @@ from sqlalchemy import text
 from database import AsyncSessionLocal, engine, Base
 from dependencies import INTERNAL_API_KEY
 from schema_drift import schema_drift
+from certificate_reads import clear_unused_loop
 from show_companies import renewal_reminder_loop
 import models  # noqa: F401 — ensure all models are registered before create_all
 from routers.shows import router as shows_router
@@ -28,6 +29,7 @@ from routers.breeds import router as breeds_router
 from routers.horse_colors import router as horse_colors_router
 from routers.horse_patterns import router as horse_patterns_router
 from routers.horse_documents import router as horse_documents_router
+from routers.certificate_reads import router as certificate_reads_router
 from routers.exhibitor_documents import router as exhibitor_documents_router
 from routers.entries import router as entries_router, coggins_audit_router
 from routers.results import router as results_router
@@ -118,8 +120,11 @@ async def lifespan(app: FastAPI):
     # Pro+ renewal reminders, a month before each year ends (migration 169).
     # Claimed row by row, so several workers running it send each one once.
     reminders = asyncio.create_task(renewal_reminder_loop(AsyncSessionLocal))
+    # Certificates uploaded for a horse nobody finished adding (migration 243).
+    certificates = asyncio.create_task(clear_unused_loop(AsyncSessionLocal))
     yield
     reminders.cancel()
+    certificates.cancel()
 
 
 limiter = Limiter(key_func=get_remote_address)
@@ -202,6 +207,7 @@ app.include_router(breeds_router)
 app.include_router(horse_colors_router)
 app.include_router(horse_patterns_router)
 app.include_router(horse_documents_router)
+app.include_router(certificate_reads_router)
 app.include_router(exhibitor_documents_router)
 app.include_router(exhibitors_router)
 app.include_router(entries_router)

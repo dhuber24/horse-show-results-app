@@ -3,9 +3,9 @@
  * wizard's Registrations step and for narrowing what a number may be filed
  * with.
  *
- * Somebody who has just ticked "American Paint Horse" on the Horse step should
- * not have to find APHA again in a dropdown of every association the app knows
- * two steps later — they have already said it.
+ * Somebody who has just ticked "American Paint Horse" on the wizard's first step
+ * should not have to find APHA again in a dropdown of every association the app
+ * knows a few steps later — they have already said it.
  *
  * **Matched on the name, because there is no link to read.** `breeds` carries a
  * name and a sort order and nothing else; it has no `association_id`, and

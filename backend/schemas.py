@@ -48,6 +48,8 @@ class AssociationUpdate(BaseModel):
     # Its own name for what its riders hold (migration 245): AQHA's Skill Level.
     # Sent blank or null, the name is taken off and reads Rider Card.
     eligibility_name: Optional[str] = Field(default=None, max_length=200)
+    # Whether exhibitors may upload its certificates to be read (migration 243).
+    reads_certificates: Optional[bool] = None
 
 
 class AssociationOut(BaseModel):
@@ -95,6 +97,9 @@ class AssociationListOut(AssociationOut):
     # The levels its classes ask, class by class (migration 240, `class_levels`):
     # AQHA's Rookie, Level 1 and Level 2. Empty for one with none.
     class_levels: list[str] = []
+    # Whether an exhibitor may upload its certificate to be read right now
+    # (migration 243, `extraction.certificates.reads_now`).
+    reads_certificates: bool = False
 
 
 RiderStatus = Literal["youth", "amateur", "open"]
@@ -118,7 +123,7 @@ class AssociationRowOut(BaseModel):
 class AssociationAdminOut(AssociationOut):
     """An association on the admin's Breed Associations or Clubs page: how its
     memberships run, whether it numbers its members, its own name for its rider
-    cards, and its whole list."""
+    cards, whether its certificates are read, and its whole list."""
     membership_term: Optional[MembershipTerm] = None
     issues_member_numbers: bool = True
     # As the admin gave it (migration 245): None where nobody has, which every
@@ -127,6 +132,9 @@ class AssociationAdminOut(AssociationOut):
     # The levels its classes ask (migration 240). GaitDesk reads them from its
     # class codes, so the page shows them and cannot change them.
     class_levels: list[str] = []
+    reads_certificates: bool = False
+    # Whether a reader has been built for it; without one it cannot be on.
+    has_certificate_reader: bool = False
     membership_types: list[AssociationRowOut] = []
     cards: list[AssociationRowOut] = []
 
@@ -1795,6 +1803,8 @@ class HorseDocumentOut(BaseModel):
     file_size: int
     issue_date: Optional[date] = None
     expiry_date: Optional[date] = None
+    # Which registry a certificate is from, where that is known (migration 243).
+    association_id: Optional[UUID] = None
     uploaded_by_user_id: Optional[UUID] = None
     created_at: datetime
 
@@ -1813,6 +1823,7 @@ class HorseDocumentOut(BaseModel):
             'file_size': v.file_size,
             'issue_date': v.issue_date,
             'expiry_date': v.expiry_date,
+            'association_id': v.association_id,
             'uploaded_by_user_id': v.uploaded_by_user_id,
             'created_at': v.created_at,
         }
@@ -3002,6 +3013,20 @@ class HorseCreateWithRegistrations(HorseWithRegistrationsBase):
     owner_first_name: Optional[str] = Field(default=None, max_length=100)
     owner_last_name: Optional[str] = Field(default=None, max_length=100)
     owner_email: Optional[EmailStr] = None
+    # Certificates uploaded for this horse (migration 243), saved with it. Its
+    # owner's only.
+    certificate_read_ids: list[UUID] = Field(default_factory=list, max_length=10)
+
+
+class CertificateReadOut(BaseModel):
+    """A certificate just uploaded, and what was read off it."""
+    id: UUID
+    association_id: UUID
+    status: str
+    fields: dict[str, Any] = Field(default_factory=dict)
+    error_message: Optional[str] = None
+    filenames: list[str] = Field(default_factory=list)
+
 
 class HorseUpdate(BaseModel):
     name: Optional[str] = Field(default=None, max_length=200)
