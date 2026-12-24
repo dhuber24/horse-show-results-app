@@ -3,6 +3,16 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '../setup/_lib/StepAutosave';
+import JudgeCertificationsInput from '@/components/JudgeCertificationsInput';
+import {
+  EMPTY_JUDGE_DETAILS,
+  JUDGE_LOCATION_FIELDS,
+  certificationLabel,
+  judgeDetailsPayload,
+  judgeDetailsProblem,
+  judgeLocation,
+  type JudgeDetails,
+} from '@/lib/judge-details';
 
 export interface JudgeAssociation {
   id: string;
@@ -17,7 +27,7 @@ export interface AssociationOption {
 }
 
 /** A judge as the registry holds them — the source of truth for their details. */
-export interface RegistryJudge {
+export interface RegistryJudge extends JudgeDetails {
   id: string;
   first_name: string;
   last_name: string;
@@ -27,7 +37,7 @@ export interface RegistryJudge {
 }
 
 /** A registry judge assigned to this show. Details are flattened for display. */
-export interface ShowJudgeAssignment {
+export interface ShowJudgeAssignment extends JudgeDetails {
   id: string;
   show_id: string;
   judge_id: string;
@@ -97,6 +107,7 @@ export default function JudgesEditor({
     last_name: '',
     email: '',
     phone: '',
+    ...EMPTY_JUDGE_DETAILS,
     association_ids: new Set<string>(),
   });
   const [saving, setSaving] = useState(false);
@@ -106,7 +117,14 @@ export default function JudgesEditor({
   const pickedNotAdded = () => picking && !showNewJudgeForm && pickedId !== '';
   const newJudgeTyped = () =>
     showNewJudgeForm &&
-    Boolean(newJudge.first_name.trim() || newJudge.last_name.trim() || newJudge.email.trim() || newJudge.phone.trim());
+    [
+      newJudge.first_name,
+      newJudge.last_name,
+      newJudge.email,
+      newJudge.phone,
+      ...JUDGE_LOCATION_FIELDS.map((field) => newJudge[field.key]),
+      ...newJudge.certifications.flatMap((c) => [c.judge_type, c.certification]),
+    ].some((typed) => typed.trim());
   const newJudgeNamed = () =>
     showNewJudgeForm && Boolean(newJudge.first_name.trim() && newJudge.last_name.trim());
 
@@ -146,6 +164,7 @@ export default function JudgesEditor({
       last_name: '',
       email: '',
       phone: '',
+      ...EMPTY_JUDGE_DETAILS,
       association_ids: new Set(),
     });
     setError(null);
@@ -184,7 +203,9 @@ export default function JudgesEditor({
    *  added; false with the reason on screen. */
   async function handleCreateAndAdd(e?: React.FormEvent): Promise<boolean> {
     e?.preventDefault();
-    setError(null);
+    const problem = judgeDetailsProblem(newJudge);
+    setError(problem);
+    if (problem) return false;
     setSaving(true);
     try {
       const res = await fetch('/api/judges', {
@@ -195,6 +216,7 @@ export default function JudgesEditor({
           last_name: newJudge.last_name.trim(),
           email: newJudge.email.trim() || null,
           phone: newJudge.phone.trim() || null,
+          ...judgeDetailsPayload(newJudge),
           association_ids: Array.from(newJudge.association_ids),
         }),
       });
@@ -275,6 +297,10 @@ export default function JudgesEditor({
                     <AssociationBadges associations={judge.associations} />
                     {judge.email && <span>{judge.email}</span>}
                     {judge.phone && <span>{judge.phone}</span>}
+                    {judgeLocation(judge) && <span>{judgeLocation(judge)}</span>}
+                    {judge.certifications.length > 0 && (
+                      <span>{judge.certifications.map(certificationLabel).join(' · ')}</span>
+                    )}
                   </div>
                 </div>
                 <span className="flex items-center gap-3 shrink-0">
@@ -379,6 +405,10 @@ export default function JudgesEditor({
                 <AssociationBadges associations={picked.associations} />
                 <span>{picked.email || 'No email on file'}</span>
                 <span>{picked.phone || 'No phone on file'}</span>
+                {judgeLocation(picked) && <span>{judgeLocation(picked)}</span>}
+                {picked.certifications.length > 0 && (
+                  <span>{picked.certifications.map(certificationLabel).join(' · ')}</span>
+                )}
               </div>
             </div>
           )}
@@ -479,7 +509,33 @@ export default function JudgesEditor({
                 placeholder="Optional"
               />
             </div>
+            {JUDGE_LOCATION_FIELDS.map((field) => (
+              <div key={field.key}>
+                <label
+                  className="block text-xs font-medium mb-1"
+                  htmlFor={`new-judge-${field.key}`}
+                  style={{ color: COLORS.warn }}
+                >
+                  {field.label}
+                </label>
+                <input
+                  id={`new-judge-${field.key}`}
+                  name={field.key}
+                  maxLength={field.max}
+                  className="w-full border rounded px-3 py-1.5 text-sm"
+                  style={{ borderColor: COLORS.border }}
+                  value={newJudge[field.key]}
+                  onChange={(e) => setNewJudge((f) => ({ ...f, [field.key]: e.target.value }))}
+                  placeholder="Optional"
+                />
+              </div>
+            ))}
           </div>
+
+          <JudgeCertificationsInput
+            value={newJudge.certifications}
+            onChange={(certifications) => setNewJudge((f) => ({ ...f, certifications }))}
+          />
 
           {associations.length > 0 && (
             <div>

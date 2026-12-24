@@ -19,8 +19,8 @@ from uuid import UUID
 
 from database import get_db
 from dependencies import require_admin, require_admin_or_show_admin, safe_uuid
-from models import Association, Judge, User
-from schemas import JudgeCreate, JudgeOut, JudgeUpdate, JudgeUserCreate
+from models import Association, Judge, JudgeCertification, User
+from schemas import JudgeCertificationIn, JudgeCreate, JudgeOut, JudgeUpdate, JudgeUserCreate
 from welcome_email import send_welcome_email
 
 router = APIRouter(prefix="/judges", tags=["Judges"])
@@ -43,10 +43,35 @@ async def _fetch(db: AsyncSession, judge_id: UUID) -> Judge:
     result = await db.execute(
         select(Judge)
         .where(Judge.id == judge_id)
-        .options(selectinload(Judge.associations), selectinload(Judge.user))
+        .options(
+            selectinload(Judge.associations),
+            selectinload(Judge.certifications),
+            selectinload(Judge.user),
+        )
         .execution_options(populate_existing=True)
     )
     return result.scalar_one()
+
+
+def _certifications(
+    on_file: list[JudgeCertification], wanted: list[JudgeCertificationIn]
+) -> list[JudgeCertification]:
+    """The judge's lines as asked for, each once whatever its capitals. A line
+    already on file keeps its row: the unit of work inserts before it deletes,
+    so replacing one with its twin would trip the unique index."""
+
+    def key(line) -> tuple[str, str]:
+        return line.judge_type.lower(), (line.certification or "").lower()
+
+    rows = {key(line): line for line in on_file}
+    kept: dict[tuple[str, str], JudgeCertification] = {}
+    for line in wanted:
+        if key(line) in kept:
+            continue
+        row = rows.get(key(line)) or JudgeCertification()
+        row.judge_type, row.certification = line.judge_type, line.certification
+        kept[key(line)] = row
+    return list(kept.values())
 
 
 def _identity_clause(first_name: str, last_name: str, email: str | None):
@@ -101,9 +126,13 @@ async def create_judge(
         last_name=last,
         email=email,
         phone=(body.phone or "").strip() or None,
+        city=(body.city or "").strip() or None,
+        state=(body.state or "").strip() or None,
+        country=(body.country or "").strip() or None,
         created_by_user_id=safe_uuid(x_user_id),
     )
     judge.associations = await _load_associations(db, body.association_ids)
+    judge.certifications = _certifications([], body.certifications)
     db.add(judge)
     await db.commit()
     return await _fetch(db, judge.id)
@@ -120,6 +149,7 @@ async def update_judge(judge_id: UUID, body: JudgeUpdate, db: AsyncSession = Dep
 
     data = body.model_dump(exclude_unset=True)
     association_ids = data.pop("association_ids", None)
+    data.pop("certifications", None)
     for key, value in data.items():
         setattr(judge, key, value.strip() or None if isinstance(value, str) else value)
     if not judge.first_name or not judge.last_name:
@@ -136,6 +166,8 @@ async def update_judge(judge_id: UUID, body: JudgeUpdate, db: AsyncSession = Dep
 
     if association_ids is not None:
         judge.associations = await _load_associations(db, association_ids)
+    if body.certifications is not None:
+        judge.certifications = _certifications(judge.certifications, body.certifications)
     await db.commit()
     return await _fetch(db, judge_id)
 

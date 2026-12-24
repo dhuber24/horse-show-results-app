@@ -1476,11 +1476,37 @@ class JudgeAssociationOut(BaseModel):
         from_attributes = True
 
 
+class JudgeCertificationIn(BaseModel):
+    """One line of a judge's directory listing (migration 241)."""
+    judge_type: str = Field(min_length=1, max_length=100)
+    certification: Optional[str] = Field(default=None, max_length=200)
+
+    @field_validator("judge_type", "certification")
+    @classmethod
+    def _trimmed(cls, value: Optional[str], info) -> Optional[str]:
+        value = (value or "").strip() or None
+        if value is None and info.field_name == "judge_type":
+            raise ValueError("Give each certification a type.")
+        return value
+
+
+class JudgeCertificationOut(BaseModel):
+    judge_type: str
+    certification: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
 class JudgeCreate(BaseModel):
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     email: Optional[str] = Field(default=None, max_length=200)
     phone: Optional[str] = Field(default=None, max_length=50)
+    city: Optional[str] = Field(default=None, max_length=100)
+    state: Optional[str] = Field(default=None, max_length=50)
+    country: Optional[str] = Field(default=None, max_length=100)
+    certifications: list[JudgeCertificationIn] = Field(default_factory=list, max_length=50)
     association_ids: list[UUID] = []
 
 
@@ -1489,6 +1515,11 @@ class JudgeUpdate(BaseModel):
     last_name: Optional[str] = Field(default=None, min_length=1, max_length=100)
     email: Optional[str] = Field(default=None, max_length=200)
     phone: Optional[str] = Field(default=None, max_length=50)
+    city: Optional[str] = Field(default=None, max_length=100)
+    state: Optional[str] = Field(default=None, max_length=50)
+    country: Optional[str] = Field(default=None, max_length=100)
+    # The whole list when sent; left alone when not.
+    certifications: Optional[list[JudgeCertificationIn]] = Field(default=None, max_length=50)
     association_ids: Optional[list[UUID]] = None
     is_active: Optional[bool] = None
 
@@ -1499,6 +1530,10 @@ class JudgeOut(BaseModel):
     last_name: str
     email: Optional[str] = None
     phone: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    country: Optional[str] = None
+    certifications: list[JudgeCertificationOut] = []
     is_active: bool = True
     associations: list[JudgeAssociationOut] = []
     # The login, if this judge has one (migration 135). `user_email` is the
@@ -1562,6 +1597,10 @@ class ShowJudgeOut(BaseModel):
     last_name: str
     email: Optional[str] = None
     phone: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    country: Optional[str] = None
+    certifications: list[JudgeCertificationOut] = []
     associations: list[JudgeAssociationOut] = []
     sort_order: Optional[int] = None
     created_at: datetime

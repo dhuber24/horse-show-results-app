@@ -36,6 +36,12 @@ def _serialize(sj: ShowJudge) -> dict:
         "last_name": judge.last_name,
         "email": judge.email,
         "phone": judge.phone,
+        "city": judge.city,
+        "state": judge.state,
+        "country": judge.country,
+        "certifications": [
+            {"judge_type": c.judge_type, "certification": c.certification} for c in (judge.certifications or [])
+        ],
         "associations": [
             {"id": a.id, "code": a.code, "name": a.name} for a in (judge.associations or [])
         ],

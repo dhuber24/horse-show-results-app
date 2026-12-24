@@ -223,6 +223,10 @@ def _judge():
         last_name="Lane",
         email="pat@example.com",
         phone="555-0100",
+        city="Ocala",
+        state="FL",
+        country="US",
+        certifications=[SimpleNamespace(judge_type="Specialized", certification="Reining")],
         is_active=True,
         associations=[],
         user_id=uuid4(),
@@ -240,6 +244,8 @@ def test_any_office_reads_a_judges_contact_details_but_not_their_login(role):
     """The registry is every office's to read, whoever typed the judge in."""
     answer = _judges(role, _judge())[0]
     assert answer.email == "pat@example.com" and answer.phone == "555-0100"
+    assert (answer.city, answer.state, answer.country) == ("Ocala", "FL", "US")
+    assert [(c.judge_type, c.certification) for c in answer.certifications] == [("Specialized", "Reining")]
     assert answer.user_id is None and answer.user_email is None
 
 
@@ -261,6 +267,8 @@ def test_the_office_reads_the_contact_details_of_a_judge_on_its_show(role, monke
         show_judges.list_show_judges(uuid4(), x_api_key=KEY, x_user_id=STRANGER, x_user_role=role, db=db)
     )
     assert answer[0]["email"] == "pat@example.com" and answer[0]["phone"] == "555-0100"
+    assert (answer[0]["city"], answer[0]["state"], answer[0]["country"]) == ("Ocala", "FL", "US")
+    assert answer[0]["certifications"] == [{"judge_type": "Specialized", "certification": "Reining"}]
     assert "user_email" not in answer[0]
 
 

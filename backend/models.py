@@ -3519,6 +3519,10 @@ class Judge(Base):
     last_name = Column(Text, nullable=False)
     email = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)
+    # Where the judge is based (migration 241).
+    city = Column(Text, nullable=True)
+    state = Column(Text, nullable=True)
+    country = Column(Text, nullable=True)
     is_active = Column(Boolean, nullable=False, server_default="true")
     # Who typed this judge in (migration 180). A record only: every show office
     # reads every judge's details (`routers/judges.py`).
@@ -3531,6 +3535,15 @@ class Judge(Base):
         lazy="selectin",
         order_by="Association.code",
     )
+    # What a directory lists them as (migration 241). Never who they are carded
+    # with: that is `associations`, which is what a per-judge fee counts by.
+    certifications = relationship(
+        "JudgeCertification",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="(JudgeCertification.judge_type, JudgeCertification.certification)",
+    )
     # Eager, like `associations`: the registry list renders the account beside
     # the judge, and an unloaded relationship in an async request is a
     # MissingGreenlet 500 rather than a missing column.
@@ -3542,6 +3555,19 @@ class Judge(Base):
         email is the contact address the show office holds for this judge; the
         account's is what they sign in with, and they are allowed to differ."""
         return self.user.email if self.user else None
+
+
+class JudgeCertification(Base):
+    """One line of a judge's directory listing (migration 241): a type and what
+    it covers -- "Specialized / Reining", "All-around / NSBA". A judge has as
+    many as the directory lists. Free text, as the association words it."""
+    __tablename__ = "judge_certifications"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    judge_id = Column(UUID(as_uuid=True), ForeignKey("judges.id", ondelete="CASCADE"), nullable=False)
+    judge_type = Column(Text, nullable=False)
+    certification = Column(Text, nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
 
 class ShowHorseNumber(Base):
