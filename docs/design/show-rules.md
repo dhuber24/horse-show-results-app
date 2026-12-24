@@ -94,7 +94,7 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 
 ## Rider Card Rules — planned, not built
 
-**The plan for what replaces rider status** (the owner's design and answers, 2026-12-18). A rule reads *[card] cannot enter [these divisions / events / classes]*: *An APHA Amateur card holder cannot enter the Open or Green Horse division.* An organization sets its rules once, as defaults on its Show Rules page. Each show gets a copy and changes it on its own Show Rules step. Built in five steps, below; step 0 is done.
+**The plan for what replaces rider status** (the owner's design and answers, 2026-12-18). A rule reads *[card] cannot enter [these divisions / events / classes]*: *An APHA Amateur card holder cannot enter the Open or Green Horse division.* An organization sets its rules once, as defaults on its Show Rules page. Each show gets a copy and changes it on its own Show Rules step. Rules by level joined the plan on 2026-12-24 ([Level rules](#level-rules)). Built in five steps, below; step 0 is done.
 
 ### The owner's decisions (2026-12-18)
 
@@ -106,12 +106,12 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 
 ### Step 0: when a card runs out
 
-**Built: migration 232 (2026-12-18), widened by migration 233 (2026-12-21).** A base membership and the rider card on it run out on days of their own, by their association's rule, and a rider holds one card with each association at a time. The research and how it works are in [associations.md](associations.md#memberships-and-their-cards). Three things follow for the rules:
+**Built: migration 232 (2026-12-18), widened by migration 233 (2026-12-21).** A base membership and the rider card on it run out on days of their own, by their association's rule, and a rider holds one card with each association at a time. The research and how it works are in [associations.md](associations.md#memberships-and-their-cards). Four things follow for the rules:
 
 - **A rule reads which card, never its date.** The dates are display only.
 - **A rider holds one card with each association**, but may hold cards with several, so more than one rule can apply to them.
 - **Youth is a type of membership, not a card**, at every association with a list, as Individual and General are. A rule has to be able to name one, or *AQHA Youth cannot enter…* cannot be said.
-- **To settle with the owner before step 1: what a rule on a type matches.** An Amateur card sits on an Individual membership, so *APHA Individual cannot enter the Amateur division* would stop every amateur too. Suggested: a type stops matching once a rider card filed under another rider status is on the membership.
+- **A rule on a type leaves alone a rider whose card on that membership is filed under another rider status** (the owner, 2026-12-24). An Amateur card sits on an Individual membership, so otherwise *APHA Individual cannot enter the Amateur division* would stop every amateur too. A type has had no rider status of its own since migration 233, so for this comparison alone one named Youth counts as Youth and any other as Open.
 
 ### The editor (steps 1 and 2)
 
@@ -141,20 +141,40 @@ Copied, never read live, as the other rules are:
 
 ### At entry (step 3)
 
-- **A rider holds a card when any of their memberships carries it**, as its type or as its rider card, as the show reads them (`ShowExhibitorView.registrations`: the show's copy first, else the profile), whatever its dates.
+- **A rider holds a card when any of their memberships carries it**, as its rider card, or as its type unless a card filed under another rider status is on it ([Step 0](#step-0-when-a-card-runs-out)), as the show reads them (`ShowExhibitorView.registrations`: the show's copy first, else the profile), whatever its dates.
 - **A class is ruled out** when its division, its event, or the class itself is in a rule for a card the rider holds.
 - **The refusal is Horses & Riders'**, as rider ages' is (`HORSE_RIDER_RULE`, rule `rider_card`): *Class 12 (Open Western Pleasure) is in the Open division, which APHA Amateur card holders cannot enter.* The desk is told the rider's name and may *Enter anyway*.
 - **Both class lists grey such a class out beforehand**: online `card_refusal` on the registration preview; at the desk each class carries what it needs to check in the browser (`card_limits`).
 - **Only the entry's own rider is checked, and entries already made are not re-checked**, as with ages.
 - In `backend/card_rules.py`, beside `division_ages.py`.
 
+### Level rules
+
+**Levels joined this plan on 2026-12-24, at the owner's request, and the owner approved the design below the same day.** Where a card rule already had the owner's answer, a level rule follows it. What a level is, and which classes ask one, is in [associations.md](associations.md#levels-migration-240).
+
+- **A level rule keeps somebody out of a class for a level they are reported as not eligible for**: *A rider or horse not eligible for AQHA Level 1 cannot enter a Level 1 class.* Until this is built, the answers are only recorded.
+- **It names no division, event or class, unlike a card rule.** An answer is about one class, not the whole rider, so *Level 1 riders cannot enter the Open division* would have nothing to read. The class asks its own question, and the rule acts on the answer.
+- **It reaches only a class that asks a level**: one with a leveled code from its association's list. A show's own Novice class with no such code asks nothing, so no level rule applies to it.
+- **Refused online, and the desk may enter anyway**, as for a card. **GaitDesk never verifies an answer**: the rule reads it as reported.
+- **A ticked level makes the rider's own question required online** (the owner, 2026-12-24), as a horse's always is. A blank is not a No, so leaving it would get past the rule. The refusal that asks for a horse's asks for it too (409 `LEVEL_ANSWER_REQUIRED`), and the note under the question no longer says *You may leave it*. For a level the show has not ticked, it stays optional.
+- **The editor is a folding section of its own, *Level Rules***, after *Rider Card Rules*. It has a line for each association whose classes are leveled (`class_levels.READERS`, AQHA alone so far), with a tick for Rookie, Level 1 and Level 2. Level 3 is not offered, because anybody may enter it. Folded, it reads *None* or *AQHA Rookie and Level 1*. The organization's page and a show's step offer the same ticks, as there are no classes to pick.
+- **The data goes in migration 234 with the card rules**: `company_level_rules` (`company_id`, `association_id`, `level`) and `level_rules` (`show_id`, `association_id`, `level`), one row for each ticked level, unique, with `level` held to `rookie`, `level_1` or `level_2`. Neither needs anything from migration 240, so the lower number is safe on a new database.
+- **An organization's are copied whole onto a new show**, from Step 1 or a bill, with no name to match. At a show with no leveled class they do nothing.
+- **A class is ruled out when it asks a ticked level and the answer is No**, the rider's or the horse's. A Rookie class may ask both, and either No is enough. Answers are read as registration reads them (`class_levels.known_answers`): this show's copy first, then the profiles, for the show's year.
+- **Online, a No on file greys the class out beforehand**: the rider's own at once, a horse's once that horse is picked. A No given on the form keeps the entry button shut, with the reason, until the class is unticked or the answer changed. A refused entry saves nothing, so a wrong No is answered again, or changed on the profile it came from.
+- **The refusal is Horses & Riders'**, as a card's is (`HORSE_RIDER_RULE`, rule `level`): *Class 14 (Level 1 Amateur Western Pleasure) is a Level 1 class, and you are reported as not eligible for AQHA Level 1 in Amateur Western Pleasure for 2027.*
+- **An owner's answer for a horse must stand over a rider's.** `register_for_show` takes an answer sent with the entry over one on file, which does no harm while answers are only recorded. With a rule on, a rider who does not own the horse could turn its owner's No into a Yes.
+- **The desk asks no level question**, so one nobody answered stops nothing there. To grey classes out it needs the profiles' answers as well as the show's copy, for the exhibitors the office may read (`exhibitor_reach.hidden_at_show`).
+- **Only the entry's own rider and horse are checked, and entries already made are not re-checked**, as with cards.
+- In `backend/level_rules.py`, beside `card_rules.py`.
+
 ### Build order
 
 0. **Step 0** (migrations 232 and 233): when a membership and the card on it run out, and life memberships. **Built.**
-1. **The organization's rules** (migration 234): models, schemas, endpoints, and the editor on `/admin/show-rules`, with tests.
-2. **A show's rules**: endpoints, the editor on the show's step with Classes, and copying from Step 1, a bill and a division added later, with tests.
-3. **At entry**: both doors, and greying in both class lists. Tests for a rider with no card, with cards from two associations, with only a membership type, the show's copy against the profile, an expired card, and the desk's override.
-4. **Docs**: this section rewritten as built and the rules table, `database.md`, the "no rule reads a card yet" notes in `membership_cards.py` and `lib/membership-cards.ts`, a FAQ, and `divisions.required_card` retired for good.
+1. **The organization's rules**, by card and by level (migration 234): models, schemas, endpoints, and both sections of the editor on `/admin/show-rules`, with tests.
+2. **A show's rules**, of both kinds: endpoints, the editor on the show's step with Classes, and copying from Step 1, a bill and a division added later, with tests.
+3. **At entry**: both doors, and greying in both class lists. Tests for a rider with no card, with cards from two associations, with only a membership type, with a type and a card filed under another rider status, the show's copy against the profile, an expired card, and the desk's override. For levels: a No on a profile, a No given with the entry and nothing saved, a rider's question left blank (refused where its level is ticked, allowed where it is not), a Rookie class with one No of its two, a rider's Yes against the owner's No, and a class with no leveled code.
+4. **Docs**: this section rewritten as built and the rules table, `database.md`, the "no rule reads a card yet" notes in `membership_cards.py` and `lib/membership-cards.ts`, the "recorded only" notes in `class_levels.py` and `lib/levels.ts`, *Nothing is refused for an answer* in [associations.md](associations.md#levels-migration-240), a FAQ, and `divisions.required_card` retired for good.
 
 ## Where the rules are set
 
