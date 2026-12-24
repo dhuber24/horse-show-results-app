@@ -62,6 +62,7 @@ Public spectator screens skip route handlers entirely: they are server component
 - Admin pages use `frontend/components/Breadcrumbs.tsx`.
 - Destructive actions use inline confirmation text, not modal overlays.
 - Disabled buttons should include a `title` explaining why they are disabled.
+- **A box's name stays on screen, above it; a placeholder is only an example** (2026-12-23, the user's correction). A name kept in the placeholder goes the moment something is typed, or the placeholder is put to another use: examples in a judge's Type and Certification boxes once left nothing to say which was which. Where a form repeats a line of boxes, name each column once, above the first line (`JudgeCertificationsInput`).
 - Keep admin and operational screens dense, scannable, and predictable.
 - Avoid adding new uses of `ConfirmDialog`; the current convention is inline confirmation.
 - Setup steps that are already configured are labelled **Edit**, not "Done" — the row is still a link, so the badge names the action rather than restating the state. Applies to the show setup hub and the class wizard's overview.

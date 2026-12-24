@@ -445,6 +445,7 @@ export default function JudgesManager({ options, associations }: Props) {
               ))}
             </div>
             <JudgeCertificationsInput
+              nameClass="uppercase tracking-wide"
               value={form.certifications}
               onChange={(certifications) => setForm((p) => ({ ...p, certifications }))}
             />
@@ -614,6 +615,7 @@ export default function JudgesManager({ options, associations }: Props) {
                       ))}
                     </div>
                     <JudgeCertificationsInput
+                      nameClass="uppercase tracking-wide"
                       value={editForm.certifications}
                       onChange={(certifications) => setEditForm((p) => ({ ...p, certifications }))}
                     />

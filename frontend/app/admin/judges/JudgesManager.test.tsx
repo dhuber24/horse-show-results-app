@@ -124,11 +124,27 @@ describe('JudgesManager', () => {
     expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 
-  it('gives examples of a type and a certification', () => {
+  it('names the type and certification boxes on screen, with an example in each', () => {
     show();
     fireEvent.click(screen.getByText('Add Judge'));
-    expect(screen.getByLabelText('Type 1').getAttribute('placeholder')).toBe('e.g. Specialized');
-    expect(screen.getByLabelText('Certification 1').getAttribute('placeholder')).toBe('e.g. Reining');
+    for (const [name, example] of [
+      ['Type', 'e.g. Specialized'],
+      ['Certification', 'e.g. Reining'],
+    ]) {
+      expect(screen.queryByText(name)).not.toBeNull();
+      expect(screen.getByLabelText(name)).toBe(screen.getByLabelText(`${name} 1`));
+      expect(screen.getByLabelText(name).getAttribute('placeholder')).toBe(example);
+    }
+  });
+
+  it('still names them once they are filled in', async () => {
+    serve([PAT]);
+    show();
+    search('pat');
+    fireEvent.click(await screen.findByText('Edit'));
+    expect(screen.queryByDisplayValue('Reining')).not.toBeNull();
+    expect(screen.queryByText('Type')).not.toBeNull();
+    expect(screen.queryByText('Certification')).not.toBeNull();
   });
 
   it('will not save a certification with no type', async () => {

@@ -35,11 +35,6 @@ export default async function AdminJudgesPage() {
       <div>
         <Breadcrumbs crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'Judge Registry' }]} />
         <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>Judge Registry</h1>
-        <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-          One record per judge, shared by every show they work. Show setup picks
-          from this list and displays these details read-only, so a correction
-          here reaches all of them.
-        </p>
       </div>
       <JudgesManager options={options} associations={associations} />
     </main>
