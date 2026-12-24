@@ -1,6 +1,7 @@
 import Breadcrumbs from '@/components/Breadcrumbs';
 import { fetchAssociations } from '@/lib/api';
-import { API_URL, getAuthHeaders, readJsonBody } from '@/lib/backend-fetch';
+import { getAuthHeaders } from '@/lib/backend-fetch';
+import { fetchRegistryOptions } from '@/lib/registry-options';
 import JudgesManager, { type AssociationOption, type JudgeSearchOptions } from './JudgesManager';
 
 /**
@@ -11,19 +12,13 @@ import JudgesManager, { type AssociationOption, type JudgeSearchOptions } from '
  * correction made here reaches every show that judge has ever worked.
  */
 export default async function AdminJudgesPage() {
-  const headers = await getAuthHeaders();
-
-  // What the search can be narrowed by, never the judges: there are hundreds,
-  // and the page asks for the ones it is after.
+  // What the search can be narrowed by, not the judges: there are hundreds, and
+  // the page asks for the first of them, or the ones searched for, itself.
   const [options, associations] = await Promise.all([
-    (async (): Promise<JudgeSearchOptions | null> => {
-      if (!headers) return null;
-      const res = await fetch(`${API_URL}/judges/search/options`, { headers, cache: 'no-store' });
-      return res.ok ? await readJsonBody(res) : null;
-    })(),
+    fetchRegistryOptions<JudgeSearchOptions>('/judges/search/options'),
     (async (): Promise<AssociationOption[]> => {
       try {
-        return await fetchAssociations(headers || undefined);
+        return await fetchAssociations((await getAuthHeaders()) || undefined);
       } catch {
         return [];
       }

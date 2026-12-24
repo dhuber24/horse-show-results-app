@@ -36,7 +36,7 @@ interface Group {
  * is no evidence at all — there are two Sarah Johnsons at plenty of shows, and
  * nothing here decides otherwise.
  */
-export default function DuplicatesManager() {
+export default function DuplicatesManager({ onJoined }: { onJoined: () => void }) {
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [keepIds, setKeepIds] = useState<Record<string, string>>({});
@@ -88,6 +88,7 @@ export default function DuplicatesManager() {
     setSaving(false);
     setConfirming(null);
     setDone(group.records.find((r) => r.id === keepId)?.full_name ?? null);
+    onJoined();
     await load();
   };
 

@@ -18,7 +18,8 @@ from staff_certifications import plan_certification_changes
 from membership_cards import card_fields, resolve_card, resolve_type, set_card, set_type
 from membership_terms import changed_dates, new_dates, numbers_members
 from welcome_email import send_welcome_email
-from models import User, Horse, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
+from models import User, Horse, HorseColor, HorsePattern, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
+from registry_search import has_word, registry_db, search_words
 from schemas import (
     StaffPickOut,
     AdminUserOut, UserCreate, UserOut, UserTesterFlag,
@@ -29,7 +30,10 @@ from schemas import (
     HorseRiderOut, HorseRiderCreate,
     ExhibitorCreate, ExhibitorUpdate, ExhibitorOut, ExhibitorCreateWithUser,
     ExhibitorRegistrationCreate, ExhibitorRegistrationUpdate, ExhibitorRegistrationOut,
-    ExhibitorMergeCandidate, ExhibitorMergeRequest, ExhibitorMergeResult, ExhibitorRegistryRow,
+    ExhibitorMergeCandidate, ExhibitorMergeRequest, ExhibitorMergeResult,
+    ExhibitorRegistryOptions, ExhibitorRegistryOut, ExhibitorRegistryRow,
+    HorseRegistryOptions, HorseRegistryOut,
+    UserSearchOptions, UserSearchOut,
     StaffCertificationOut, StaffCertificationsReplace,
     MyFeaturesOut, ShowCompanyRef, FeatureInfoOut, UpgradeRequestCreate, UpgradeRequestOut,
 )
@@ -155,6 +159,66 @@ async def list_users(
         q = q.limit(limit)
     result = await db.execute(q)
     return result.scalars().all()
+
+
+def _is_pending():
+    """An office account nobody has approved: what the page tags *Pending*."""
+    return and_(User.role.in_(SHOW_OFFICE_ROLES), User.is_approved.is_(False))
+
+
+def _user_search_conditions(q: str = "", role: str = "", status: str = "") -> list:
+    """What each filter that was set asks of an account."""
+    conditions = [has_word(word, User.full_name, User.email, User.role) for word in search_words(q)]
+    if role:
+        conditions.append(User.role == role)
+    if status == "pending":
+        conditions.append(_is_pending())
+    elif status == "tester":
+        conditions.append(User.is_tester.is_(True))
+    return conditions
+
+
+@users_router.get("/search", response_model=UserSearchOut, dependencies=[Depends(require_admin)])
+async def search_users(
+    q: str = Query("", max_length=200),
+    role: str = Query("", max_length=50),
+    status: str = Query("", pattern="^(pending|tester)?$"),
+    limit: int = Query(50, ge=1, le=1000),
+    db: AsyncSession = Depends(registry_db),
+):
+    """The admin's Users page. With nothing asked for it is the top of the whole
+    list, never all of it."""
+    conditions = _user_search_conditions(q, role, status)
+    total = (await db.execute(select(func.count()).select_from(User).where(*conditions))).scalar_one()
+    found = await db.execute(
+        select(User).where(*conditions).order_by(func.lower(User.full_name), User.id).limit(limit)
+    )
+    return {"total": total, "users": found.scalars().all()}
+
+
+@users_router.get("/search/options", response_model=UserSearchOptions, dependencies=[Depends(require_admin)])
+async def user_search_options(db: AsyncSession = Depends(get_db)):
+    """How many accounts of each role, and how many are waiting for approval."""
+    by_role = (await db.execute(select(User.role, func.count()).group_by(User.role))).all()
+    pending = await db.execute(select(func.count()).select_from(User).where(_is_pending()))
+    return {
+        "total": sum(count for _, count in by_role),
+        "pending": pending.scalar_one(),
+        "roles": [{"role": role, "users": count} for role, count in by_role],
+    }
+
+
+@users_router.get("/export", response_model=list[AdminUserOut], dependencies=[Depends(require_admin)])
+async def export_users(
+    q: str = Query("", max_length=200),
+    role: str = Query("", max_length=50),
+    status: str = Query("", pattern="^(pending|tester)?$"),
+    db: AsyncSession = Depends(registry_db),
+):
+    """Every account the search matches, past the page's first 50, for its CSV:
+    everybody, when nothing is asked for."""
+    query = select(User).where(*_user_search_conditions(q, role, status))
+    return (await db.execute(query.order_by(func.lower(User.full_name), User.id))).scalars().all()
 
 
 @users_router.get("/by-role", response_model=list[StaffPickOut])
@@ -1042,6 +1106,70 @@ async def list_horses(
     result = await db.execute(q)
     return result.scalars().all()
 
+
+def _horse_registry_conditions(q: str = "", sex: str = "", breed_id: Optional[UUID] = None) -> list:
+    """What each filter that was set asks of a horse. A word is looked for in
+    everything the page prints about one."""
+    conditions = [
+        or_(
+            has_word(word, Horse.name, Horse.barn_name, Horse.owner_name, Horse.trainer_name, Horse.sex),
+            Horse.owner_exhibitor.has(has_word(word, Exhibitor.full_name)),
+            Horse.trainer.has(has_word(word, Trainer.name)),
+            Horse.breeds.any(has_word(word, Breed.name)),
+            Horse.breed.has(has_word(word, Breed.name)),
+            Horse.color.has(has_word(word, HorseColor.name)),
+            Horse.pattern.has(has_word(word, HorsePattern.name)),
+        )
+        for word in search_words(q)
+    ]
+    if sex:
+        conditions.append(Horse.sex == sex)
+    if breed_id:
+        conditions.append(or_(Horse.breeds.any(Breed.id == breed_id), Horse.breed_id == breed_id))
+    return conditions
+
+
+@horses_router.get("/registry", response_model=HorseRegistryOut, dependencies=[Depends(require_admin)])
+async def search_horse_registry(
+    q: str = Query("", max_length=200),
+    sex: str = Query("", pattern="^(Mare|Gelding|Stallion)?$"),
+    breed_id: Optional[UUID] = Query(None),
+    limit: int = Query(50, ge=1, le=1000),
+    db: AsyncSession = Depends(registry_db),
+):
+    """The Horse Registry page's search. With nothing asked for it is the top of
+    the whole list, never all of it. `/search` is the exhibitor's own, to link a
+    horse already on file."""
+    conditions = _horse_registry_conditions(q, sex, breed_id)
+    total = (await db.execute(select(func.count()).select_from(Horse).where(*conditions))).scalar_one()
+    horses = (
+        await db.execute(
+            select(Horse)
+            .options(*_horse_options)
+            .where(*conditions)
+            .order_by(func.lower(Horse.name), Horse.id)
+            .limit(limit)
+        )
+    ).scalars().all()
+    return {"total": total, "horses": horses}
+
+
+@horses_router.get(
+    "/registry/options", response_model=HorseRegistryOptions, dependencies=[Depends(require_admin)]
+)
+async def horse_registry_options(db: AsyncSession = Depends(get_db)):
+    """The breeds some horse on file is, and how many horses."""
+    breeds = await db.execute(
+        select(Breed.id, Breed.name)
+        .where(or_(Breed.registered_horses.any(), Breed.horses.any()))
+        .order_by(func.lower(Breed.name))
+    )
+    return {
+        "total": (await db.execute(select(func.count()).select_from(Horse))).scalar_one(),
+        "breeds": [{"id": row.id, "name": row.name} for row in breeds.all()],
+    }
+
+
 @horses_router.get("/registrations/lookup", dependencies=[Depends(require_authenticated)])
 async def lookup_horse_registration(
     association_id: UUID,
@@ -1474,22 +1602,44 @@ def _exhibitor_basic(exhibitor) -> ExhibitorBasic:
 # An owner now invites by email (`routers/horse_invites.py`).
 
 
+def _exhibitor_registry_conditions(q: str = "", scope: str = "") -> list:
+    """What each filter that was set asks of a record."""
+    conditions = [
+        or_(
+            has_word(word, Exhibitor.full_name, Exhibitor.email),
+            Exhibitor.user.has(has_word(word, User.email)),
+        )
+        for word in search_words(q)
+    ]
+    if scope == "office":
+        conditions.append(
+            and_(Exhibitor.user_id.is_(None), Exhibitor.created_by_user_id.is_not(None))
+        )
+    elif scope == "no_account":
+        conditions.append(Exhibitor.user_id.is_(None))
+    elif scope == "accounts":
+        conditions.append(Exhibitor.user_id.is_not(None))
+    return conditions
+
+
 @exhibitors_router.get(
     "/registry",
-    response_model=list[ExhibitorRegistryRow],
+    response_model=ExhibitorRegistryOut,
     dependencies=[Depends(require_admin)],
 )
-async def list_exhibitor_registry(
-    q: Optional[str] = Query(None, max_length=200, description="Match on name or email."),
+async def search_exhibitor_registry(
+    q: str = Query("", max_length=200, description="Match on name or email."),
     scope: str = Query(
-        "all",
-        pattern="^(all|office|no_account|accounts)$",
-        description="all | office (typed in by staff) | no_account | accounts",
+        "",
+        pattern="^(office|no_account|accounts)?$",
+        description="office (typed in by staff) | no_account | accounts",
     ),
-    limit: int = Query(200, ge=1, le=1000),
-    db: AsyncSession = Depends(get_db),
+    limit: int = Query(50, ge=1, le=1000),
+    db: AsyncSession = Depends(registry_db),
 ):
-    """Every exhibitor *record*, which is not the same list as every user.
+    """The Exhibitor Records page's search, over every exhibitor *record*, which
+    is not the same list as every user. With nothing asked for it is the top
+    of the whole list, never all of it.
 
     `/admin/users` is logins — roles, approval, passwords — and a person the
     show office typed in at a desk has none of that, deliberately: an account
@@ -1507,34 +1657,17 @@ async def list_exhibitor_registry(
     The counts come from two aggregates over the whole result rather than a
     query per row: this list is read at a screen somebody is scrolling.
     """
-    conditions = []
-    if scope == "office":
-        conditions.append(
-            and_(Exhibitor.user_id.is_(None), Exhibitor.created_by_user_id.is_not(None))
-        )
-    elif scope == "no_account":
-        conditions.append(Exhibitor.user_id.is_(None))
-    elif scope == "accounts":
-        conditions.append(Exhibitor.user_id.is_not(None))
-
-    if q and q.strip():
-        needle = f"%{q.strip().lower()}%"
-        conditions.append(
-            or_(
-                func.lower(Exhibitor.full_name).like(needle),
-                func.lower(Exhibitor.email).like(needle),
-                func.lower(User.email).like(needle),
-            )
-        )
-
-    query = select(Exhibitor, User).outerjoin(User, User.id == Exhibitor.user_id)
-    if conditions:
-        query = query.where(and_(*conditions))
-    result = await db.execute(query.order_by(Exhibitor.full_name).limit(limit))
+    conditions = _exhibitor_registry_conditions(q, scope)
+    total = (await db.execute(select(func.count()).select_from(Exhibitor).where(*conditions))).scalar_one()
+    result = await db.execute(
+        select(Exhibitor, User)
+        .outerjoin(User, User.id == Exhibitor.user_id)
+        .where(*conditions)
+        .order_by(func.lower(Exhibitor.full_name), Exhibitor.id)
+        .limit(limit)
+    )
     rows = result.all()
     ids = [exhibitor.id for exhibitor, _ in rows]
-    if not ids:
-        return []
 
     show_counts = dict(
         (
@@ -1555,7 +1688,7 @@ async def list_exhibitor_registry(
         ).all()
     )
 
-    return [
+    found = [
         ExhibitorRegistryRow(
             id=exhibitor.id,
             full_name=exhibitor.full_name,
@@ -1568,6 +1701,19 @@ async def list_exhibitor_registry(
         )
         for exhibitor, user in rows
     ]
+    return {"total": total, "exhibitors": found}
+
+
+@exhibitors_router.get(
+    "/registry/options",
+    response_model=ExhibitorRegistryOptions,
+    dependencies=[Depends(require_admin)],
+)
+async def exhibitor_registry_options(db: AsyncSession = Depends(get_db)):
+    total, with_account = (
+        await db.execute(select(func.count(), func.count(Exhibitor.user_id)).select_from(Exhibitor))
+    ).one()
+    return {"total": total, "with_account": with_account}
 
 
 @exhibitors_router.get("/duplicates", dependencies=[Depends(require_admin)])

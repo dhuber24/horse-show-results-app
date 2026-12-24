@@ -252,12 +252,6 @@ export async function fetchShowMaps(showId: string): Promise<ShowMaps> {
   }
 }
 
-export async function fetchHorses(headers?: HeadersInit) {
-  const res = await fetch(`${API_URL}/horses/`, headers ? { headers } : {});
-  if (!res.ok) throw new Error('Failed to fetch horses');
-  return res.json();
-}
-
 /** Every exhibitor's whole record: an admin's. No list of exhibitors is anybody else's. */
 export async function fetchExhibitors(
   headers?: HeadersInit,
@@ -320,18 +314,11 @@ export async function fetchBreeds() {
   return res.json();
 }
 
-/** Every trainer's whole record: an admin's. Anybody else is refused, and gets an empty list. */
-export async function fetchTrainers(headers?: HeadersInit) {
-  const res = await fetch(`${API_URL}/trainers/`, headers ? { headers } : {});
-  if (!res.ok) return [];
-  return res.json();
-}
-
 /**
  * The trainers a horse form may pick: those with their own GaitDesk account, by
- * id and name (`GET /trainers/names`). Not `fetchTrainers`, the admin's whole
- * list, which still carries rows typed in from a horse form before a trainer had
- * to sign up to be named.
+ * id and name (`GET /trainers/names`). Not the admin's Trainer Registry, which
+ * still carries rows typed in from a horse form before a trainer had to sign up
+ * to be named.
  */
 export async function fetchTrainerNames(headers?: HeadersInit) {
   const res = await fetch(`${API_URL}/trainers/names`, headers ? { headers, cache: 'no-store' } : { cache: 'no-store' });

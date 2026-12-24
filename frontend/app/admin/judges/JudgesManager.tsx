@@ -2,8 +2,19 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import JudgeListsInput from '@/components/JudgeListsInput';
+import {
+  Fact,
+  RegistryCard,
+  RegistryFacts,
+  RegistryFinder,
+  RegistrySection,
+  registryDate,
+  type RegistrySelect,
+} from '@/components/registry/RegistryPage';
+import { useRegistrySearch } from '@/components/registry/useRegistrySearch';
+import { errorMessage } from '@/lib/api-error';
 import {
   EMPTY_JUDGE_DETAILS,
   JUDGE_LISTS,
@@ -52,8 +63,6 @@ interface Props {
 const NO_FILTERS = { q: '', association_id: '', judge_type: '', state: '', status: '' };
 type Filters = typeof NO_FILTERS;
 
-const PAGE_SIZE = 50;
-
 const inputStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--background)' } as const;
 const labelStyle = { color: 'var(--text-deep)' } as const;
 /** The look of `FieldRow`'s label and this page's boxes. */
@@ -66,17 +75,8 @@ function fullName(judge: Judge): string {
   return `${judge.first_name} ${judge.last_name}`.trim();
 }
 
-function formatDate(value: string | null): string {
-  if (!value) return '—';
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? '—'
-    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
-}
-
 async function readError(res: Response, fallback: string): Promise<string> {
-  const json = await res.json().catch(() => ({}));
-  return json?.detail || json?.error || fallback;
+  return errorMessage(await res.json().catch(() => null), fallback);
 }
 
 function FieldRow({
@@ -147,68 +147,21 @@ export default function JudgesManager({ options, associations }: Props) {
   const [accountFor, setAccountFor] = useState<string | null>(null);
   const [accountForm, setAccountForm] = useState({ email: '', password: '' });
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
-  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
-  const [limit, setLimit] = useState(PAGE_SIZE);
-  /** Null until a search has answered. */
-  const [found, setFound] = useState<{ total: number; judges: Judge[] } | null>(null);
-  /** Judges on screen whether or not the search finds them: one just added,
-   *  and one whose form is open. */
-  const [held, setHeld] = useState<Judge[]>([]);
-  const [searching, setSearching] = useState(false);
+  /** Why the last change was refused: beside the judge it was asked of, or in
+   *  the Add Judge form when `id` is null. */
+  const [error, setError] = useState<{ id: string | null; message: string } | null>(null);
+  /** What came of the last one, beside its judge. */
+  const [notice, setNotice] = useState<{ id: string; message: string } | null>(null);
   const router = useRouter();
-
-  const isFiltered = Object.values(filters).some((value) => value.trim());
-
-  useEffect(() => {
-    if (!isFiltered) return;
-    const params = new URLSearchParams({ limit: String(limit) });
-    for (const [key, value] of Object.entries(filters)) if (value.trim()) params.set(key, value.trim());
-    const controller = new AbortController();
-    // Debounced: this runs on every keystroke in the search box.
-    const timer = setTimeout(async () => {
-      try {
-        const res = await fetch(`/api/judges/search?${params}`, { signal: controller.signal });
-        if (!res.ok) throw new Error();
-        const answer = await res.json();
-        if (controller.signal.aborted) return;
-        setFound(answer);
-      } catch {
-        if (controller.signal.aborted) return;
-        // Never the last search's judges under this one's filters.
-        setFound(null);
-        setError('Could not search the registry. Try again.');
-      }
-      setSearching(false);
-    }, 250);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [filters, limit, isFiltered]);
-
-  const changeFilters = (next: Filters) => {
-    const asked = Object.values(next).some((value) => value.trim());
-    setFilters(next);
-    setLimit(PAGE_SIZE);
-    setSearching(asked);
-    setError(null);
-    if (!asked) setFound(null);
-    setHeld((prev) => prev.filter((j) => j.id === editingId || j.id === accountFor));
-  };
-
-  /** A judge whose form is opened stays on screen while the search changes. */
-  const hold = (judge: Judge) =>
-    setHeld((prev) => (prev.some((j) => j.id === judge.id) ? prev : [...prev, judge]));
-
-  const matches = found?.judges ?? [];
-  const visible = [...held.filter((h) => !matches.some((j) => j.id === h.id)), ...matches];
+  const search = useRegistrySearch<Judge, Filters>({
+    url: '/api/judges/search',
+    rowsKey: 'judges',
+    noFilters: NO_FILTERS,
+    stays: (judge) => judge.id === editingId || judge.id === accountFor,
+  });
 
   const replace = (updated: Judge) => {
-    const swap = (list: Judge[]) => list.map((j) => (j.id === updated.id ? updated : j));
-    setHeld(swap);
-    setFound((prev) => prev && { ...prev, judges: swap(prev.judges) });
+    search.replace(updated);
     // The counts and the filters' lists come with the page.
     router.refresh();
   };
@@ -240,22 +193,29 @@ export default function JudgesManager({ options, associations }: Props) {
     });
     setBusy(false);
     if (!res.ok) {
-      setError(await readError(res, 'Failed to add judge.'));
+      setError({ id: null, message: await readError(res, 'Failed to add judge.') });
       return;
     }
     const created: Judge = await res.json();
-    changeFilters(NO_FILTERS);
-    hold(created);
+    search.change(NO_FILTERS);
+    search.hold(created);
     router.refresh();
     setForm(emptyForm);
     setIsAdding(false);
+  };
+
+  /** Cancel, on a judge's own forms: what refused them goes too. */
+  const closeForms = () => {
+    setEditingId(null);
+    setAccountFor(null);
+    setError(null);
   };
 
   const startEdit = (judge: Judge) => {
     setError(null);
     setNotice(null);
     setAccountFor(null);
-    hold(judge);
+    search.hold(judge);
     // Filled, then opened: a judge it can't read, from an older backend, must
     // not open it blank to be saved over them.
     setEditForm({
@@ -287,7 +247,7 @@ export default function JudgesManager({ options, associations }: Props) {
     });
     setBusy(false);
     if (!res.ok) {
-      setError(await readError(res, 'Failed to save judge.'));
+      setError({ id: judge.id, message: await readError(res, 'Failed to save judge.') });
       return;
     }
     replace(await res.json());
@@ -305,7 +265,7 @@ export default function JudgesManager({ options, associations }: Props) {
     });
     setBusy(false);
     if (!res.ok) {
-      setError(await readError(res, 'Failed to update judge.'));
+      setError({ id: judge.id, message: await readError(res, 'Failed to update judge.') });
       return;
     }
     replace(await res.json());
@@ -315,7 +275,7 @@ export default function JudgesManager({ options, associations }: Props) {
     setError(null);
     setNotice(null);
     setEditingId(null);
-    hold(judge);
+    search.hold(judge);
     setAccountFor(judge.id);
     setAccountForm({ email: judge.email ?? '', password: '' });
   };
@@ -333,19 +293,20 @@ export default function JudgesManager({ options, associations }: Props) {
     });
     setBusy(false);
     if (!res.ok) {
-      setError(await readError(res, 'Failed to create the account.'));
+      setError({ id: judge.id, message: await readError(res, 'Failed to create the account.') });
       return;
     }
     const updated: Judge = await res.json();
     replace(updated);
     setAccountFor(null);
     setAccountForm({ email: '', password: '' });
-    setNotice(
-      `${fullName(updated)} can now sign in as ${updated.user_email}. Pass on the password you just set — it is not shown again.`,
-    );
+    setNotice({
+      id: updated.id,
+      message: `${fullName(updated)} can now sign in as ${updated.user_email}. Pass on the password you just set — it is not shown again.`,
+    });
   };
 
-  const selects: { key: keyof Filters; label: string; any: string; choices: [value: string, text: string][] }[] = [
+  const selects: RegistrySelect<Filters>[] = [
     {
       key: 'association_id',
       label: 'Filter by association',
@@ -367,10 +328,10 @@ export default function JudgesManager({ options, associations }: Props) {
 
   return (
     <div className="space-y-6">
-      <section className="border rounded-lg p-4 space-y-4" style={{ borderColor: 'var(--border)' }}>
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>Judges</h2>
-          {!isAdding && (
+      <RegistrySection
+        title="Judges"
+        action={
+          !isAdding && (
             <button
               onClick={() => {
                 setError(null);
@@ -382,9 +343,9 @@ export default function JudgesManager({ options, associations }: Props) {
             >
               Add Judge
             </button>
-          )}
-        </div>
-
+          )
+        }
+      >
         {isAdding && (
           <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -478,162 +439,222 @@ export default function JudgesManager({ options, associations }: Props) {
                 Cancel
               </button>
             </div>
+            {error?.id === null && (
+              <p className="text-sm" role="alert" style={{ color: 'var(--error-strong)' }}>{error.message}</p>
+            )}
           </div>
         )}
-      </section>
+      </RegistrySection>
 
-      {notice && (
-        <p
-          className="text-sm rounded border p-3"
-          style={{ borderColor: 'var(--border)', backgroundColor: 'var(--success-bg)', color: 'var(--text-deep)' }}
-        >
-          {notice}
-        </p>
-      )}
-
-      <section className="space-y-2">
-        <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>
-          Find a judge
-          {options && (
-            <span className="ml-2 text-sm font-normal" style={{ color: 'var(--muted)' }}>
-              {options.total} in the registry
-              {options.active !== options.total && `, ${options.active} active`}
-            </span>
-          )}
-        </h2>
-        <input
-          type="search"
-          value={filters.q}
-          onChange={(e) => changeFilters({ ...filters, q: e.target.value })}
-          placeholder="Search by name, email, phone, place or certification…"
-          aria-label="Search judges"
-          className="w-full border rounded px-3 py-2 text-sm"
-          style={inputStyle}
-        />
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-          {selects.map((select) => (
-            <select
-              key={select.key}
-              value={filters[select.key]}
-              onChange={(e) => changeFilters({ ...filters, [select.key]: e.target.value })}
-              aria-label={select.label}
-              className="w-full min-w-0 border rounded px-3 py-2 text-sm"
-              style={inputStyle}
-            >
-              <option value="">{select.any}</option>
-              {select.choices.map(([value, text]) => (
-                <option key={value} value={value}>{text}</option>
-              ))}
-            </select>
-          ))}
-        </div>
-        <div className="flex items-center justify-between gap-3 text-xs" style={{ color: 'var(--muted)' }}>
-          <p role="status">
-            {!isFiltered
-              ? 'Search or choose a filter to see judges.'
-              : searching
-                ? 'Searching…'
-                : found && found.total === 0
-                  ? 'No judges match your search.'
-                  : found && `Showing ${found.judges.length} of ${found.total}`}
-          </p>
-          {isFiltered && (
-            <button type="button" onClick={() => changeFilters(NO_FILTERS)} className="shrink-0 hover:underline">
-              Clear
-            </button>
-          )}
-        </div>
-        {visible.length > 0 && (
-          <ul className="space-y-2">
-            {visible.map((judge) => (
-              <li
-                key={judge.id}
-                className="border rounded p-4"
-                style={{
-                  borderColor: 'var(--border)',
-                  backgroundColor: 'var(--surface)',
-                  opacity: judge.is_active ? 1 : 0.65,
-                }}
-              >
-                {editingId === judge.id ? (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <FieldRow label="First name *" htmlFor={`edit-first-${judge.id}`}>
-                        <input
-                          id={`edit-first-${judge.id}`}
-                          value={editForm.first_name}
-                          onChange={(e) => setEditForm((p) => ({ ...p, first_name: e.target.value }))}
-                          className="border rounded px-3 py-2 text-sm"
-                          style={inputStyle}
-                        />
-                      </FieldRow>
-                      <FieldRow label="Last name *" htmlFor={`edit-last-${judge.id}`}>
-                        <input
-                          id={`edit-last-${judge.id}`}
-                          value={editForm.last_name}
-                          onChange={(e) => setEditForm((p) => ({ ...p, last_name: e.target.value }))}
-                          className="border rounded px-3 py-2 text-sm"
-                          style={inputStyle}
-                        />
-                      </FieldRow>
-                      <FieldRow label="Email" htmlFor={`edit-email-${judge.id}`}>
-                        <input
-                          id={`edit-email-${judge.id}`}
-                          type="email"
-                          value={editForm.email}
-                          onChange={(e) => setEditForm((p) => ({ ...p, email: e.target.value }))}
-                          className="border rounded px-3 py-2 text-sm"
-                          style={inputStyle}
-                        />
-                      </FieldRow>
-                      <FieldRow label="Phone" htmlFor={`edit-phone-${judge.id}`}>
-                        <input
-                          id={`edit-phone-${judge.id}`}
-                          value={editForm.phone}
-                          onChange={(e) => setEditForm((p) => ({ ...p, phone: e.target.value }))}
-                          className="border rounded px-3 py-2 text-sm"
-                          style={inputStyle}
-                        />
-                      </FieldRow>
-                      {JUDGE_LOCATION_FIELDS.map((field) => (
-                        <FieldRow key={field.key} label={field.label} htmlFor={`edit-${field.key}-${judge.id}`}>
-                          <input
-                            id={`edit-${field.key}-${judge.id}`}
-                            value={editForm[field.key]}
-                            maxLength={field.max}
-                            onChange={(e) => setEditForm((p) => ({ ...p, [field.key]: e.target.value }))}
-                            className="border rounded px-3 py-2 text-sm"
-                            style={inputStyle}
-                          />
-                        </FieldRow>
-                      ))}
-                    </div>
-                    <JudgeListsInput
-                      {...listLook}
-                      value={editForm}
-                      onChange={(changed) => setEditForm((p) => ({ ...p, ...changed }))}
+      <RegistryFinder
+        search={search}
+        one="a judge"
+        many="judges"
+        count={
+          options &&
+          `${options.total} in the registry${options.active !== options.total ? `, ${options.active} active` : ''}`
+        }
+        placeholder="Search by name, email, phone, place or certification…"
+        selects={selects}
+        onChange={() => setError(null)}
+        isDimmed={(judge) => !judge.is_active}
+      >
+        {(judge) => (
+          <>
+            {editingId === judge.id ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <FieldRow label="First name *" htmlFor={`edit-first-${judge.id}`}>
+                    <input
+                      id={`edit-first-${judge.id}`}
+                      value={editForm.first_name}
+                      onChange={(e) => setEditForm((p) => ({ ...p, first_name: e.target.value }))}
+                      className="border rounded px-3 py-2 text-sm"
+                      style={inputStyle}
                     />
-                    <FieldRow label="Carded with" htmlFor={`edit-cards-${judge.id}`}>
-                      <div id={`edit-cards-${judge.id}`}>
-                        <CardPicker
-                          associations={associations}
-                          selected={editForm.association_ids}
-                          onToggle={toggleIn(setEditForm)}
-                          idPrefix={`edit-card-${judge.id}`}
-                        />
-                      </div>
+                  </FieldRow>
+                  <FieldRow label="Last name *" htmlFor={`edit-last-${judge.id}`}>
+                    <input
+                      id={`edit-last-${judge.id}`}
+                      value={editForm.last_name}
+                      onChange={(e) => setEditForm((p) => ({ ...p, last_name: e.target.value }))}
+                      className="border rounded px-3 py-2 text-sm"
+                      style={inputStyle}
+                    />
+                  </FieldRow>
+                  <FieldRow label="Email" htmlFor={`edit-email-${judge.id}`}>
+                    <input
+                      id={`edit-email-${judge.id}`}
+                      type="email"
+                      value={editForm.email}
+                      onChange={(e) => setEditForm((p) => ({ ...p, email: e.target.value }))}
+                      className="border rounded px-3 py-2 text-sm"
+                      style={inputStyle}
+                    />
+                  </FieldRow>
+                  <FieldRow label="Phone" htmlFor={`edit-phone-${judge.id}`}>
+                    <input
+                      id={`edit-phone-${judge.id}`}
+                      value={editForm.phone}
+                      onChange={(e) => setEditForm((p) => ({ ...p, phone: e.target.value }))}
+                      className="border rounded px-3 py-2 text-sm"
+                      style={inputStyle}
+                    />
+                  </FieldRow>
+                  {JUDGE_LOCATION_FIELDS.map((field) => (
+                    <FieldRow key={field.key} label={field.label} htmlFor={`edit-${field.key}-${judge.id}`}>
+                      <input
+                        id={`edit-${field.key}-${judge.id}`}
+                        value={editForm[field.key]}
+                        maxLength={field.max}
+                        onChange={(e) => setEditForm((p) => ({ ...p, [field.key]: e.target.value }))}
+                        className="border rounded px-3 py-2 text-sm"
+                        style={inputStyle}
+                      />
                     </FieldRow>
+                  ))}
+                </div>
+                <JudgeListsInput
+                  {...listLook}
+                  value={editForm}
+                  onChange={(changed) => setEditForm((p) => ({ ...p, ...changed }))}
+                />
+                <FieldRow label="Carded with" htmlFor={`edit-cards-${judge.id}`}>
+                  <div id={`edit-cards-${judge.id}`}>
+                    <CardPicker
+                      associations={associations}
+                      selected={editForm.association_ids}
+                      onToggle={toggleIn(setEditForm)}
+                      idPrefix={`edit-card-${judge.id}`}
+                    />
+                  </div>
+                </FieldRow>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => handleSaveEdit(judge)}
+                    disabled={busy}
+                    className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50"
+                    style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
+                  >
+                    {busy ? 'Saving…' : 'Save'}
+                  </button>
+                  <button
+                    onClick={closeForms}
+                    className="text-sm font-medium hover:underline"
+                    style={{ color: 'var(--muted)' }}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <RegistryCard
+                name={
+                  <>
+                    {fullName(judge)}
+                    {!judge.is_active && (
+                      <span className="ml-2 text-xs font-normal" style={{ color: 'var(--muted)' }}>Retired</span>
+                    )}
+                  </>
+                }
+                actions={
+                  <>
+                    <button onClick={() => startEdit(judge)} className="text-sm font-medium underline" style={{ color: 'var(--accent)' }}>
+                      Edit
+                    </button>
+                    {!judge.user_id && accountFor !== judge.id && (
+                      <button onClick={() => startAccount(judge)} className="text-sm font-medium underline" style={{ color: 'var(--accent)' }}>
+                        Create login
+                      </button>
+                    )}
+                    <button
+                      onClick={() => handleToggleActive(judge)}
+                      disabled={busy}
+                      title={
+                        judge.is_active
+                          ? 'Keeps the record and its history — show setup stops offering them'
+                          : 'Puts them back on the show setup picker'
+                      }
+                      className="text-sm disabled:opacity-50"
+                      style={{ color: judge.is_active ? 'var(--muted)' : 'var(--accent)' }}
+                    >
+                      {judge.is_active ? 'Retire' : 'Reinstate'}
+                    </button>
+                  </>
+                }
+              >
+                <RegistryFacts>
+                  <Fact name="Email">{judge.email}</Fact>
+                  <Fact name="Phone">{judge.phone}</Fact>
+                  <Fact name="Location">{judgeLocation(judge)}</Fact>
+                  {JUDGE_LISTS.map(({ key, name }) => (
+                    <Fact key={key} name={name} wide>{judgeListText(judge, key)}</Fact>
+                  ))}
+                  <Fact
+                    name="Carded with"
+                    none="None on file"
+                    title="What this app has on record — not a statement that the association has approved them."
+                  >
+                    {judge.associations.map((a) => a.code).join(', ')}
+                  </Fact>
+                  <Fact name="User account" none="None">
+                    {judge.user_id && (
+                      <Link href={`/admin/users/${judge.user_id}`} className="underline" style={{ color: 'var(--accent)' }}>
+                        {judge.user_email ?? 'View user'}
+                      </Link>
+                    )}
+                  </Fact>
+                  <Fact name="Added">{registryDate(judge.created_at)}</Fact>
+                </RegistryFacts>
+
+                {accountFor === judge.id && (
+                  <div className="mt-3 pt-3 border-t space-y-3" style={{ borderColor: 'var(--border)' }}>
+                    <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                      Creates a Judge login for {fullName(judge)}. The name comes from this record.
+                    </p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <FieldRow label="Sign-in email *" htmlFor={`account-email-${judge.id}`}>
+                        <input
+                          id={`account-email-${judge.id}`}
+                          type="email"
+                          value={accountForm.email}
+                          onChange={(e) => setAccountForm((p) => ({ ...p, email: e.target.value }))}
+                          className="border rounded px-3 py-2 text-sm"
+                          style={inputStyle}
+                        />
+                      </FieldRow>
+                      <FieldRow
+                        label="Temporary password *"
+                        htmlFor={`account-password-${judge.id}`}
+                        hint="At least 8 characters. Shown once — pass it on."
+                      >
+                        <input
+                          id={`account-password-${judge.id}`}
+                          type="text"
+                          autoComplete="off"
+                          value={accountForm.password}
+                          onChange={(e) => setAccountForm((p) => ({ ...p, password: e.target.value }))}
+                          className="border rounded px-3 py-2 text-sm"
+                          style={inputStyle}
+                        />
+                      </FieldRow>
+                    </div>
                     <div className="flex items-center gap-3">
                       <button
-                        onClick={() => handleSaveEdit(judge)}
-                        disabled={busy}
+                        onClick={() => handleCreateAccount(judge)}
+                        disabled={busy || !accountForm.email.trim() || accountForm.password.length < 8}
+                        title={
+                          accountForm.password.length < 8
+                            ? 'The password must be at least 8 characters'
+                            : undefined
+                        }
                         className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50"
                         style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
                       >
-                        {busy ? 'Saving…' : 'Save'}
+                        {busy ? 'Creating…' : 'Create account'}
                       </button>
                       <button
-                        onClick={() => setEditingId(null)}
+                        onClick={closeForms}
                         className="text-sm font-medium hover:underline"
                         style={{ color: 'var(--muted)' }}
                       >
@@ -641,165 +662,24 @@ export default function JudgesManager({ options, associations }: Props) {
                       </button>
                     </div>
                   </div>
-                ) : (
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <p className="font-medium" style={{ color: 'var(--foreground)' }}>
-                        {fullName(judge)}
-                        {!judge.is_active && (
-                          <span className="ml-2 text-xs font-normal" style={{ color: 'var(--muted)' }}>Retired</span>
-                        )}
-                      </p>
-                      <dl className="text-sm grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1" style={{ color: 'var(--text-deep)' }}>
-                        <div>
-                          <dt className="inline text-xs uppercase tracking-wide mr-1" style={{ color: 'var(--muted)' }}>Email:</dt>
-                          <dd className="inline">{judge.email || <span style={{ color: 'var(--muted)' }}>&mdash;</span>}</dd>
-                        </div>
-                        <div>
-                          <dt className="inline text-xs uppercase tracking-wide mr-1" style={{ color: 'var(--muted)' }}>Phone:</dt>
-                          <dd className="inline">{judge.phone || <span style={{ color: 'var(--muted)' }}>&mdash;</span>}</dd>
-                        </div>
-                        <div>
-                          <dt className="inline text-xs uppercase tracking-wide mr-1" style={{ color: 'var(--muted)' }}>Location:</dt>
-                          <dd className="inline">{judgeLocation(judge) || <span style={{ color: 'var(--muted)' }}>&mdash;</span>}</dd>
-                        </div>
-                        {JUDGE_LISTS.map(({ key, name }) => (
-                          <div key={key} className="sm:col-span-2">
-                            <dt className="inline text-xs uppercase tracking-wide mr-1" style={{ color: 'var(--muted)' }}>{name}:</dt>
-                            <dd className="inline">{judgeListText(judge, key) || <span style={{ color: 'var(--muted)' }}>&mdash;</span>}</dd>
-                          </div>
-                        ))}
-                        <div title="What this app has on record — not a statement that the association has approved them.">
-                          <dt className="inline text-xs uppercase tracking-wide mr-1" style={{ color: 'var(--muted)' }}>Carded with:</dt>
-                          <dd className="inline">
-                            {judge.associations.length > 0 ? (
-                              judge.associations.map((a) => a.code).join(', ')
-                            ) : (
-                              <span style={{ color: 'var(--muted)' }}>None on file</span>
-                            )}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="inline text-xs uppercase tracking-wide mr-1" style={{ color: 'var(--muted)' }}>User account:</dt>
-                          <dd className="inline">
-                            {judge.user_id ? (
-                              <Link href={`/admin/users/${judge.user_id}`} className="underline" style={{ color: 'var(--accent)' }}>
-                                {judge.user_email ?? 'View user'}
-                              </Link>
-                            ) : (
-                              <span style={{ color: 'var(--muted)' }}>None</span>
-                            )}
-                          </dd>
-                        </div>
-                        <div>
-                          <dt className="inline text-xs uppercase tracking-wide mr-1" style={{ color: 'var(--muted)' }}>Added:</dt>
-                          <dd className="inline">{formatDate(judge.created_at)}</dd>
-                        </div>
-                      </dl>
-
-                      {accountFor === judge.id && (
-                        <div className="mt-3 pt-3 border-t space-y-3" style={{ borderColor: 'var(--border)' }}>
-                          <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                            Creates a Judge login for {fullName(judge)}. The name comes from this record.
-                          </p>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <FieldRow label="Sign-in email *" htmlFor={`account-email-${judge.id}`}>
-                              <input
-                                id={`account-email-${judge.id}`}
-                                type="email"
-                                value={accountForm.email}
-                                onChange={(e) => setAccountForm((p) => ({ ...p, email: e.target.value }))}
-                                className="border rounded px-3 py-2 text-sm"
-                                style={inputStyle}
-                              />
-                            </FieldRow>
-                            <FieldRow
-                              label="Temporary password *"
-                              htmlFor={`account-password-${judge.id}`}
-                              hint="At least 8 characters. Shown once — pass it on."
-                            >
-                              <input
-                                id={`account-password-${judge.id}`}
-                                type="text"
-                                autoComplete="off"
-                                value={accountForm.password}
-                                onChange={(e) => setAccountForm((p) => ({ ...p, password: e.target.value }))}
-                                className="border rounded px-3 py-2 text-sm"
-                                style={inputStyle}
-                              />
-                            </FieldRow>
-                          </div>
-                          <div className="flex items-center gap-3">
-                            <button
-                              onClick={() => handleCreateAccount(judge)}
-                              disabled={busy || !accountForm.email.trim() || accountForm.password.length < 8}
-                              title={
-                                accountForm.password.length < 8
-                                  ? 'The password must be at least 8 characters'
-                                  : undefined
-                              }
-                              className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50"
-                              style={{ backgroundColor: 'var(--accent)', color: 'var(--surface)' }}
-                            >
-                              {busy ? 'Creating…' : 'Create account'}
-                            </button>
-                            <button
-                              onClick={() => setAccountFor(null)}
-                              className="text-sm font-medium hover:underline"
-                              style={{ color: 'var(--muted)' }}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="flex flex-col items-end gap-2 shrink-0">
-                      <button onClick={() => startEdit(judge)} className="text-sm font-medium underline" style={{ color: 'var(--accent)' }}>
-                        Edit
-                      </button>
-                      {!judge.user_id && accountFor !== judge.id && (
-                        <button onClick={() => startAccount(judge)} className="text-sm font-medium underline" style={{ color: 'var(--accent)' }}>
-                          Create login
-                        </button>
-                      )}
-                      <button
-                        onClick={() => handleToggleActive(judge)}
-                        disabled={busy}
-                        title={
-                          judge.is_active
-                            ? 'Keeps the record and its history — show setup stops offering them'
-                            : 'Puts them back on the show setup picker'
-                        }
-                        className="text-sm disabled:opacity-50"
-                        style={{ color: judge.is_active ? 'var(--muted)' : 'var(--accent)' }}
-                      >
-                        {judge.is_active ? 'Retire' : 'Reinstate'}
-                      </button>
-                    </div>
-                  </div>
                 )}
-              </li>
-            ))}
-          </ul>
+              </RegistryCard>
+            )}
+            {error?.id === judge.id && (
+              <p className="mt-2 text-sm" role="alert" style={{ color: 'var(--error-strong)' }}>{error.message}</p>
+            )}
+            {notice?.id === judge.id && (
+              <p
+                className="mt-2 text-sm rounded border p-3"
+                role="status"
+                style={{ borderColor: 'var(--border)', backgroundColor: 'var(--success-bg)', color: 'var(--text-deep)' }}
+              >
+                {notice.message}
+              </p>
+            )}
+          </>
         )}
-        {isFiltered && found && found.judges.length < found.total && (
-          <button
-            type="button"
-            onClick={() => {
-              setSearching(true);
-              setLimit(limit + PAGE_SIZE);
-            }}
-            disabled={searching}
-            className="text-sm font-medium underline disabled:opacity-50"
-            style={{ color: 'var(--accent)' }}
-          >
-            Show more
-          </button>
-        )}
-      </section>
-      {error && <p className="text-sm" style={{ color: 'var(--error-strong)' }}>{error}</p>}
+      </RegistryFinder>
     </div>
   );
 }

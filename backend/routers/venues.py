@@ -1,15 +1,16 @@
 from types import SimpleNamespace
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Header
+from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from company_venues import kept_by_others, refuse_same_address, same_address
 from database import get_db
-from dependencies import INTERNAL_API_KEY, safe_uuid
+from dependencies import INTERNAL_API_KEY, require_admin, safe_uuid
 from models import Show, Venue
-from schemas import VenueCreate, VenueUpdate, VenueOut
+from registry_search import has_word, registry_db, search_words, spellings_on_file
+from schemas import VenueCreate, VenueOut, VenueSearchOptions, VenueSearchOut, VenueUpdate
 
 router = APIRouter(prefix="/venues", tags=["Venues"])
 
@@ -18,6 +19,42 @@ router = APIRouter(prefix="/venues", tags=["Venues"])
 async def list_venues(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Venue).order_by(Venue.name))
     return result.scalars().all()
+
+
+def _search_conditions(q: str = "", state: str = "") -> list:
+    """What each filter that was set asks of a venue."""
+    conditions = [
+        has_word(word, Venue.name, Venue.address, Venue.city, Venue.state, Venue.zip) for word in search_words(q)
+    ]
+    if state.strip():
+        conditions.append(func.lower(Venue.state) == state.strip().lower())
+    return conditions
+
+
+@router.get("/search", response_model=VenueSearchOut, dependencies=[Depends(require_admin)])
+async def search_venues(
+    q: str = Query("", max_length=200),
+    state: str = Query("", max_length=100),
+    limit: int = Query(50, ge=1, le=1000),
+    db: AsyncSession = Depends(registry_db),
+):
+    """The admin's Venues page. With nothing asked for it is the top of the whole
+    list, never all of it. The pickers read `GET /venues/`."""
+    conditions = _search_conditions(q, state)
+    total = (await db.execute(select(func.count()).select_from(Venue).where(*conditions))).scalar_one()
+    found = await db.execute(
+        select(Venue).where(*conditions).order_by(func.lower(Venue.name), Venue.id).limit(limit)
+    )
+    return {"total": total, "venues": found.scalars().all()}
+
+
+@router.get("/search/options", response_model=VenueSearchOptions, dependencies=[Depends(require_admin)])
+async def venue_search_options(db: AsyncSession = Depends(get_db)):
+    """The states on file, and how many venues."""
+    return {
+        "total": (await db.execute(select(func.count()).select_from(Venue))).scalar_one(),
+        "states": await spellings_on_file(Venue.state, db),
+    }
 
 
 @router.post("/", response_model=VenueOut, status_code=201)

@@ -1,6 +1,6 @@
 /** @jest-environment jsdom */
 import { afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type JudgesManagerType from './JudgesManager';
 import type { Judge } from './JudgesManager';
 
@@ -151,6 +151,52 @@ describe('JudgesManager', () => {
     expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 
+  describe('says what came of a change where it was asked for, not under fifty judges', () => {
+    /** The search finds Pat; whatever is saved is refused with `detail`. */
+    const refuse = (detail: unknown) => {
+      global.fetch = jest.fn(async (url: unknown) =>
+        String(url).startsWith('/api/judges/search')
+          ? { ok: true, json: async () => ({ total: 1, judges: [PAT] }) }
+          : { ok: false, json: async () => ({ detail }) },
+      ) as unknown as typeof fetch;
+    };
+    const card = async () => within((await screen.findByText('Pat Lane')).closest('li')!);
+    const makeLogin = async () => {
+      show();
+      const pat = await card();
+      fireEvent.click(pat.getByText('Create login'));
+      fireEvent.change(pat.getByLabelText(/Temporary password/), { target: { value: 'long-enough' } });
+      fireEvent.click(pat.getByText('Create account'));
+      return pat;
+    };
+
+    it('a refused new judge, in the form', async () => {
+      // As the API refuses a value that is too long: a list, not a sentence.
+      refuse([{ type: 'string_too_long', loc: ['body', 'phone'], msg: 'String should have at most 50 characters' }]);
+      show();
+      const pat = (await screen.findByText('Pat Lane')).closest('li')!;
+      fireEvent.click(screen.getByText('Add Judge'));
+      fireEvent.change(screen.getByLabelText('First name *'), { target: { value: 'Lee' } });
+      fireEvent.change(screen.getByLabelText('Last name *'), { target: { value: 'Moss' } });
+      fireEvent.click(screen.getByText('Add Judge'));
+      const refusal = await screen.findByText('phone: String should have at most 50 characters');
+      expect(refusal.compareDocumentPosition(pat) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('a refused login, on the judge, until it is cancelled', async () => {
+      refuse('pat@example.com already has an account.');
+      const pat = await makeLogin();
+      await pat.findByText('pat@example.com already has an account.');
+      fireEvent.click(pat.getByText('Cancel'));
+      expect(pat.queryByRole('alert')).toBeNull();
+    });
+
+    it('a login made, on the judge', async () => {
+      serve([PAT], { ...PAT, user_id: 'user-pat', user_email: 'pat@example.com' });
+      await (await makeLogin()).findByText(/can now sign in as pat@example\.com/);
+    });
+  });
+
   it('names both lists on screen, with an example in each box', () => {
     show();
     fireEvent.click(screen.getByText('Add Judge'));
@@ -176,19 +222,20 @@ describe('JudgesManager', () => {
   describe('search', () => {
     const LEE: Judge = { ...PAT, id: 'lee', first_name: 'Lee', last_name: 'Moss', email: 'lee@example.com', judge_types: [], certifications: [] };
 
-    it('reads no judge until something is asked for, and none once it is cleared', async () => {
-      const { fetchMock } = serve([PAT]);
+    it('opens with the first judges on file, and goes back to them once cleared', async () => {
+      const { searches } = serve([PAT], PAT, 60);
       show();
-      expect(screen.queryByText('Search or choose a filter to see judges.')).not.toBeNull();
       expect(screen.queryByText(/2 in the registry/)).not.toBeNull();
-      search('  ');
-      await new Promise((done) => setTimeout(done, 300));
-      expect(fetchMock).not.toHaveBeenCalled();
-      choose('Filter by state', 'FL');
       await screen.findByText('Pat Lane');
+      choose('Filter by state', 'FL');
+      await waitFor(() => expect(searches).toHaveLength(2));
       fireEvent.click(screen.getByText('Clear'));
-      expect(screen.queryByText('Pat Lane')).toBeNull();
-      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(searches).toHaveLength(3));
+      expect(searches.map((s) => Object.fromEntries(s))).toEqual([
+        { limit: '50' },
+        { limit: '50', state: 'FL' },
+        { limit: '50' },
+      ]);
     });
 
     it('sends every filter chosen, and only those', async () => {
@@ -227,7 +274,7 @@ describe('JudgesManager', () => {
       await screen.findByText('Pat Lane');
       global.fetch = jest.fn(async () => ({ ok: false })) as unknown as typeof fetch;
       search('lee');
-      await screen.findByText('Could not search the registry. Try again.');
+      await screen.findByText('Try again');
       expect(screen.queryByText('Pat Lane')).toBeNull();
     });
 
@@ -242,8 +289,21 @@ describe('JudgesManager', () => {
       expect(screen.queryByDisplayValue('Lane')).not.toBeNull();
     });
 
-    it('clears once a judge is added, so the new one shows', async () => {
-      serve([PAT], LEE);
+    it('reads the list again once a judge is added with nothing searched for', async () => {
+      const { searches } = serve([PAT], LEE);
+      show();
+      await screen.findByText('Showing 1 of 1');
+      fireEvent.click(screen.getByText('Add Judge'));
+      fireEvent.change(screen.getByLabelText('First name *'), { target: { value: 'Lee' } });
+      fireEvent.change(screen.getByLabelText('Last name *'), { target: { value: 'Moss' } });
+      fireEvent.click(screen.getByText('Add Judge'));
+      await screen.findByText('Lee Moss');
+      await screen.findByText('Showing 1 of 1');
+      expect(searches).toHaveLength(2);
+    });
+
+    it('clears once a judge is added, and shows the new one', async () => {
+      const { searches } = serve([PAT], LEE);
       show();
       search('pat');
       await screen.findByText('Pat Lane');
@@ -252,7 +312,8 @@ describe('JudgesManager', () => {
       fireEvent.change(screen.getByLabelText('Last name *'), { target: { value: 'Moss' } });
       fireEvent.click(screen.getByText('Add Judge'));
       await screen.findByText('Lee Moss');
-      expect(screen.queryByText('Pat Lane')).toBeNull();
+      await waitFor(() => expect(Object.fromEntries(searches.at(-1)!)).toEqual({ limit: '50' }));
+      expect(screen.queryByText('Lee Moss')).not.toBeNull();
       expect(mockRefresh).toHaveBeenCalled();
     });
   });

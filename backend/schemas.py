@@ -189,6 +189,18 @@ class VenueOut(BaseModel):
         from_attributes = True
 
 
+class VenueSearchOut(BaseModel):
+    """What the admin's Venues search found: how many in all, and the first of them."""
+    total: int
+    venues: list[VenueOut]
+
+
+class VenueSearchOptions(BaseModel):
+    """What the directory can be narrowed by, and how many venues it holds."""
+    total: int
+    states: list[str]
+
+
 # ── Shows ──────────────────────────────────────────────────────────────────────
 
 # Sign-up may run to the end of the show (`self_entry.signup_open`). A day after
@@ -1649,6 +1661,25 @@ class AdminUserOut(UserOut):
     is_tester: bool = False
 
 
+class UserSearchOut(BaseModel):
+    """What the admin's Users search found: how many in all, and the first of them."""
+    total: int
+    users: list[AdminUserOut]
+
+
+class UserRoleCount(BaseModel):
+    role: str
+    users: int
+
+
+class UserSearchOptions(BaseModel):
+    """How many accounts there are, how many of each role, and how many are
+    waiting for approval."""
+    total: int
+    pending: int
+    roles: list[UserRoleCount]
+
+
 class StaffPickOut(BaseModel):
     """A person in a staff picker: who they are, and the address that tells two
     people of one name apart. Not `UserOut`: when somebody last signed in and
@@ -2843,6 +2874,21 @@ class TrainerOut(BaseModel):
         from_attributes = True
 
 
+class TrainerSearchOut(BaseModel):
+    """What an admin's registry search found: how many in all, and the first of them."""
+    total: int
+    trainers: list[TrainerOut]
+
+
+class TrainerSearchOptions(BaseModel):
+    """What an admin can narrow the registry by, how many trainers it holds, how
+    many of them are listed, and how many are asking for Pro."""
+    total: int
+    listed: int
+    pro_requests: int
+    states: list[str]
+
+
 class TrainerRegistrationCreate(BaseModel):
     association_id: UUID
     member_number: str = Field(min_length=1, max_length=100)
@@ -3041,6 +3087,23 @@ class HorseOut(BaseModel):
 
     class Config:
         from_attributes = True
+
+
+class HorseRegistryOut(BaseModel):
+    """What a registry search found: how many in all, and the first of them."""
+    total: int
+    horses: list[HorseOut]
+
+
+class RegistryBreed(BaseModel):
+    id: UUID
+    name: str
+
+
+class HorseRegistryOptions(BaseModel):
+    """What the registry can be narrowed by, and how many horses it holds."""
+    total: int
+    breeds: list[RegistryBreed]
 
 
 class HorseRegistrationBrief(BaseModel):
@@ -3399,6 +3462,18 @@ class ExhibitorRegistryRow(BaseModel):
     created_at: datetime
     shows: int = 0
     class_entries: int = 0
+
+
+class ExhibitorRegistryOut(BaseModel):
+    """What a registry search found: how many in all, and the first of them."""
+    total: int
+    exhibitors: list[ExhibitorRegistryRow]
+
+
+class ExhibitorRegistryOptions(BaseModel):
+    """How many exhibitor records there are, and how many have a login."""
+    total: int
+    with_account: int
 
 
 def blank_date(value):

@@ -2,9 +2,10 @@ import Link from 'next/link';
 import { auth } from '@/auth';
 import { API_URL } from '@/lib/backend-fetch';
 import Breadcrumbs from '@/components/Breadcrumbs';
+import { fetchRegistryOptions } from '@/lib/registry-options';
 import { venueAddressLine } from '@/lib/venue';
 import OrganizationVenues from './OrganizationVenues';
-import VenueList from './VenueList';
+import VenuesManager, { type VenueSearchOptions } from './VenuesManager';
 
 async function fetchVenuesForUser(headers: Record<string, string>) {
   const res = await fetch(`${API_URL}/venues/`, { headers, cache: 'no-store' });
@@ -30,7 +31,8 @@ async function fetchOrganizationLists(headers: Record<string, string>) {
 /**
  * Venues. A show manager gets each organization's own list and the directory
  * to pick from (`OrganizationVenues`); a GaitDesk admin, who is in no
- * organization, gets the directory itself to keep (`VenueList`).
+ * organization, gets the directory itself to keep (`VenuesManager`), laid out as
+ * every registry page is.
  */
 export default async function AdminVenuesPage({
   searchParams,
@@ -50,6 +52,19 @@ export default async function AdminVenuesPage({
     'X-User-Role': role ?? '',
   };
 
+  if (role === 'ADMIN') {
+    const options = await fetchRegistryOptions<VenueSearchOptions>('/venues/search/options');
+    return (
+      <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-8">
+        <div>
+          <Breadcrumbs crumbs={[{ label: 'Admin', href: '/admin' }, { label: 'Venues' }]} />
+          <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>Venues</h1>
+        </div>
+        <VenuesManager options={options} />
+      </main>
+    );
+  }
+
   const isManager = role === 'SHOW_MANAGER';
   const [venues, organizations] = await Promise.all([
     fetchVenuesForUser(headers),
@@ -63,20 +78,7 @@ export default async function AdminVenuesPage({
           { label: 'Admin', href: '/admin' },
           { label: 'Venues' },
         ]} />
-        <div className="flex items-center justify-between mt-2">
-          <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>
-            Venues
-          </h1>
-          {role === 'ADMIN' && (
-            <Link
-              href="/admin/venues/new"
-              className="text-sm px-4 py-2 rounded font-medium"
-              style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}
-            >
-              + Add New Venue
-            </Link>
-          )}
-        </div>
+        <h1 className="text-2xl font-bold mt-2" style={{ color: 'var(--foreground)' }}>Venues</h1>
         {isManager && (
           <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
             The places your organization holds shows. They come first when you pick a show&apos;s venue.
@@ -110,8 +112,6 @@ export default async function AdminVenuesPage({
         )
       ) : venues.length === 0 ? (
         <p style={{ color: 'var(--muted)' }}>No venues yet.</p>
-      ) : role === 'ADMIN' ? (
-        <VenueList initialVenues={venues} />
       ) : (
         <ul className="space-y-3">
           {(venues as any[]).map((venue: any) => (

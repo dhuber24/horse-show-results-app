@@ -1,6 +1,5 @@
-"""The Judge Registry's search: nobody until something is asked for."""
+"""The Judge Registry's search."""
 
-import asyncio
 from uuid import uuid4
 
 import pytest
@@ -9,7 +8,8 @@ from sqlalchemy.dialects import postgresql
 
 from dependencies import require_admin
 from models import Judge
-from routers.judges import _folded, _search_conditions, router, search_judges
+from registry_search import folded
+from routers.judges import _search_conditions, router
 
 
 def _sql(**filters) -> str:
@@ -20,19 +20,9 @@ def _sql(**filters) -> str:
     )
 
 
-class _NoDb:
-    async def execute(self, _query):
-        raise AssertionError("the registry was read with no filter chosen")
-
-
-def _search(**filters):
-    asked = {"q": "", "association_id": None, "judge_type": "", "state": "", "status": "", "limit": 50, **filters}
-    return asyncio.run(search_judges(db=_NoDb(), **asked))
-
-
 @pytest.mark.parametrize("filters", [{}, {"q": "   "}, {"state": " "}])
-def test_nothing_asked_for_reads_nobody(filters):
-    assert _search(**filters) == {"total": 0, "judges": []}
+def test_nothing_asked_for_leaves_nobody_out(filters):
+    assert _search_conditions(**filters) == []
 
 
 @pytest.mark.parametrize("path", ["/judges/search", "/judges/search/options"])
@@ -61,7 +51,7 @@ def test_every_word_and_every_filter_has_to_match():
 
 
 def test_accents_and_capitals_do_not_matter():
-    assert _folded("SÃO Paulo") == "sao paulo"
+    assert folded("SÃO Paulo") == "sao paulo"
 
 
 def test_a_phone_number_is_found_however_it_is_punctuated():

@@ -7,7 +7,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, 
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import load_only, selectinload
 from uuid import UUID
@@ -28,6 +28,7 @@ from models import (
     TrainerRegistration,
     User,
 )
+from registry_search import has_phone, has_word, registry_db, search_words, spellings_on_file
 from schemas import (
     HorseOut,
     TrainerBasic,
@@ -45,6 +46,8 @@ from schemas import (
     TrainerRegistrationUpdate,
     TrainerRegistryNear,
     TrainerRegistryOut,
+    TrainerSearchOptions,
+    TrainerSearchOut,
     TrainerUpdate,
 )
 from show_companies import admin_emails, email_admins
@@ -202,19 +205,103 @@ async def list_trainers(db: AsyncSession = Depends(get_db)):
     signed-in account, which handed every exhibitor each trainer's login email,
     private phone and compliance dates for the sake of a dropdown; that reads
     `/names` now."""
-    result = await db.execute(
-        select(Trainer)
-        .options(selectinload(Trainer.user), selectinload(Trainer.pro_request))
-        .order_by(Trainer.name)
+    result = await db.execute(select(Trainer).options(*_trainer_row_options).order_by(Trainer.name))
+    return await _trainer_rows(result.scalars().all(), db)
+
+
+_trainer_row_options = [selectinload(Trainer.user), selectinload(Trainer.pro_request)]
+
+
+async def _trainer_rows(trainers: list[Trainer], db: AsyncSession) -> list[TrainerOut]:
+    """Loaded with `_trainer_row_options`, each with how many horses name them."""
+    counts = dict(
+        (
+            await db.execute(
+                select(Horse.trainer_id, func.count())
+                .where(Horse.trainer_id.in_([t.id for t in trainers]))
+                .group_by(Horse.trainer_id)
+            )
+        ).all()
     )
-    trainers = result.scalars().all()
-    counts_res = await db.execute(
-        select(Horse.trainer_id, func.count())
-        .where(Horse.trainer_id.is_not(None))
-        .group_by(Horse.trainer_id)
-    )
-    counts = {row[0]: row[1] for row in counts_res.all()}
     return [_trainer_to_out(t, counts.get(t.id, 0), t.pro_request) for t in trainers]
+
+
+def _search_conditions(
+    q: str = "", state: str = "", listing: str = "", plan: str = "", account: str = ""
+) -> list:
+    """What each filter that was set asks of a trainer."""
+    conditions = [
+        or_(
+            has_word(
+                word,
+                Trainer.name,
+                Trainer.business_name,
+                Trainer.email,
+                Trainer.phone,
+                Trainer.private_phone,
+                Trainer.city,
+                Trainer.state,
+                Trainer.country,
+            ),
+            Trainer.user.has(has_word(word, User.email)),
+            *has_phone(word, Trainer.phone, Trainer.private_phone),
+        )
+        for word in search_words(q)
+    ]
+    if state.strip():
+        conditions.append(func.lower(Trainer.state) == state.strip().lower())
+    if listing:
+        conditions.append(Trainer.is_public.is_(listing == "listed"))
+    # `is_pro`, in the database.
+    if plan == "pro":
+        conditions.append(Trainer.pro_until >= date.today())
+    elif plan == "basic":
+        conditions.append(or_(Trainer.pro_until.is_(None), Trainer.pro_until < date.today()))
+    elif plan == "requested":
+        conditions.append(Trainer.pro_request.has())
+    if account:
+        conditions.append(Trainer.user_id.is_not(None) if account == "linked" else Trainer.user_id.is_(None))
+    return conditions
+
+
+@router.get("/search", response_model=TrainerSearchOut, dependencies=[Depends(require_admin)])
+async def search_trainers(
+    q: str = Query("", max_length=200),
+    state: str = Query("", max_length=50),
+    listing: str = Query("", pattern="^(listed|not_listed)?$"),
+    plan: str = Query("", pattern="^(basic|pro|requested)?$"),
+    account: str = Query("", pattern="^(linked|not_linked)?$"),
+    limit: int = Query(50, ge=1, le=1000),
+    db: AsyncSession = Depends(registry_db),
+):
+    """The admin's Trainer Registry page: listed or not. With nothing asked for
+    it is the top of the whole list, never all of it. The public's own search is
+    `/registry`."""
+    conditions = _search_conditions(q, state, listing, plan, account)
+    total = (await db.execute(select(func.count()).select_from(Trainer).where(*conditions))).scalar_one()
+    found = await db.execute(
+        select(Trainer)
+        .options(*_trainer_row_options)
+        .where(*conditions)
+        .order_by(func.lower(Trainer.name), Trainer.id)
+        .limit(limit)
+    )
+    return {"total": total, "trainers": await _trainer_rows(found.scalars().all(), db)}
+
+
+@router.get("/search/options", response_model=TrainerSearchOptions, dependencies=[Depends(require_admin)])
+async def trainer_search_options(db: AsyncSession = Depends(get_db)):
+    """The states on file, and how many trainers, listed and asking for Pro."""
+    total, listed = (
+        await db.execute(select(func.count(), func.count().filter(Trainer.is_public.is_(True))).select_from(Trainer))
+    ).one()
+    asking = await db.execute(select(func.count()).select_from(TrainerProRequest))
+    return {
+        "total": total,
+        "listed": listed,
+        "pro_requests": asking.scalar_one(),
+        "states": await spellings_on_file(Trainer.state, db),
+    }
 
 
 async def _listing_media(trainer_ids: list[UUID], db: AsyncSession) -> dict[UUID, ListingMedia]:
