@@ -81,3 +81,47 @@ export function certificationLabel(c: JudgeCertification): string {
   const covers = c.certification ?? '';
   return !covers || covers.toLowerCase() === c.judge_type.toLowerCase() ? c.judge_type : `${c.judge_type}: ${covers}`;
 }
+
+/** Lower case with the accents off, so "sao paulo" finds "SÃO PAULO". */
+function fold(text: string): string {
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+}
+
+type SearchableJudge = JudgeDetails & {
+  first_name: string;
+  last_name: string;
+  email: string | null;
+  phone: string | null;
+  associations: { code: string; name: string }[];
+  user_email: string | null;
+};
+
+/** The registry's search: every word typed has to appear somewhere on the
+ *  judge's record, in any order -- "mitchels allen", "reining ohio". A phone
+ *  number is found however it is punctuated. */
+export function judgeMatches(judge: SearchableJudge, query: string): boolean {
+  const words = fold(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const record = fold(
+    [
+      judge.first_name,
+      judge.last_name,
+      judge.email,
+      judge.phone,
+      judge.city,
+      judge.state,
+      judge.country,
+      judge.user_email,
+      ...judge.certifications.flatMap((c) => [c.judge_type, c.certification]),
+      ...judge.associations.flatMap((a) => [a.code, a.name]),
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  );
+  const phone = (judge.phone ?? '').replace(/\D/g, '');
+  return words.every((word) => {
+    if (record.includes(word)) return true;
+    const digits = word.replace(/\D/g, '');
+    return digits.length >= 3 && /^[\d().+-]+$/.test(word) && phone.includes(digits);
+  });
+}

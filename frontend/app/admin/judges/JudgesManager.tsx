@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useDeferredValue, useMemo, useState } from 'react';
 import JudgeCertificationsInput from '@/components/JudgeCertificationsInput';
 import {
   EMPTY_JUDGE_DETAILS,
@@ -11,6 +11,7 @@ import {
   judgeDetailsProblem,
   judgeDetailsToForm,
   judgeLocation,
+  judgeMatches,
   type JudgeDetails,
 } from '@/lib/judge-details';
 
@@ -132,6 +133,10 @@ export default function JudgesManager({ initialJudges, associations }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  // The list runs to hundreds of rows: the box keeps up with typing, and the
+  // rows follow.
+  const searched = useDeferredValue(query);
 
   const sorted = useMemo(
     () =>
@@ -142,6 +147,12 @@ export default function JudgesManager({ initialJudges, associations }: Props) {
           a.first_name.localeCompare(b.first_name),
       ),
     [judges],
+  );
+  // A judge being edited stays on screen: a new name that no longer matches
+  // must not take the open form away.
+  const visible = useMemo(
+    () => sorted.filter((j) => j.id === editingId || j.id === accountFor || judgeMatches(j, searched)),
+    [sorted, searched, editingId, accountFor],
   );
   const activeCount = judges.filter((j) => j.is_active).length;
 
@@ -185,6 +196,7 @@ export default function JudgesManager({ initialJudges, associations }: Props) {
     }
     const created: Judge = await res.json();
     setJudges((prev) => [...prev, created]);
+    setQuery('');
     setForm(emptyForm);
     setIsAdding(false);
   };
@@ -418,11 +430,29 @@ export default function JudgesManager({ initialJudges, associations }: Props) {
             </span>
           )}
         </h2>
+        {sorted.length > 0 && (
+          <div className="space-y-1">
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search by name, email, phone, place or certification…"
+              aria-label="Search judges"
+              className="w-full border rounded px-3 py-2 text-sm"
+              style={inputStyle}
+            />
+            <p role="status" className="text-xs" style={{ color: 'var(--muted)' }}>
+              {searched.trim() ? `Showing ${visible.length} of ${sorted.length}` : ''}
+            </p>
+          </div>
+        )}
         {sorted.length === 0 ? (
           <p className="text-sm" style={{ color: 'var(--muted)' }}>No judges yet.</p>
+        ) : visible.length === 0 ? (
+          <p className="text-sm" style={{ color: 'var(--muted)' }}>No judges match your search.</p>
         ) : (
           <ul className="space-y-2">
-            {sorted.map((judge) => (
+            {visible.map((judge) => (
               <li
                 key={judge.id}
                 className="border rounded p-4"

@@ -79,6 +79,13 @@ describe('JudgesManager', () => {
     expect(sent()).toMatchObject({ city: 'Ocala', state: 'FL', certifications: left });
   });
 
+  it('gives examples of a type and a certification', () => {
+    render(<JudgesManager initialJudges={[]} associations={[]} />);
+    fireEvent.click(screen.getByText('Add Judge'));
+    expect(screen.getByLabelText('Type 1').getAttribute('placeholder')).toBe('e.g. Specialized');
+    expect(screen.getByLabelText('Certification 1').getAttribute('placeholder')).toBe('e.g. Reining');
+  });
+
   it('will not save a certification with no type', () => {
     const fetchMock = jest.fn();
     global.fetch = fetchMock as unknown as typeof fetch;
@@ -88,5 +95,42 @@ describe('JudgesManager', () => {
     fireEvent.click(screen.getByText('Save'));
     expect(screen.queryByText('Give each certification a type.')).not.toBeNull();
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  describe('search', () => {
+    const LEE: Judge = { ...PAT, id: 'lee', first_name: 'Lee', last_name: 'Moss', email: 'lee@example.com', certifications: [] };
+    const search = (text: string) =>
+      fireEvent.change(screen.getByLabelText('Search judges'), { target: { value: text } });
+
+    it('narrows the list, says how many are left, and brings them back', () => {
+      render(<JudgesManager initialJudges={[PAT, LEE]} associations={[]} />);
+      search('reining');
+      expect(screen.queryByText('Pat Lane')).not.toBeNull();
+      expect(screen.queryByText('Lee Moss')).toBeNull();
+      expect(screen.queryByText('Showing 1 of 2')).not.toBeNull();
+      search('nobody');
+      expect(screen.queryByText('No judges match your search.')).not.toBeNull();
+      search('');
+      expect(screen.queryByText('Lee Moss')).not.toBeNull();
+    });
+
+    it('keeps a judge being edited on screen when the search moves on', () => {
+      render(<JudgesManager initialJudges={[PAT, LEE]} associations={[]} />);
+      search('reining');
+      fireEvent.click(screen.getByText('Edit'));
+      search('moss');
+      expect(screen.queryByDisplayValue('Lane')).not.toBeNull();
+    });
+
+    it('clears once a judge is added, so the new one shows', async () => {
+      answerWith(LEE);
+      render(<JudgesManager initialJudges={[PAT]} associations={[]} />);
+      search('pat');
+      fireEvent.click(screen.getByText('Add Judge'));
+      fireEvent.change(screen.getByLabelText('First name *'), { target: { value: 'Lee' } });
+      fireEvent.change(screen.getByLabelText('Last name *'), { target: { value: 'Moss' } });
+      fireEvent.click(screen.getByText('Add Judge'));
+      await waitFor(() => expect(screen.queryByText('Lee Moss')).not.toBeNull());
+    });
   });
 });
