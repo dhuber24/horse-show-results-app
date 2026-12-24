@@ -6,7 +6,6 @@ import {
   judgeDetailsProblem,
   judgeDetailsToForm,
   judgeLocation,
-  judgeMatches,
 } from './judge-details';
 
 describe('judge details', () => {
@@ -49,41 +48,5 @@ describe('judge details', () => {
     expect(
       certificationLabel({ judge_type: 'Versatility Ranch Horse', certification: 'Versatility Ranch Horse' }),
     ).toBe('Versatility Ranch Horse');
-  });
-});
-
-describe('judgeMatches', () => {
-  const judge = {
-    first_name: 'ALLEN R',
-    last_name: 'MITCHELS',
-    email: 'allen@example.com',
-    phone: '(219) 555-0110',
-    city: 'SÃO PAULO',
-    state: null,
-    country: 'BRAZIL',
-    user_email: null,
-    certifications: [{ judge_type: 'Specialized', certification: 'Reining' }],
-    associations: [{ code: 'AQHA', name: 'American Quarter Horse Association' }],
-  };
-
-  it.each([
-    '',
-    '  ',
-    'mitch',
-    'mitchels allen',
-    'allen mitchels',
-    'ALLEN@example',
-    'sao paulo',
-    'reining brazil',
-    'aqha',
-    '2195550110',
-    '219-555',
-    '(219) 555-0110',
-  ])('finds the judge by "%s"', (query) => {
-    expect(judgeMatches(judge, query)).toBe(true);
-  });
-
-  it.each(['mitchels bob', 'cutting', '2195550199', 'r2195550110'])('does not find them by "%s"', (query) => {
-    expect(judgeMatches(judge, query)).toBe(false);
   });
 });

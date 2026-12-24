@@ -1,7 +1,17 @@
 /** @jest-environment jsdom */
-import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { afterEach, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
-import JudgesManager, { type Judge } from './JudgesManager';
+import type JudgesManagerType from './JudgesManager';
+import type { Judge } from './JudgesManager';
+
+const mockRefresh = jest.fn();
+jest.mock('next/navigation', () => ({ useRouter: () => ({ refresh: mockRefresh }) }));
+
+// Loaded after the mock: it is not hoisted above a static import here.
+let JudgesManager: typeof JudgesManagerType;
+beforeAll(async () => {
+  JudgesManager = (await import('./JudgesManager')).default;
+});
 
 const PAT: Judge = {
   id: 'pat',
@@ -26,24 +36,47 @@ const PAT: Judge = {
 const realFetch = global.fetch;
 afterEach(() => {
   global.fetch = realFetch;
+  mockRefresh.mockClear();
 });
 
-function answerWith(judge: Judge) {
-  const fetchMock = jest.fn(async (_url: unknown, _init?: RequestInit) => ({ ok: true, json: async () => judge }));
+const OPTIONS = { total: 2, active: 2, judge_types: ['All-around', 'Specialized'], states: ['FL'] };
+const CARDS = [{ id: 'aqha', code: 'AQHA', name: 'American Quarter Horse Association' }];
+
+/** A search finds `found`; anything saved comes back as `saved`. */
+function serve(found: Judge[], saved: Judge = PAT, total = found.length) {
+  const searches: URLSearchParams[] = [];
+  const bodies: unknown[] = [];
+  const fetchMock = jest.fn(async (url: unknown, init?: RequestInit) => {
+    const [path, query] = String(url).split('?');
+    if (path === '/api/judges/search') {
+      searches.push(new URLSearchParams(query));
+      return { ok: true, json: async () => ({ total, judges: found }) };
+    }
+    bodies.push(JSON.parse(String(init?.body)));
+    return { ok: true, json: async () => saved };
+  });
   global.fetch = fetchMock as unknown as typeof fetch;
-  return () => JSON.parse(String(fetchMock.mock.calls[0][1]?.body));
+  return { fetchMock, searches, sent: () => bodies[0] };
 }
 
+const show = () => render(<JudgesManager options={OPTIONS} associations={CARDS} />);
+const search = (text: string) =>
+  fireEvent.change(screen.getByLabelText('Search judges'), { target: { value: text } });
+const choose = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
 describe('JudgesManager', () => {
-  it('prints where a judge is based, their type and certification', () => {
-    render(<JudgesManager initialJudges={[PAT]} associations={[]} />);
-    expect(screen.queryByText('Ocala, FL, US')).not.toBeNull();
+  it('prints where a judge is based, their type and certification', async () => {
+    serve([PAT]);
+    show();
+    search('pat');
+    await screen.findByText('Ocala, FL, US');
     expect(screen.queryByText('All-around: NSBA · Specialized: Reining')).not.toBeNull();
   });
 
   it('sends every directory field for a new judge', async () => {
-    const sent = answerWith(PAT);
-    render(<JudgesManager initialJudges={[]} associations={[]} />);
+    const { sent } = serve([]);
+    show();
     fireEvent.click(screen.getByText('Add Judge'));
     const typed: [string, string][] = [
       ['First name *', 'Pat'],
@@ -70,67 +103,126 @@ describe('JudgesManager', () => {
 
   it('keeps the other certifications when one is removed', async () => {
     const left = [{ judge_type: 'Specialized', certification: 'Reining' }];
-    const sent = answerWith({ ...PAT, certifications: left });
-    render(<JudgesManager initialJudges={[PAT]} associations={[]} />);
-    fireEvent.click(screen.getByText('Edit'));
+    const { sent } = serve([PAT], { ...PAT, certifications: left });
+    show();
+    search('pat');
+    fireEvent.click(await screen.findByText('Edit'));
     fireEvent.click(screen.getByLabelText('Remove line 1'));
     fireEvent.click(screen.getByText('Save'));
     await waitFor(() => expect(screen.queryByText('Specialized: Reining')).not.toBeNull());
     expect(sent()).toMatchObject({ city: 'Ocala', state: 'FL', certifications: left });
   });
 
+  it('leaves a judge just retired on screen, and asks for the counts again', async () => {
+    const { sent } = serve([PAT], { ...PAT, is_active: false });
+    show();
+    search('pat');
+    fireEvent.click(await screen.findByText('Retire'));
+    await screen.findByText('Reinstate');
+    expect(screen.queryByText('Pat Lane')).not.toBeNull();
+    expect(sent()).toEqual({ is_active: false });
+    expect(mockRefresh).toHaveBeenCalledTimes(1);
+  });
+
   it('gives examples of a type and a certification', () => {
-    render(<JudgesManager initialJudges={[]} associations={[]} />);
+    show();
     fireEvent.click(screen.getByText('Add Judge'));
     expect(screen.getByLabelText('Type 1').getAttribute('placeholder')).toBe('e.g. Specialized');
     expect(screen.getByLabelText('Certification 1').getAttribute('placeholder')).toBe('e.g. Reining');
   });
 
-  it('will not save a certification with no type', () => {
-    const fetchMock = jest.fn();
-    global.fetch = fetchMock as unknown as typeof fetch;
-    render(<JudgesManager initialJudges={[PAT]} associations={[]} />);
-    fireEvent.click(screen.getByText('Edit'));
+  it('will not save a certification with no type', async () => {
+    const { sent } = serve([PAT]);
+    show();
+    search('pat');
+    fireEvent.click(await screen.findByText('Edit'));
     fireEvent.change(screen.getByLabelText('Type 1'), { target: { value: '' } });
     fireEvent.click(screen.getByText('Save'));
     expect(screen.queryByText('Give each certification a type.')).not.toBeNull();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(sent()).toBeUndefined();
   });
 
   describe('search', () => {
     const LEE: Judge = { ...PAT, id: 'lee', first_name: 'Lee', last_name: 'Moss', email: 'lee@example.com', certifications: [] };
-    const search = (text: string) =>
-      fireEvent.change(screen.getByLabelText('Search judges'), { target: { value: text } });
 
-    it('narrows the list, says how many are left, and brings them back', () => {
-      render(<JudgesManager initialJudges={[PAT, LEE]} associations={[]} />);
-      search('reining');
-      expect(screen.queryByText('Pat Lane')).not.toBeNull();
-      expect(screen.queryByText('Lee Moss')).toBeNull();
-      expect(screen.queryByText('Showing 1 of 2')).not.toBeNull();
-      search('nobody');
-      expect(screen.queryByText('No judges match your search.')).not.toBeNull();
-      search('');
-      expect(screen.queryByText('Lee Moss')).not.toBeNull();
+    it('reads no judge until something is asked for, and none once it is cleared', async () => {
+      const { fetchMock } = serve([PAT]);
+      show();
+      expect(screen.queryByText('Search or choose a filter to see judges.')).not.toBeNull();
+      expect(screen.queryByText(/2 in the registry/)).not.toBeNull();
+      search('  ');
+      await new Promise((done) => setTimeout(done, 300));
+      expect(fetchMock).not.toHaveBeenCalled();
+      choose('Filter by state', 'FL');
+      await screen.findByText('Pat Lane');
+      fireEvent.click(screen.getByText('Clear'));
+      expect(screen.queryByText('Pat Lane')).toBeNull();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it('keeps a judge being edited on screen when the search moves on', () => {
-      render(<JudgesManager initialJudges={[PAT, LEE]} associations={[]} />);
+    it('sends every filter chosen, and only those', async () => {
+      const { searches } = serve([PAT]);
+      show();
+      search(' reining ');
+      choose('Filter by association', 'aqha');
+      choose('Filter by type', 'Specialized');
+      choose('Filter by status', 'retired');
+      await screen.findByText('Showing 1 of 1');
+      expect(searches.map((s) => Object.fromEntries(s))).toEqual([
+        { limit: '50', q: 'reining', association_id: 'aqha', judge_type: 'Specialized', status: 'retired' },
+      ]);
+    });
+
+    it('says how many match and brings more when asked', async () => {
+      const { searches } = serve([PAT], PAT, 60);
+      show();
+      choose('Filter by association', 'aqha');
+      await screen.findByText('Showing 1 of 60');
+      fireEvent.click(screen.getByText('Show more'));
+      await waitFor(() => expect(searches[1]?.get('limit')).toBe('100'));
+    });
+
+    it('says when nobody matches', async () => {
+      serve([]);
+      show();
+      search('nobody');
+      await screen.findByText('No judges match your search.');
+    });
+
+    it('says when the search failed, and drops the judges it no longer describes', async () => {
+      serve([PAT]);
+      show();
+      search('pat');
+      await screen.findByText('Pat Lane');
+      global.fetch = jest.fn(async () => ({ ok: false })) as unknown as typeof fetch;
+      search('lee');
+      await screen.findByText('Could not search the registry. Try again.');
+      expect(screen.queryByText('Pat Lane')).toBeNull();
+    });
+
+    it('keeps a judge being edited on screen when the search moves on', async () => {
+      serve([PAT]);
+      show();
       search('reining');
-      fireEvent.click(screen.getByText('Edit'));
+      fireEvent.click(await screen.findByText('Edit'));
+      serve([LEE]);
       search('moss');
+      await screen.findByText('Lee Moss');
       expect(screen.queryByDisplayValue('Lane')).not.toBeNull();
     });
 
     it('clears once a judge is added, so the new one shows', async () => {
-      answerWith(LEE);
-      render(<JudgesManager initialJudges={[PAT]} associations={[]} />);
+      serve([PAT], LEE);
+      show();
       search('pat');
+      await screen.findByText('Pat Lane');
       fireEvent.click(screen.getByText('Add Judge'));
       fireEvent.change(screen.getByLabelText('First name *'), { target: { value: 'Lee' } });
       fireEvent.change(screen.getByLabelText('Last name *'), { target: { value: 'Moss' } });
       fireEvent.click(screen.getByText('Add Judge'));
-      await waitFor(() => expect(screen.queryByText('Lee Moss')).not.toBeNull());
+      await screen.findByText('Lee Moss');
+      expect(screen.queryByText('Pat Lane')).toBeNull();
+      expect(mockRefresh).toHaveBeenCalled();
     });
   });
 });

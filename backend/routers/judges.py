@@ -10,9 +10,12 @@ admin-only, because that record is shared across every show that judge has ever
 worked; a typo fix in one show's setup should not silently rewrite the others.
 """
 
+import re
+import unicodedata
+
 import bcrypt
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, literal_column, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from uuid import UUID
@@ -20,7 +23,15 @@ from uuid import UUID
 from database import get_db
 from dependencies import require_admin, require_admin_or_show_admin, safe_uuid
 from models import Association, Judge, JudgeCertification, User
-from schemas import JudgeCertificationIn, JudgeCreate, JudgeOut, JudgeUpdate, JudgeUserCreate
+from schemas import (
+    JudgeCertificationIn,
+    JudgeCreate,
+    JudgeOut,
+    JudgeSearchOptions,
+    JudgeSearchOut,
+    JudgeUpdate,
+    JudgeUserCreate,
+)
 from welcome_email import send_welcome_email
 
 router = APIRouter(prefix="/judges", tags=["Judges"])
@@ -104,6 +115,113 @@ async def list_judges(
     if x_user_role == "ADMIN":
         return judges
     return [JudgeOut.model_validate(j).model_copy(update={"user_id": None, "user_email": None}) for j in judges]
+
+
+# The accents NFD splits off a letter, the same range in Python and in Postgres.
+_ACCENTS = "[\\u0300-\\u036f]"
+
+
+def _folded(text: str) -> str:
+    """Lower case with the accents off, so "sao paulo" finds "SÃO PAULO"."""
+    return re.sub(_ACCENTS, "", unicodedata.normalize("NFD", text)).lower()
+
+
+def _folded_sql(column):
+    """`_folded`, in the database."""
+    return func.lower(func.regexp_replace(func.normalize(column, literal_column("NFD")), _ACCENTS, "", "g"))
+
+
+def _word_clause(word: str):
+    """The word, already folded, is somewhere on the judge's record. Matched as
+    typed: a "%" or "_" is a character, not a wildcard."""
+
+    def has(*columns):
+        return _folded_sql(func.concat_ws(" ", *columns)).contains(word, autoescape=True)
+
+    found = [
+        has(Judge.first_name, Judge.last_name, Judge.email, Judge.phone, Judge.city, Judge.state, Judge.country),
+        Judge.certifications.any(has(JudgeCertification.judge_type, JudgeCertification.certification)),
+        Judge.associations.any(has(Association.code, Association.name)),
+        Judge.user.has(has(User.email)),
+    ]
+    # A phone number is found however it is punctuated.
+    digits = re.sub(r"\D", "", word)
+    if len(digits) >= 3 and re.fullmatch(r"[\d().+-]+", word):
+        found.append(func.regexp_replace(Judge.phone, r"\D", "", "g").contains(digits))
+    return or_(*found)
+
+
+def _search_conditions(
+    q: str = "",
+    association_id: UUID | None = None,
+    judge_type: str = "",
+    state: str = "",
+    status: str = "",
+) -> list:
+    """What each filter that was set asks of a judge. Every word of `q` has to
+    match, in any order: "mitchels allen", "reining ohio"."""
+    conditions = [_word_clause(word) for word in _folded(q).split()]
+    if association_id:
+        conditions.append(Judge.associations.any(Association.id == association_id))
+    if judge_type.strip():
+        conditions.append(
+            Judge.certifications.any(func.lower(JudgeCertification.judge_type) == judge_type.strip().lower())
+        )
+    if state.strip():
+        conditions.append(func.lower(Judge.state) == state.strip().lower())
+    if status:
+        conditions.append(Judge.is_active.is_(status == "active"))
+    return conditions
+
+
+@router.get("/search", response_model=JudgeSearchOut, dependencies=[Depends(require_admin)])
+async def search_judges(
+    q: str = Query("", max_length=200),
+    association_id: UUID | None = Query(None),
+    judge_type: str = Query("", max_length=100),
+    state: str = Query("", max_length=50),
+    status: str = Query("", pattern="^(active|retired)?$"),
+    limit: int = Query(50, ge=1, le=1000),
+    db: AsyncSession = Depends(get_db),
+):
+    """The Judge Registry page's search: retired judges too, active ones first.
+    With nothing asked for it answers with nobody, so the page never loads the
+    whole registry."""
+    conditions = _search_conditions(q, association_id, judge_type, state, status)
+    if not conditions:
+        return {"total": 0, "judges": []}
+    total = (await db.execute(select(func.count()).select_from(Judge).where(and_(*conditions)))).scalar_one()
+    judges = (
+        await db.execute(
+            select(Judge)
+            .where(and_(*conditions))
+            .order_by(Judge.is_active.desc(), Judge.last_name, Judge.first_name, Judge.id)
+            .limit(limit)
+        )
+    ).scalars().all()
+    return {"total": total, "judges": judges}
+
+
+@router.get("/search/options", response_model=JudgeSearchOptions, dependencies=[Depends(require_admin)])
+async def judge_search_options(db: AsyncSession = Depends(get_db)):
+    """The types and states on file, each once whatever its capitals."""
+
+    async def on_file(column) -> list[str]:
+        spelled = func.min(column)
+        rows = await db.execute(
+            select(spelled).where(func.trim(column) != "").group_by(func.lower(column)).order_by(func.lower(column))
+        )
+        return list(rows.scalars().all())
+
+    total, active = (
+        await db.execute(select(func.count(), func.count().filter(Judge.is_active.is_(True))).select_from(Judge))
+    ).one()
+    return {
+        "total": total,
+        "active": active,
+        "judge_types": await on_file(JudgeCertification.judge_type),
+        "states": await on_file(Judge.state),
+    }
 
 
 @router.post("/", response_model=JudgeOut, status_code=201, dependencies=[Depends(require_admin_or_show_admin)])

@@ -1,7 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useDeferredValue, useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useEffect, useState } from 'react';
 import JudgeCertificationsInput from '@/components/JudgeCertificationsInput';
 import {
   EMPTY_JUDGE_DETAILS,
@@ -11,7 +12,6 @@ import {
   judgeDetailsProblem,
   judgeDetailsToForm,
   judgeLocation,
-  judgeMatches,
   type JudgeDetails,
 } from '@/lib/judge-details';
 
@@ -34,10 +34,25 @@ export interface Judge extends JudgeDetails {
   created_at: string | null;
 }
 
+/** `GET /judges/search/options`. */
+export interface JudgeSearchOptions {
+  total: number;
+  active: number;
+  judge_types: string[];
+  states: string[];
+}
+
 interface Props {
-  initialJudges: Judge[];
+  /** Null when they could not be read: the search box still works. */
+  options: JudgeSearchOptions | null;
   associations: AssociationOption[];
 }
+
+/** Named as `GET /judges/search` takes them. */
+const NO_FILTERS = { q: '', association_id: '', judge_type: '', state: '', status: '' };
+type Filters = typeof NO_FILTERS;
+
+const PAGE_SIZE = 50;
 
 const inputStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--background)' } as const;
 const labelStyle = { color: 'var(--text-deep)' } as const;
@@ -122,8 +137,7 @@ function CardPicker({
   );
 }
 
-export default function JudgesManager({ initialJudges, associations }: Props) {
-  const [judges, setJudges] = useState<Judge[]>(initialJudges);
+export default function JudgesManager({ options, associations }: Props) {
   const [form, setForm] = useState<FormState>(emptyForm);
   const [isAdding, setIsAdding] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -133,31 +147,69 @@ export default function JudgesManager({ initialJudges, associations }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
-  // The list runs to hundreds of rows: the box keeps up with typing, and the
-  // rows follow.
-  const searched = useDeferredValue(query);
+  const [filters, setFilters] = useState<Filters>(NO_FILTERS);
+  const [limit, setLimit] = useState(PAGE_SIZE);
+  /** Null until a search has answered. */
+  const [found, setFound] = useState<{ total: number; judges: Judge[] } | null>(null);
+  /** Judges on screen whether or not the search finds them: one just added,
+   *  and one whose form is open. */
+  const [held, setHeld] = useState<Judge[]>([]);
+  const [searching, setSearching] = useState(false);
+  const router = useRouter();
 
-  const sorted = useMemo(
-    () =>
-      [...judges].sort(
-        (a, b) =>
-          Number(b.is_active) - Number(a.is_active) ||
-          a.last_name.localeCompare(b.last_name) ||
-          a.first_name.localeCompare(b.first_name),
-      ),
-    [judges],
-  );
-  // A judge being edited stays on screen: a new name that no longer matches
-  // must not take the open form away.
-  const visible = useMemo(
-    () => sorted.filter((j) => j.id === editingId || j.id === accountFor || judgeMatches(j, searched)),
-    [sorted, searched, editingId, accountFor],
-  );
-  const activeCount = judges.filter((j) => j.is_active).length;
+  const isFiltered = Object.values(filters).some((value) => value.trim());
 
-  const replace = (updated: Judge) =>
-    setJudges((prev) => prev.map((j) => (j.id === updated.id ? updated : j)));
+  useEffect(() => {
+    if (!isFiltered) return;
+    const params = new URLSearchParams({ limit: String(limit) });
+    for (const [key, value] of Object.entries(filters)) if (value.trim()) params.set(key, value.trim());
+    const controller = new AbortController();
+    // Debounced: this runs on every keystroke in the search box.
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`/api/judges/search?${params}`, { signal: controller.signal });
+        if (!res.ok) throw new Error();
+        const answer = await res.json();
+        if (controller.signal.aborted) return;
+        setFound(answer);
+      } catch {
+        if (controller.signal.aborted) return;
+        // Never the last search's judges under this one's filters.
+        setFound(null);
+        setError('Could not search the registry. Try again.');
+      }
+      setSearching(false);
+    }, 250);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+    };
+  }, [filters, limit, isFiltered]);
+
+  const changeFilters = (next: Filters) => {
+    const asked = Object.values(next).some((value) => value.trim());
+    setFilters(next);
+    setLimit(PAGE_SIZE);
+    setSearching(asked);
+    setError(null);
+    if (!asked) setFound(null);
+    setHeld((prev) => prev.filter((j) => j.id === editingId || j.id === accountFor));
+  };
+
+  /** A judge whose form is opened stays on screen while the search changes. */
+  const hold = (judge: Judge) =>
+    setHeld((prev) => (prev.some((j) => j.id === judge.id) ? prev : [...prev, judge]));
+
+  const matches = found?.judges ?? [];
+  const visible = [...held.filter((h) => !matches.some((j) => j.id === h.id)), ...matches];
+
+  const replace = (updated: Judge) => {
+    const swap = (list: Judge[]) => list.map((j) => (j.id === updated.id ? updated : j));
+    setHeld(swap);
+    setFound((prev) => prev && { ...prev, judges: swap(prev.judges) });
+    // The counts and the filters' lists come with the page.
+    router.refresh();
+  };
 
   const toggleIn = (setter: React.Dispatch<React.SetStateAction<FormState>>) => (id: string) =>
     setter((prev) => ({
@@ -195,8 +247,9 @@ export default function JudgesManager({ initialJudges, associations }: Props) {
       return;
     }
     const created: Judge = await res.json();
-    setJudges((prev) => [...prev, created]);
-    setQuery('');
+    changeFilters(NO_FILTERS);
+    hold(created);
+    router.refresh();
     setForm(emptyForm);
     setIsAdding(false);
   };
@@ -205,6 +258,7 @@ export default function JudgesManager({ initialJudges, associations }: Props) {
     setError(null);
     setNotice(null);
     setAccountFor(null);
+    hold(judge);
     setEditingId(judge.id);
     setEditForm({
       first_name: judge.first_name,
@@ -267,6 +321,7 @@ export default function JudgesManager({ initialJudges, associations }: Props) {
     setError(null);
     setNotice(null);
     setEditingId(null);
+    hold(judge);
     setAccountFor(judge.id);
     setAccountForm({ email: judge.email ?? '', password: '' });
   };
@@ -295,6 +350,26 @@ export default function JudgesManager({ initialJudges, associations }: Props) {
       `${fullName(updated)} can now sign in as ${updated.user_email}. Pass on the password you just set — it is not shown again.`,
     );
   };
+
+  const selects: { key: keyof Filters; label: string; any: string; choices: [value: string, text: string][] }[] = [
+    {
+      key: 'association_id',
+      label: 'Filter by association',
+      any: 'Any association',
+      choices: associations.map((a) => [a.id, a.code]),
+    },
+    { key: 'judge_type', label: 'Filter by type', any: 'Any type', choices: (options?.judge_types ?? []).map((t) => [t, t]) },
+    { key: 'state', label: 'Filter by state', any: 'Any state', choices: (options?.states ?? []).map((t) => [t, t]) },
+    {
+      key: 'status',
+      label: 'Filter by status',
+      any: 'Active and retired',
+      choices: [
+        ['active', 'Active'],
+        ['retired', 'Retired'],
+      ],
+    },
+  ];
 
   return (
     <div className="space-y-6">
@@ -423,34 +498,57 @@ export default function JudgesManager({ initialJudges, associations }: Props) {
 
       <section className="space-y-2">
         <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>
-          All Judges ({sorted.length})
-          {sorted.length !== activeCount && (
+          Find a judge
+          {options && (
             <span className="ml-2 text-sm font-normal" style={{ color: 'var(--muted)' }}>
-              {activeCount} active
+              {options.total} in the registry
+              {options.active !== options.total && `, ${options.active} active`}
             </span>
           )}
         </h2>
-        {sorted.length > 0 && (
-          <div className="space-y-1">
-            <input
-              type="search"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search by name, email, phone, place or certification…"
-              aria-label="Search judges"
-              className="w-full border rounded px-3 py-2 text-sm"
+        <input
+          type="search"
+          value={filters.q}
+          onChange={(e) => changeFilters({ ...filters, q: e.target.value })}
+          placeholder="Search by name, email, phone, place or certification…"
+          aria-label="Search judges"
+          className="w-full border rounded px-3 py-2 text-sm"
+          style={inputStyle}
+        />
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {selects.map((select) => (
+            <select
+              key={select.key}
+              value={filters[select.key]}
+              onChange={(e) => changeFilters({ ...filters, [select.key]: e.target.value })}
+              aria-label={select.label}
+              className="w-full min-w-0 border rounded px-3 py-2 text-sm"
               style={inputStyle}
-            />
-            <p role="status" className="text-xs" style={{ color: 'var(--muted)' }}>
-              {searched.trim() ? `Showing ${visible.length} of ${sorted.length}` : ''}
-            </p>
-          </div>
-        )}
-        {sorted.length === 0 ? (
-          <p className="text-sm" style={{ color: 'var(--muted)' }}>No judges yet.</p>
-        ) : visible.length === 0 ? (
-          <p className="text-sm" style={{ color: 'var(--muted)' }}>No judges match your search.</p>
-        ) : (
+            >
+              <option value="">{select.any}</option>
+              {select.choices.map(([value, text]) => (
+                <option key={value} value={value}>{text}</option>
+              ))}
+            </select>
+          ))}
+        </div>
+        <div className="flex items-center justify-between gap-3 text-xs" style={{ color: 'var(--muted)' }}>
+          <p role="status">
+            {!isFiltered
+              ? 'Search or choose a filter to see judges.'
+              : searching
+                ? 'Searching…'
+                : found && found.total === 0
+                  ? 'No judges match your search.'
+                  : found && `Showing ${found.judges.length} of ${found.total}`}
+          </p>
+          {isFiltered && (
+            <button type="button" onClick={() => changeFilters(NO_FILTERS)} className="shrink-0 hover:underline">
+              Clear
+            </button>
+          )}
+        </div>
+        {visible.length > 0 && (
           <ul className="space-y-2">
             {visible.map((judge) => (
               <li
@@ -693,6 +791,20 @@ export default function JudgesManager({ initialJudges, associations }: Props) {
               </li>
             ))}
           </ul>
+        )}
+        {isFiltered && found && found.judges.length < found.total && (
+          <button
+            type="button"
+            onClick={() => {
+              setSearching(true);
+              setLimit(limit + PAGE_SIZE);
+            }}
+            disabled={searching}
+            className="text-sm font-medium underline disabled:opacity-50"
+            style={{ color: 'var(--accent)' }}
+          >
+            Show more
+          </button>
         )}
       </section>
       {error && <p className="text-sm" style={{ color: 'var(--error-strong)' }}>{error}</p>}

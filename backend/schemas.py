@@ -1547,6 +1547,20 @@ class JudgeOut(BaseModel):
         from_attributes = True
 
 
+class JudgeSearchOut(BaseModel):
+    """What a registry search found: how many in all, and the first of them."""
+    total: int
+    judges: list[JudgeOut]
+
+
+class JudgeSearchOptions(BaseModel):
+    """What the registry can be narrowed by, and how many judges it holds."""
+    total: int
+    active: int
+    judge_types: list[str]
+    states: list[str]
+
+
 class JudgeUserCreate(BaseModel):
     """Give a registry judge a login (migration 135).
 

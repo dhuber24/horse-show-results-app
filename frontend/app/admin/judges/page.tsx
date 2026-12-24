@@ -1,7 +1,7 @@
 import Breadcrumbs from '@/components/Breadcrumbs';
 import { fetchAssociations } from '@/lib/api';
 import { API_URL, getAuthHeaders, readJsonBody } from '@/lib/backend-fetch';
-import JudgesManager, { type Judge, type AssociationOption } from './JudgesManager';
+import JudgesManager, { type AssociationOption, type JudgeSearchOptions } from './JudgesManager';
 
 /**
  * The judge registry.
@@ -13,16 +13,13 @@ import JudgesManager, { type Judge, type AssociationOption } from './JudgesManag
 export default async function AdminJudgesPage() {
   const headers = await getAuthHeaders();
 
-  const [judges, associations] = await Promise.all([
-    (async (): Promise<Judge[]> => {
-      if (!headers) return [];
-      // include_inactive: the registry is the whole list, and a retired judge
-      // is exactly the row somebody has come here to put back.
-      const res = await fetch(`${API_URL}/judges/?include_inactive=true`, {
-        headers,
-        cache: 'no-store',
-      });
-      return res.ok ? ((await readJsonBody(res)) ?? []) : [];
+  // What the search can be narrowed by, never the judges: there are hundreds,
+  // and the page asks for the ones it is after.
+  const [options, associations] = await Promise.all([
+    (async (): Promise<JudgeSearchOptions | null> => {
+      if (!headers) return null;
+      const res = await fetch(`${API_URL}/judges/search/options`, { headers, cache: 'no-store' });
+      return res.ok ? await readJsonBody(res) : null;
     })(),
     (async (): Promise<AssociationOption[]> => {
       try {
@@ -44,7 +41,7 @@ export default async function AdminJudgesPage() {
           here reaches all of them.
         </p>
       </div>
-      <JudgesManager initialJudges={judges} associations={associations} />
+      <JudgesManager options={options} associations={associations} />
     </main>
   );
 }
