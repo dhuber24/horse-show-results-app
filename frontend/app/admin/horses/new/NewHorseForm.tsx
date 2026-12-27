@@ -53,10 +53,11 @@ export default function NewHorseForm({ breeds, colors, patterns, exhibitors, ass
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
-  const handleAddReg = async () => {
+  /** Add the number typed. Null when it cannot be, with why on the screen. */
+  const handleAddReg = async (): Promise<PendingReg | null> => {
     if (!newReg.association_id || !newReg.registration_number.trim()) {
       setRegError('Select an association and enter a registration number.');
-      return;
+      return null;
     }
     const trimmed = newReg.registration_number.trim();
     const st = associations.find((s) => s.id === newReg.association_id)!;
@@ -67,18 +68,20 @@ export default function NewHorseForm({ breeds, colors, patterns, exhibitors, ass
       const existing = await lookupRes.json();
       const owner = existing.owner_name ? ` (owner: ${existing.owner_name})` : '';
       setRegError(`${st.code} #${trimmed} is already on file for horse "${existing.horse_name}"${owner}.`);
-      return;
+      return null;
     }
 
-    setPendingRegs((prev) => [...prev, {
+    const added: PendingReg = {
       association_id: newReg.association_id,
       association_code: st.code,
       association_name: st.name,
       association_type: st.association_type,
       registration_number: trimmed,
-    }]);
+    };
+    setPendingRegs((prev) => [...prev, added]);
     setNewReg({ association_id: '', registration_number: '' });
     setRegError(null);
+    return added;
   };
 
   const handleRemoveReg = (association_id: string) => {
@@ -100,6 +103,10 @@ export default function NewHorseForm({ breeds, colors, patterns, exhibitors, ass
     if (!form.name.trim()) { setError('Registered name is required.'); return; }
     setSaving(true);
     setError(null);
+    // One typed and not added yet is filed too: left out, the horse would be
+    // saved without it and compared with none.
+    const typed = newReg.registration_number.trim() ? await handleAddReg() : undefined;
+    if (typed === null) { setSaving(false); return; }
 
     const body: Record<string, unknown> = {
       name: form.name.trim(),
@@ -132,7 +139,7 @@ export default function NewHorseForm({ breeds, colors, patterns, exhibitors, ass
     const horse = await res.json();
 
     const regFailures: string[] = [];
-    for (const reg of pendingRegs) {
+    for (const reg of typed ? [...pendingRegs, typed] : pendingRegs) {
       const regRes = await fetch(`/api/horses/${horse.id}/registrations`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },

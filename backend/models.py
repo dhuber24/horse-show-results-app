@@ -1932,6 +1932,13 @@ class ExhibitorCompetitionCard(Base):
     association = relationship("Association")
 
 
+#: `horse_numbers.number_key` in SQL: how two registration numbers are compared.
+HORSE_NUMBER_KEY = (
+    "regexp_replace(upper(regexp_replace(registration_number, '[^A-Za-z0-9]', '', 'g')), "
+    r"'^([A-Z]*)0+', '\1')"
+)
+
+
 class HorseRegistration(Base):
     __tablename__ = "horse_registrations"
 
@@ -1946,7 +1953,15 @@ class HorseRegistration(Base):
 
     __table_args__ = (
         UniqueConstraint("horse_id", "association_id", name="uq_horse_registrations_horse_association"),
-        UniqueConstraint("association_id", "registration_number", name="uq_horse_registrations_association_number"),
+        # One horse per number, however it is written (migration 244). Text with
+        # no number in it, saved before that was refused, is nobody's number.
+        Index(
+            "uq_horse_registrations_number",
+            "association_id",
+            text(HORSE_NUMBER_KEY),
+            unique=True,
+            postgresql_where=text("registration_number ~ '[1-9]'"),
+        ),
     )
 
     horse = relationship("Horse", back_populates="registrations")

@@ -14,6 +14,8 @@ export interface HorseDocument {
   issue_date: string | null;
   expiry_date: string | null;
   created_at: string;
+  /** Which registry a certificate is from, where that is known (migration 243). */
+  association_id?: string | null;
 }
 
 interface Props {
@@ -33,6 +35,8 @@ interface Props {
    * produce a 403.
    */
   readOnly?: boolean;
+  /** Association codes by id, to say which registry a certificate is from. */
+  associationCodes?: Record<string, string>;
 }
 
 export const DOC_TYPES = [
@@ -106,7 +110,7 @@ function formatSize(bytes: number) {
 
 const emptyUpload = { document_type: '', issue_date: '', expiry_date: '' };
 
-export default function HorseDocuments({ horseId, initialDocuments, types, emptyLabel, uploadLabel, readOnly }: Props) {
+export default function HorseDocuments({ horseId, initialDocuments, types, emptyLabel, uploadLabel, readOnly, associationCodes }: Props) {
   const [docs, setDocs] = useState<HorseDocument[]>(initialDocuments ?? []);
   const [loading, setLoading] = useState(!initialDocuments);
   const [filterType, setFilterType] = useState('');
@@ -272,6 +276,11 @@ export default function HorseDocuments({ horseId, initialDocuments, types, empty
                     {!filterType && !singleType && typeLabel && (
                       <span className="text-xs font-medium px-1.5 py-0.5 rounded" style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-deep)' }}>
                         {typeLabel}
+                      </span>
+                    )}
+                    {doc.association_id && associationCodes?.[doc.association_id] && (
+                      <span className="font-mono text-xs font-semibold" style={{ color: 'var(--accent)' }}>
+                        {associationCodes[doc.association_id]}
                       </span>
                     )}
                     <span className="text-sm font-medium truncate" style={{ color: 'var(--foreground)' }}>

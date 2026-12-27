@@ -13,9 +13,13 @@ reading on. The plan is in docs/design/accounts.md, "Certificate reader".
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import partial
 from typing import Awaitable, Callable, Sequence
 
 from ..common import ExtractionResult, extraction_available
+from .apha import APHA
+from .aqha import AQHA
+from .common import read_with
 
 #: A certificate's pages in the order uploaded, each its bytes and MIME type.
 Pages = Sequence[tuple[bytes, str]]
@@ -30,8 +34,9 @@ class CertificateReader:
     read: Callable[[Pages], Awaitable[ExtractionResult]]
 
 
-#: None yet: AQHA's and APHA's are next, once there are samples to test on.
-READERS: dict[str, CertificateReader] = {}
+READERS: dict[str, CertificateReader] = {
+    layout.code: CertificateReader(layout.code, partial(read_with, layout)) for layout in (AQHA, APHA)
+}
 
 
 def has_reader(code: str) -> bool:

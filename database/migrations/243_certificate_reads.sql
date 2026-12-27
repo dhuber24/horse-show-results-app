@@ -76,4 +76,7 @@ CREATE INDEX IF NOT EXISTS ix_certificate_reads_exhibitor_created
 CREATE INDEX IF NOT EXISTS ix_certificate_read_files_read
     ON certificate_read_files (certificate_read_id);
 
+INSERT INTO _migrations (name) VALUES ('243_certificate_reads.sql')
+ON CONFLICT DO NOTHING;
+
 COMMIT;

@@ -9,6 +9,7 @@ These are the rules this part of the app keeps and the reasons behind them, move
 | Area | File |
 | --- | --- |
 | What show staff say they are carded with | `backend/staff_certifications.py` |
+| When two registration numbers are the same one, and whose it is | `backend/horse_numbers.py` |
 | Post-signup questionnaire for show staff | `frontend/app/welcome/` |
 | A new exhibitor's details, memberships and horses | `frontend/app/welcome/ExhibitorSetup.tsx` |
 | May this caller act as an exhibitor | `frontend/lib/exhibitor-access.ts` |
@@ -105,11 +106,16 @@ New Show Secretary, Show Manager, Trainer, and Exhibitor registrations are curre
 ## Horses and who may change them
 
 - `horses`: horse records with owner/trainer text, free-text `sire_name`/`dam_name` pedigree (migration 079), breed/color/pattern, registrations (each with its registry's own registration type, `registration_type`, migration 225 — in place of the APHA SPB flag), and documents. `name` is the **registered (association) name** and is required — it is what the horse is entered and published under; `barn_name` is the optional stable/call name (migration 081). Owner + sire + dam are the program columns shown on the public class schedule and the admin entry list.
+- **One horse per registration number with an association** (the owner, 2026-12-24: "I want to prevent duplicates, based on registration number for an association"). Refused by every way of adding one — the wizard, the horse's own page, the admin's pages, a show's desk — and by a unique index (`uq_horse_registrations_number`, migration 244), so two people saving at once cannot get past it. The same number with another association is another horse.
+- **Capitals, spaces, dashes and leading zeros do not make it a different number** (`number_key`): 01234567, as APHA prints it, is 1234567. A letter in front does: AQHA's X0123456 and 123456 are two horses. It is saved as typed. An association's name typed in front of it still counts as part of it. Text with no number in it, like "pending", is refused, since the next horse's "pending" would be turned away as a duplicate.
+- **The add-a-horse wizard offers the horse on file rather than only refusing the number**: told no, somebody would leave the number out and make the duplicate anyway. *Add this horse* puts it on their profile, or asks its owner. An owner with no account — typed in at a desk, often the same person before they signed up — cannot be asked, so it says to contact GaitDesk, where an admin joins the two records.
+- **A number typed and never added with *Add* is not lost.** The wizard's Next, the admin's Create Horse and the desk's Create horse take it too, checked like any other. Before 2026-12-24 all three dropped it without a word, and saved a horse with no number.
+- **What a number cannot stop:** a horse added with no number is not checked against anything until one is given. An office may add a horse without a number another record holds, since it does not see other shows' records ([companies.md](companies.md)).
 - `horse_colors` / `horse_patterns`: **the two axes of a coat, and they are not one list.** Tobiano, Overo, Tovero, Sabino and the six Appaloosa patterns sat in `horse_colors` beside Bay and Buckskin until migration 116, so whoever entered the horse had to choose which half of "Bay Tobiano" to keep — and the half they dropped could not be reported to the association. A pattern is a *pattern*; `horses.pattern_id` is independent of `horses.color_id`, and either may be NULL. `coatDescription()` in `frontend/lib/horse-coat.ts` is the one place they are joined for display — rendering `color_name` alone silently hides the half that identifies the horse across a warm-up pen.
 - `horse_access_requests`: consent, pending, for a horse changing hands (migration 087). `kind='link'` is someone asking the owner to put their horse on that person's profile; `kind='transfer'` is the owner handing ownership over, which the recipient must accept. `approver_exhibitor_id` is always whoever must press the button, so approve/decline is one code path. The token is emailed **and** shown for copy/paste — see the mailer note in Sharp Edges.
 - **A horse-access link finds the request; it does not authorize the answer.** `/horse-requests/[token]` requires the caller to be signed in as `approver_exhibitor_id`, and both `by-token` endpoints 401 without a session and 403 for anyone else. This follows directly from the rule above: because the link is handed to the **requester** so an undelivered email can't strand a horse, treating possession of it as consent let somebody approve their own request to take a horse they don't own — the one thing the table exists to prevent. The link still travels by any route that works; it just picks the request out of the table rather than granting anything. A `link` request against an owner with **no account** is refused at creation for the same reason: nobody could ever answer it.
 - `horse_invites`: an owner's emailed invite to ride their horse (`kind='rider'`) or to take it over (`kind='transfer'`), migration 235. **The owner types an address and never sees who has an account**: the pickers it replaced read every account's name (`GET /exhibitors/names`, removed). **Only the account under that address can answer it** (the owner's call, 2026-12-22), so a forwarded link is no use to anybody else; somebody new signs up from the link first. Accepting a rider invite writes the `exhibitor_horses` row; a transfer moves `owner_exhibitor_id` too. An invite is the sender's while they own the horse. Since then `POST /horses/{id}/riders` is an admin's alone, and `horse_access_requests` opens no new transfers. See [show-workflow.md](../show-workflow.md#horse-access-and-ownership-transfer).
-- Linking a horse someone else owns is not a one-click action. `POST /exhibitors/{id}/linked-horses` only links outright when `horses.owner_exhibitor_id IS NULL`; otherwise it returns `409 OWNER_APPROVAL_REQUIRED` and the caller goes through `horse_access_requests`.
+- Linking a horse someone else owns is not a one-click action. `POST /exhibitors/{id}/linked-horses` only links outright when `horses.owner_exhibitor_id IS NULL`; otherwise it returns `409 OWNER_APPROVAL_REQUIRED` and the caller goes through `horse_access_requests`, or, where that owner has no account to approve it from, is told to contact GaitDesk.
 - Who rides a horse and who trains it are the **owner's** calls, and creating the record is not a way around that — but being a rider is also the **rider's** to agree to, so the owner invites and the rider accepts (`horse_invites`, above). `_check_horse_access` (ADMIN or `owner_exhibitor_id`) covers `PATCH /horses/{id}` and removing a rider; `POST /exhibitors/{id}/created-horses` drops the trainer fields unless the caller claims the horse, and opens a pending `link` request instead of self-attaching when the owner named already has an account. An open trainer field used to mint people — naming a trainer who wasn't on file *created* a `trainers` row.
 - **A co-owner is a rider marked so by the owner** (`exhibitor_horses.is_co_owner`, migration 246; `PATCH /horses/{id}/riders/{exhibitor_id}`, the owner's or an admin's). There is still one owner of record, `horses.owner_exhibitor_id`, and only they may change the horse. See [associations.md](associations.md#joint-memberships-and-co-owners).
 - **A `trainers` row exists only because the trainer signed up** (2026-11-13). Every horse form picks from trainers with an account (`TrainerSelect`, no "Other"), the admin's *Add Trainer* is gone, and `_resolve_horse_trainer_fields` refuses the old Other fields, an account-less pick and new free-text `trainer_name` for everybody, admins included. A trainer a horse already names stays until somebody changes it. Why: a row typed in from a horse form was a person who had never seen GaitDesk, named on a public-facing record with whatever email somebody guessed. See "Who May Change A Horse" in `docs/auth.md`.
@@ -123,9 +129,9 @@ New Show Secretary, Show Manager, Trainer, and Exhibitor registrations are curre
 - `document_extractions` (migrations 083, 084) is that reader's record of each read. Nothing maps, reads or writes it now. It stays until a migration drops it, and that migration has to come in a release after the code that stopped using it.
 - The add-a-horse wizard attaches a health document the moment it is chosen, and attaching is not saving. Its type and dates are entered on the attached row; nothing uploads until **Create Horse**, and the Review step lists each document's type and expiry because that press is the save. The Health step will not be left with an attached file missing its type or dates.
 
-## Certificate reader — steps 1 and 2 built, no reader yet
+## Certificate reader
 
-**The owner's request, 2026-12-24.** An exhibitor adding a horse uploads its breed registration certificate, GaitDesk reads it, fills in the horse and asks only for what it could not read. It replaces nothing: typing the horse in works as it does today. Built in five steps, [below](#build-order): the switch and the storage are in, and every association is still entered by hand until its reader is.
+**The owner's request, 2026-12-24.** An exhibitor adding a horse uploads its breed registration certificate, GaitDesk reads it, fills in the horse and asks only for what it could not read. It replaces nothing: typing the horse in works as it does today. **Built for AQHA and APHA, 2026-12-24**, in the steps [below](#build-order). Every association starts switched off.
 
 ### The owner's decisions (2026-12-24)
 
@@ -142,18 +148,18 @@ New Show Secretary, Show Manager, Trainer, and Exhibitor registrations are curre
 
 **A reader is instructions, not a trained model.** All of them call Claude. What each association has of its own is the description of its certificate, the fields it prints, the shape of its registration numbers and the names of its registration types.
 
-**That buys accuracy, not a lower price.** Most of a read's price is the photos and the answer. Leaving the other associations' instructions out saves under a cent a read. The Claude model used is what moves the price:
+**That buys accuracy, not a lower price.** Most of a read's price is the photos. The Claude model used is what moves it, so **each reader names its own model, chosen by test**: the cheapest that reads that association's samples correctly. One wrong digit in a registration number is another horse.
 
-| Model | One certificate, front and back | 1,000 certificates |
-|---|---|---|
-| Opus 5 (the show bill and pattern readers today) | about 9¢ | about $90 |
-| Opus 5.6 | about 7¢ | about $72 |
-| Sonnet 5.6 | about 4¢ | about $36 |
-| Haiku 5.5 | about 0.2¢ | about $2 |
+**Both use Sonnet 5.6, at low effort.** Measured 2026-12-24 on the four samples (two AQHA, two APHA), as scanned and made worse on purpose: the front alone, the back alone, turned sideways, cut off, and small, tilted, dim and blurred. Plus each association's certificate given to the other's reader, and a photo of a horse:
 
-*An estimate, not a measurement: Anthropic's prices on 2026-12-24, two photos at 2000px (4,032 tokens each), 2,500 tokens of instructions, 1,500 of answer. Step 3 measures it.*
+| Model | One page or a two-page scan | Time | Wrong values in 19 reads |
+|---|---|---|---|
+| Sonnet 5.6 | about 1.4¢ | 1–4 s | 1: a digit on a blurred photo, and it was marked to check |
+| Haiku 5.5 | about 0.07¢ | 1–7 s | 9, most marked as plainly read: sire and dam swapped, a grandparent given as the dam |
 
-**So each reader names its own model, chosen by test:** the cheapest that reads that association's samples correctly. One wrong digit in a registration number is another horse, so number, name and foaling date decide it. **With a couple of samples from each of AQHA and APHA, a test can rule a model out but not prove one**, so the first readers start on the more careful model where two agree on the samples, and move to a cheaper one once `certificate_reads` shows how often exhibitors correct what was read. Opus 5.6 requires Anthropic to keep requests for 30 days, which counts against it for a page with an owner's name and address on it.
+- **Front and back as two photos: about 2.4¢.** Opus was not tried, with nothing left for it to fix.
+- **Four samples rule a model out and do not prove one.** `certificate_reads` keeps what was read beside what was saved, which is where a reader's mistakes will show. Neither reader has seen an older design.
+- To add or change a reader, measure it the same way: automated tests here cover the tidying, not how well a page is read.
 
 ### The admin's switch
 
@@ -167,22 +173,22 @@ New Show Secretary, Show Manager, Trainer, and Exhibitor registrations are curre
 **Step 1 becomes *Owner & Breed*:** whose horse it is, then the breed checkboxes, then a line for each registry of a ticked breed:
 
 - **Reader on:** *Upload the certificate* or *Enter it by hand*. An upload takes a PDF or up to four photos, and asks for the front and the back.
-- **Reader off, or a breed with no registry here** (Arabian, Morgan): *You'll enter this one by hand.*
-- American Quarter Horse has two registries, AQHA and FQHR, so it can have two lines. `registrableAssociations` already gives the list.
+- **Reader off, or a breed with no registry here** (Arabian, Morgan): *You'll enter this one by hand.* While no association at all is read, there are no lines and the step is as it was.
+- American Quarter Horse has two registries, AQHA and FQHR. FQHR gets a line only once it has a reader: most Quarter Horses have no such papers. `certificateLines` in `frontend/lib/certificate-read.ts`.
 - A phone photo is shrunk before it is sent, as a judge's card is (`shrinkPhoto`), which also drops its location.
 
 **When the read finishes:**
 
-- **The number is already on file:** say so before anything else and offer that horse. It is added to their profile, or its owner is asked, as *Find a horse* does. No second record is made.
-- **It is another association's certificate, or not a certificate:** say which, and fill in nothing.
+- **The number is already on file:** say so before anything else and offer that horse. It is added to their profile, or its owner is asked, as *Find a horse* does. No second record is made. *Mine is a different horse* means the number was misread, so the horse's own must be typed: this one cannot be skipped, here or on the server, because leaving it out would make the duplicate. The rest is used.
+- **It is another association's certificate, or not a certificate:** say which, fill in nothing and keep nothing.
 - **Otherwise the Horse and Registrations steps are filled in.** A value the reader doubts is filled in too, with *Check this against the certificate* beside it. Nothing has to be accepted one by one.
-- **Two certificates for one horse** each give their own number and type. The first fills the shared details, and any difference is written beside the box: *The APHA certificate says 4/12/2019.*
+- **Two certificates for one horse** each give their own number and type. The first fills the shared details, and any difference is written beside the box: *GaitDesk read 4/12/2019 on the APHA certificate.*
 
 **A *Missing details* step follows, only when something is missing.** It shows just those boxes and why each is there: *Not on the page you uploaded* or *Couldn't be read*.
 
-- *Add another photo* reads the certificate again with the new page, before they type anything.
-- *Skip for now* leaves the rest blank. Review lists them as not entered, and the horse's page says *Still to add: sire, foaling date* until they are.
-- **The registered name cannot be skipped**, because a horse cannot be saved without one. A skipped registration number saves the certificate and adds no registration.
+- *Add another photo* reads the whole certificate again with the new page (`add_to` on the upload), and fills in what it can.
+- *Skip for now* leaves the rest blank. Review shows them as skipped, and the horse's page says *Still to add: sire, foaling date* to its owner until they are (`frontend/lib/still-to-add.ts`). A certificate saved without its number is on that line too.
+- **The registered name cannot be skipped**, because a horse cannot be saved without one. Nor can a number, once the one read or typed has turned out to be another horse's. Either is marked *, and *Skip for now* is not offered beside it. Any other skipped number saves the certificate and adds no registration.
 
 **A read that fails** (an outage, a bad scan) says so, keeps the certificate and goes on to the empty boxes. The reader is never why somebody cannot add a horse.
 
@@ -191,9 +197,10 @@ New Show Secretary, Show Manager, Trainer, and Exhibitor registrations are curre
 Registered name, registration number and type, sex, foaling date, sire, dam, color and pattern. **The owner's name and address, breeder, markings and photos are not asked for.**
 
 - **Each field says read, unreadable or not on the page**, which is what *Missing details* is built from.
-- **Color and pattern are two boxes here and often one line on paper.** "Bay Tobiano" is split, and matched to GaitDesk's own lists. A color with no match is left as missing, showing what was printed.
-- **Filly is Mare and Colt is Stallion.** Papers can predate a gelding, so sex is always marked to check.
-- **A number keeps its prefix.** ApHC's N, F and CN are part of it and say how the horse is registered.
+- **Color and pattern are matched to GaitDesk's own lists**, Gray to Grey and Grulla to Grullo. One with no match is left as missing, showing what was printed. A pattern of Solid is an answer, not a missing one. AQHA prints no pattern or registration type, so neither is asked for.
+- **Names are printed in capitals and saved like the other horses':** ZIP N ZOOM is Zip N Zoom. Two or three letters with no vowel stay capital (VS, RB).
+- **Filly is Mare and Colt is Stallion.** Papers can predate a gelding, so a stallion or colt is marked to check.
+- **A number keeps its prefix and loses its leading zeros.** APHA prints 01234567, and its horses here are filed as 1234567. Every check for a number already on file ignores them ([above](#horses-and-who-may-change-them)).
 - Dates are checked again on the server, and a number the wrong shape for its registry is marked to check.
 
 ### Data (migration 243)
@@ -217,9 +224,9 @@ On the horse's page, under Associations, where registration certificates are now
 ### Build order
 
 1. **Built 2026-12-24: breeds move to the first step.** No AI. The Registrations step's wording follows, and a saved draft remembers its step by name rather than by number, since steps now come and go.
-2. **Built 2026-12-24: migration 243, the admin's switch, and saving certificates with the horse.** Every switch is greyed out until step 3.
-3. **The AQHA and APHA readers**, tested on real samples across the models above. Needs the samples.
-4. **The upload, the fill-in, *Missing details* and *Still to add*.** Checked in a browser at phone width.
+2. **Built 2026-12-24: migration 243, the admin's switch, and saving certificates with the horse.** A switch is greyed out where there is no reader.
+3. **Built 2026-12-24: the AQHA and APHA readers**, measured on the samples above.
+4. **Built 2026-12-24: the upload, the fill-in, *Missing details* and *Still to add*.**
 5. **ApHC, PtHA and FQHR**, if wanted, as samples arrive.
 
 It ships with every switch off, and each is turned on once its reader is checked on production.

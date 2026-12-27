@@ -91,9 +91,9 @@ def my_own_profile(monkeypatch):
     monkeypatch.setattr(router, "_profile_exhibitor", mine)
 
 
-def upload(db, files=None, exhibitor=ME):
+def upload(db, files=None, exhibitor=ME, add_to=None):
     return asyncio.run(router.read_certificate(
-        exhibitor, association_id=APHA, files=files or [File()], user_id=str(USER), x_user_role="EXHIBITOR", db=db,
+        exhibitor, association_id=APHA, files=files or [File()], add_to=add_to, user_id=str(USER), x_user_role="EXHIBITOR", db=db,
     ))
 
 
@@ -147,6 +147,31 @@ def test_an_upload_refused_stores_and_reads_nothing(reader, db, files, exhibitor
         upload(db, files, exhibitor)
     assert refused.value.status_code == status
     assert (db.added, db.commits, reader.pages) == ([], 0, None)
+
+
+def test_another_photo_is_read_with_the_pages_before_it(reader, monkeypatch):
+    front = CertificateReadFile(original_filename="front.jpg", file_data=b"front", mime_type="image/jpeg")
+    earlier = CertificateRead(id=uuid4(), association_id=APHA, extracted={"name": "Zip"})
+
+    async def waiting(read_ids, exhibitor_id, _db):
+        assert (read_ids, exhibitor_id) == ([earlier.id], ME)
+        return [earlier]
+
+    monkeypatch.setattr(router, "waiting_reads", waiting)
+    db = Db(association(), found=[front])
+    out = upload(db, [File(name="back.jpg")], add_to=earlier.id)
+    assert out.filenames == ["front.jpg", "back.jpg"] and out.id != earlier.id
+    assert reader.pages == [(b"front", "image/jpeg"), (JPEG, "image/jpeg")]
+    # The new read takes the old one's place, which keeps only its row.
+    assert earlier.extracted is None and str(db.run[-1]).startswith("DELETE")
+
+    with pytest.raises(HTTPException) as refused:
+        upload(Db(association(), found=[front]), [File()] * certificate_reads.MAX_PAGES, add_to=earlier.id)
+    assert refused.value.status_code == 400
+    earlier.association_id = uuid4()
+    with pytest.raises(HTTPException) as refused:
+        upload(Db(association(), found=[front]), add_to=earlier.id)
+    assert refused.value.status_code == 409
 
 
 # ── The admin's switch ────────────────────────────────────────────────────────

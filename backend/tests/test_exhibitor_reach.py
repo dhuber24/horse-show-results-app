@@ -672,7 +672,7 @@ def test_an_office_typing_in_a_horse_already_here_is_told_what_it_can_do(monkeyp
     already on the horse they have. "Contact your show secretary" is no answer to one."""
     for name in ("_assert_show_access", "_assert_exhibitor_on_roster"):
         monkeypatch.setattr(show_office, name, _nothing)
-    already_here = SimpleNamespace(name="Zips Chocolate Chip", owner_name="Pat Lee")
+    already_here = SimpleNamespace(id=uuid4(), name="Zips Chocolate Chip", owner_exhibitor=None, owner_name="Pat Lee")
 
     async def found(_query):
         return SimpleNamespace(scalar_one_or_none=lambda: already_here)
@@ -687,10 +687,11 @@ def test_an_office_typing_in_a_horse_already_here_is_told_what_it_can_do(monkeyp
             )
         )
     assert refused.value.status_code == 409
-    assert "Zips Chocolate Chip" in refused.value.detail
+    told = refused.value.detail["message"]
+    assert "Zips Chocolate Chip" in told and "Pat Lee" in told
     for way_on in ("register for this show", "without that number", "contact GaitDesk"):
-        assert way_on in refused.value.detail
-    assert "contact your show secretary" not in refused.value.detail
+        assert way_on in told
+    assert "contact your show secretary" not in told
 
 
 # ── Somebody already at the show who never registered ─────────────────────

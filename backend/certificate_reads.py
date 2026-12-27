@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Sequence
+from typing import Optional, Sequence
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -74,6 +74,12 @@ async def waiting_reads(read_ids: Sequence[UUID], exhibitor_id: UUID, db) -> lis
     if len(rows) != len(wanted):
         raise HTTPException(409, "A certificate you uploaded is no longer here. Remove it and upload it again.")
     return list(rows)
+
+
+def number_read(read: CertificateRead) -> Optional[str]:
+    """The registration number read off it, if one was."""
+    values = (read.extracted or {}).get("values") or {}
+    return (values.get("registration_number") or {}).get("value")
 
 
 def saved_values(body, association_id: UUID) -> dict:

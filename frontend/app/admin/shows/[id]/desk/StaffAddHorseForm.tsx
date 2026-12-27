@@ -80,6 +80,10 @@ export default function StaffAddHorseForm({
     (a) => !usedAssociationIds.has(a.id),
   );
   const withoutBreed = registrationsWithoutBreed(regs, selectedBreeds, associations);
+  // One typed and not added yet is filed too: left out, the horse would be
+  // saved without it and compared with none.
+  const typed = { ...newReg, registration_number: newReg.registration_number.trim() };
+  const toFile = typed.association_id && typed.registration_number ? [...regs, typed] : regs;
 
   const handleChange = (
     e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>,
@@ -103,6 +107,10 @@ export default function StaffAddHorseForm({
       setError('The registered name is required — it is what the horse is entered under.');
       return;
     }
+    if (typed.registration_number && !typed.association_id) {
+      setError('Pick an association for the registration number, or clear it.');
+      return;
+    }
     if (withoutBreed.length > 0) {
       setError(
         `${withoutBreed.map((r) => associations.find((a) => a.id === r.association_id)?.code).join(', ')} ` +
@@ -115,7 +123,7 @@ export default function StaffAddHorseForm({
 
     const body: Record<string, unknown> = {
       name: form.name.trim(),
-      registrations: regs,
+      registrations: toFile,
     };
     if (form.barn_name.trim()) body.barn_name = form.barn_name.trim();
     if (form.foaling_date) body.foaling_date = form.foaling_date;

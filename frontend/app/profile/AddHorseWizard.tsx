@@ -9,6 +9,26 @@ import {
   registrableAssociations,
   registrationsWithoutBreed,
 } from '@/lib/breed-associations';
+import {
+  Certificate,
+  HORSE_FIELDS,
+  HorseField,
+  certificateLines,
+  fieldNote,
+  fillForm,
+  hasRoomForAPage,
+  isMissingSomething,
+  missingFields,
+  missingNumbers,
+  notThatHorse,
+  numberInDoubt,
+  removeCertificate,
+  unfillForm,
+} from '@/lib/certificate-read';
+import { HorseOnFile, horseOnFile } from '@/lib/horse-on-file';
+import CertificateUploads, { CertificateUploadButton } from './CertificateUploads';
+import HorseFieldBox from './HorseFieldBox';
+import HorseOnFilePrompt from './HorseOnFilePrompt';
 import TrainerSelect from '@/components/TrainerSelect';
 import { DOC_TYPES, HEALTH_DOC_TYPES, MAX_DOC_BYTES } from '@/components/HorseDocuments';
 import {
@@ -33,7 +53,7 @@ import { useProfilePaths } from './profile-subject';
  */
 type OwnerMode = 'self' | 'ride';
 
-type StepKey = 'owner' | 'horse' | 'trainer' | 'health' | 'registrations' | 'review';
+type StepKey = 'owner' | 'missing' | 'horse' | 'trainer' | 'health' | 'registrations' | 'review';
 
 /**
  * Only Owner and Horse gate creation; everything else can be skipped and filled
@@ -43,9 +63,12 @@ type StepKey = 'owner' | 'horse' | 'trainer' | 'health' | 'registrations' | 'rev
  * the answer anyway: the documents endpoint only lets the horse's registered
  * owner upload, and the trainer is the owner's to name — a horse you only ride
  * has its trainer set from the owner's side.
+ *
+ * `missing` is there only when an uploaded certificate left something out.
  */
 const STEPS: { key: StepKey; label: string; optional?: boolean; ownerOnly?: boolean }[] = [
   { key: 'owner', label: 'Owner & Breed' },
+  { key: 'missing', label: 'Missing details', optional: true, ownerOnly: true },
   { key: 'horse', label: 'Horse' },
   { key: 'trainer', label: 'Trainer', optional: true, ownerOnly: true },
   { key: 'health', label: 'Health', optional: true, ownerOnly: true },
@@ -53,8 +76,16 @@ const STEPS: { key: StepKey; label: string; optional?: boolean; ownerOnly?: bool
   { key: 'review', label: 'Review' },
 ];
 
-function stepsFor(mode: OwnerMode) {
-  return STEPS.filter((s) => !s.ownerOnly || mode === 'self');
+function stepsFor(mode: OwnerMode, missing: boolean) {
+  return STEPS.filter((s) => (!s.ownerOnly || mode === 'self') && (s.key !== 'missing' || missing));
+}
+
+/** Where a step is among those there are now, or the one that comes after it
+ *  when it is no longer there: steps come and go with the answers. */
+function stepAt(steps: { key: StepKey }[], key: StepKey): number {
+  const order = STEPS.map((s) => s.key);
+  const index = steps.findIndex((s) => order.indexOf(s.key) >= order.indexOf(key));
+  return index === -1 ? steps.length - 1 : index;
 }
 
 /**
@@ -100,6 +131,8 @@ const emptyNewReg = {
   registration_type: '',
 };
 
+const WHICH_HORSE = 'Add the horse already in GaitDesk, or say yours is a different one.';
+
 const PRIMARY_BUTTON = { backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' };
 const PANEL_STYLE = { borderColor: 'var(--border)', backgroundColor: 'var(--surface)' };
 
@@ -126,6 +159,9 @@ type HorseDraft = {
   form: typeof emptyForm;
   owner: typeof emptyOwner;
   pendingRegs: PendingReg[];
+  /** Uploaded certificates. Their pages are on the server for a week, so
+   *  unlike the health documents they do come back. */
+  certificates: Certificate[];
   /** Kept by name, not by number: which steps there are depends on the answers,
    *  so a number can come back pointing at a different step. */
   step: StepKey;
@@ -148,7 +184,9 @@ function readDraft(exhibitorId: string): HorseDraft | null {
     const parsed = JSON.parse(raw) as Partial<HorseDraft> & { stepIndex?: number };
     if (!parsed || typeof parsed !== 'object' || !parsed.form) return null;
     const owner = { ...emptyOwner, ...(parsed.owner ?? {}) };
-    const steps = stepsFor(owner.mode);
+    // A draft old enough to hold a number was saved before there was a Missing
+    // details step to count.
+    const numbered = stepsFor(owner.mode, typeof (parsed.step ?? parsed.stepIndex) !== 'number');
     return {
       // Spread over the empty shapes rather than trusting what came back: a
       // draft written by an older build is missing whatever has been added
@@ -156,8 +194,9 @@ function readDraft(exhibitorId: string): HorseDraft | null {
       form: { ...emptyForm, ...parsed.form },
       owner,
       pendingRegs: Array.isArray(parsed.pendingRegs) ? parsed.pendingRegs : [],
-      step: savedStep(parsed.step ?? parsed.stepIndex, steps),
-      furthest: savedStep(parsed.furthest, steps),
+      certificates: Array.isArray(parsed.certificates) ? parsed.certificates : [],
+      step: savedStep(parsed.step ?? parsed.stepIndex, numbered),
+      furthest: savedStep(parsed.furthest, numbered),
     };
   } catch {
     return null;
@@ -192,6 +231,7 @@ function draftHasContent(draft: HorseDraft): boolean {
     draft.form.dam_name.trim() ||
     draft.form.foaling_date ||
     draft.pendingRegs.length ||
+    draft.certificates.length ||
     draft.owner.firstName.trim() ||
     draft.owner.lastName.trim(),
   );
@@ -308,9 +348,10 @@ export default function AddHorseWizard({
   const [patterns, setPatterns] = useState<HorsePattern[]>([]);
   const [associations, setAssociations] = useState<Association[]>([]);
 
-  const [stepIndex, setStepIndex] = useState(0);
+  // By name, not number: Missing details comes and goes with the certificates.
+  const [stepKey, setStepKey] = useState<StepKey>('owner');
   // Steps already cleared, so the indicator can jump back without re-validating.
-  const [furthest, setFurthest] = useState(0);
+  const [furthest, setFurthest] = useState<StepKey>('owner');
   const [stepError, setStepError] = useState<string | null>(null);
 
   const [form, setForm] = useState({ ...emptyForm, name: initialName ?? '' });
@@ -333,6 +374,13 @@ export default function AddHorseWizard({
   const [pendingRegs, setPendingRegs] = useState<PendingReg[]>([]);
   const [newReg, setNewReg] = useState(emptyNewReg);
   const [regError, setRegError] = useState<string | null>(null);
+  // A number typed that is already a horse's here. Nothing goes on until they
+  // add that horse or say theirs is another.
+  const [taken, setTaken] = useState<{ association: Association; number: string; horse: HorseOnFile } | null>(null);
+  const [checkingNumber, setCheckingNumber] = useState(false);
+
+  const [certificates, setCertificates] = useState<Certificate[]>([]);
+  const [readingCertificate, setReadingCertificate] = useState(false);
 
   const [pendingDocs, setPendingDocs] = useState<PendingDoc[]>([]);
   const [docError, setDocError] = useState<string | null>(null);
@@ -364,9 +412,9 @@ export default function AddHorseWizard({
       setForm(initialName ? { ...saved.form, name: initialName } : saved.form);
       setOwner(saved.owner);
       setPendingRegs(saved.pendingRegs);
-      const keys = stepsFor(saved.owner.mode).map((s) => s.key);
-      setStepIndex(keys.indexOf(saved.step));
-      setFurthest(keys.indexOf(saved.furthest));
+      setCertificates(saved.certificates);
+      setStepKey(saved.step);
+      setFurthest(saved.furthest);
       if (draftHasContent(saved)) setDraftRestored(true);
     }
     setDraftLoaded(true);
@@ -378,20 +426,26 @@ export default function AddHorseWizard({
   useEffect(() => {
     if (!draftLoaded) return;
     if (createdHorseId || pendingApproval) return;
-    const keys = stepsFor(owner.mode).map((s) => s.key);
-    const at = (index: number) => keys[Math.min(index, keys.length - 1)];
-    writeDraft(exhibitorId, { form, owner, pendingRegs, step: at(stepIndex), furthest: at(furthest) });
-  }, [draftLoaded, createdHorseId, pendingApproval, exhibitorId, form, owner, pendingRegs, stepIndex, furthest]);
+    writeDraft(exhibitorId, { form, owner, pendingRegs, certificates, step: stepKey, furthest });
+  }, [draftLoaded, createdHorseId, pendingApproval, exhibitorId, form, owner, pendingRegs, certificates, stepKey, furthest]);
+
+  /** Take back every certificate uploaded: no horse will be made from them. */
+  const dropCertificates = () => {
+    certificates.forEach((c) => removeCertificate(exhibitorId, c.id));
+    setCertificates([]);
+  };
 
   /** Throw the draft away and start from an empty form. */
   const discardDraft = () => {
     clearDraft(exhibitorId);
+    dropCertificates();
     setForm({ ...emptyForm, name: initialName ?? '' });
     setOwner(emptyOwner);
     setPendingRegs([]);
     setPendingDocs([]);
-    setStepIndex(0);
-    setFurthest(0);
+    setTaken(null);
+    setStepKey('owner');
+    setFurthest('owner');
     setDraftRestored(false);
   };
 
@@ -417,11 +471,19 @@ export default function AddHorseWizard({
     }]));
   }, [associations, initialRegAssociationId, initialRegNumber]);
 
-  // Ride mode drops the owner-only Health step, so the list — and every index
-  // into it — depends on the answer given back on step 1.
-  const steps = useMemo(() => stepsFor(owner.mode), [owner.mode]);
+  // What the certificates did not give, which is all Missing details asks.
+  const lists = { colors, patterns };
+  const missing = missingFields(certificates, lists);
+  const missingRegs = missingNumbers(certificates);
+  const anyMissing = missing.length + missingRegs.length > 0;
+  const cannotSkipMissing = missing.some((m) => m.field === 'name') || missingRegs.some((m) => m.required);
+
+  // The steps depend on the answers: a rider has no owner-only ones, and
+  // Missing details is there only when a certificate left something out.
+  const steps = useMemo(() => stepsFor(owner.mode, anyMissing), [owner.mode, anyMissing]);
   const lastIndex = steps.length - 1;
-  const safeIndex = Math.min(stepIndex, lastIndex);
+  const safeIndex = stepAt(steps, stepKey);
+  const furthestIndex = stepAt(steps, furthest);
   const step = steps[safeIndex];
   const isLast = safeIndex === lastIndex;
 
@@ -434,6 +496,10 @@ export default function AddHorseWizard({
     (a) => !usedAssociationIds.has(a.id),
   );
   const regsWithoutBreed = registrationsWithoutBreed(pendingRegs, tickedBreeds, associations);
+  // A number typed and not added yet: left behind, the horse would be saved
+  // without it and compared with none. Its boxes go when its breed is unticked.
+  const typedNumber = availableAssociations.some((a) => a.association_type === newReg.association_type)
+    ? newReg.registration_number.trim() : '';
 
   // The registry the breeds ticked on the first step imply and that has no
   // number against it yet. Somebody who has just said "American Paint Horse"
@@ -462,6 +528,8 @@ export default function AddHorseWizard({
     }));
   }, [step.key, newReg.association_id, suggestedAssociation]);
 
+  const certLines = owner.mode === 'self' ? certificateLines(tickedBreeds, associations, certificates) : [];
+
   /** Whatever blocks leaving this step, or null when it's good to go. */
   const stepIssue = (key: StepKey): string | null => {
     if (key === 'owner') {
@@ -471,8 +539,19 @@ export default function AddHorseWizard({
       if (owner.mode === 'ride' && (!owner.firstName.trim() || !owner.lastName.trim() || !owner.email.trim())) {
         return "Owner first name, last name, and email are all required for a horse you don't own.";
       }
+      if (readingCertificate) return 'Wait for the certificate to be read.';
+      if (certificates.some((c) => c.onFile)) return WHICH_HORSE;
     }
-    if (key === 'horse' && !form.name.trim()) return 'Registered name is required.';
+    const asksName = key === 'horse' || (key === 'missing' && missing.some((m) => m.field === 'name'));
+    if (asksName && !form.name.trim()) return 'Registered name is required.';
+    if (key === 'missing') {
+      const without = missingRegs.find(({ cert, required }) => (
+        required && !pendingRegs.some((r) => r.association_id === cert.association_id)
+      ));
+      if (without) {
+        return `Type the ${without.cert.association_code} number on this horse’s certificate. If another horse was given it by mistake, contact GaitDesk, or remove the certificate on the first step to go on without it.`;
+      }
+    }
     if (key === 'registrations' && regsWithoutBreed.length > 0) {
       return `${regsWithoutBreed.map((r) => r.association_code).join(', ')} is not a registry of a breed ticked on the Owner & Breed step. Tick the breed there, or remove the number.`;
     }
@@ -488,27 +567,80 @@ export default function AddHorseWizard({
   /** Optional steps offer Skip only while genuinely empty — once something is
    *  entered, "skip" would be ambiguous about whether it discards the input. */
   const stepHasData = (key: StepKey): boolean => {
+    if (key === 'missing') {
+      return missing.some((m) => form[m.field].trim())
+        || missingRegs.some((m) => pendingRegs.some((r) => r.association_id === m.cert.association_id));
+    }
     if (key === 'trainer') {
       return !!(form.trainer_id || form.trainer_name.trim());
     }
-    if (key === 'registrations') return pendingRegs.length > 0;
+    if (key === 'registrations') return pendingRegs.length > 0 || typedNumber !== '';
     if (key === 'health') return pendingDocs.length > 0;
     return true;
   };
 
   const goTo = (index: number) => {
     setStepError(null);
-    setStepIndex(index);
-    setFurthest((f) => Math.max(f, index));
+    setStepKey(steps[index].key);
+    if (index > furthestIndex) setFurthest(steps[index].key);
   };
 
-  const goNext = () => {
-    const issue = stepIssue(step.key);
+  const goNext = async () => {
+    const issue = taken ? WHICH_HORSE : stepIssue(step.key);
     if (issue) { setStepError(issue); return; }
+    if (step.key === 'missing') {
+      for (const { cert } of missingRegs.filter((m) => m.number)) {
+        const typed = pendingRegs.find((r) => r.association_id === cert.association_id);
+        if (typed && !(await isFree(typed.association_id, typed.registration_number, setStepError))) return;
+      }
+    }
+    if (step.key === 'registrations' && typedNumber && !(await handleAddReg())) return;
     goTo(Math.min(safeIndex + 1, lastIndex));
   };
 
-  const goBack = () => { setStepError(null); setStepIndex(Math.max(safeIndex - 1, 0)); };
+  /** A number typed is a horse's already: offer that horse. */
+  const offerHorse = (association: Association, number: string, horse: HorseOnFile) => {
+    setApprovalNeeded(null);
+    setRideMessage(null);
+    setTaken({ association, number, horse });
+  };
+
+  /** Whether a number typed here can be this horse's. If it cannot, why is on
+   *  the screen: `say` takes the words, and `taken` the horse that has it. */
+  const isFree = async (associationId: string, number: string, say: (why: string | null) => void): Promise<boolean> => {
+    say(null);
+    if (!/[1-9]/.test(number)) {
+      say('Enter the registration number, or leave it out until you have it.');
+      return false;
+    }
+    setCheckingNumber(true);
+    try {
+      const horse = await horseOnFile(associationId, number);
+      if (horse) offerHorse(associations.find((a) => a.id === associationId)!, number, horse);
+      return !horse;
+    } catch {
+      say('Could not check whether that number is already on file. Check your connection and try again.');
+      return false;
+    } finally {
+      setCheckingNumber(false);
+    }
+  };
+
+  /** Theirs is not the horse that has the number, so the number goes. With a
+   *  certificate there is one to type in its place. */
+  const handleDifferentHorse = () => {
+    if (!taken) return;
+    const { id } = taken.association;
+    setTaken(null);
+    setStepError(null);
+    setApprovalNeeded(null);
+    setRideMessage(null);
+    setNewReg((prev) => (prev.association_id === id ? { ...prev, registration_number: '' } : prev));
+    setPendingRegs((prev) => prev.filter((r) => r.association_id !== id));
+    setCertificates((prev) => prev.map((c) => (c.association_id === id ? notThatHorse(c) : c)));
+  };
+
+  const goBack = () => { setStepError(null); setStepKey(steps[Math.max(safeIndex - 1, 0)].key); };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => {
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
@@ -520,6 +652,7 @@ export default function AddHorseWizard({
     // Both owner-only steps disappear in ride mode, so drop what was staged
     // under them rather than posting values the backend will discard.
     if (mode === 'ride') {
+      dropCertificates();
       setPendingDocs([]);
       setDocError(null);
       setForm((prev) => ({
@@ -534,6 +667,89 @@ export default function AddHorseWizard({
     setRideMessage(null);
     setApprovalNeeded(null);
     setManualEntry(false);
+  };
+
+  /** Queue the number a certificate gave, unless one is there already. */
+  const queueNumber = (cert: Certificate) => {
+    const number = cert.values.registration_number?.value;
+    const association = associations.find((a) => a.id === cert.association_id);
+    if (!number || !association) return;
+    setPendingRegs((prev) => (prev.some((r) => r.association_id === association.id) ? prev : [...prev, {
+      association_id: association.id,
+      association_code: association.code,
+      association_name: association.name,
+      association_type: association.association_type,
+      registration_number: number,
+      registration_type: cert.values.registration_type?.value ?? null,
+    }]));
+  };
+
+  /** Fill the horse in from a certificate, once it is known not to be a horse
+   *  already here. The certificate's name takes the place of one carried in
+   *  from a search; anything else already entered is left, with a note. */
+  const fillFrom = (cert: Certificate, held: Certificate[]) => {
+    setCertificates(held);
+    if (cert.onFile) return;
+    setForm((prev) => fillForm(
+      { ...prev, name: prev.name === (initialName ?? '') && cert.values.name?.value ? '' : prev.name },
+      held, lists,
+    ));
+    queueNumber(cert);
+  };
+
+  const handleCertificateRead = (cert: Certificate, replaced?: Certificate) => {
+    setStepError(null);
+    fillFrom(cert, replaced
+      ? certificates.map((c) => (c.id === replaced.id ? cert : c))
+      : [...certificates, cert]);
+    // The way to say which horse it is is on the first step.
+    if (cert.onFile) setStepKey('owner');
+  };
+
+  const handleRemoveCertificate = (cert: Certificate) => {
+    setStepError(null);
+    setApprovalNeeded(null);
+    setRideMessage(null);
+    removeCertificate(exhibitorId, cert.id);
+    const rest = certificates.filter((c) => c.id !== cert.id);
+    setCertificates(rest);
+    if (cert.onFile) return;
+    setForm((prev) => unfillForm(prev, cert, rest, lists));
+    setPendingRegs((prev) => prev.filter((r) => (
+      r.association_id !== cert.association_id
+      || r.registration_number !== cert.values.registration_number?.value
+    )));
+  };
+
+  const handleNotThatHorse = (cert: Certificate) => {
+    setStepError(null);
+    setApprovalNeeded(null);
+    setRideMessage(null);
+    const settled = notThatHorse(cert);
+    fillFrom(settled, certificates.map((c) => (c.id === cert.id ? settled : c)));
+  };
+
+  /** A number or type typed on Missing details, for the certificate it was
+   *  missing from. An emptied number takes the registration away. */
+  const handleMissingReg = (cert: Certificate, patch: Partial<Pick<PendingReg, 'registration_number' | 'registration_type'>>) => {
+    const association = associations.find((a) => a.id === cert.association_id);
+    if (!association) return;
+    setTaken(null);
+    setPendingRegs((prev) => {
+      const queued = prev.find((r) => r.association_id === association.id) ?? {
+        association_id: association.id,
+        association_code: association.code,
+        association_name: association.name,
+        association_type: association.association_type,
+        registration_number: '',
+        registration_type: cert.values.registration_type?.value ?? null,
+      };
+      const next = { ...queued, ...patch };
+      if (!next.registration_number.trim()) return prev.filter((r) => r.association_id !== association.id);
+      return prev.some((r) => r.association_id === association.id)
+        ? prev.map((r) => (r.association_id === association.id ? next : r))
+        : [...prev, next];
+    });
   };
 
   const handleRideSearch = async () => {
@@ -569,6 +785,7 @@ export default function AddHorseWizard({
     setLinkingId(null);
     if (res.ok) {
       clearDraft(exhibitorId);
+      dropCertificates();
       onLinked(await res.json());
       return;
     }
@@ -600,6 +817,8 @@ export default function AddHorseWizard({
       return;
     }
     clearDraft(exhibitorId);
+    dropCertificates();
+    setTaken(null);
     setRideMessage(null);
     setPendingApproval({
       horseName: approvalNeeded.horseName,
@@ -611,38 +830,15 @@ export default function AddHorseWizard({
     setApprovalNeeded(null);
   };
 
-  const handleAddReg = async () => {
+  /** Add the number typed. False when it cannot be, with why on the screen. */
+  const handleAddReg = async (): Promise<boolean> => {
     if (!newReg.association_id || !newReg.registration_number.trim()) {
       setRegError('Select an association and enter a registration number.');
-      return;
+      return false;
     }
     const trimmed = newReg.registration_number.trim();
     const st = associations.find((s) => s.id === newReg.association_id)!;
-
-    // The lookup answers 200 = already on file for some horse, 404 = clear.
-    // Anything else means the check never ran, so refuse rather than fail open
-    // and silently accept a number that may belong to another horse.
-    const qs = new URLSearchParams({ association_id: newReg.association_id, registration_number: trimmed });
-    let lookupRes: Response;
-    try {
-      lookupRes = await fetch(`/api/horses/registrations/lookup?${qs.toString()}`);
-    } catch {
-      setRegError('Could not check whether that number is already on file. Check your connection and try again.');
-      return;
-    }
-    if (lookupRes.ok) {
-      const existing = await lookupRes.json();
-      const ownerLabel = existing.owner_name ? ` (owner: ${existing.owner_name})` : '';
-      setRegError(
-        `${st.code} #${trimmed} is already on file for horse "${existing.horse_name}"${ownerLabel}. ` +
-        `If this is the same horse, contact your show secretary.`
-      );
-      return;
-    }
-    if (lookupRes.status !== 404) {
-      setRegError('Could not check whether that number is already on file. Try again in a moment.');
-      return;
-    }
+    if (!(await isFree(st.id, trimmed, setRegError))) return false;
 
     setPendingRegs((prev) => [...prev, {
       association_id: st.id,
@@ -654,6 +850,7 @@ export default function AddHorseWizard({
     }]);
     setNewReg(emptyNewReg);
     setRegError(null);
+    return true;
   };
 
   const handleRemoveReg = (association_id: string) => {
@@ -705,11 +902,18 @@ export default function AddHorseWizard({
   };
 
   const handleCreate = async () => {
+    if (taken) { setStepError(WHICH_HORSE); return; }
     // Re-check every step: the indicator lets the user jump back and change
     // an answer after a later step was already cleared.
     for (let i = 0; i < steps.length; i++) {
       const issue = stepIssue(steps[i].key);
-      if (issue) { setStepError(issue); setStepIndex(i); return; }
+      if (issue) { setStepError(issue); setStepKey(steps[i].key); return; }
+    }
+    // Typed, then left by the step buttons above, which check nothing.
+    if (typedNumber) {
+      setStepError('Add the number you typed, or clear it.');
+      setStepKey('registrations');
+      return;
     }
 
     setSaving(true);
@@ -727,9 +931,10 @@ export default function AddHorseWizard({
       }),
       registrations: pendingRegs.map((r) => ({
         association_id: r.association_id,
-        registration_number: r.registration_number,
-        registration_type: r.registration_type ?? null,
+        registration_number: r.registration_number.trim(),
+        registration_type: r.registration_type?.trim() || null,
       })),
+      certificate_read_ids: certificates.map((c) => c.id),
       trainer_id: form.trainer_id || null,
       trainer_name: form.trainer_name.trim() || null,
       breed_ids: form.breed_ids,
@@ -749,8 +954,13 @@ export default function AddHorseWizard({
     });
 
     if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      setError(err.detail ?? 'Failed to add horse.');
+      const detail = (await res.json().catch(() => ({}))).detail;
+      const association = associations.find((a) => a.id === detail?.association_id);
+      if (detail?.code === 'HORSE_ON_FILE' && association) {
+        offerHorse(association, detail.registration_number, detail);
+      } else {
+        setError(typeof detail === 'string' ? detail : detail?.message ?? 'Failed to add horse.');
+      }
       setSaving(false);
       return;
     }
@@ -789,6 +999,41 @@ export default function AddHorseWizard({
     onCreated(horse);
   };
 
+  /** What came of asking for a horse already here: from the search, or from a
+   *  certificate whose number is on file. */
+  const approvalPrompt = (
+    <>
+      {rideMessage && <p className="text-xs" style={{ color: 'var(--accent)' }}>{rideMessage}</p>}
+      {approvalNeeded && (paths.isAdmin ? (
+        <p className="text-xs" style={{ color: 'var(--muted)' }}>
+          The request has to come from this account: ask them to send it from their own My Horses.
+        </p>
+      ) : (
+        <button
+          onClick={handleRequestApproval}
+          disabled={requestingApproval}
+          className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
+          style={PRIMARY_BUTTON}
+        >
+          {requestingApproval ? 'Sending…' : `Ask ${approvalNeeded.ownerName} for approval`}
+        </button>
+      ))}
+    </>
+  );
+
+  /** One of the horse's boxes, with what a certificate had to say about it. */
+  const horseBox = (field: HorseField, why?: string) => (
+    <HorseFieldBox
+      key={field}
+      field={field}
+      form={form}
+      lists={lists}
+      onChange={handleChange}
+      why={why}
+      note={fieldNote(field, form[field], certificates, lists)}
+    />
+  );
+
   const breedLabel = form.breed_ids
     .map((id) => breeds.find((b) => b.id === id)?.name)
     .filter(Boolean)
@@ -822,7 +1067,8 @@ export default function AddHorseWizard({
           </span>
           <button
             onClick={discardDraft}
-            className="ml-auto font-medium hover:underline"
+            disabled={readingCertificate}
+            className="ml-auto font-medium hover:underline disabled:opacity-50"
             style={{ color: 'var(--accent-hover)' }}
           >
             Start over
@@ -834,7 +1080,7 @@ export default function AddHorseWizard({
       <ol className="flex flex-wrap gap-1.5">
         {steps.map((s, i) => {
           const active = i === safeIndex;
-          const reachable = i <= Math.min(furthest, lastIndex);
+          const reachable = i <= furthestIndex;
           return (
             <li key={s.key}>
               <button
@@ -864,7 +1110,7 @@ export default function AddHorseWizard({
               <span className="text-sm" style={{ color: 'var(--foreground)' }}>I own this horse</span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
-              <input type="radio" name="ownerMode" checked={owner.mode === 'ride'} onChange={() => handleOwnerMode('ride')} className="h-4 w-4" />
+              <input type="radio" name="ownerMode" checked={owner.mode === 'ride'} disabled={readingCertificate} onChange={() => handleOwnerMode('ride')} className="h-4 w-4" />
               <span className="text-sm" style={{ color: 'var(--foreground)' }}>I ride this horse, but do not own it</span>
             </label>
           </div>
@@ -902,22 +1148,7 @@ export default function AddHorseWizard({
                 />
               )}
 
-              {rideMessage && <p className="text-xs" style={{ color: 'var(--accent)' }}>{rideMessage}</p>}
-
-              {approvalNeeded && (paths.isAdmin ? (
-                <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                  The request has to come from this account: ask them to send it from their own My Horses.
-                </p>
-              ) : (
-                <button
-                  onClick={handleRequestApproval}
-                  disabled={requestingApproval}
-                  className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
-                  style={PRIMARY_BUTTON}
-                >
-                  {requestingApproval ? 'Sending…' : `Ask ${approvalNeeded.ownerName} for approval`}
-                </button>
-              ))}
+              {approvalPrompt}
 
               {rideResults && (
                 <button
@@ -974,70 +1205,96 @@ export default function AddHorseWizard({
               </p>
             </div>
           )}
+
+          <CertificateUploads
+            exhibitorId={exhibitorId}
+            lines={certLines}
+            certificates={certificates}
+            profileHorseIds={profileHorseIds}
+            busy={readingCertificate}
+            onBusy={setReadingCertificate}
+            onRead={handleCertificateRead}
+            onRemove={handleRemoveCertificate}
+            onUseHorse={handleLinkExisting}
+            onNotThatHorse={handleNotThatHorse}
+            linking={linkingId !== null}
+            approval={approvalPrompt}
+            asking={approvalNeeded !== null}
+          />
         </div>
       )}
 
-      {/* ---- Step 2: Horse (name required, rest optional) ---- */}
+      {/* ---- Missing details (only when a certificate left something out) ---- */}
+      {step.key === 'missing' && (
+        <div className="space-y-4">
+          <p className="text-xs" style={{ color: 'var(--muted)' }}>
+            The rest is filled in from the certificate.{' '}
+            {cannotSkipMissing
+              ? 'What is marked * is needed now. Anything else can be added later from the horse’s own page.'
+              : 'Enter these now, or skip them and add them later from the horse’s own page.'}
+          </p>
+          {certificates.filter((c) => hasRoomForAPage(c) && isMissingSomething(c, lists, missing)).map((cert) => (
+            <div key={cert.association_id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <CertificateUploadButton
+                exhibitorId={exhibitorId}
+                association={{ id: cert.association_id, code: cert.association_code }}
+                addTo={cert}
+                label={`Add another photo of the ${cert.association_code} certificate`}
+                busy={readingCertificate}
+                onBusy={setReadingCertificate}
+                onRead={handleCertificateRead}
+              />
+              <span className="text-xs" style={{ color: 'var(--muted)' }}>
+                The other side, or a clearer one. It is read again.
+              </span>
+            </div>
+          ))}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {missing.map((m) => horseBox(m.field, m.why))}
+            {missingRegs.map(({ cert, number, type, required }) => {
+              const queued = pendingRegs.find((r) => r.association_id === cert.association_id);
+              const boxes = [
+                { key: 'registration_number', label: `${cert.association_code} registration number${required ? ' *' : ''}`, why: number, max: 100 },
+                // A type is filed with its number, so it waits for one.
+                { key: 'registration_type', label: `${cert.association_code} registration type`, why: queued && type, max: 60 },
+              ] as const;
+              return boxes.filter((b) => b.why).map((b) => (
+                <div key={`${cert.id}-${b.key}`}>
+                  <label htmlFor={`${cert.id}-${b.key}`} className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>{b.label}</label>
+                  <input
+                    id={`${cert.id}-${b.key}`}
+                    value={queued?.[b.key] ?? ''}
+                    maxLength={b.max}
+                    onChange={(e) => handleMissingReg(cert, { [b.key]: e.target.value })}
+                    className="w-full border rounded px-3 py-2 text-sm"
+                    style={{ borderColor: 'var(--border)' }}
+                  />
+                  <p className="text-xs mt-1" style={{ color: 'var(--warning)' }}>{b.why}</p>
+                </div>
+              ));
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* ---- Horse (name required, rest optional) ---- */}
       {step.key === 'horse' && (
         <div className="space-y-3">
           <p className="text-xs" style={{ color: 'var(--muted)' }}>
             Only the registered name is required — everything else can be added later from the horse&rsquo;s own page.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="col-span-full">
-              <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Registered name *</label>
-              <input name="name" placeholder="Name on the association papers" maxLength={200} value={form.name} onChange={handleChange} className="w-full border rounded px-3 py-2 text-sm" style={{ borderColor: 'var(--border)' }} />
-              <p className="text-xs mt-1" style={{ color: 'var(--text-dimmed)' }}>
-                This is what the horse is entered and published under.
-              </p>
-            </div>
+            {horseBox('name')}
             <div className="col-span-full">
               <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Barn name</label>
               <input name="barn_name" placeholder="Stable or call name" maxLength={200} value={form.barn_name} onChange={handleChange} className="w-full border rounded px-3 py-2 text-sm" style={{ borderColor: 'var(--border)' }} />
             </div>
-            <div>
-              <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Sex</label>
-              <select name="sex" value={form.sex} onChange={handleChange} className="w-full border rounded px-3 py-2 text-sm" style={{ borderColor: 'var(--border)' }}>
-                <option value="">- Not specified -</option>
-                <option value="Mare">Mare</option>
-                <option value="Gelding">Gelding</option>
-                <option value="Stallion">Stallion</option>
-              </select>
-            </div>
-            <div>
-              <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Foaling Date</label>
-              <input name="foaling_date" type="date" value={form.foaling_date} onChange={handleChange} className="w-full border rounded px-3 py-2 text-sm" style={{ borderColor: 'var(--border)' }} />
-            </div>
-            <div>
-              <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Sire</label>
-              <input name="sire_name" value={form.sire_name} onChange={handleChange} maxLength={200} placeholder="Registered name" className="w-full border rounded px-3 py-2 text-sm" style={{ borderColor: 'var(--border)' }} />
-            </div>
-            <div>
-              <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Dam</label>
-              <input name="dam_name" value={form.dam_name} onChange={handleChange} maxLength={200} placeholder="Registered name" className="w-full border rounded px-3 py-2 text-sm" style={{ borderColor: 'var(--border)' }} />
-            </div>
-            <div>
-              <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Color</label>
-              <select name="color_id" value={form.color_id} onChange={handleChange} className="w-full border rounded px-3 py-2 text-sm" style={{ borderColor: 'var(--border)' }}>
-                <option value="">- Not specified -</option>
-                {colors.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="text-xs block mb-1" style={{ color: 'var(--muted)' }}>Pattern</label>
-              <select name="pattern_id" value={form.pattern_id} onChange={handleChange} className="w-full border rounded px-3 py-2 text-sm" style={{ borderColor: 'var(--border)' }}>
-                <option value="">- Not specified -</option>
-                {patterns.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
-              <p className="text-xs mt-1" style={{ color: 'var(--text-dimmed)' }}>
-                A Paint has both — the papers say something like &ldquo;Bay Tobiano&rdquo;.
-              </p>
-            </div>
+            {HORSE_FIELDS.filter((f) => f !== 'name').map((f) => horseBox(f))}
           </div>
         </div>
       )}
 
-      {/* ---- Step 3: Trainer (optional) ---- */}
+      {/* ---- Trainer (optional) ---- */}
       {step.key === 'trainer' && (
         <div className="space-y-3">
           <div className="flex items-center gap-2">
@@ -1164,6 +1421,11 @@ export default function AddHorseWizard({
                           <span className="font-mono font-semibold mr-2">{r.association_code}</span>
                           {r.registration_number}
                           {r.registration_type && <span className="ml-2 text-xs">{r.registration_type}</span>}
+                          {numberInDoubt(certificates, r.association_id, r.registration_number) && (
+                            <span className="ml-2 text-xs" style={{ color: 'var(--warning)' }}>
+                              — check this against the certificate
+                            </span>
+                          )}
                           {regsWithoutBreed.includes(r) && (
                             <span className="ml-2 text-xs" style={{ color: 'var(--warning)' }}>
                               — its breed is not ticked
@@ -1181,12 +1443,15 @@ export default function AddHorseWizard({
                     <div className="flex-1 min-w-[140px]">
                       <select
                         value={newReg.association_type === kind ? newReg.association_id : ''}
-                        onChange={(e) => setNewReg({
-                          association_id: e.target.value,
-                          association_type: kind,
-                          registration_number: newReg.association_type === kind ? newReg.registration_number : '',
-                          registration_type: newReg.association_type === kind ? newReg.registration_type : '',
-                        })}
+                        onChange={(e) => {
+                          setTaken(null);
+                          setNewReg({
+                            association_id: e.target.value,
+                            association_type: kind,
+                            registration_number: newReg.association_type === kind ? newReg.registration_number : '',
+                            registration_type: newReg.association_type === kind ? newReg.registration_type : '',
+                          });
+                        }}
                         className="w-full border rounded px-3 py-2 text-sm"
                         style={{ borderColor: 'var(--border)' }}
                       >
@@ -1197,7 +1462,10 @@ export default function AddHorseWizard({
                     <div className="flex-1 min-w-[120px]">
                       <input
                         value={newReg.association_type === kind ? newReg.registration_number : ''}
-                        onChange={(e) => setNewReg((p) => ({ ...p, association_type: kind, registration_number: e.target.value }))}
+                        onChange={(e) => {
+                          setTaken(null);
+                          setNewReg((p) => ({ ...p, association_type: kind, registration_number: e.target.value }));
+                        }}
                         placeholder={kind === 'breed' ? 'Reg #' : 'Member #'}
                         className="w-full border rounded px-3 py-2 text-sm"
                         style={{ borderColor: 'var(--border)' }}
@@ -1218,7 +1486,7 @@ export default function AddHorseWizard({
                     )}
                     <button
                       onClick={handleAddReg}
-                      disabled={newReg.association_type !== kind}
+                      disabled={newReg.association_type !== kind || checkingNumber}
                       title={newReg.association_type !== kind ? 'Pick an association and enter a number first' : undefined}
                       className="px-3 py-2 rounded text-sm font-medium disabled:opacity-50"
                       style={PRIMARY_BUTTON}
@@ -1234,7 +1502,7 @@ export default function AddHorseWizard({
         </div>
       )}
 
-      {/* ---- Step 5: Review ---- */}
+      {/* ---- Review ---- */}
       {step.key === 'review' && (
         <div className="space-y-3">
           <p className="text-xs" style={{ color: 'var(--muted)' }}>
@@ -1270,7 +1538,28 @@ export default function AddHorseWizard({
               value={pendingRegs.map((r) => `${r.association_code} ${r.registration_number}`).join(', ')}
               skipped={pendingRegs.length === 0}
             />
+            {certificates.length > 0 && (
+              <ReviewRow
+                label="Certificates"
+                value={certificates.map((c) => `${c.association_code} (${c.filenames.join(', ')})`).join('; ')}
+              />
+            )}
           </div>
+        </div>
+      )}
+
+      {taken && (
+        <div className="rounded border p-3" style={{ borderColor: 'var(--border)' }}>
+          <HorseOnFilePrompt
+            number={`${taken.association.code} ${taken.number}`}
+            horse={taken.horse}
+            isTheirs={profileHorseIds.has(taken.horse.horse_id)}
+            onUse={handleLinkExisting}
+            onDifferent={handleDifferentHorse}
+            linking={linkingId !== null}
+            approval={approvalPrompt}
+            asking={approvalNeeded !== null}
+          />
         </div>
       )}
 
@@ -1315,19 +1604,23 @@ export default function AddHorseWizard({
                   {saving ? 'Saving...' : 'Create Horse'}
                 </button>
               ) : (
-                <button onClick={goNext} className="px-4 py-2 rounded text-sm font-medium" style={PRIMARY_BUTTON}>
+                <button onClick={goNext} disabled={readingCertificate || checkingNumber} className="px-4 py-2 rounded text-sm font-medium disabled:opacity-50" style={PRIMARY_BUTTON}>
                   Next
                 </button>
               )}
-              {!isLast && step.optional && !stepHasData(step.key) && (
-                <button onClick={() => goTo(safeIndex + 1)} className="px-4 py-2 rounded text-sm border" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
-                  Skip
+              {!isLast && step.optional && !stepHasData(step.key) && !(step.key === 'missing' && cannotSkipMissing) && (
+                <button
+                  // Through the same checks as Next.
+                  onClick={goNext}
+                  disabled={readingCertificate || checkingNumber}
+                  className="px-4 py-2 rounded text-sm border" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                  {step.key === 'missing' ? 'Skip for now' : 'Skip'}
                 </button>
               )}
             </>
           )}
         </div>
-        <button onClick={() => { clearDraft(exhibitorId); onCancel(); }} className="ml-auto mt-3 text-xs hover:underline" style={{ color: 'var(--muted)' }}>
+        <button onClick={() => { clearDraft(exhibitorId); if (!createdHorseId) dropCertificates(); onCancel(); }} className="ml-auto mt-3 text-xs hover:underline" style={{ color: 'var(--muted)' }}>
           {createdHorseId || pendingApproval ? returnLabel : 'Cancel'}
         </button>
       </div>

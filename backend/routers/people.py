@@ -1,7 +1,7 @@
 import re
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Header, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, union, func, or_, and_
+from sqlalchemy import select, union, func, or_, and_, false
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload, load_only
 from uuid import UUID
@@ -10,9 +10,10 @@ from pydantic import BaseModel, EmailStr
 from datetime import date, datetime, timezone
 import bcrypt
 
-from certificate_reads import attach_to_horse, waiting_reads
+from certificate_reads import attach_to_horse, number_read, waiting_reads
 from database import get_db
 from dependencies import require_admin, require_authenticated, require_api_key, safe_uuid
+from horse_numbers import KEY_ON_FILE, horse_with_number, number_key, owner_of
 from routers.horse_access import approval_url, build_access_request, notify_request
 from routers.auth import clear_security_answer_throttle, hash_security_answer
 from staff_certifications import plan_certification_changes
@@ -916,6 +917,45 @@ def _digits_only(value: Optional[str]) -> str:
     return re.sub(r"\D", "", value)
 
 
+def _number_to_file(number: str) -> str:
+    """The number as typed. One with no digit in it is refused: "pending" on file
+    for one horse would turn away the next horse's as a duplicate."""
+    if not number_key(number):
+        raise HTTPException(400, "Enter the registration number, or leave it out until you have it.")
+    return number.strip()
+
+
+def _number_taken(number: str, horse: Horse, if_same_horse: str = "contact your show secretary") -> str:
+    owner = owner_of(horse)
+    suffix = f" (owner: {owner})" if owner else ""
+    return (
+        f"Registration number {number} is already on file for horse '{horse.name}'{suffix}. "
+        f"If this is the same horse, {if_same_horse}."
+    )
+
+
+async def assert_number_free(
+    association_id: UUID, number: str, db: AsyncSession, *, if_same_horse: str = "contact your show secretary"
+) -> None:
+    """Refuse a new horse a number that is another's. The answer names that horse,
+    for the add-a-horse wizard to offer it instead of a second record."""
+    number = _number_to_file(number)
+    horse = await horse_with_number(association_id, number, db)
+    if horse:
+        raise HTTPException(
+            409,
+            {
+                "code": "HORSE_ON_FILE",
+                "message": _number_taken(number, horse, if_same_horse),
+                "association_id": str(association_id),
+                "registration_number": number,
+                "horse_id": str(horse.id),
+                "horse_name": horse.name,
+                "owner_name": owner_of(horse),
+            },
+        )
+
+
 async def assert_registrations_available(
     registrations: list[HorseRegistrationCreate],
     db: AsyncSession,
@@ -932,30 +972,10 @@ async def assert_registrations_available(
     """
     seen_association_ids: set[UUID] = set()
     for reg in registrations:
-        number = reg.registration_number.strip()
-        if not number:
-            raise HTTPException(400, "Registration number cannot be empty")
         if reg.association_id in seen_association_ids:
             raise HTTPException(409, "Each association can only have one registration number")
         seen_association_ids.add(reg.association_id)
-
-        conflict = await db.execute(
-            select(Horse)
-            .join(HorseRegistration, HorseRegistration.horse_id == Horse.id)
-            .where(
-                HorseRegistration.association_id == reg.association_id,
-                HorseRegistration.registration_number == number,
-            )
-            .limit(1)
-        )
-        other = conflict.scalar_one_or_none()
-        if other:
-            suffix = f" (owner: {other.owner_name})" if other.owner_name else ""
-            raise HTTPException(
-                409,
-                f"Registration {number} is already on file for horse '{other.name}'{suffix}. "
-                f"If this is the same horse, {if_same_horse}.",
-            )
+        await assert_number_free(reg.association_id, reg.registration_number, db, if_same_horse=if_same_horse)
 
 
 async def build_horse_with_registrations(
@@ -1186,23 +1206,13 @@ async def lookup_horse_registration(
     number = (registration_number or "").strip()
     if not number:
         raise HTTPException(400, "registration_number is required")
-    result = await db.execute(
-        select(HorseRegistration, Horse)
-        .join(Horse, Horse.id == HorseRegistration.horse_id)
-        .where(
-            HorseRegistration.association_id == association_id,
-            HorseRegistration.registration_number == number,
-        )
-        .limit(1)
-    )
-    row = result.first()
-    if not row:
+    horse = await horse_with_number(association_id, number, db)
+    if not horse:
         raise HTTPException(404, "No matching horse")
-    _, horse = row
     return {
         "horse_id": str(horse.id),
         "horse_name": horse.name,
-        "owner_name": horse.owner_name,
+        "owner_name": owner_of(horse),
     }
 
 
@@ -1221,6 +1231,8 @@ async def search_horses_by_name(
     if len(term) < 2:
         raise HTTPException(400, "Enter at least 2 characters to search")
     pattern = f"%{term}%"
+    # However the number is written: 01234567 finds 1234567.
+    key = number_key(term)
     result = await db.execute(
         select(Horse)
         .options(
@@ -1234,6 +1246,7 @@ async def search_horses_by_name(
             Horse.name.ilike(pattern),
             Horse.barn_name.ilike(pattern),
             HorseRegistration.registration_number.ilike(pattern),
+            KEY_ON_FILE.contains(key) if key else false(),
         ))
         .order_by(Horse.name)
         .distinct()
@@ -1353,23 +1366,9 @@ async def _registration_conflict_message(
 ) -> str:
     """After an IntegrityError on horse_registrations, figure out which constraint hit
     and produce a useful message."""
-    # Same registration number already exists for some horse?
-    result = await db.execute(
-        select(Horse)
-        .join(HorseRegistration, HorseRegistration.horse_id == Horse.id)
-        .where(
-            HorseRegistration.association_id == association_id,
-            HorseRegistration.registration_number == registration_number.strip(),
-        )
-        .limit(1)
-    )
-    other = result.scalar_one_or_none()
+    other = await horse_with_number(association_id, registration_number, db)
     if other and other.id != horse_id:
-        suffix = f" (owner: {other.owner_name})" if other.owner_name else ""
-        return (
-            f"Registration number {registration_number} is already on file for horse "
-            f"'{other.name}'{suffix}. If this is the same horse, contact your show secretary."
-        )
+        return _number_taken(registration_number, other)
     return "This horse already has a registration for that association"
 
 
@@ -1385,31 +1384,16 @@ async def create_horse_registration(
     if not horse:
         raise HTTPException(404, "Horse not found")
     await _check_horse_access(horse, user_id, x_user_role, db)
-    number = body.registration_number.strip()
+    number = _number_to_file(body.registration_number)
 
-    # Application-level uniqueness check — runs even if the DB-level UNIQUE
-    # constraint hasn't been applied. Same association+number cannot belong to
+    # Application-level uniqueness check — runs even if the DB-level unique
+    # index hasn't been applied. Same association+number cannot belong to
     # two different horses.
-    existing_q = await db.execute(
-        select(HorseRegistration, Horse)
-        .join(Horse, Horse.id == HorseRegistration.horse_id)
-        .where(
-            HorseRegistration.association_id == body.association_id,
-            HorseRegistration.registration_number == number,
-        )
-        .limit(1)
-    )
-    existing_row = existing_q.first()
-    if existing_row:
-        _, other_horse = existing_row
-        if other_horse.id != horse_id:
-            suffix = f" (owner: {other_horse.owner_name})" if other_horse.owner_name else ""
-            raise HTTPException(
-                409,
-                f"Registration number {number} is already on file for horse "
-                f"'{other_horse.name}'{suffix}. If this is the same horse, contact your show secretary.",
-            )
-        # Same horse already has this exact registration
+    other = await horse_with_number(body.association_id, number, db)
+    if other:
+        if other.id != horse_id:
+            raise HTTPException(409, _number_taken(number, other))
+        # Same horse already has this registration
         raise HTTPException(409, "This horse already has that registration")
 
     # Per-horse uniqueness on (horse_id, association_id) — one number per horse per association
@@ -2201,6 +2185,15 @@ async def link_existing_horse_to_self(
     if horse.owner_exhibitor_id is not None and horse.owner_exhibitor_id != exhibitor_id:
         owner = await db.get(Exhibitor, horse.owner_exhibitor_id)
         owner_name = owner.full_name if owner else (horse.owner_name or "the owner")
+        if owner is not None and owner.user_id is None:
+            # Typed in at a show's desk, often for the very person asking, before
+            # they had an account. An admin joins the two records.
+            raise HTTPException(
+                409,
+                f"{horse.name} is on file for {owner_name}, who has no GaitDesk account to approve this from. "
+                "If it is your horse, contact GaitDesk to have it put on your profile. If you ride it, "
+                "the show office can add it to your entry at the desk.",
+            )
         raise HTTPException(
             409,
             {
@@ -2349,6 +2342,14 @@ async def create_horse_for_exhibitor(
     # Pre-validate every registration before inserting anything.
     await assert_registrations_available(body.registrations, db)
     certificates = await waiting_reads(body.certificate_read_ids, exhibitor_id, db)
+    numbered = {reg.association_id for reg in body.registrations}
+    for read in certificates:
+        # A certificate whose own number is another horse's is not saved with a
+        # new one that leaves the number out: that is the same horse twice. A
+        # number that was misread is typed.
+        number = number_read(read)
+        if number and read.association_id not in numbered:
+            await assert_number_free(read.association_id, number, db)
 
     horse = await build_horse_with_registrations(
         body,
@@ -2362,13 +2363,13 @@ async def create_horse_for_exhibitor(
         db=db,
     )
 
-    await attach_to_horse(certificates, horse.id, safe_uuid(user_id), body, db)
-
     request = None
-    if approver is not None:
-        request = await build_access_request("link", horse, caller, approver, db)
-
     try:
+        # In here because its queries flush the registrations, and that is where
+        # a number somebody else saved a moment ago is refused.
+        await attach_to_horse(certificates, horse.id, safe_uuid(user_id), body, db)
+        if approver is not None:
+            request = await build_access_request("link", horse, caller, approver, db)
         await db.commit()
     except IntegrityError:
         await db.rollback()

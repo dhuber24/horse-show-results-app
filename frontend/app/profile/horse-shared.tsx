@@ -12,7 +12,14 @@ export interface HorseColor { id: string; name: string; }
 export interface HorsePattern { id: string; name: string; }
 
 export type AssociationType = 'breed' | 'club';
-export interface Association { id: string; code: string; name: string; association_type: AssociationType; }
+export interface Association {
+  id: string;
+  code: string;
+  name: string;
+  association_type: AssociationType;
+  /** Whether its certificate can be uploaded to be read (migration 243). */
+  reads_certificates?: boolean;
+}
 
 /** A registration queued in the wizard but not yet written to the horse. */
 export interface PendingReg {

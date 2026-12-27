@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import BreedCheckboxGroup from '@/components/BreedCheckboxGroup';
 import { registrableAssociations, registrationsWithoutBreed } from '@/lib/breed-associations';
+import { stillToAdd } from '@/lib/still-to-add';
 import TrainerSelect from '@/components/TrainerSelect';
 import RiderInvites from './RiderInvites';
 import RiderTie, { type HorseRider } from './RiderTie';
@@ -345,6 +346,9 @@ export default function EditMyHorseForm({
     ...riders.filter((r) => r.is_co_owner).map((r) => r.full_name),
   ]) || null;
 
+  // Read off what is saved, so a box somebody is halfway through still counts.
+  const toAdd = isOwner ? stillToAdd(horse, registrations, documents, associations) : [];
+
   const saveRow = (origin: SaveOrigin) => (
     <div className="space-y-2">
       {saveOrigin === origin && error && <p className="text-red-600 text-sm">{error}</p>}
@@ -362,6 +366,11 @@ export default function EditMyHorseForm({
 
   return (
     <div className="space-y-4">
+      {toAdd.length > 0 && (
+        <p className="text-sm rounded px-3 py-2" style={{ backgroundColor: 'var(--accent-bg)', color: 'var(--accent-hover)' }}>
+          Still to add: {toAdd.join(', ')}.
+        </p>
+      )}
       <div
         role="tablist"
         aria-label="Horse record sections"
@@ -650,6 +659,7 @@ export default function EditMyHorseForm({
               types={REGISTRATION_DOC_TYPES}
               emptyLabel="No registration papers on file."
               uploadLabel="+ Upload Registration Paper"
+              associationCodes={Object.fromEntries(associations.map((a) => [a.id, a.code]))}
             />
           </div>
         )}

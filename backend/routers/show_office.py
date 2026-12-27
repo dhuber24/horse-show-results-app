@@ -1341,13 +1341,13 @@ async def create_horse_for_show_exhibitor(
     # Ownership alone does not put a horse on the profile's horse list — that
     # reads created_by_exhibitor_id or an exhibitor_horses link.
     db.add(ExhibitorHorse(exhibitor_id=exhibitor_id, horse_id=horse.id))
-    # And on this show's registration, where the exhibitor has changed their
-    # horse list there and it no longer follows the profile (migration 145) --
-    # a horse the office just created for them at this show is one they are
-    # bringing to it. A no-op while the list follows the profile.
-    await add_horse(show_id, exhibitor_id, horse.id, None, db)
-
     try:
+        # And on this show's registration, where the exhibitor has changed their
+        # horse list there and it no longer follows the profile (migration 145) --
+        # a horse the office just created for them at this show is one they are
+        # bringing to it. A no-op while the list follows the profile. In here
+        # because it flushes the registrations, whose numbers must be free.
+        await add_horse(show_id, exhibitor_id, horse.id, None, db)
         await db.commit()
     except IntegrityError:
         await db.rollback()
