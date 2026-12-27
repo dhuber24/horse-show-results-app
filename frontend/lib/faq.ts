@@ -275,11 +275,12 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         id: 'membership-card',
-        q: 'What is the difference between my membership and my rider card?',
+        q: 'What is the difference between my membership and my Rider Card or Skill Level?',
         a: [
-          'Your membership is what makes you a member, such as an APHA Individual or an AQHA General membership. A rider card is what you buy on top of it to show in a division: an Amateur, a Non Pro, a Novice Youth. You have one rider card with each association, so picking another one replaces it.',
-          'Rider cards are optional, because plenty of shows don\'t ask for one: an open show, or grade horses. For AQHA, APHA, PtHA, ApHC, NRHA, NSBA and FQHR you pick the card from that association\'s own list, so the show office sees the exact one: an APHA Amateur Walk-Trot, not just Amateur. For any other association you can type it in.',
-          'To change or remove your card, open the membership under [My Account](/profile?tab=memberships) and press Change beside the card.',
+          'Your membership is what makes you a member, such as an Individual or a Youth membership. A Rider Card or a Skill Level goes on top of it and says which classes you may show in. Each association has its own name for it, and GaitDesk uses that name: APHA calls it a Rider Card, AQHA a Skill Level.',
+          'You have one with each association, so picking another one replaces it. Where the association has a list you pick from it, so the show office sees the exact one: an APHA Amateur Walk-Trot, not just Amateur. Where it has none, you can type yours in. It is optional, because plenty of shows don\'t ask for one: an open show, or grade horses.',
+          'AQHA\'s Rookie, Level 1 and Level 2 work differently. You answer those class by class, Yes or No, under [My Account](/profile?tab=memberships) or when you enter a class that needs one.',
+          'To change or remove the one on your membership, open the membership under [My Account](/profile?tab=memberships) and press Change beside it.',
         ],
       },
       {
@@ -292,10 +293,10 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
       },
       {
         id: 'card-year',
-        q: 'Why does my rider card have a different expiry date from my membership?',
+        q: 'Why does my Rider Card have a different expiry date from my membership?',
         a: [
-          'Because many associations end the two on different days. APHA, PtHA and ApHC rider cards, and AQHA\'s Level 1 cards, are good through December 31 of the year they are for, even when your membership runs into the next year. FQHR\'s cards run from the day each was issued. AQHA\'s Amateur and NRHA\'s Non Pro and Professional go with the membership, so those need no date of their own.',
-          'Pick the card and the form asks for the right thing. When you renew one, open the membership under [My Account](/profile?tab=memberships), press Change beside the card and give its new date.',
+          'Because many associations end the two on different days. APHA, PtHA and ApHC cards are good through December 31 of the year they are for, even when your membership runs into the next year. FQHR\'s cards run from the day each was issued. AQHA\'s Amateur and NRHA\'s Non Pro and Professional go with the membership, so those need no date of their own.',
+          'Pick yours and the form asks for the right thing. When you renew it, open the membership under [My Account](/profile?tab=memberships), press Change beside it and give its new date.',
         ],
       },
       {
@@ -303,7 +304,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'I have a life membership. What do I put for the expiry date?',
         a: [
           'Nothing. Tick Life beside the expiry date when you add the membership, or open one you already have and press Change. A life membership never lapses, and the show office sees it as one.',
-          'One thing still has a date: most rider cards have to be renewed on a life membership, so give your card its own date.',
+          'One thing still has a date. Most Rider Cards, and AQHA\'s Amateur, have to be renewed even on a life membership, so give yours its own date.',
         ],
       },
       {

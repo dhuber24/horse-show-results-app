@@ -3,6 +3,8 @@ import { auth } from '@/auth';
 import { loadExhibitor } from '@/lib/exhibitor-access';
 import { redirect, notFound } from 'next/navigation';
 import { getAuthHeaders, API_URL } from '@/lib/backend-fetch';
+import type { AssociationLevels } from '@/lib/levels';
+import { eligibilityName } from '@/lib/membership-cards';
 import EditMyHorseForm, { HorseSectionKey } from './EditMyHorseForm';
 
 /** `?section=` deep-links to a collapsible section. `documents` is the older
@@ -50,12 +52,9 @@ export default async function ExhibitorHorsePage({
   // registered with, or has answers for: they get a Levels tab.
   const levels = levelsRes.ok ? await levelsRes.json().catch(() => null) : null;
   const registeredCodes = new Set<string>(registrations.map((r: { association_code: string }) => r.association_code));
-  const levelCodes: string[] = (levels?.associations ?? [])
-    .filter(
-      (a: { association_code: string; answers: unknown[] }) =>
-        registeredCodes.has(a.association_code) || a.answers.length > 0,
-    )
-    .map((a: { association_code: string }) => a.association_code);
+  const leveled = ((levels?.associations ?? []) as AssociationLevels[]).filter(
+    (a) => registeredCodes.has(a.association_code) || a.answers.length > 0,
+  );
 
   const isOwner = !!exhibitorId && horse.owner_exhibitor_id === exhibitorId;
 
@@ -90,7 +89,9 @@ export default async function ExhibitorHorsePage({
         registrations={registrations}
         documents={docs}
         isOwner={isOwner}
-        levelCodes={levelCodes}
+        levelCodes={leveled.map((a) => a.association_code)}
+        // Its own name for them (AQHA's Skill Level), where one body has any.
+        levelsLabel={leveled.length === 1 ? eligibilityName(leveled[0]) : undefined}
         initialSection={section ? SECTION_ALIASES[section] : undefined}
       />
     </main>

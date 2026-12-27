@@ -31,7 +31,7 @@ export default function ExhibitorMembershipPanel({
       <div className="rounded-lg border p-5" style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>
         <h2 className="text-lg font-semibold mb-1" style={{ color: 'var(--foreground)' }}>Individual Memberships</h2>
         <p className="text-sm mb-4" style={{ color: 'var(--muted)' }}>
-          Your membership with each association, and the rider card you hold on it. Each has its own
+          Your membership with each association, and the card or level you hold on it. Each has its own
           expiry date.
         </p>
         <ExhibitorRegistrations

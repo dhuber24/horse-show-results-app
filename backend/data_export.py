@@ -262,6 +262,9 @@ def fields_for(record: dict) -> list[dict]:
     registration_fields = []
     for body in export_bodies(record):
         code = body["code"]
+        # What its riders hold, by its own name (migration 245): "AQHA Skill
+        # Level", "APHA Rider Card".
+        held_as = f"{code} {body['eligibility_name']}"
         member_fields.append(
             _field(_member_key(code), f"{code} member number", "memberships", default=body["id"] in member_held)
         )
@@ -283,13 +286,13 @@ def fields_for(record: dict) -> list[dict]:
         )
         member_fields.append(
             _field(
-                _member_card_key(code), f"{code} rider card", "memberships", default=body["id"] in card_held
+                _member_card_key(code), held_as, "memberships", default=body["id"] in card_held
             )
         )
         member_fields.append(
             _field(
                 _member_card_expires_key(code),
-                f"{code} rider card expires",
+                f"{held_as} expires",
                 "memberships",
                 default=body["id"] in card_expiry_held,
             )
@@ -297,7 +300,12 @@ def fields_for(record: dict) -> list[dict]:
         # Only a body that levels its classes, or one somebody answered for.
         if code in LEVEL_READERS or body["id"] in levels_held:
             member_fields.append(
-                _field(_member_levels_key(code), f"{code} levels", "memberships", default=body["id"] in levels_held)
+                _field(
+                    _member_levels_key(code),
+                    f"{held_as} by class",
+                    "memberships",
+                    default=body["id"] in levels_held,
+                )
             )
         registration_fields.append(
             _field(

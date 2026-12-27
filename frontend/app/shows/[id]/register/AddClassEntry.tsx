@@ -6,6 +6,7 @@ import { ridesSeveralHorses } from '@/lib/horse-rider-rules';
 import Link from 'next/link';
 import { STATEMENT_KIND } from '@/lib/relationship-options';
 import { warningLines } from '@/lib/association-warnings';
+import { eligibilityName } from '@/lib/membership-cards';
 import {
   entryQuestions,
   questionKey,
@@ -642,7 +643,8 @@ export default function AddClassEntry({
           }
         >
           <p className="text-xs font-semibold" style={{ color: 'var(--text-deep)' }}>
-            Levels for {shownYear} — answer as {levelQuestions[0].association_code}&rsquo;s Find Your Level shows them
+            {levelQuestions[0].association_code} {eligibilityName(levelQuestions[0])} for {shownYear} — answer as{' '}
+            {levelQuestions[0].association_code}&rsquo;s Find Your Level shows it
           </p>
           {levelQuestions.map((q) => {
             const key = questionKey(q);

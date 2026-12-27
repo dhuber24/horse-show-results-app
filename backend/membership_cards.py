@@ -16,6 +16,13 @@ and FQHR). Any other body (WSCA, MNSPHC) takes a card's name as typed text. A
 type and a card are **always optional** (2026-12-18, the owner's call): plenty
 of shows ask for neither (an open show, grade horses).
 
+**"Rider card" is this code's word, not every association's** (the owner,
+2026-12-25: "AQHA doesn't call them Rider Cards, they call them Skill Level.
+Each association has its own naming"). What people read is the association's own
+name for it, `eligibility_name` below: every message, label and heading that
+speaks of one asks there. GaitDesk's admin keeps the names, with the lists, on
+the Exhibitor Eligibility tab (`association_lists`).
+
 **When a listed card runs out is its association's rule** (`association_cards.ends`):
 
 * `december_31` -- of the year it is for, whatever the membership's date: APHA's,
@@ -51,6 +58,11 @@ from models import Association, AssociationCard
 #: The longest card name anyone may type. Mirrors the CHECK (migration 230).
 MAX_CARD_NAME_LENGTH = 60
 
+#: An association's name for a rider card where nobody has given one, and the
+#: longest it may be given. Mirrors the CHECK (migration 245).
+DEFAULT_ELIGIBILITY_NAME = "Rider Card"
+MAX_ELIGIBILITY_NAME_LENGTH = 40
+
 #: What a row of an association's list is (`association_cards.kind`).
 KIND_MEMBERSHIP = "membership"
 KIND_CARD = "card"
@@ -84,6 +96,13 @@ class CardEnd(NamedTuple):
     ends_on: Optional[date]
     is_life: bool = False
     with_membership: bool = False
+
+
+def eligibility_name(association) -> str:
+    """The association's own name for what a rider holds with it that says which
+    classes they may show in: "Skill Level" (AQHA), "Rider Card" (APHA, and
+    wherever nobody has given one). Takes the association, or None."""
+    return (getattr(association, "eligibility_name", None) or "").strip() or DEFAULT_ELIGIBILITY_NAME
 
 
 # ── Reading ───────────────────────────────────────────────────────────────────
@@ -218,9 +237,11 @@ async def _the_list(db, association_id: UUID, kind: str) -> list[AssociationCard
     return [row for row in rows if row.kind == kind]
 
 
-async def _code(db, association_id: UUID) -> str:
+async def _called(db, association_id: UUID) -> tuple[str, str]:
+    """An association's code, and its name for a rider card, for a refusal."""
     association = await db.get(Association, association_id)
-    return association.code if association is not None else "this association"
+    code = association.code if association is not None else "this association"
+    return code, eligibility_name(association)
 
 
 async def resolve_type(db, association_id: UUID, type_id: Optional[UUID]) -> Optional[AssociationCard]:
@@ -231,7 +252,8 @@ async def resolve_type(db, association_id: UUID, type_id: Optional[UUID]) -> Opt
     for row in await _the_list(db, association_id, KIND_MEMBERSHIP):
         if row.id == type_id:
             return row
-    raise HTTPException(422, f"That is not a type of {await _code(db, association_id)} membership.")
+    code, _ = await _called(db, association_id)
+    raise HTTPException(422, f"That is not a type of {code} membership.")
 
 
 async def resolve_card(db, association_id: UUID, sent, today: Optional[date] = None) -> Optional[CardPick]:
@@ -246,17 +268,21 @@ async def resolve_card(db, association_id: UUID, sent, today: Optional[date] = N
         return None
     name = (sent.card_name or "").strip() or None
     if (sent.card_id is None) == (name is None):
-        raise HTTPException(422, "Pick the rider card from the list or type its name, one or the other.")
+        _, called = await _called(db, association_id)
+        raise HTTPException(422, f"Pick the {called} from the list or type it, one or the other.")
     cards = await _the_list(db, association_id, KIND_CARD)
     if sent.card_id is not None:
         card = next((row for row in cards if row.id == sent.card_id), None)
         if card is None:
-            raise HTTPException(422, f"That is not a rider card {await _code(db, association_id)} issues.")
+            code, called = await _called(db, association_id)
+            raise HTTPException(422, f"That {called} is not on {code}'s list.")
         return CardPick(card, None, _checked_date(card, sent.expires_at, today))
     if any(row.is_active for row in cards):
-        raise HTTPException(422, f"Pick the card from {await _code(db, association_id)}'s list.")
+        code, called = await _called(db, association_id)
+        raise HTTPException(422, f"Pick the {called} from {code}'s list.")
     if len(name) > MAX_CARD_NAME_LENGTH:
-        raise HTTPException(422, f"A card's name is at most {MAX_CARD_NAME_LENGTH} characters.")
+        _, called = await _called(db, association_id)
+        raise HTTPException(422, f"The {called} can be at most {MAX_CARD_NAME_LENGTH} characters.")
     return CardPick(None, name, sent.expires_at)
 
 
@@ -266,8 +292,8 @@ def _checked_date(card, expires_at: Optional[date], today: Optional[date]) -> Op
     if expires_at is None or getattr(card, "ends", None) != ENDS_DECEMBER_31:
         return expires_at
     if (expires_at.month, expires_at.day) != (12, 31):
-        raise HTTPException(422, f"The {card.name} card ends December 31. Pick the year it is for.")
+        raise HTTPException(422, f"{card.name} ends December 31. Pick the year it is for.")
     last = (today or date.today()).year + CARD_YEARS_AHEAD
     if not FIRST_CARD_YEAR <= expires_at.year <= last:
-        raise HTTPException(422, f"The {card.name} card's year is {FIRST_CARD_YEAR} to {last}.")
+        raise HTTPException(422, f"The year for {card.name} is {FIRST_CARD_YEAR} to {last}.")
     return expires_at

@@ -16,12 +16,20 @@ EXHIBITOR_ONE, EXHIBITOR_TWO = uuid4(), uuid4()
 HORSE_ONE, HORSE_TWO = uuid4(), uuid4()
 APHA, WSCA, MNSPHC, NSBA, AQHA = uuid4(), uuid4(), uuid4(), uuid4(), uuid4()
 
+
+def an_association(association_id, code, name, association_type, eligibility_name="Rider Card"):
+    return {
+        "id": association_id, "code": code, "name": name, "association_type": association_type,
+        "eligibility_name": eligibility_name,
+    }
+
+
 ASSOCIATIONS = {
-    APHA: {"id": APHA, "code": "APHA", "name": "American Paint Horse Association", "association_type": "breed"},
-    AQHA: {"id": AQHA, "code": "AQHA", "name": "American Quarter Horse Association", "association_type": "breed"},
-    WSCA: {"id": WSCA, "code": "WSCA", "name": "Western Saddle Clubs Association", "association_type": "club"},
-    MNSPHC: {"id": MNSPHC, "code": "MNSPHC", "name": "Minnesota North Star Paint Horse Club", "association_type": "club"},
-    NSBA: {"id": NSBA, "code": "NSBA", "name": "National Snaffle Bit Association", "association_type": "club"},
+    APHA: an_association(APHA, "APHA", "American Paint Horse Association", "breed"),
+    AQHA: an_association(AQHA, "AQHA", "American Quarter Horse Association", "breed", "Skill Level"),
+    WSCA: an_association(WSCA, "WSCA", "Western Saddle Clubs Association", "club"),
+    MNSPHC: an_association(MNSPHC, "MNSPHC", "Minnesota North Star Paint Horse Club", "club"),
+    NSBA: an_association(NSBA, "NSBA", "National Snaffle Bit Association", "club"),
 }
 
 

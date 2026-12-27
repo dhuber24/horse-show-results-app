@@ -225,6 +225,7 @@ describe('levels reported', () => {
   const answer = {
     association_id: 'aqha',
     association_code: 'AQHA',
+    eligibility_name: 'Skill Level',
     division: null,
     class_key: 'WESTERN PLEASURE',
     class_name: 'Western Pleasure',
@@ -240,8 +241,8 @@ describe('levels reported', () => {
         { ...answer, subject: 'horse', horse_id: 'h-1', horse_name: 'Dusty', level: 'rookie', eligible: true, source: 'registration', reported_by_name: 'Pat Lee' },
       ],
     });
-    expect(screen.getByText('AQHA — rider')).toBeTruthy();
-    expect(screen.getByText('AQHA — Dusty')).toBeTruthy();
+    expect(screen.getByText('AQHA Skill Level — rider')).toBeTruthy();
+    expect(screen.getByText('AQHA Skill Level — Dusty')).toBeTruthy();
     expect(screen.getByText(/Amateur Western Pleasure Level 1: No/)).toBeTruthy();
     expect(screen.getByText(/said at registration by Pat Lee/)).toBeTruthy();
     expect(screen.getByText('As they reported them. GaitDesk does not check levels.')).toBeTruthy();

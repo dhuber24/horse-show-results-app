@@ -45,6 +45,9 @@ class AssociationUpdate(BaseModel):
     # Associations and Clubs pages (2026-12-22).
     membership_term: Optional[MembershipTerm] = None
     issues_member_numbers: Optional[bool] = None
+    # Its own name for what its riders hold (migration 245): AQHA's Skill Level.
+    # Sent blank or null, the name is taken off and reads Rider Card.
+    eligibility_name: Optional[str] = Field(default=None, max_length=200)
 
 
 class AssociationOut(BaseModel):
@@ -86,6 +89,12 @@ class AssociationListOut(AssociationOut):
     # False where members get no number, so theirs is optional (migration 233,
     # `membership_terms.numbers_members`): WSCA, MNSPHC and every saddle club.
     issues_member_numbers: bool = True
+    # Its own name for the cards above (migration 245), which every screen uses
+    # for them: Skill Level (AQHA), Rider Card (APHA, and where nobody has said).
+    eligibility_name: str
+    # The levels its classes ask, class by class (migration 240, `class_levels`):
+    # AQHA's Rookie, Level 1 and Level 2. Empty for one with none.
+    class_levels: list[str] = []
 
 
 RiderStatus = Literal["youth", "amateur", "open"]
@@ -108,9 +117,16 @@ class AssociationRowOut(BaseModel):
 
 class AssociationAdminOut(AssociationOut):
     """An association on the admin's Breed Associations or Clubs page: how its
-    memberships run, whether it numbers its members, and its whole list."""
+    memberships run, whether it numbers its members, its own name for its rider
+    cards, and its whole list."""
     membership_term: Optional[MembershipTerm] = None
     issues_member_numbers: bool = True
+    # As the admin gave it (migration 245): None where nobody has, which every
+    # screen reads as Rider Card.
+    eligibility_name: Optional[str] = None
+    # The levels its classes ask (migration 240). GaitDesk reads them from its
+    # class codes, so the page shows them and cannot change them.
+    class_levels: list[str] = []
     membership_types: list[AssociationRowOut] = []
     cards: list[AssociationRowOut] = []
 
@@ -3270,6 +3286,8 @@ class ExhibitorRegistrationOut(BaseModel):
     membership_type_id: Optional[UUID] = None
     membership_type: Optional[str] = None
     rider_card: Optional[RiderCardOut] = None
+    # The association's own name for that card (migration 245).
+    eligibility_name: str
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -3766,6 +3784,8 @@ class VerificationCheckOut(BaseModel):
     # signed off: changing either leaves a sign-off standing.
     membership_type: Optional[str] = None
     rider_card: Optional[CheckCardOut] = None
+    # The association's own name for that card (migration 245), where there is one.
+    eligibility_name: Optional[str] = None
     # Populated once signed off; verified_value is what was on file at the time,
     # and differs from current_value exactly when the check has gone stale.
     verification_id: Optional[UUID] = None
@@ -6547,6 +6567,8 @@ class AssociationLevelsOut(BaseModel):
     association_id: UUID
     association_code: str
     association_name: str
+    # Its own name for these (migration 245): AQHA's Skill Level.
+    eligibility_name: str
     questions: list[LevelQuestionOut]
     answers: list[LevelAnswerOut]
 
@@ -6594,6 +6616,8 @@ class ShowLevelAnswerOut(BaseModel):
 
     association_id: UUID
     association_code: Optional[str] = None
+    # The association's own name for these (migration 245): AQHA's Skill Level.
+    eligibility_name: Optional[str] = None
     subject: Literal["exhibitor", "horse"]
     horse_id: Optional[UUID] = None
     horse_name: Optional[str] = None

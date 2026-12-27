@@ -2100,7 +2100,7 @@ async def preview_registration(
                 # (migration 240, `class_levels`), or None. A horse's question
                 # must be answered, an exhibitor's is asked.
                 "levels": (
-                    leveling_out(*preview_levelings[c.id]) if c.id in preview_levelings else None
+                    leveling_out(preview_levelings[c.id]) if c.id in preview_levelings else None
                 ),
                 # Why this rider may not enter it -- outside the division's
                 # rider ages as the division counts them, or no date of birth
@@ -2501,8 +2501,8 @@ async def register_for_show(
     levelings = await class_levelings(classes_by_id.values(), db)
     for item in body.entries:
         if item.class_id in levelings:
-            association_id, _code, leveling = levelings[item.class_id]
-            level_questions.extend(questions_for(association_id, leveling, item.horse_id))
+            leveled = levelings[item.class_id]
+            level_questions.extend(questions_for(leveled.association_id, leveled.leveling, item.horse_id))
     if level_questions:
         level_year = show.start_date.year
         known_levels = await known_answers(

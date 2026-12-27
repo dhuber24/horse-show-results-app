@@ -7,6 +7,7 @@ import {
   cardHint,
   cardYearChoices,
   draftOf,
+  eligibilityName,
   groupCards,
   heldCardText,
   isDateAlone,
@@ -49,6 +50,17 @@ const held = (over: Partial<HeldCard> = {}): HeldCard => ({
   is_life: false,
   with_membership: false,
   ...over,
+});
+
+// The owner, 2026-12-25: AQHA's is Skill Level, APHA's is Rider Card (migration 245).
+describe('eligibilityName', () => {
+  it('is the association’s own, and Rider Card where nobody has given one', () => {
+    expect(eligibilityName({ eligibility_name: 'Skill Level' })).toBe('Skill Level');
+    expect(eligibilityName({ eligibility_name: ' Skill Level ' })).toBe('Skill Level');
+    for (const none of [{ eligibility_name: null }, { eligibility_name: '  ' }, {}, null, undefined]) {
+      expect(eligibilityName(none)).toBe('Rider Card');
+    }
+  });
 });
 
 describe('groupCards', () => {
@@ -105,8 +117,10 @@ describe('cardDateAsk', () => {
 
   it('says why, in a line, where the association has a rule', () => {
     expect(cardHint(YEARLY, false)).toBeNull();
-    expect(cardHint(WITH_DATED, false)).toBe('The Professional card runs with the membership.');
-    expect(cardHint(WITH_DATED, true)).toMatch(/has a date of its own/);
+    expect(cardHint(WITH_MEMBERSHIP, true)).toBe('Non Pro is good for as long as the membership is.');
+    expect(cardHint(WITH_DATED, false)).toBe('Professional runs with the membership.');
+    expect(cardHint(WITH_DATED, true)).toBe('On a life membership, Professional has a date of its own.');
+    expect(cardHint(OWN_DATE, false)).toBe('Novice Amateur runs from the day it was issued, so use the date on yours.');
     expect([cardHint(NOT_SAID, false), cardHint(null, false)]).toEqual([null, null]);
   });
 });

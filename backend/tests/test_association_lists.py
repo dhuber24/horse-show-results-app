@@ -6,6 +6,10 @@ migration. These cover the names, the order the admin drags them to, and
 removing a row: one nobody holds just goes, and one riders hold moves them
 first -- the profile's membership and every show's copy -- as migration 233
 moved ApHC's novice levels.
+
+What a rider picks on a membership goes by the association's own name (the
+owner, 2026-12-25: AQHA's Skill Level, APHA's Rider Card), which the admin gives
+on the Exhibitor Eligibility tab and every message here uses.
 """
 import asyncio
 from types import SimpleNamespace
@@ -22,6 +26,7 @@ from association_lists import (
     check_ends,
     check_name_free,
     check_rider_status,
+    clean_eligibility_name,
     clean_name,
     held_counts,
     move_statements,
@@ -33,8 +38,15 @@ from schemas import AssociationListOrder, AssociationRowCreate, AssociationRowUp
 
 APHA = Association(
     id=uuid4(), code="APHA", name="American Paint Horse Association", association_type="breed",
-    is_active=True, issues_member_numbers=True, membership_term="from_purchase",
+    is_active=True, issues_member_numbers=True, membership_term="from_purchase", eligibility_name="Rider Card",
 )
+
+
+def an_aqha(**changes):
+    return Association(**{
+        "id": uuid4(), "code": "AQHA", "name": "American Quarter Horse Association", "association_type": "breed",
+        "is_active": True, "issues_member_numbers": True, "eligibility_name": "Skill Level", **changes,
+    })
 
 
 def a_row(name, kind="card", order=0, status="amateur", ends="december_31"):
@@ -78,26 +90,87 @@ def test_a_name_is_never_empty_or_longer_than_a_card_name_may_be(name):
 def test_an_association_lists_each_name_once_among_its_kind_case_and_spacing_aside():
     rows = the_list()
     with pytest.raises(HTTPException) as refused:
-        check_name_free(rows, "AMATEUR WALK-TROT", "card", "APHA")
+        check_name_free(rows, "AMATEUR WALK-TROT", "card", APHA)
     assert (refused.value.status_code, refused.value.detail) == (
-        409, "APHA already has a tier called Amateur Walk-Trot.",
+        409, "Amateur Walk-Trot is already on APHA's Rider Card list.",
     )
     with pytest.raises(HTTPException) as refused:
-        check_name_free(rows, "individual", "membership", "APHA")
-    assert refused.value.detail == "APHA already has a membership type called Individual."
+        check_name_free(rows, "individual", "membership", APHA)
+    assert refused.value.detail == "Individual is already one of APHA's membership types."
     # Its own name is no clash: renaming a row to itself in another case.
-    check_name_free(rows, "AMATEUR", "card", "APHA", other_than=rows[2].id)
+    check_name_free(rows, "AMATEUR", "card", APHA, other_than=rows[2].id)
 
 
 def test_a_membership_type_and_a_rider_card_may_share_a_name():
     """The owner, 2026-12-22: a base membership of Amateur as well as a rider
     card of Amateur. Each picker offers one kind, so they are never mixed up."""
     rows = the_list()
-    check_name_free(rows, "Amateur", "membership", "APHA")
-    check_name_free(rows, "Youth", "card", "APHA")
+    check_name_free(rows, "Amateur", "membership", APHA)
+    check_name_free(rows, "Youth", "card", APHA)
     # Renaming a type to a card's name, and a card to a type's.
-    check_name_free(rows, "Novice Amateur", "membership", "APHA", other_than=rows[1].id)
-    check_name_free(rows, "Individual", "card", "APHA", other_than=rows[4].id)
+    check_name_free(rows, "Novice Amateur", "membership", APHA, other_than=rows[1].id)
+    check_name_free(rows, "Individual", "card", APHA, other_than=rows[4].id)
+
+
+# ── What the association calls them (migration 245) ───────────────────────────
+
+def test_the_association_s_own_name_is_kept_with_its_spaces_tidied_and_blank_is_none():
+    assert clean_eligibility_name("  Skill   Level ") == "Skill Level"
+    assert [clean_eligibility_name(name) for name in (None, "", "   ")] == [None, None, None]
+    assert clean_eligibility_name("x" * 40) == "x" * 40
+    with pytest.raises(HTTPException) as refused:
+        clean_eligibility_name("x" * 41)
+    assert (refused.value.status_code, refused.value.detail) == (422, "The name can be at most 40 characters.")
+
+
+def test_the_admin_names_it_and_leaving_it_blank_takes_the_name_off():
+    aqha = an_aqha(eligibility_name=None)
+    db = FakeDb(association=aqha)
+    named = asyncio.run(associations.update_association(aqha.id, AssociationUpdate(eligibility_name=" Skill  Level"), db=db))
+    assert (aqha.eligibility_name, named.eligibility_name) == ("Skill Level", "Skill Level")
+    # Saving something else leaves it.
+    asyncio.run(associations.update_association(aqha.id, AssociationUpdate(is_active=True), db=db))
+    assert aqha.eligibility_name == "Skill Level"
+    # Blank or null, the page's box is blank again; the pickers read Rider Card.
+    for blank in ("", None):
+        aqha.eligibility_name = "Skill Level"
+        out = asyncio.run(associations.update_association(aqha.id, AssociationUpdate(eligibility_name=blank), db=db))
+        assert (aqha.eligibility_name, out.eligibility_name) == (None, None)
+
+
+def test_a_name_too_long_changes_nothing():
+    aqha = an_aqha()
+    db = FakeDb(association=aqha)
+    body = AssociationUpdate(eligibility_name="x" * 41, name="Something else")
+    with pytest.raises(HTTPException) as refused:
+        asyncio.run(associations.update_association(aqha.id, body, db=db))
+    assert (refused.value.status_code, db.commits) == (422, 0)
+    assert (aqha.eligibility_name, aqha.name) == ("Skill Level", "American Quarter Horse Association")
+
+
+def test_the_page_shows_the_levels_an_association_s_classes_ask():
+    """AQHA's Rookie, Level 1 and Level 2 come from its class codes (migration
+    240), so the page lists them beside the rows it can change."""
+    aqha = an_aqha()
+    out = asyncio.run(associations.update_association(aqha.id, AssociationUpdate(), db=FakeDb(association=aqha)))
+    assert out.class_levels == ["Rookie", "Level 1", "Level 2"]
+    out = asyncio.run(associations.update_association(APHA.id, AssociationUpdate(), db=FakeDb()))
+    assert out.class_levels == []
+
+
+def test_the_pickers_get_a_name_for_every_association():
+    aqha, unnamed = an_aqha(), Association(
+        id=uuid4(), code="NRHA", name="National Reining Horse Association", association_type="club", is_active=True,
+    )
+    for association in (aqha, unnamed):
+        association.cards = []
+    listed = asyncio.run(associations.list_associations(
+        association_type=None, include_inactive=False, db=FakeDb([aqha, unnamed]),
+    ))
+    assert [(a.code, a.eligibility_name, a.class_levels) for a in listed] == [
+        ("AQHA", "Skill Level", ["Rookie", "Level 1", "Level 2"]),
+        ("NRHA", "Rider Card", []),
+    ]
 
 
 def test_a_membership_type_takes_no_end_of_its_own_and_a_card_may_leave_it_unsaid():
@@ -145,7 +218,7 @@ def test_an_order_that_is_not_every_card_once_is_refused_and_changes_nothing(ids
     with pytest.raises(HTTPException) as refused:
         reordered(rows, "card", ids(rows))
     assert (refused.value.status_code, refused.value.detail) == (
-        409, "The tiers have changed since this page was opened. Reload it and drag again.",
+        409, "This list has changed since the page was opened. Reload it and drag again.",
     )
     assert names(rows) == before
 
@@ -187,22 +260,28 @@ def test_a_type_filed_as_open_is_refused_when_added_or_changed():
 
 def test_a_row_nobody_holds_is_removed_with_nothing_to_move():
     rows = the_list()
-    assert move_target(rows, rows[3], None, 0, "APHA") == (False, None)
+    assert move_target(rows, rows[3], None, 0, APHA) == (False, None)
 
 
 def test_a_row_riders_hold_is_not_removed_until_it_is_said_where_they_go():
     rows = the_list()
     with pytest.raises(HTTPException) as refused:
-        move_target(rows, rows[3], None, 3, "APHA")
+        move_target(rows, rows[3], None, 3, APHA)
     assert refused.value.status_code == 409
     # That riders hold it, not how many (the owner, 2026-12-22).
-    assert refused.value.detail == "Riders hold Novice Amateur. Say which tier they move to, or none."
+    assert refused.value.detail == "Riders hold Novice Amateur. Say which Rider Card they move to, or none."
+    with pytest.raises(HTTPException) as refused:
+        move_target(rows, rows[3], None, 3, an_aqha())
+    assert refused.value.detail == "Riders hold Novice Amateur. Say which Skill Level they move to, or none."
+    with pytest.raises(HTTPException) as refused:
+        move_target(rows, rows[0], None, 3, APHA)
+    assert refused.value.detail == "Riders hold Individual. Say which membership type they move to, or none."
 
 
 def test_riders_move_to_another_of_the_same_kind_or_to_none():
     rows = the_list()
-    assert move_target(rows, rows[3], str(rows[2].id), 3, "APHA") == (True, rows[2])
-    assert move_target(rows, rows[3], "none", 3, "APHA") == (True, None)
+    assert move_target(rows, rows[3], str(rows[2].id), 3, APHA) == (True, rows[2])
+    assert move_target(rows, rows[3], "none", 3, APHA) == (True, None)
 
 
 @pytest.mark.parametrize("pick", ["itself", "a type", "another association's", "not an id"])
@@ -213,7 +292,7 @@ def test_riders_never_move_to_the_row_itself_a_row_of_the_other_kind_or_elsewher
         "not an id": "Amateur",
     }[pick]
     with pytest.raises(HTTPException) as refused:
-        move_target(rows, rows[3], move_to, 1, "APHA")
+        move_target(rows, rows[3], move_to, 1, APHA)
     assert refused.value.status_code == 422
 
 
@@ -329,7 +408,7 @@ def test_a_card_may_be_added_under_a_type_s_name_but_not_under_another_card_s():
     assert [(r.name, r.kind) for r in db.added] == [("youth", "card")]
     with pytest.raises(HTTPException) as refused:
         asyncio.run(associations.add_list_row(APHA.id, AssociationRowCreate(name="Amateur", kind="card"), db=FakeDb(rows)))
-    assert refused.value.detail == "APHA already has a tier called Amateur."
+    assert refused.value.detail == "Amateur is already on APHA's Rider Card list."
 
 
 def test_a_type_is_renamed_to_a_card_s_name_by_its_own_kind():
@@ -340,7 +419,7 @@ def test_a_type_is_renamed_to_a_card_s_name_by_its_own_kind():
         asyncio.run(associations.update_list_row(
             APHA.id, rows[1].id, AssociationRowUpdate(name="Individual"), db=FakeDb(rows),
         ))
-    assert refused.value.detail == "APHA already has a membership type called Individual."
+    assert refused.value.detail == "Individual is already one of APHA's membership types."
 
 
 def test_a_card_is_renamed_and_its_end_changed_but_its_kind_stays():

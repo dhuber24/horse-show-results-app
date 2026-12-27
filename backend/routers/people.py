@@ -15,7 +15,7 @@ from dependencies import require_admin, require_authenticated, require_api_key, 
 from routers.horse_access import approval_url, build_access_request, notify_request
 from routers.auth import clear_security_answer_throttle, hash_security_answer
 from staff_certifications import plan_certification_changes
-from membership_cards import card_fields, resolve_card, resolve_type, set_card, set_type
+from membership_cards import card_fields, eligibility_name, resolve_card, resolve_type, set_card, set_type
 from membership_terms import changed_dates, new_dates, numbers_members
 from welcome_email import send_welcome_email
 from models import User, Horse, HorseColor, HorsePattern, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
@@ -2524,6 +2524,7 @@ def _exhibitor_reg_out(reg: ExhibitorRegistration) -> ExhibitorRegistrationOut:
         # 233). Also the shape of a show's copy of the row, which
         # `show_registration._membership_out` serializes here.
         **card_fields(reg),
+        eligibility_name=eligibility_name(reg.association),
     )
 
 async def _check_exhibitor_access(exhibitor_id: UUID, x_user_id: str, x_user_role: str, db: AsyncSession):

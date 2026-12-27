@@ -60,7 +60,7 @@ from models import (
     Venue,
     judge_associations,
 )
-from membership_cards import card_at, type_label
+from membership_cards import card_at, eligibility_name, type_label
 from membership_terms import lapsed as membership_lapsed
 from division_names import division_label
 from schemas import ReportDefinitionOut, ReportOut
@@ -418,9 +418,17 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
             "code": row.code,
             "name": row.name,
             "association_type": row.association_type,
+            # Its own name for a rider card, which heads its columns (migration 245).
+            "eligibility_name": eligibility_name(row),
         }
         for row in (await db.execute(
-            select(Association.id, Association.code, Association.name, Association.association_type)
+            select(
+                Association.id,
+                Association.code,
+                Association.name,
+                Association.association_type,
+                Association.eligibility_name,
+            )
         )).all()
     }
 

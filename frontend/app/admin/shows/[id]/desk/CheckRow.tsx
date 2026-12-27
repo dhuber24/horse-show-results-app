@@ -1,5 +1,6 @@
 'use client';
 
+import { eligibilityName } from '@/lib/membership-cards';
 import { rowFrame, ToDo } from './NeedsAction';
 
 export type VerificationKind =
@@ -42,6 +43,9 @@ export interface VerificationCheck {
    */
   membership_type?: string | null;
   rider_card?: CheckCard | null;
+  /** The association's own name for that card (migration 245): Skill Level
+   *  (AQHA), Rider Card (APHA). */
+  eligibility_name?: string | null;
   /** A life membership (migration 232): no date, and never lapsed. */
   is_life?: boolean;
   verification_id: string | null;
@@ -197,7 +201,7 @@ export default function CheckRow({
         {card && (
           <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }} suppressHydrationWarning>
             <span className="font-medium" style={{ color: card.ended ? 'var(--muted)' : 'var(--foreground)' }}>
-              {card.name} card
+              {eligibilityName(check)}: {card.name}
             </span>
             {' — '}{cardUntil(card)}
           </p>

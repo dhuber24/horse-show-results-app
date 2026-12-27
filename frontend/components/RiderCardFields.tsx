@@ -14,10 +14,12 @@ import {
   type CardDraft,
   type MembershipDates,
 } from '@/lib/membership-cards';
+import { listOf } from '@/lib/stall-periods';
 
 /**
  * The rider card on a membership: which it is, and when it runs out (migration
- * 233).
+ * 233), under the association's own name for it — AQHA's Skill Level, APHA's
+ * Rider Card (245).
  *
  * Picked from the association's own list where it has one, so a card that is
  * given is the exact one (an Amateur Walk-Trot, not an Amateur), and typed
@@ -30,6 +32,8 @@ import {
  */
 export default function RiderCardFields({
   id,
+  called,
+  classLevels = [],
   listed,
   membership,
   draft,
@@ -41,6 +45,10 @@ export default function RiderCardFields({
 }: {
   /** What the boxes' ids start with: several of these can be on one page. */
   id: string;
+  /** The association's own name for a card (`eligibilityName`). */
+  called: string;
+  /** The levels its classes ask instead (AQHA's), which are not given here. */
+  classLevels?: string[];
   /** The association's rider cards; empty where its members type theirs. */
   listed: readonly AssociationCard[];
   /** The membership's own dates, which a card may go with. */
@@ -68,7 +76,7 @@ export default function RiderCardFields({
     <input
       id={`${id}-date`}
       type="date"
-      aria-label={ask === 'membership' ? 'The card’s own date' : undefined}
+      aria-label={ask === 'membership' ? `The ${called}’s own date` : undefined}
       value={draft.expires_at}
       onChange={(e) => onChange({ ...draft, expires_at: e.target.value })}
       className={box}
@@ -81,7 +89,7 @@ export default function RiderCardFields({
       <div className="flex flex-wrap gap-2 items-end">
         <div className="flex-1 min-w-[160px]">
           <label htmlFor={`${id}-card`} className={label} style={{ color: 'var(--muted)' }}>
-            Rider card (optional)
+            {called} (optional)
           </label>
           {listed.length > 0 ? (
             <select
@@ -93,7 +101,7 @@ export default function RiderCardFields({
               className={box}
               style={{ borderColor: 'var(--border)' }}
             >
-              <option value="">No card</option>
+              <option value="">None</option>
               {groupCards(listed).map((group) => (
                 <optgroup key={group.label} label={group.label}>
                   {group.cards.map((card) => (
@@ -122,7 +130,7 @@ export default function RiderCardFields({
               className={label}
               style={{ color: 'var(--muted)' }}
             >
-              Card expires
+              {called} expires
             </label>
             {ask === 'year' && (
               <select
@@ -158,6 +166,11 @@ export default function RiderCardFields({
       </div>
       {hint && (
         <p className="text-xs" style={{ color: 'var(--muted)' }}>{hint}</p>
+      )}
+      {classLevels.length > 0 && (
+        <p className="text-xs" style={{ color: 'var(--muted)' }}>
+          {listOf(classLevels)} are answered class by class, not here.
+        </p>
       )}
     </div>
   );

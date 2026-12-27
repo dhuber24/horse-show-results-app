@@ -24,6 +24,8 @@ from class_levels import (
     answer_key,
     aqha_class_key,
     display_name,
+    level_names,
+    leveling_out,
     missing_horse_answers,
     questions_for,
     read_aqha,
@@ -260,14 +262,26 @@ def test_a_code_the_list_no_longer_has_is_read_from_the_class_name():
         async def execute(self, _query):
             return []
 
-    aqha = SimpleNamespace(id=AQHA_ID, code="AQHA")
+    aqha = SimpleNamespace(id=AQHA_ID, code="AQHA", eligibility_name="Skill Level")
     cls = SimpleNamespace(
         id=uuid4(),
         class_name="Amateur Western Pleasure Level 1",
         associations=[SimpleNamespace(association=aqha, association_class_code="242002")],
     )
-    leveling = asyncio.run(class_levelings([cls], NoCatalogRows()))[cls.id][2]
+    leveled = asyncio.run(class_levelings([cls], NoCatalogRows()))[cls.id]
+    leveling = leveled.leveling
     assert (leveling.level, leveling.division, leveling.class_key) == ("level_1", "Amateur", "WESTERN PLEASURE")
+    # What the registration screen reads: the question, under AQHA's own name.
+    asked = leveling_out(leveled)
+    assert (asked["association_id"], asked["association_code"], asked["eligibility_name"]) == (
+        str(AQHA_ID), "AQHA", "Skill Level",
+    )
+    assert (asked["level"], asked["asks_exhibitor"], asked["asks_horse"]) == ("level_1", True, False)
+
+
+def test_only_an_association_with_a_reader_has_levels():
+    assert level_names("AQHA") == ["Rookie", "Level 1", "Level 2"]
+    assert level_names("APHA") == []
 
 
 def test_answer_keys_match_whichever_table_they_come_from():
@@ -305,7 +319,12 @@ def test_the_export_lists_the_riders_levels_and_the_entrys_horses():
         a_record(people={EXHIBITOR_ONE: a_person(levels=levels)}, show_association_ids=[AQHA])
     )
     fields = fields_by_key(export)
-    assert (fields["member_levels:AQHA"]["label"], fields["member_levels:AQHA"]["default"]) == ("AQHA levels", True)
+    # Under AQHA's own name for them, told apart from what is picked on the
+    # membership (the owner, 2026-12-25).
+    assert (fields["member_levels:AQHA"]["label"], fields["member_levels:AQHA"]["default"]) == (
+        "AQHA Skill Level by class", True,
+    )
+    assert fields["member_card:AQHA"]["label"] == "AQHA Skill Level"
     # APHA levels nothing in GaitDesk, and nobody answered for it.
     assert "member_levels:APHA" not in fields
     assert export["placings"][0]["member_levels:AQHA"] == (

@@ -25,6 +25,7 @@ from membership_cards import (
     card_fields,
     card_label,
     copy_card,
+    eligibility_name,
     resolve_card,
     resolve_type,
     set_card,
@@ -39,7 +40,11 @@ from schemas import ExhibitorRegistrationCreate, ExhibitorRegistrationUpdate, Ri
 
 APHA = Association(
     id=uuid4(), code="APHA", name="American Paint Horse Association", association_type="breed",
-    issues_member_numbers=True,
+    issues_member_numbers=True, eligibility_name="Rider Card",
+)
+AQHA = Association(
+    id=uuid4(), code="AQHA", name="American Quarter Horse Association", association_type="breed",
+    issues_member_numbers=True, eligibility_name="Skill Level",
 )
 WSCA = Association(
     id=uuid4(), code="WSCA", name="Western Saddle Clubs Association", association_type="club",
@@ -125,6 +130,12 @@ def test_the_membership_and_its_card_each_say_their_own_date():
     out = _exhibitor_reg_out(a_membership(AMATEUR, THIS_YEAR, kind=INDIVIDUAL))
     assert (out.membership_type, out.expires_at) == ("Individual", JUNE)
     assert (out.rider_card.name, out.rider_card.ends_on) == ("Amateur", THIS_YEAR)
+
+
+def test_a_membership_says_what_its_association_calls_the_card():
+    # Sent with or without a card, for the box that adds one.
+    for association, called in ((AQHA, "Skill Level"), (APHA, "Rider Card"), (WSCA, "Rider Card")):
+        assert _exhibitor_reg_out(a_membership(association=association)).eligibility_name == called
 
 
 # ── Reading it ────────────────────────────────────────────────────────────────
@@ -264,7 +275,7 @@ def test_one_of_the_associations_cards_is_taken_with_its_date():
 
 
 def test_a_membership_type_is_not_a_rider_card_nor_the_other_way_round():
-    assert "not a rider card APHA issues" in _refused(card_id=INDIVIDUAL.id)
+    assert _refused(card_id=INDIVIDUAL.id) == "That Rider Card is not on APHA's list."
     with pytest.raises(HTTPException) as refused:
         asyncio.run(resolve_type(_CardsDb(), APHA.id, AMATEUR.id))
     assert "not a type of APHA membership" in refused.value.detail
@@ -273,12 +284,27 @@ def test_a_membership_type_is_not_a_rider_card_nor_the_other_way_round():
 
 
 def test_another_associations_card_is_refused():
-    assert "not a rider card APHA issues" in _refused(card_id=uuid4())
+    assert _refused(card_id=uuid4()) == "That Rider Card is not on APHA's list."
 
 
 def test_a_typed_card_is_refused_where_the_association_has_a_list():
     # The office needs the exact card: an Amateur from an Amateur Walk-Trot.
-    assert "APHA's list" in _refused(card_name="Amateur")
+    assert _refused(card_name="Amateur") == "Pick the Rider Card from APHA's list."
+
+
+def test_every_refusal_uses_the_associations_own_name():
+    """The owner, 2026-12-25: AQHA calls them a Skill Level, APHA a Rider Card."""
+    aqha = _CardsDb([AMATEUR], AQHA)
+    assert _refused(aqha, card_id=uuid4()) == "That Skill Level is not on AQHA's list."
+    assert _refused(aqha, card_name="Amateur") == "Pick the Skill Level from AQHA's list."
+    assert _refused(aqha, card_id=AMATEUR.id, card_name="Amateur") == (
+        "Pick the Skill Level from the list or type it, one or the other."
+    )
+    # Named by nobody, it reads as it always did.
+    assert [eligibility_name(a) for a in (AQHA, APHA, WSCA, None)] == [
+        "Skill Level", "Rider Card", "Rider Card", "Rider Card",
+    ]
+    assert eligibility_name(SimpleNamespace(eligibility_name="  ")) == "Rider Card"
 
 
 def test_a_typed_card_is_kept_where_the_association_has_no_list():
@@ -296,11 +322,11 @@ def test_a_card_is_picked_or_typed_and_not_both():
 
 def test_a_card_that_ends_december_31_takes_no_other_day():
     assert _refused(card_id=AMATEUR.id, expires_at=JUNE) == (
-        "The Amateur card ends December 31. Pick the year it is for."
+        "Amateur ends December 31. Pick the year it is for."
     )
     # An older one saves again as it stands; one past next year is a slip.
     assert _resolve(card_id=AMATEUR.id, expires_at=date(2019, 12, 31)).expires_at.year == 2019
-    assert "1990 to 2027" in _refused(card_id=AMATEUR.id, expires_at=date(2028, 12, 31))
+    assert _refused(card_id=AMATEUR.id, expires_at=date(2028, 12, 31)) == "The year for Amateur is 1990 to 2027."
 
 
 def test_a_card_that_goes_with_the_membership_may_have_a_date_of_its_own():
@@ -503,6 +529,9 @@ def test_everything_the_desk_check_works_out_reaches_the_screen():
     sent = VerificationCheckOut(**check)
     assert (sent.lapsed, sent.expires_at, sent.membership_type) == (True, date(2027, 2, 1), "Individual")
     assert sent.rider_card.model_dump() == {"name": "Amateur", "ends_on": THIS_YEAR, "is_life": False, "ended": True}
+    # Under the association's own name for it, where there is one to name.
+    assert sent.eligibility_name == "Rider Card"
+    assert _desk_check(a_membership(kind=INDIVIDUAL))["eligibility_name"] is None
 
 
 @pytest.mark.parametrize("card, ended", [
@@ -535,7 +564,7 @@ def test_the_export_gives_the_type_and_the_card_with_its_own_date():
     assert (row["member_card:APHA"], row["member_card_expires:APHA"]) == ("Amateur", "2026-12-31")
     added = ("member_type", "member_card", "member_card_expires")
     assert [fields[f"{key}:APHA"]["label"] for key in added] == [
-        "APHA membership type", "APHA rider card", "APHA rider card expires",
+        "APHA membership type", "APHA Rider Card", "APHA Rider Card expires",
     ]
     assert all(fields[f"{key}:APHA"]["default"] for key in added)
     assert not fields["member_card:WSCA"]["default"]
@@ -605,12 +634,12 @@ def test_the_other_records_membership_keeps_what_only_the_kept_one_said():
 
 
 def test_the_office_reads_the_card_and_its_date_when_it_chooses():
-    assert _membership_text(a_membership(AMATEUR, THIS_YEAR, kind=INDIVIDUAL)) == (
-        "A-1 · Individual · expires 2027-06-14 · Amateur card to 2026-12-31"
+    assert _membership_text(a_membership(AMATEUR, THIS_YEAR, kind=INDIVIDUAL), APHA) == (
+        "A-1 · Individual · expires 2027-06-14 · Rider Card: Amateur to 2026-12-31"
     )
-    assert _membership_text(a_membership(WITH_MEMBERSHIP, life=True)) == (
-        "A-1 · life membership · Non Pro card for life"
+    assert _membership_text(a_membership(WITH_MEMBERSHIP, life=True), AQHA) == (
+        "A-1 · life membership · Skill Level: Non Pro for life"
     )
     assert _membership_text(a_membership(WALK_TROT, number=None, association=WSCA, expires=None)) == (
-        "no number · Amateur Walk-Trot card"
+        "no number · Rider Card: Amateur Walk-Trot"
     )

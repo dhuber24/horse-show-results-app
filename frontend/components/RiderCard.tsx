@@ -15,20 +15,25 @@ import {
   type RiderCardBody,
   type Standing,
 } from '@/lib/membership-cards';
+import { listOf } from '@/lib/stall-periods';
 
 /**
  * The rider card on a membership already on file (migration 233), with the day
  * it runs out, which is not when the membership does. A rider holds one with an
  * association at a time, so picking another puts it in this one's place, and
- * *No card* takes it off.
+ * *None* takes it off. It goes by the association's own name (245).
  *
- * No card is an ordinary answer, not a gap: many shows ask for none. One that
+ * None is an ordinary answer, not a gap: many shows ask for no card. One that
  * has ended reads as expired, so its rider sees it is time to renew, and stays
- * on file until they change it.
+ * on file until they change it. Where the association's classes ask its levels
+ * instead (AQHA's), the line says so, or a rider who answered class by class
+ * would read that they had given nothing.
  */
 export default function RiderCard({
   id,
   code,
+  called,
+  classLevels = [],
   held,
   listed,
   membership,
@@ -40,6 +45,10 @@ export default function RiderCard({
   /** The association's code, which tells one membership's button from another's
    *  for a screen reader. */
   code: string;
+  /** Its own name for a card (`eligibilityName`). */
+  called: string;
+  /** The levels its classes ask instead (AQHA's). */
+  classLevels?: string[];
   held: HeldCard | null;
   /** The association's rider cards; empty where its members type theirs. */
   listed: readonly AssociationCard[];
@@ -67,7 +76,7 @@ export default function RiderCard({
   const save = async () => {
     // With a card on file, clearing its name is taking it off, date and all.
     if (!held && isDateAlone(draft)) {
-      setError('Say which card that date is for.');
+      setError(`Say which ${called} that date is for.`);
       return;
     }
     setSaving(true);
@@ -85,23 +94,27 @@ export default function RiderCard({
       <div className="flex items-center justify-between flex-wrap gap-2 text-xs">
         {held && read ? (
           <span>
-            <span className="font-medium" style={{ color: 'var(--foreground)' }}>{held.name} card</span>
+            <span className="font-medium" style={{ color: 'var(--foreground)' }}>{called}: {held.name}</span>
             <span style={{ color: colors[read.standing] }}>{' · '}{read.text}</span>
           </span>
         ) : (
-          <span style={{ color: 'var(--muted)' }}>No rider card given</span>
+          <span style={{ color: 'var(--muted)' }}>
+            {classLevels.length > 0
+              ? `No ${called} picked here. ${listOf(classLevels)} are answered class by class.`
+              : `No ${called} given`}
+          </span>
         )}
         <button
           type="button"
           onClick={open}
           className="font-medium hover:underline"
           style={{ color: 'var(--accent)' }}
-          aria-label={held ? `Change the ${code} rider card` : `Add a rider card to the ${code} membership`}
+          aria-label={held ? `Change the ${code} ${called}` : `Add ${called} to the ${code} membership`}
           title={held
             ? 'Renew it, change it for another, or take it off'
-            : `Say which ${code} card you hold, if any, and when it expires`}
+            : `Say which ${code} ${called} you hold, if any, and when it expires`}
         >
-          {held ? 'Change' : '+ Add a rider card'}
+          {held ? 'Change' : `+ Add ${called}`}
         </button>
       </div>
     );
@@ -111,6 +124,8 @@ export default function RiderCard({
     <div className="space-y-2">
       <RiderCardFields
         id={id}
+        called={called}
+        classLevels={classLevels}
         listed={listed}
         membership={membership}
         draft={draft}
@@ -124,7 +139,7 @@ export default function RiderCard({
               type="button"
               onClick={save}
               disabled={saving}
-              title={saving ? 'Saving the card' : undefined}
+              title={saving ? `Saving the ${called}` : undefined}
               className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
               style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}
             >

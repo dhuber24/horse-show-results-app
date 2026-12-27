@@ -2,7 +2,11 @@
 2026-12-22): the types of base membership it sells and the rider cards it
 issues (`association_cards`, migrations 230, 233), edited on the admin's Breed
 Associations and Clubs pages rather than by a migration each time a body
-changes what it sells.
+changes what it sells. Each page has two tabs (the owner, 2026-12-25): the types
+are on Memberships, the cards on Exhibitor Eligibility, under the association's
+own name for them -- AQHA's Skill Level, APHA's Rider Card
+(`membership_cards.eligibility_name`), which the admin gives there and every
+message below uses.
 
 * **A row is a type or a card, and stays one.** Its name, and a card's rider
   status and when it runs out, may change; its kind may not -- remove it and
@@ -35,7 +39,13 @@ from uuid import UUID
 from fastapi import HTTPException
 from sqlalchemy import func, select, union_all, update
 
-from membership_cards import KIND_CARD, KIND_MEMBERSHIP, MAX_CARD_NAME_LENGTH
+from membership_cards import (
+    KIND_CARD,
+    KIND_MEMBERSHIP,
+    MAX_CARD_NAME_LENGTH,
+    MAX_ELIGIBILITY_NAME_LENGTH,
+    eligibility_name,
+)
 from models import (
     AssociationCard,
     ExhibitorRegistration,
@@ -50,10 +60,19 @@ MOVE_TO_NONE = "none"
 ORDER_STEP = 10
 
 
-def what(kind: str) -> str:
-    """A row's kind as the admin reads it: the admin pages call a rider card a
-    tier (the owner, 2026-12-22)."""
-    return "membership type" if kind == KIND_MEMBERSHIP else "tier"
+def what(association, kind: str) -> str:
+    """A row's kind as the admin reads it: a rider card goes by the
+    association's own name for one."""
+    return "membership type" if kind == KIND_MEMBERSHIP else eligibility_name(association)
+
+
+def clean_eligibility_name(name: Optional[str]) -> Optional[str]:
+    """What an association calls a rider card, as stored: its spaces tidied, and
+    None where it is left blank, which reads "Rider Card"."""
+    cleaned = " ".join((name or "").split())
+    if len(cleaned) > MAX_ELIGIBILITY_NAME_LENGTH:
+        raise HTTPException(422, f"The name can be at most {MAX_ELIGIBILITY_NAME_LENGTH} characters.")
+    return cleaned or None
 
 
 def clean_name(name: str) -> str:
@@ -67,14 +86,16 @@ def clean_name(name: str) -> str:
 
 
 def check_name_free(
-    rows: Iterable[AssociationCard], name: str, kind: str, code: str, *, other_than=None,
+    rows: Iterable[AssociationCard], name: str, kind: str, association, *, other_than=None,
 ) -> None:
     """Refuse a name the association already gives a row of this kind, case
     aside. The other kind's names don't count."""
     key = name.casefold()
     for row in rows:
         if row.id != other_than and row.kind == kind and " ".join(row.name.split()).casefold() == key:
-            raise HTTPException(409, f"{code} already has a {what(kind)} called {row.name}.")
+            if kind == KIND_MEMBERSHIP:
+                raise HTTPException(409, f"{row.name} is already one of {association.code}'s membership types.")
+            raise HTTPException(409, f"{row.name} is already on {association.code}'s {eligibility_name(association)} list.")
 
 
 def check_ends(kind: str, ends: Optional[str]) -> Optional[str]:
@@ -90,7 +111,9 @@ def check_rider_status(kind: str, status: Optional[str]) -> Optional[str]:
     on a type."""
     if kind == KIND_MEMBERSHIP and status is not None:
         raise HTTPException(
-            422, "A membership type has no rider status: only a tier counts as Open, Amateur/Non-Pro or Youth.",
+            422,
+            "A membership type has no category: only what a rider holds on top of it counts as Open, "
+            "Amateur/Non-Pro or Youth.",
         )
     return status
 
@@ -119,7 +142,7 @@ def reordered(rows: Iterable[AssociationCard], kind: str, row_ids: Sequence[UUID
     ordered = in_order(rows)
     same = {r.id: r for r in ordered if r.kind == kind}
     if len(row_ids) != len(same) or set(row_ids) != set(same):
-        raise HTTPException(409, f"The {what(kind)}s have changed since this page was opened. Reload it and drag again.")
+        raise HTTPException(409, "This list has changed since the page was opened. Reload it and drag again.")
     others = [r for r in ordered if r.kind != kind]
     mine = [same[row_id] for row_id in row_ids]
     result = mine + others if kind == KIND_MEMBERSHIP else others + mine
@@ -135,7 +158,7 @@ def appended(rows: Iterable[AssociationCard], new: AssociationCard) -> list[Asso
 
 
 def move_target(
-    rows: Iterable[AssociationCard], row: AssociationCard, move_to: Optional[str], held: int, code: str,
+    rows: Iterable[AssociationCard], row: AssociationCard, move_to: Optional[str], held: int, association,
 ) -> tuple[bool, Optional[AssociationCard]]:
     """Where riders holding `row` go when it is removed: (move them, to what).
     Nobody holds it: nothing to move. Held: `move_to` must say, naming another
@@ -143,7 +166,9 @@ def move_target(
     that riders hold it, not how many."""
     if not move_to:
         if held:
-            raise HTTPException(409, f"Riders hold {row.name}. Say which {what(row.kind)} they move to, or none.")
+            raise HTTPException(
+                409, f"Riders hold {row.name}. Say which {what(association, row.kind)} they move to, or none.",
+            )
         return False, None
     if move_to == MOVE_TO_NONE:
         return True, None
@@ -153,7 +178,9 @@ def move_target(
         raise HTTPException(422, "Say which row they move to.")
     target = next((r for r in rows if r.id == target_id), None)
     if target is None or target.id == row.id or target.kind != row.kind:
-        raise HTTPException(422, f"Move them to another {what(row.kind)} of {code}'s, or to none.")
+        raise HTTPException(
+            422, f"Move them to another {what(association, row.kind)} of {association.code}'s, or to none.",
+        )
     return True, target
 
 

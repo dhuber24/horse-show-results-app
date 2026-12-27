@@ -121,7 +121,7 @@ from registration_profile import (
     take_details,
 )
 from show_associations import asked_of, show_associations
-from membership_cards import card_at, type_label
+from membership_cards import card_at, eligibility_name, type_label
 from membership_terms import lapsed as membership_lapsed, member_value
 from club_points import competing_club_ids
 
@@ -444,6 +444,8 @@ def _build_check(
         # the sign-off standing.
         "membership_type": membership_type,
         "rider_card": rider_card,
+        # The association's own name for that card (migration 245).
+        "eligibility_name": eligibility_name(association) if rider_card else None,
         "verification_id": verification.id if verification else None,
         "verified_value": verification.verified_value if verification else None,
         "verified_by_name": verification.verified_by_name if verification else None,

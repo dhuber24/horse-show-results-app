@@ -37,6 +37,7 @@ import { isTeamClass, riderLabel, teamShortLabel, teamSizeLabel, type TeamSeat }
 import type { BillClassLine } from '@/lib/my-shows';
 import { stallCheckText } from '@/lib/stall-periods';
 import { answerLine, type ShowLevelAnswer } from '@/lib/levels';
+import { eligibilityName } from '@/lib/membership-cards';
 
 /** The subject of a paperwork sign-off, as the backend wants it posted. */
 type Subject = {
@@ -2132,9 +2133,10 @@ export default function ExhibitorPanel({
 function LevelsReported({ answers, spaced }: { answers: ShowLevelAnswer[]; spaced: boolean }) {
   const groups = new Map<string, { title: string; answers: ShowLevelAnswer[] }>();
   for (const a of answers) {
-    const code = a.association_code ?? 'Levels';
-    const key = `${code}|${a.subject}|${a.horse_id ?? ''}`;
-    const title = a.subject === 'horse' ? `${code} — ${a.horse_name ?? 'Horse'}` : `${code} — rider`;
+    // Under the association's own name for them: AQHA Skill Level (245).
+    const called = a.association_code ? `${a.association_code} ${eligibilityName(a)}` : 'Levels';
+    const key = `${called}|${a.subject}|${a.horse_id ?? ''}`;
+    const title = a.subject === 'horse' ? `${called} — ${a.horse_name ?? 'Horse'}` : `${called} — rider`;
     const group = groups.get(key) ?? { title, answers: [] };
     group.answers.push(a);
     groups.set(key, group);

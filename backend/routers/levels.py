@@ -31,6 +31,7 @@ from class_levels import (
 )
 from database import get_db
 from dependencies import require_authenticated, safe_uuid
+from membership_cards import eligibility_name
 from models import Association, Exhibitor, ExhibitorLevel, Horse, HorseLevel
 from routers.people import _check_exhibitor_access, _check_horse_access
 from schemas import (
@@ -90,6 +91,7 @@ async def _levels_out(
                 association_id=association.id,
                 association_code=association.code,
                 association_name=association.name,
+                eligibility_name=eligibility_name(association),
                 questions=[LevelQuestionOut(**q) for q in questions],
                 answers=[
                     LevelAnswerOut(

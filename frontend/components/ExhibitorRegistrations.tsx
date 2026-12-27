@@ -8,6 +8,7 @@ import RiderCardFields from '@/components/RiderCardFields';
 import {
   BLANK_CARD,
   cardBody,
+  eligibilityName,
   formatDay,
   isDateAlone,
   standing,
@@ -36,6 +37,11 @@ interface Association {
   /** False for one that gives its members no number (WSCA, MNSPHC and every
    *  saddle club), whose membership ID may stay blank (migration 233). */
   issues_member_numbers?: boolean;
+  /** Its own name for a rider card (migration 245): AQHA's Skill Level. */
+  eligibility_name?: string | null;
+  /** The levels its classes ask, class by class (240): AQHA's Rookie, Level 1
+   *  and Level 2. Empty for one with none. */
+  class_levels?: string[];
 }
 export interface Registration {
   id: string;
@@ -57,6 +63,8 @@ export interface Registration {
   membership_type?: string | null;
   /** The rider card on it (migration 233): one at a time, or none. */
   rider_card?: HeldCard | null;
+  /** The association's own name for that card (migration 245). */
+  eligibility_name?: string | null;
   /** A life membership (migration 232): no date, and never lapses. */
   is_life?: boolean;
 }
@@ -311,6 +319,11 @@ export default function ExhibitorRegistrations({
   const isSaddleClub = (reg: Pick<Registration, 'association_id' | 'association_type'>) =>
     (reg.association_type ?? bodyOf(reg.association_id)?.association_type) === 'saddle_club';
   const clubOnly = selectedAssociation?.association_type === 'saddle_club';
+  /** Whether a membership asks for a card at all. Not where the association's
+   *  classes ask its levels and it lists nothing to pick on the membership
+   *  (migration 245) — a typed one would say nothing — unless one is on file. */
+  const asksCard = (body: Association | null, held?: HeldCard | null) =>
+    !!held || !body?.class_levels?.length || !!body.cards?.length;
   const selectedCards = selectedAssociation?.cards ?? [];
   const selectedTypes = selectedAssociation?.membership_types ?? [];
 
@@ -332,7 +345,7 @@ export default function ExhibitorRegistrations({
       return;
     }
     if (isDateAlone(newReg.card)) {
-      setAddError('Say which rider card that date is for.');
+      setAddError(`Say which ${eligibilityName(selectedAssociation)} that date is for.`);
       return;
     }
     const picked = selectedCards.find((card) => card.id === newReg.card.card_id);
@@ -432,7 +445,7 @@ export default function ExhibitorRegistrations({
   };
 
   const saveCard = (reg: Registration, card: RiderCardBody | null) =>
-    patchReg(reg, { rider_card: card }, 'Failed to save the rider card.');
+    patchReg(reg, { rider_card: card }, `Failed to save the ${eligibilityName(reg)}.`);
 
   const openUpload = (associationId: string) => {
     setUploadOpenFor(associationId);
@@ -553,10 +566,12 @@ export default function ExhibitorRegistrations({
 
               {/* Its boxes are open from the start, so nobody has to go looking
                   for where a card is given; left alone, it is no card. */}
-              {!clubOnly && (
+              {!clubOnly && asksCard(selectedAssociation) && (
                 <div className="border-t pt-3" style={{ borderColor: 'var(--bg-subtle)' }}>
                   <RiderCardFields
                     id="new-card"
+                    called={eligibilityName(selectedAssociation)}
+                    classLevels={selectedAssociation.class_levels}
                     listed={selectedCards}
                     membership={{ expires_at: newReg.expires_at || null, is_life: newReg.is_life }}
                     draft={newReg.card}
@@ -600,7 +615,7 @@ export default function ExhibitorRegistrations({
             // Folded, a card is named, and said to need renewing when it does.
             const heldCard = isSaddleClub(reg) ? null : reg.rider_card ?? null;
             const cardState = heldCard ? standing(heldCard.ends_on, heldCard.is_life, today) : null;
-            const cardNote = cardState === 'expired' ? ' expired' : cardState === 'soon' ? ' expires soon' : '';
+            const cardNote = cardState === 'expired' ? ', expired' : cardState === 'soon' ? ', expires soon' : '';
 
             return (
               <li key={reg.id} className="rounded-lg border p-3 space-y-2" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--background)' }}>
@@ -635,7 +650,7 @@ export default function ExhibitorRegistrations({
                     </span>
                     {heldCard && cardState && (
                       <span style={{ color: cardNote ? STANDING_COLOR[cardState] : 'var(--foreground)' }}>
-                        {' · '}{heldCard.name} card{cardNote}
+                        {' · '}{eligibilityName(reg)}: {heldCard.name}{cardNote}
                       </span>
                     )}
                   </p>
@@ -706,11 +721,13 @@ export default function ExhibitorRegistrations({
                       )}
                     </div>
 
-                    {!isSaddleClub(reg) && (
+                    {!isSaddleClub(reg) && asksCard(body, reg.rider_card) && (
                       <div className="border-t pt-2" style={{ borderColor: 'var(--bg-subtle)' }}>
                         <RiderCard
                           id={`card-${reg.id}`}
                           code={reg.association_code}
+                          called={eligibilityName(reg)}
+                          classLevels={body?.class_levels}
                           held={reg.rider_card ?? null}
                           listed={body?.cards ?? []}
                           membership={{ expires_at: reg.expires_at, is_life: !!reg.is_life }}

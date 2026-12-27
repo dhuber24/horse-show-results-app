@@ -39,17 +39,22 @@ Mares"), as AQHA's codes group it.
 Recorded only, never checked or enforced: the show office's own rules may read
 these answers later. Another association is added with a reader of its own in
 `READERS`.
+
+**"Levels" is this code's word.** A screen heads them with the association's own
+name for what says which classes a rider may show in: AQHA's Skill Level
+(`membership_cards.eligibility_name`, migration 245).
 """
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Iterable, Optional
+from typing import Iterable, NamedTuple, Optional
 from uuid import UUID
 
 from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from membership_cards import eligibility_name
 from models import (
     Association,
     AssociationStandardClass,
@@ -214,6 +219,13 @@ def read_aqha(code: Optional[str], name: Optional[str]) -> Optional[ClassLevelin
 
 READERS = {"AQHA": read_aqha}
 
+
+def level_names(association_code: str) -> list[str]:
+    """The levels an association's classes ask, lowest first: AQHA's Rookie,
+    Level 1 and Level 2. Empty for one whose classes ask none."""
+    return [LEVEL_LABELS[level] for level in LEVELS] if association_code in READERS else []
+
+
 _SMALL_WORDS = {"AND", "AT", "OF", "ON", "THE"}
 _ACRONYMS = {"VRH", "RHC", "HUS", "EWD"}
 
@@ -263,11 +275,20 @@ def questions_for(association_id: UUID, leveling: ClassLeveling, horse_id: Optio
 
 # ── Reading the class list ────────────────────────────────────────────────────
 
+class LeveledClass(NamedTuple):
+    """A class that asks something, with the association that levels it."""
+
+    association_id: UUID
+    association_code: str
+    leveling: ClassLeveling
+    # The association's own name for these: AQHA's Skill Level.
+    eligibility_name: str
+
+
 async def class_levelings(classes: Iterable, db: AsyncSession) -> dict:
-    """`{class_id: (association_id, association_code, ClassLeveling)}` for the
-    classes that ask something. Each class needs `associations` loaded, with
-    each one's `association`. A code the list no longer has is read from the
-    class's own name."""
+    """`{class_id: LeveledClass}` for the classes that ask something. Each class
+    needs `associations` loaded, with each one's `association`. A code the list
+    no longer has is read from the class's own name."""
     wanted = []
     for cls in classes:
         for ca in getattr(cls, "associations", None) or []:
@@ -294,7 +315,7 @@ async def class_levelings(classes: Iterable, db: AsyncSession) -> dict:
         reader = READERS[association.code]
         leveling = reader(code, names.get((association.id, code)) or cls.class_name or "")
         if leveling is not None:
-            out[cls.id] = (association.id, association.code, leveling)
+            out[cls.id] = LeveledClass(association.id, association.code, leveling, eligibility_name(association))
     return out
 
 
@@ -571,11 +592,13 @@ def answer_label(level: str, division: Optional[str], class_name: str) -> str:
 
 # ── For the screens ───────────────────────────────────────────────────────────
 
-def leveling_out(association_id: UUID, association_code: str, leveling: ClassLeveling) -> dict:
+def leveling_out(asked: LeveledClass) -> dict:
     """What a class asks, for the registration screen."""
+    leveling = asked.leveling
     return {
-        "association_id": str(association_id),
-        "association_code": association_code,
+        "association_id": str(asked.association_id),
+        "association_code": asked.association_code,
+        "eligibility_name": asked.eligibility_name,
         "level": leveling.level,
         "division": leveling.division,
         "class_key": leveling.class_key,
@@ -608,7 +631,13 @@ async def show_level_answers(show_id: UUID, db: AsyncSession) -> dict:
     this show holds, for the desk and the Data Export. The exhibitor's own
     answers first, then each horse's."""
     rows = await db.execute(
-        select(ShowRegistrationLevel, ShowRegistrationProfile.exhibitor_id, Association.code, Horse.name)
+        select(
+            ShowRegistrationLevel,
+            ShowRegistrationProfile.exhibitor_id,
+            Association.code,
+            Association.eligibility_name,
+            Horse.name.label("horse_name"),
+        )
         .join(ShowRegistrationProfile, ShowRegistrationProfile.id == ShowRegistrationLevel.registration_id)
         .join(Association, Association.id == ShowRegistrationLevel.association_id)
         .outerjoin(Horse, Horse.id == ShowRegistrationLevel.horse_id)
@@ -616,14 +645,16 @@ async def show_level_answers(show_id: UUID, db: AsyncSession) -> dict:
     )
     order = {level: i for i, level in enumerate(LEVELS)}
     out: dict = {}
-    for row, exhibitor_id, code, horse_name in rows.all():
-        out.setdefault(exhibitor_id, []).append(
+    for found in rows.all():
+        row = found[0]
+        out.setdefault(found.exhibitor_id, []).append(
             {
                 "association_id": row.association_id,
-                "association_code": code,
+                "association_code": found.code,
+                "eligibility_name": eligibility_name(found),
                 "subject": row.subject,
                 "horse_id": row.horse_id,
-                "horse_name": horse_name,
+                "horse_name": found.horse_name,
                 "division": row.division,
                 "class_key": row.class_key,
                 "class_name": row.class_name,

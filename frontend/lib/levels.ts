@@ -8,6 +8,9 @@
  * (`backend/class_levels.py`): Rookie (any division), and Level 1 and Level 2
  * in a division, for the exhibitor; Rookie, Level 1 and Level 2 for the horse.
  * Level 3 is never asked — anybody may enter it.
+ *
+ * "Levels" is the everyday word. A heading gives the association's own name for
+ * them (`eligibility_name`, migration 245): AQHA's Skill Level.
  */
 
 export type LevelName = 'rookie' | 'level_1' | 'level_2';
@@ -37,6 +40,7 @@ export interface AssociationLevels {
   association_id: string;
   association_code: string;
   association_name: string;
+  eligibility_name?: string | null;
   questions: LevelQuestion[];
   answers: LevelAnswer[];
 }
@@ -152,6 +156,7 @@ export function rowLabel(row: { division: string | null; class_name: string }): 
 export interface ClassLevels {
   association_id: string;
   association_code: string;
+  eligibility_name?: string | null;
   level: LevelName;
   division: string;
   class_key: string;
@@ -175,6 +180,7 @@ export interface KnownLevelAnswer {
 export interface RegistrationQuestion {
   association_id: string;
   association_code: string;
+  eligibility_name?: string | null;
   subject: LevelSubject;
   horse_id: string | null;
   division: string | null;
@@ -207,6 +213,7 @@ export function entryQuestions(
     const base = {
       association_id: lv.association_id,
       association_code: lv.association_code,
+      eligibility_name: lv.eligibility_name,
       class_key: lv.class_key,
       class_name: lv.class_name,
       level: lv.level,
@@ -251,6 +258,7 @@ export function questionText(q: RegistrationQuestion, horseName: string | null, 
 export interface ShowLevelAnswer {
   association_id: string;
   association_code: string | null;
+  eligibility_name?: string | null;
   subject: LevelSubject;
   horse_id: string | null;
   horse_name: string | null;

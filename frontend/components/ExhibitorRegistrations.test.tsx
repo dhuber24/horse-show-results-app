@@ -16,7 +16,7 @@ const YOUTH = { id: 'youth', name: 'Youth', rider_status: 'youth', ends: null };
 const ASSOCIATIONS = [
   {
     id: 'apha', code: 'APHA', name: 'American Paint Horse Association', association_type: 'breed',
-    membership_term: 'from_purchase',
+    membership_term: 'from_purchase', eligibility_name: 'Rider Card', class_levels: [],
     membership_types: [{ id: 'individual', name: 'Individual', rider_status: 'open', ends: null }, YOUTH],
     cards: [
       { id: 'amateur', name: 'Amateur', rider_status: 'amateur', ends: 'december_31' },
@@ -26,12 +26,9 @@ const ASSOCIATIONS = [
   },
   {
     id: 'aqha', code: 'AQHA', name: 'American Quarter Horse Association', association_type: 'breed',
-    membership_term: 'from_purchase',
+    membership_term: 'from_purchase', eligibility_name: 'Skill Level', class_levels: ['Rookie', 'Level 1', 'Level 2'],
     membership_types: [{ id: 'general', name: 'General', rider_status: 'open', ends: null }, YOUTH],
-    cards: [
-      { id: 'aqha-amateur', name: 'Amateur', rider_status: 'amateur', ends: 'with_dated_membership' },
-      { id: 'level-1', name: 'Level 1 Amateur', rider_status: 'amateur', ends: 'december_31' },
-    ],
+    cards: [{ id: 'aqha-amateur', name: 'Amateur', rider_status: 'amateur', ends: 'with_dated_membership' }],
   },
   {
     id: 'ptha', code: 'PtHA', name: 'Pinto Horse Association of America', association_type: 'breed',
@@ -50,16 +47,18 @@ const ASSOCIATIONS = [
 ];
 
 const sent: { url: string; method: string; body: Record<string, unknown> }[] = [];
+let registry: unknown[] = ASSOCIATIONS;
 let answer: (body: Record<string, unknown>) => unknown;
 let refuse: unknown = null;
 
 beforeEach(() => {
   sent.length = 0;
+  registry = ASSOCIATIONS;
   refuse = null;
   answer = (body) => ({ ...membership(), ...body, rider_card: null });
   global.fetch = jest.fn(async (url: unknown, init?: unknown) => {
     if (String(url) === '/api/associations') {
-      return { ok: true, json: async () => ASSOCIATIONS } as Response;
+      return { ok: true, json: async () => registry } as Response;
     }
     const { method = 'GET', body } = init as { method?: string; body: string };
     // A DELETE sends no body.
@@ -82,6 +81,7 @@ const membership = (over: Partial<Registration> = {}): Registration => ({
   membership_type_id: null,
   membership_type: null,
   rider_card: null,
+  eligibility_name: 'Rider Card',
   ...over,
 });
 
@@ -93,6 +93,11 @@ const held = (over: Partial<HeldCard> = {}): HeldCard => ({
 const wsca = (over: Partial<Registration> = {}): Partial<Registration> => ({
   association_id: 'wsca', association_code: 'WSCA', association_name: 'Western Saddle Clubs Association',
   association_type: 'club', member_number: null, ...over,
+});
+/** A membership with AQHA, whose classes ask its levels. */
+const aqha = (over: Partial<Registration> = {}): Partial<Registration> => ({
+  association_id: 'aqha', association_code: 'AQHA', association_name: 'American Quarter Horse Association',
+  eligibility_name: 'Skill Level', ...over,
 });
 
 const add = async (label: string) => {
@@ -108,8 +113,8 @@ const PTHA = 'PtHA — Pinto Horse Association of America';
 const WSCA = 'WSCA — Western Saddle Clubs Association';
 const LIFERS = 'LIFE — Life Members Club';
 
-const card = () => screen.getByLabelText('Rider card (optional)') as HTMLSelectElement;
-const cardDate = () => screen.getByLabelText('Card expires') as HTMLSelectElement;
+const card = (called = 'Rider Card') => screen.getByLabelText(`${called} (optional)`) as HTMLSelectElement;
+const cardDate = (called = 'Rider Card') => screen.getByLabelText(`${called} expires`) as HTMLSelectElement;
 const membershipId = () => screen.getByLabelText(/^Membership ID/) as HTMLInputElement;
 const membershipDate = () => screen.getByLabelText(/^Membership expires/) as HTMLInputElement;
 const optionsOf = (select: HTMLElement) => within(select).getAllByRole('option').map((o) => o.textContent);
@@ -160,7 +165,7 @@ describe('adding a membership', () => {
 
     // The types are not among the cards.
     expect(within(card()).getAllByRole('group').map((g) => g.getAttribute('label'))).toEqual(['Amateur/Non-Pro', 'Youth']);
-    expect(screen.queryByLabelText('Card expires')).toBeNull();
+    expect(screen.queryByLabelText('Rider Card expires')).toBeNull();
     await userEvent.selectOptions(card(), 'Amateur');
     expect(optionsOf(cardDate())).toEqual(['Not given', dec31(thisYear - 1), dec31(thisYear), dec31(thisYear + 1)]);
     expect(cardDate().value).toBe(`${thisYear}-12-31`);
@@ -186,7 +191,7 @@ describe('adding a membership', () => {
     expect(title('APHA').getAttribute('aria-expanded')).toBe('false');
     expect(foldedLine('APHA')).toBe(`Current — expires Jun 30, ${thisYear + 1}`);
     await userEvent.click(title('APHA'));
-    expect(screen.getByText('No rider card given')).toBeTruthy();
+    expect(screen.getByText('No Rider Card given')).toBeTruthy();
   });
 
   it('needs an ID where the association gives one', async () => {
@@ -210,12 +215,14 @@ describe('adding a membership', () => {
     await add(AQHA);
     await userEvent.type(screen.getByLabelText('Membership ID *'), 'Q-1');
     setDate(membershipDate(), `${thisYear + 1}-06-30`);
-    await userEvent.selectOptions(card(), 'Amateur');
-    expect(optionsOf(cardDate())).toEqual([`With the membership, Jun 30, ${thisYear + 1}`, 'On its own date…']);
-    await userEvent.selectOptions(cardDate(), 'On its own date…');
-    setDate(screen.getByLabelText('The card’s own date'), `${thisYear + 1}-03-31`);
+    await userEvent.selectOptions(card('Skill Level'), 'Amateur');
+    expect(optionsOf(cardDate('Skill Level'))).toEqual([
+      `With the membership, Jun 30, ${thisYear + 1}`, 'On its own date…',
+    ]);
+    await userEvent.selectOptions(cardDate('Skill Level'), 'On its own date…');
+    setDate(screen.getByLabelText('The Skill Level’s own date'), `${thisYear + 1}-03-31`);
     // Back to the membership's: no date is sent, so a renewal carries the card.
-    await userEvent.selectOptions(cardDate(), `With the membership, Jun 30, ${thisYear + 1}`);
+    await userEvent.selectOptions(cardDate('Skill Level'), `With the membership, Jun 30, ${thisYear + 1}`);
     await press('Save membership');
     expect((await saved()).body.rider_card).toEqual({ card_id: 'aqha-amateur', card_name: null, expires_at: null });
   });
@@ -228,13 +235,35 @@ describe('adding a membership', () => {
     // No date to give, so nothing to say about one.
     expect(membershipDate().disabled).toBe(true);
     expect(screen.queryByText(/^AQHA memberships run from when you join/)).toBeNull();
-    await userEvent.selectOptions(card(), 'Amateur');
-    expect(cardDate().getAttribute('type')).toBe('date');
-    setDate(cardDate(), `${thisYear + 2}-03-31`);
+    await userEvent.selectOptions(card('Skill Level'), 'Amateur');
+    expect(cardDate('Skill Level').getAttribute('type')).toBe('date');
+    setDate(cardDate('Skill Level'), `${thisYear + 2}-03-31`);
     await press('Save membership');
     expect((await saved()).body).toMatchObject({
       is_life: true, expires_at: null, rider_card: { card_id: 'aqha-amateur', expires_at: `${thisYear + 2}-03-31` },
     });
+  });
+
+  // Each association's own name for it (migration 245): AQHA's is Skill Level.
+  it('asks AQHA’s by its own name, and says its levels are answered class by class', async () => {
+    await add(AQHA);
+    expect(optionsOf(card('Skill Level'))).toEqual(['None', 'Amateur']);
+    expect(screen.getByText('Rookie, Level 1 and Level 2 are answered class by class, not here.')).toBeTruthy();
+    expect(screen.queryByLabelText('Rider Card (optional)')).toBeNull();
+    await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Association or club' }), APHA);
+    expect(card()).toBeTruthy();
+    expect(screen.queryByText(/answered class by class/)).toBeNull();
+  });
+
+  it('asks nothing on the membership where the classes ask and nothing is listed', async () => {
+    registry = ASSOCIATIONS.map((a) => (a.id === 'aqha' ? { ...a, cards: [] } : a));
+    await add(AQHA);
+    expect(membershipId()).toBeTruthy();
+    expect(screen.queryByLabelText('Skill Level (optional)')).toBeNull();
+    await userEvent.type(membershipId(), 'Q-1');
+    setDate(membershipDate(), `${thisYear + 1}-06-30`);
+    await press('Save membership');
+    expect((await saved()).body).toMatchObject({ association_id: 'aqha', rider_card: null });
   });
 
   it('takes a youth membership for life like any other, checking nothing', async () => {
@@ -273,7 +302,7 @@ describe('adding a membership', () => {
     expect(screen.queryByLabelText('Membership type (optional)')).toBeNull();
     setDate(cardDate(), `${thisYear + 1}-01-05`);
     await press('Save membership');
-    expect(screen.getByText('Say which rider card that date is for.')).toBeTruthy();
+    expect(screen.getByText('Say which Rider Card that date is for.')).toBeTruthy();
     expect(sent).toHaveLength(0);
     await userEvent.type(card(), 'Ranch');
     await press('Save membership');
@@ -297,7 +326,7 @@ describe('adding a membership', () => {
   it('asks a saddle club for no ID, type, Life or card', async () => {
     await add('Ranch Riders');
     expect(screen.getByLabelText('Membership ID (optional)')).toBeTruthy();
-    for (const name of ['Rider card (optional)', 'Membership type (optional)', 'Life']) {
+    for (const name of ['Rider Card (optional)', 'Membership type (optional)', 'Life']) {
       expect(screen.queryByLabelText(name)).toBeNull();
     }
     await press('Save membership');
@@ -331,12 +360,14 @@ describe('a membership on file', () => {
       />,
     );
     await screen.findByRole('button', { name: 'Add Membership' });
-    expect(foldedLine('APHA')).toBe(`Individual · Current — expires Jun 30, ${thisYear + 1} · Amateur card`);
+    expect(foldedLine('APHA')).toBe(
+      `Individual · Current — expires Jun 30, ${thisYear + 1} · Rider Card: Amateur`,
+    );
     expect(screen.queryByRole('button', { name: 'Change the APHA membership' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Remove the APHA membership' })).toBeNull();
     await userEvent.click(title('APHA'));
     expect(title('APHA').getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Change the APHA rider card' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Change the APHA Rider Card' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '+ Attach certificate' })).toBeTruthy();
     // Folding again drops a change left half-made.
     await press('Change the APHA membership');
@@ -355,7 +386,7 @@ describe('a membership on file', () => {
       />,
     );
     await screen.findByRole('button', { name: 'Add Membership' });
-    expect(foldedLine('APHA')).toBe(`Current — expires Jun 30, ${thisYear + 1} · Amateur card expired`);
+    expect(foldedLine('APHA')).toBe(`Current — expires Jun 30, ${thisYear + 1} · Rider Card: Amateur, expired`);
     expect(foldedLine('WSCA')).toBe(`Current — expires Jun 30, ${thisYear + 1}`);
   });
 
@@ -383,17 +414,53 @@ describe('a membership on file', () => {
     expect(screen.getByText('Individual membership').parentElement?.textContent).toBe(
       `Individual membership · Current — expires Jun 30, ${thisYear + 1}`,
     );
-    expect(screen.getByText('Amateur card').parentElement?.textContent).toBe(
-      `Amateur card · Expired Dec 31, ${thisYear - 1}`,
+    expect(screen.getByText('Rider Card: Amateur').parentElement?.textContent).toBe(
+      `Rider Card: Amateur · Expired Dec 31, ${thisYear - 1}`,
     );
+  });
+
+  it('reads AQHA’s as a Skill Level, and says where its levels are when none is picked', async () => {
+    const { unmount } = render(
+      <ExhibitorRegistrations
+        exhibitorId="ex-1"
+        initialRegistrations={[membership(aqha({ rider_card: held({ card_id: 'aqha-amateur', ends_on: `${thisYear + 1}-12-31` }) }))]}
+      />,
+    );
+    await screen.findByRole('button', { name: 'Add Membership' });
+    expect(foldedLine('AQHA')).toBe(`Current — expires Jun 30, ${thisYear + 1} · Skill Level: Amateur`);
+    await userEvent.click(title('AQHA'));
+    expect(screen.getByText('Skill Level: Amateur')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Change the AQHA Skill Level' })).toBeTruthy();
+    unmount();
+
+    await show(aqha());
+    expect(
+      screen.getByText('No Skill Level picked here. Rookie, Level 1 and Level 2 are answered class by class.'),
+    ).toBeTruthy();
+    await press('Add Skill Level to the AQHA membership');
+    expect(optionsOf(card('Skill Level'))).toEqual(['None', 'Amateur']);
+  });
+
+  it('leaves it off a membership whose association lists nothing, unless one is held', async () => {
+    registry = ASSOCIATIONS.map((a) => (a.id === 'aqha' ? { ...a, cards: [] } : a));
+    const { unmount } = render(
+      <ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[membership(aqha())]} />,
+    );
+    await screen.findByRole('button', { name: 'Add Membership' });
+    await userEvent.click(title('AQHA'));
+    expect(screen.queryByText(/Skill Level/)).toBeNull();
+    unmount();
+
+    await show(aqha({ rider_card: held({ card_id: null, name: 'Amateur' }) }));
+    expect(screen.getByRole('button', { name: 'Change the AQHA Skill Level' })).toBeTruthy();
   });
 
   // One card with each association at a time.
   it('offers one card, and puts another in its place', async () => {
     await show({ rider_card: held() });
-    expect(screen.queryByRole('button', { name: /Add a.* rider card/ })).toBeNull();
-    await press('Change the APHA rider card');
-    expect(optionsOf(card())).toEqual(['No card', 'Amateur', 'Amateur Walk-Trot', 'Youth Walk-Trot']);
+    expect(screen.queryByRole('button', { name: /^Add Rider Card/ })).toBeNull();
+    await press('Change the APHA Rider Card');
+    expect(optionsOf(card())).toEqual(['None', 'Amateur', 'Amateur Walk-Trot', 'Youth Walk-Trot']);
     expect([card().value, cardDate().value]).toEqual(['amateur', `${thisYear}-12-31`]);
     await userEvent.selectOptions(card(), 'Amateur Walk-Trot');
     await userEvent.selectOptions(cardDate(), dec31(thisYear + 1));
@@ -406,35 +473,35 @@ describe('a membership on file', () => {
       url: '/api/exhibitors/ex-1/registrations/reg-1', method: 'PATCH',
       body: { rider_card: { card_id: 'amateur-wt', card_name: null, expires_at: `${thisYear + 1}-12-31` } },
     });
-    expect((await screen.findByText('Amateur Walk-Trot card')).parentElement?.textContent).toBe(
-      `Amateur Walk-Trot card · Current — expires Dec 31, ${thisYear + 1}`,
+    expect((await screen.findByText('Rider Card: Amateur Walk-Trot')).parentElement?.textContent).toBe(
+      `Rider Card: Amateur Walk-Trot · Current — expires Dec 31, ${thisYear + 1}`,
     );
-    expect(screen.queryByText('Amateur card')).toBeNull();
+    expect(screen.queryByText('Rider Card: Amateur')).toBeNull();
   });
 
   it('keeps an older year already on the card among the choices', async () => {
     await show({ rider_card: held({ expires_at: `${thisYear - 4}-12-31`, ends_on: `${thisYear - 4}-12-31` }) });
-    await press('Change the APHA rider card');
+    await press('Change the APHA Rider Card');
     expect(cardDate().value).toBe(`${thisYear - 4}-12-31`);
     expect(optionsOf(cardDate())).toContain(dec31(thisYear - 4));
   });
 
-  it('takes a listed card off with No card, and a typed one by clearing its name', async () => {
+  it('takes a listed card off with None, and a typed one by clearing its name', async () => {
     const { unmount } = render(
       <ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[membership({ rider_card: held() })]} />,
     );
     await screen.findByRole('button', { name: 'Add Membership' });
     await userEvent.click(title('APHA'));
-    await press('Change the APHA rider card');
-    await userEvent.selectOptions(card(), 'No card');
+    await press('Change the APHA Rider Card');
+    await userEvent.selectOptions(card(), 'None');
     await press('Save');
     expect((await saved()).body).toEqual({ rider_card: null });
-    expect(await screen.findByText('No rider card given')).toBeTruthy();
+    expect(await screen.findByText('No Rider Card given')).toBeTruthy();
     unmount();
 
     sent.length = 0;
     await show(wsca({ rider_card: held({ card_id: null, name: 'Ranch' }) }));
-    await press('Change the WSCA rider card');
+    await press('Change the WSCA Rider Card');
     // The date in its box goes with the card, so nobody has to clear that too.
     await userEvent.clear(card());
     expect(cardDate().value).toBe(`${thisYear}-12-31`);
@@ -444,25 +511,25 @@ describe('a membership on file', () => {
 
   it('asks which card a date is for where none is on file', async () => {
     await show(wsca());
-    await press('Add a rider card to the WSCA membership');
+    await press('Add Rider Card to the WSCA membership');
     setDate(cardDate(), `${thisYear + 1}-01-05`);
     await press('Save');
-    expect(screen.getByText('Say which card that date is for.')).toBeTruthy();
+    expect(screen.getByText('Say which Rider Card that date is for.')).toBeTruthy();
     expect(sent).toHaveLength(0);
     // Left unsaved, it is forgotten.
     await press('Cancel');
-    await press('Add a rider card to the WSCA membership');
+    await press('Add Rider Card to the WSCA membership');
     expect(cardDate().value).toBe('');
-    expect(screen.queryByText('Say which card that date is for.')).toBeNull();
+    expect(screen.queryByText('Say which Rider Card that date is for.')).toBeNull();
   });
 
   it('says why a card was refused, beside the card, and keeps what was picked', async () => {
     await show();
-    await press('Add a rider card to the APHA membership');
+    await press('Add Rider Card to the APHA membership');
     await userEvent.selectOptions(card(), 'Amateur');
-    refuse = 'That is not a rider card APHA issues.';
+    refuse = 'That Rider Card is not on APHA’s list.';
     await press('Save');
-    expect(await screen.findByText('That is not a rider card APHA issues.')).toBeTruthy();
+    expect(await screen.findByText('That Rider Card is not on APHA’s list.')).toBeTruthy();
     expect(card().value).toBe('amateur');
   });
 
@@ -510,8 +577,8 @@ describe('a membership on file', () => {
     global.fetch = jest.fn(
       () => new Promise((done) => answers.push((row) => done({ ok: true, json: async () => row } as Response))),
     ) as unknown as typeof fetch;
-    await press('Change the APHA rider card');
-    await userEvent.selectOptions(card(), 'No card');
+    await press('Change the APHA Rider Card');
+    await userEvent.selectOptions(card(), 'None');
     await press('Save');
     await press('Change the WSCA membership');
     await userEvent.clear(screen.getByLabelText('Membership ID (optional)'));
@@ -519,10 +586,10 @@ describe('a membership on file', () => {
     expect(answers).toHaveLength(2);
     // The first press answers first; the second was pressed before it did.
     answers[0](membership({ rider_card: null }));
-    await waitFor(() => expect(screen.getAllByText('No rider card given')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByText('No Rider Card given')).toHaveLength(2));
     answers[1]({ ...membership(), ...wsca({ id: 'reg-2' }) });
     expect(await screen.findByText('Member')).toBeTruthy();
-    expect(screen.queryByText('Amateur card')).toBeNull();
+    expect(screen.queryByText('Rider Card: Amateur')).toBeNull();
   });
 
   it('asks a breed membership with no date for one', async () => {
@@ -536,6 +603,6 @@ describe('a membership on file', () => {
 
   it('reads a row from a server that sends no card', async () => {
     await show({ rider_card: undefined });
-    expect(screen.getByText('No rider card given')).toBeTruthy();
+    expect(screen.getByText('No Rider Card given')).toBeTruthy();
   });
 });

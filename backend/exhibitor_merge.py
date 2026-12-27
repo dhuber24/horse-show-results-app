@@ -68,7 +68,7 @@ from models import (
     SidePotPayout,
     User,
 )
-from membership_cards import card_end, card_label, copy_card, set_type, type_label
+from membership_cards import card_end, card_label, copy_card, eligibility_name, set_type, type_label
 from stall_groups import tidy_groups
 
 # Profile columns an office record may hold and an account record may not, or
@@ -455,7 +455,9 @@ def _expiry(row):
     return "life" if getattr(row, "is_life", False) else row.expires_at
 
 
-def _membership_text(row) -> str:
+def _membership_text(row, association=None) -> str:
+    """A membership in one line, for the office to choose between two. What the
+    rider holds on it goes by the association's own name (migration 245)."""
     parts = [(row.member_number or "").strip() or "no number"]
     kind = type_label(row)
     if kind:
@@ -467,10 +469,12 @@ def _membership_text(row) -> str:
         parts.append(f"expires {expiry.isoformat()}")
     card = card_label(row)
     if card:
-        # The rider card with the day it runs out (migration 233): "Amateur
-        # card to 2026-12-31".
+        # The rider card with the day it runs out (migration 233): "Rider Card:
+        # Amateur to 2026-12-31".
         end = _card_ends(row)
-        parts.append(f"{card} card" + (f" {'for' if end == 'life' else 'to'} {end}" if end else ""))
+        parts.append(
+            f"{eligibility_name(association)}: {card}" + (f" {'for' if end == 'life' else 'to'} {end}" if end else "")
+        )
     return " · ".join(parts)
 
 
@@ -579,18 +583,21 @@ async def merge_conflicts(keep: Exhibitor, remove: Exhibitor, db: AsyncSession) 
         and membership_choice(kept_memberships[association_id], row) == "conflict"
     ]
     if clashing:
-        codes = dict(
-            (await db.execute(
-                select(Association.id, Association.code).where(Association.id.in_(clashing))
+        associations = {
+            row.id: row
+            for row in (await db.execute(
+                select(Association.id, Association.code, Association.eligibility_name)
+                .where(Association.id.in_(clashing))
             )).all()
-        )
+        }
         for association_id in clashing:
+            association = associations.get(association_id)
             conflicts.append({
                 "key": f"membership.{association_id}",
-                "label": f"{codes.get(association_id) or 'Association'} membership",
+                "label": f"{association.code if association else 'Association'} membership",
                 "context": None,
-                "kept_value": _membership_text(kept_memberships[association_id]),
-                "other_value": _membership_text(other_memberships[association_id]),
+                "kept_value": _membership_text(kept_memberships[association_id], association),
+                "other_value": _membership_text(other_memberships[association_id], association),
             })
     return conflicts
 

@@ -2,6 +2,11 @@
  * What an exhibitor holds with an association: a base membership, and the
  * rider card on it (migrations 230, 233).
  *
+ * **"Rider card" is this code's word, not every association's** (the owner,
+ * 2026-12-25: AQHA calls them a Skill Level, APHA a Rider Card). A screen reads
+ * the association's own name for it, `eligibilityName` below, which GaitDesk's
+ * admin keeps on the Exhibitor Eligibility tab (migration 245).
+ *
  * **Two things, each running out on a day of its own.** The base membership has
  * a number (where the body gives one), a type (Individual, Youth) and a date,
  * or is for life. On top of it a rider buys a card for the division they show
@@ -23,6 +28,19 @@
  * what decides how the form asks for its date (`cardDateAsk`). Display only:
  * nothing refuses or flags a card for a date gone by.
  */
+
+/** An association's name for a rider card where nobody has given one. */
+export const DEFAULT_ELIGIBILITY_NAME = 'Rider Card';
+
+/** The longest it may be given (the backend's CHECK, migration 245). */
+export const MAX_ELIGIBILITY_NAME_LENGTH = 40;
+
+/** The association's own name for a rider card: "Skill Level" (AQHA), "Rider
+ *  Card" (APHA). Takes anything that carries `eligibility_name`: an
+ *  association, a membership, a check at the desk. */
+export function eligibilityName(from: { eligibility_name?: string | null } | null | undefined): string {
+  return from?.eligibility_name?.trim() || DEFAULT_ELIGIBILITY_NAME;
+}
 
 /** The status a listed card counts as (`association_cards.rider_status`). */
 export type RiderStatus = 'youth' | 'amateur' | 'open';
@@ -172,13 +190,13 @@ export function cardYearChoices(today: Date, held?: string | null): string[] {
 export function cardHint(card: AssociationCard | null | undefined, isLife: boolean): string | null {
   switch (card?.ends) {
     case 'with_membership':
-      return `The ${card.name} card is good for as long as the membership is.`;
+      return `${card.name} is good for as long as the membership is.`;
     case 'with_dated_membership':
       return isLife
-        ? `On a life membership the ${card.name} card has a date of its own.`
-        : `The ${card.name} card runs with the membership.`;
+        ? `On a life membership, ${card.name} has a date of its own.`
+        : `${card.name} runs with the membership.`;
     case 'own_date':
-      return `The ${card.name} card runs from the day it was issued, so use the date on it.`;
+      return `${card.name} runs from the day it was issued, so use the date on yours.`;
     default:
       return null;
   }

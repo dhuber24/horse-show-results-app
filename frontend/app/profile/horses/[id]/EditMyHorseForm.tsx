@@ -58,6 +58,9 @@ interface Props {
   /** The associations that level their classes this horse is registered with
    *  (migration 240): a Levels tab, empty for none. */
   levelCodes?: string[];
+  /** That tab's label: the association's own name for them, AQHA's Skill Level
+   *  (migration 245). */
+  levelsLabel?: string;
   initialSection?: HorseSectionKey;
 }
 
@@ -67,7 +70,8 @@ const TABS: { key: HorseSectionKey; label: string; ownerOnly?: boolean }[] = [
   // Documents are only returned by the API for the owner, so non-owners get no tab.
   { key: 'health', label: 'Health', ownerOnly: true },
   { key: 'associations', label: 'Associations' },
-  // Shown only for a horse registered with a body that levels its classes.
+  // Shown only for a horse registered with a body that levels its classes,
+  // which gives the tab its label (`levelsLabel`).
   { key: 'levels', label: 'Levels' },
 ];
 
@@ -138,6 +142,7 @@ export default function EditMyHorseForm({
   documents,
   isOwner,
   levelCodes = [],
+  levelsLabel = 'Levels',
   initialSection,
 }: Props) {
   const router = useRouter();
@@ -375,7 +380,7 @@ export default function EditMyHorseForm({
                 borderBottom: active ? '2px solid var(--accent)' : '2px solid transparent',
               }}
             >
-              {t.label}
+              {t.key === 'levels' ? levelsLabel : t.label}
             </button>
           );
         })}

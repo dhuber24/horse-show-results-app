@@ -90,6 +90,18 @@ class Association(Base):
     # MNSPHC, whose members may leave it blank. Ask `membership_terms.numbers_members`,
     # which knows that a saddle club never does.
     issues_member_numbers = Column(Boolean, nullable=False, server_default="true", default=True)
+    # Its own name for what a rider holds with it that says which classes they
+    # may show in (migration 245): Skill Level (AQHA), Rider Card (APHA). NULL
+    # where nobody has given one. Ask `membership_cards.eligibility_name`, which
+    # reads that as Rider Card.
+    eligibility_name = Column(
+        Text,
+        CheckConstraint(
+            "eligibility_name IS NULL OR length(btrim(eligibility_name)) BETWEEN 1 AND 40",
+            name="ck_associations_eligibility_name",
+        ),
+        nullable=True,
+    )
     # The body a saddle club belongs to -- WSCA (migration 193).
     member_of_association_id = Column(
         UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True

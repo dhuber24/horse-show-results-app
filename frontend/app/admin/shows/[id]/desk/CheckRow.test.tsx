@@ -12,6 +12,7 @@ const membership = (over: Partial<VerificationCheck> = {}): VerificationCheck =>
   association_id: 'apha',
   association_code: 'APHA',
   association_name: 'American Paint Horse Association',
+  eligibility_name: 'Rider Card',
   verification_id: null,
   verified_value: null,
   verified_by_name: null,
@@ -27,7 +28,7 @@ const card = (over: Partial<CheckCard> = {}): CheckCard => ({
 const show = (check: VerificationCheck) =>
   render(<CheckRow label="APHA membership" check={check} busy={false} onVerify={() => {}} onUndo={() => {}} />);
 
-const cardLine = () => screen.queryByText(/ card$/)?.closest('p')?.textContent;
+const cardLine = () => screen.queryByText(/^(Rider Card|Skill Level): /)?.closest('p')?.textContent;
 
 // Migrations 232 and 233: shown to the office, never a flag.
 describe('a membership at the desk', () => {
@@ -35,22 +36,31 @@ describe('a membership at the desk', () => {
     show(membership({ membership_type: 'Individual', rider_card: card() }));
     expect(screen.getByText('Individual')).toBeTruthy();
     expect(screen.getByText('Membership current through Jun 14, 2027.')).toBeTruthy();
-    expect(cardLine()).toBe('Amateur card — through Dec 31, 2026');
+    expect(cardLine()).toBe('Rider Card: Amateur — through Dec 31, 2026');
   });
 
   it.each([
-    [card({ ended: true }), 'Amateur card — ended Dec 31, 2026, before the show ends'],
-    [card({ name: 'Non Pro', ends_on: null, is_life: true }), 'Non Pro card — for life'],
-    [card({ name: 'Ranch', ends_on: null, ended: null }), 'Ranch card — no expiry given'],
+    [card({ ended: true }), 'Rider Card: Amateur — ended Dec 31, 2026, before the show ends'],
+    [card({ name: 'Non Pro', ends_on: null, is_life: true }), 'Rider Card: Non Pro — for life'],
+    [card({ name: 'Ranch', ends_on: null, ended: null }), 'Rider Card: Ranch — no expiry given'],
   ])('says when the card runs out: %#', (held, line) => {
     show(membership({ rider_card: held }));
     expect(cardLine()).toBe(line);
   });
 
+  // Migration 245; a server that sends no name yet reads Rider Card.
+  it('calls the card what its association does', () => {
+    const { unmount } = show(membership({ association_code: 'AQHA', eligibility_name: 'Skill Level', rider_card: card() }));
+    expect(cardLine()).toBe('Skill Level: Amateur — through Dec 31, 2026');
+    unmount();
+    show(membership({ eligibility_name: undefined, rider_card: card() }));
+    expect(cardLine()).toBe('Rider Card: Amateur — through Dec 31, 2026');
+  });
+
   it('says a lapsed membership lapsed, whatever its card says', () => {
     show(membership({ expires_at: '2026-06-14', lapsed: true, rider_card: card() }));
     expect(screen.getByText('Membership lapsed Jun 14, 2026, before the show ends.')).toBeTruthy();
-    expect(cardLine()).toBe('Amateur card — through Dec 31, 2026');
+    expect(cardLine()).toBe('Rider Card: Amateur — through Dec 31, 2026');
   });
 
   it('reads a membership with no card, or from a server that sends none', () => {

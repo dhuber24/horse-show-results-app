@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { errorMessage } from '@/lib/api-error';
+import { eligibilityName } from '@/lib/membership-cards';
 import {
   LEVEL_LABELS,
   LEVEL_ORDER,
@@ -26,7 +27,8 @@ import {
  * class" offers the rest from the association's own list.
  *
  * Self-reported: GaitDesk never checks an answer. Read-only for somebody
- * looking at a horse they do not own (`can_edit`).
+ * looking at a horse they do not own (`can_edit`). Headed with the
+ * association's own name for its levels: AQHA Skill Level (migration 245).
  */
 export default function LevelsGrid({
   url,
@@ -133,6 +135,7 @@ function AssociationGrid({
   onSaved: (next: LevelsResponse) => void;
 }) {
   const code = association.association_code;
+  const called = `${code} ${eligibilityName(association)}`;
   const rows = useMemo(() => gridRows(association.questions), [association.questions]);
   const saved = useMemo(
     () => new Map(association.answers.map((a) => [cellKey(a), a.eligible] as const)),
@@ -202,7 +205,7 @@ function AssociationGrid({
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="text-lg font-semibold" style={{ color: 'var(--foreground)' }}>
-          {code} Levels
+          {called}
         </h2>
         {years.length > 1 && (
           <div className="flex gap-1" role="group" aria-label="Show year">
@@ -228,8 +231,8 @@ function AssociationGrid({
         )}
       </div>
       <p className="text-sm" style={{ color: 'var(--muted)' }}>
-        {whose} {code} levels for {year}, class by class, as {code}&rsquo;s Find Your Level shows them. Say Yes where{' '}
-        {code} says {subject === 'horse' ? 'the horse is' : 'you are'} eligible. GaitDesk does not check them; a show
+        {whose} {called} for {year}, class by class, as {code}&rsquo;s Find Your Level shows it. Say Yes where {code}{' '}
+        says {subject === 'horse' ? 'the horse is' : 'you are'} eligible. GaitDesk does not check the answers; a show
         office may ask. List only the classes {subject === 'horse' ? 'it shows' : 'you show'} in — registration asks
         about the rest when a class needs it. Level 3 is never asked: anybody may enter it.
         {subject === 'horse' && ' Only the registered owner reports a horse’s levels.'}
@@ -288,7 +291,7 @@ function AssociationGrid({
                 if (e.target.value) setAdded((prev) => [...prev, e.target.value]);
               }}
               aria-label="Add a class"
-              className="border rounded px-3 py-1.5 text-sm"
+              className="max-w-full border rounded px-3 py-1.5 text-sm"
               style={{ borderColor: 'var(--border)' }}
             >
               <option value="">Add a class…</option>
