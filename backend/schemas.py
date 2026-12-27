@@ -3205,6 +3205,21 @@ class HorseSearchMatch(BaseModel):
 class HorseRiderOut(BaseModel):
     exhibitor_id: UUID
     full_name: str
+    # Whether they own the horse with its owner, how they are related to that
+    # owner, and the associations the two are on one membership with (migration
+    # 246). Left at their defaults for a reader who has nothing to do with the
+    # horse.
+    is_co_owner: bool = False
+    relationship_to_owner: Optional[str] = None
+    joint_codes: list[str] = []
+
+
+class HorseRiderUpdate(BaseModel):
+    """How a rider stands to a horse, as its owner says (migration 246). What is
+    left out stands."""
+    is_co_owner: Optional[bool] = None
+    relationship_to_owner: Optional[str] = Field(default=None, max_length=200)
+
 
 class HorseRiderCreate(BaseModel):
     exhibitor_id: UUID
@@ -3243,6 +3258,12 @@ class ExhibitorRegistrationCreate(BaseModel):
     expires_at: Optional[date] = None
     # A life membership (migration 232): no date, never lapses. Not with a date.
     is_life: bool = False
+    # On somebody else's membership (migration 246): `member_number` is then the
+    # primary member's, whose date it takes. Refused until they accept
+    # (migration 247, `joint_requests`).
+    is_joint: bool = False
+    # Their own, with others on it (migration 247). Needs a date, or Life.
+    is_joint_primary: bool = False
     # What type of base membership it is, from the association's list, and the
     # rider card held on it (migration 233). Neither is ever required.
     membership_type_id: Optional[UUID] = None
@@ -3264,11 +3285,23 @@ class ExhibitorRegistrationUpdate(BaseModel):
     expires_at: Optional[date] = None
     # Life (migration 232): true clears the date; a date sent alone ends it.
     is_life: Optional[bool] = None
+    # Joint or their own (migration 246). Changing it needs the number it now
+    # goes by: the primary member's, or theirs.
+    is_joint: Optional[bool] = None
+    is_joint_primary: Optional[bool] = None
     # Its type (migration 233); null for not given. Left out, it stands.
     membership_type_id: Optional[UUID] = None
     # The rider card on it, in place of the one it held; null takes that off.
     # Left out, the card stands.
     rider_card: Optional[RiderCardIn] = None
+
+
+class JointPersonOut(BaseModel):
+    """Somebody on the same membership (migration 246)."""
+    # None for somebody the reader neither shares a horse nor agreed with: a
+    # number is not a way to look people up.
+    name: Optional[str] = None
+    is_holder: bool
 
 
 class ExhibitorRegistrationOut(BaseModel):
@@ -3288,8 +3321,62 @@ class ExhibitorRegistrationOut(BaseModel):
     rider_card: Optional[RiderCardOut] = None
     # The association's own name for that card (migration 245).
     eligibility_name: str
+    # On somebody else's membership, and who else on GaitDesk is on it: the
+    # primary member, and the people joined to them (migration 246).
+    is_joint: bool = False
+    # Theirs, with others on it (migration 247).
+    is_joint_primary: bool = False
+    joint_people: list[JointPersonOut] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class JointRequestCheck(BaseModel):
+    """A primary member's number, to look up before asking to join them."""
+    association_id: UUID
+    member_number: str = Field(max_length=50)
+
+
+class JointRequestCheckOut(BaseModel):
+    # found: somebody on GaitDesk has it, and can be asked. missing: nobody.
+    # own: it is the asker's. pending: asked, not answered. accepted: agreed,
+    # so the membership can be saved.
+    state: Literal["found", "missing", "own", "pending", "accepted"]
+
+
+class JointRequestCreate(JointRequestCheck):
+    rider_card: Optional[RiderCardIn] = None
+
+
+class SentJointRequestOut(BaseModel):
+    id: UUID
+    association_id: UUID
+    association_code: str
+    member_number: str
+    state: Literal["open", "declined"]
+    sent_at: datetime
+    # None: no mail set up here. False: it did not send.
+    email_sent: Optional[bool] = None
+
+
+class ReceivedJointRequestOut(BaseModel):
+    id: UUID
+    association_id: UUID
+    association_code: str
+    member_number: str
+    requested_by: str
+    sent_at: datetime
+
+
+class JointRequestsOut(BaseModel):
+    sent: list[SentJointRequestOut] = []
+    received: list[ReceivedJointRequestOut] = []
+
+
+class JointRequestAnswerOut(BaseModel):
+    state: Literal["accepted", "declined"]
+    # The holder's own membership, now a joint one, once accepted.
+    registration: Optional[ExhibitorRegistrationOut] = None
 
 # ── Staff association certifications ──────────────────────────────────────────
 #
@@ -3786,6 +3873,11 @@ class VerificationCheckOut(BaseModel):
     rider_card: Optional[CheckCardOut] = None
     # The association's own name for that card (migration 245), where there is one.
     eligibility_name: Optional[str] = None
+    # A joint membership (migration 246), whose number is the primary member's,
+    # and the people at this show on the same one. Not part of what is signed
+    # off, as the type is not.
+    is_joint: bool = False
+    joint_people: list[JointPersonOut] = []
     # Populated once signed off; verified_value is what was on file at the time,
     # and differs from current_value exactly when the check has gone stale.
     verification_id: Optional[UUID] = None
@@ -3854,10 +3946,23 @@ class HorseHealthCheckOut(BaseModel):
     inspection: Optional[HealthInspectionOut] = None
 
 
+class HorseTieOut(BaseModel):
+    """How an exhibitor stands to a horse they show (migration 246,
+    `horse_relationships.HorseTies.tie`)."""
+    role: Literal["owner", "co_owner", "rider"]
+    # The people they own it with, or whose horse they ride.
+    other_owners: list[str] = []
+    # The associations they are on the owner's membership with.
+    joint_codes: list[str] = []
+    relationship_to_owner: Optional[str] = None
+
+
 class VerificationHorseOut(BaseModel):
     horse_id: UUID
     horse_name: str
     barn_name: Optional[str] = None
+    # Shown, never a check. None where their details are not the office's yet.
+    tie: Optional[HorseTieOut] = None
     # The horse's number at a show that numbers horses (migration 161), and the
     # one asked for. None at a show that numbers exhibitors.
     back_number: Optional[int] = None

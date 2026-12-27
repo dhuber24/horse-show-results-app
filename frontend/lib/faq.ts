@@ -251,6 +251,14 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         ],
       },
       {
+        id: 'co-own-a-horse',
+        q: 'Two of us own a horse together. How do I show that?',
+        a: [
+          'One of you is the horse\'s owner on GaitDesk. That person opens the horse under [My Account](/profile?tab=horses), chooses People and invites the other as a rider. Once they accept, tick Co-owns this horse beside their name. You can also say how they are related to you.',
+          'Shows you enter see both names. It is a record only: the horse\'s details and papers stay with the owner to change.',
+        ],
+      },
+      {
         id: 'find-a-trainer',
         q: 'How do I find a trainer?',
         a: [
@@ -289,6 +297,16 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         a: [
           'Leave it blank. WSCA, MNSPHC and the saddle clubs don\'t number their members, so with those the membership ID is optional and the show office sees you as a member without one. If you typed something in just to get past the box, open the membership under [My Account](/profile?tab=memberships), press Change and clear it.',
           'The breed associations each give you a number, so with those the ID is needed.',
+        ],
+      },
+      {
+        id: 'joint-membership',
+        q: 'I\'m on my spouse\'s membership and have none of my own. What do I enter?',
+        a: [
+          'Make your own GaitDesk account, add the membership under [My Account](/profile?tab=memberships) and turn on Joint Membership. Leave Primary Member off and enter the primary member\'s membership number, not a Rider Card number.',
+          'The primary member has to have that number on their own GaitDesk profile first. When GaitDesk finds it, press Send request. They get an email, sign in and accept, and the membership is added to your profile.',
+          'You don\'t give a type or an expiration date, because those are the primary member\'s. If you hold a Rider Card on the joint membership, add it there as usual. The show office sees that your membership is a joint one, and whose it is if they are at the show too.',
+          'To show their horse, you also need to be a rider of it. The owner invites you from the horse\'s People tab.',
         ],
       },
       {

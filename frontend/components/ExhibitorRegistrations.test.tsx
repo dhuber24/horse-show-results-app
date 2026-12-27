@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import ExhibitorRegistrations, { type Registration } from './ExhibitorRegistrations';
+import { ProfileSubjectProvider } from '@/app/profile/profile-subject';
 import type { HeldCard } from '@/lib/membership-cards';
 
 // The global `jest`, whose mocks are hoisted above the imports: see
@@ -46,21 +47,37 @@ const ASSOCIATIONS = [
   { id: 'ranch', code: 'SC-RANCH', name: 'Ranch Riders', association_type: 'saddle_club', issues_member_numbers: false },
 ];
 
+/** The numbers looked up. */
+const looked: string[] = [];
 const sent: { url: string; method: string; body: Record<string, unknown> }[] = [];
 let registry: unknown[] = ASSOCIATIONS;
 let answer: (body: Record<string, unknown>) => unknown;
 let refuse: unknown = null;
+/** What the joint request endpoints answer: the lists, and a number looked up. */
+let requests: { sent: unknown[]; received: unknown[] } = { sent: [], received: [] };
+let numberState = 'found';
 
 beforeEach(() => {
   sent.length = 0;
+  looked.length = 0;
   registry = ASSOCIATIONS;
   refuse = null;
+  requests = { sent: [], received: [] };
+  numberState = 'found';
+  window.history.replaceState(null, '', '/profile?tab=memberships');
   answer = (body) => ({ ...membership(), ...body, rider_card: null });
   global.fetch = jest.fn(async (url: unknown, init?: unknown) => {
     if (String(url) === '/api/associations') {
       return { ok: true, json: async () => registry } as Response;
     }
     const { method = 'GET', body } = init as { method?: string; body: string };
+    if (String(url).endsWith('/joint-requests') && method === 'GET') {
+      return { ok: true, json: async () => requests } as Response;
+    }
+    if (String(url).endsWith('/joint-requests/check')) {
+      looked.push(JSON.parse(body).member_number);
+      return { ok: true, json: async () => ({ state: numberState }) } as Response;
+    }
     // A DELETE sends no body.
     const parsed = (body ? JSON.parse(body) : {}) as Record<string, unknown>;
     sent.push({ url: String(url), method, body: parsed });
@@ -173,7 +190,7 @@ describe('adding a membership', () => {
 
     await press('Save membership');
     expect((await saved()).body).toEqual({
-      association_id: 'apha', member_number: 'A-1', membership_type_id: 'individual', is_life: false,
+      association_id: 'apha', member_number: 'A-1', membership_type_id: 'individual', is_life: false, is_joint: false, is_joint_primary: false,
       expires_at: `${thisYear + 1}-06-30`,
       rider_card: { card_id: 'amateur', card_name: null, expires_at: `${thisYear}-12-31` },
     });
@@ -547,7 +564,7 @@ describe('a membership on file', () => {
     answer = () => membership({ member_number: 'A-2', is_life: true, expires_at: null, membership_type: 'Individual' });
     await press('Save');
     expect((await saved()).body).toEqual({
-      member_number: 'A-2', membership_type_id: 'individual', is_life: true, expires_at: null,
+      member_number: 'A-2', membership_type_id: 'individual', is_life: true, is_joint: false, is_joint_primary: false, expires_at: null,
     });
     expect((await screen.findByText('Individual membership')).parentElement?.textContent).toBe('Individual membership · For life');
     expect(screen.getByText('A-2')).toBeTruthy();
@@ -604,5 +621,199 @@ describe('a membership on file', () => {
   it('reads a row from a server that sends no card', async () => {
     await show({ rider_card: undefined });
     expect(screen.getByText('No Rider Card given')).toBeTruthy();
+  });
+});
+
+// Migrations 246, 247: the primary member's own, or on it by asking them.
+describe('a joint membership', () => {
+  const joint = () => screen.getByRole('switch', { name: 'Joint Membership' });
+  const primary = () => screen.getByRole('switch', { name: 'Primary Member' });
+  const isOn = (toggle: HTMLElement) => toggle.getAttribute('aria-checked') === 'true';
+  const holderId = () => screen.getByLabelText(/^Primary member’s membership ID/) as HTMLInputElement;
+
+  it('shows the Primary Member switch only once Joint Membership is on', async () => {
+    await add(APHA);
+    expect(isOn(joint())).toBe(false);
+    expect(screen.queryByRole('switch', { name: 'Primary Member' })).toBeNull();
+    await userEvent.click(joint());
+    expect([isOn(joint()), isOn(primary())]).toEqual([true, false]);
+    // A joint member gives a number and nothing the primary member should.
+    expect(screen.queryByLabelText(/^Membership type/)).toBeNull();
+    expect(screen.queryByLabelText(/^Membership expires/)).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: 'Life' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save membership' })).toBeNull();
+  });
+
+  it('needs the primary member’s own number and expiration date', async () => {
+    await add(APHA);
+    await userEvent.type(membershipId(), 'MINE');
+    await userEvent.click(joint());
+    // Their own number is not left standing as somebody else's, and comes back.
+    expect(holderId().value).toBe('');
+    await userEvent.click(primary());
+    expect(membershipId().value).toBe('MINE');
+    await userEvent.clear(membershipId());
+
+    await press('Save membership');
+    expect(screen.getByText('Enter your APHA membership ID.')).toBeTruthy();
+    await userEvent.type(membershipId(), '123456');
+    await press('Save membership');
+    expect(screen.getByText(/Give your APHA membership’s expiration date. As the primary member/)).toBeTruthy();
+    expect(sent).toHaveLength(0);
+
+    setDate(membershipDate(), `${thisYear + 1}-06-30`);
+    await press('Save membership');
+    expect((await saved()).body).toMatchObject({
+      is_joint: false, is_joint_primary: true, member_number: '123456', expires_at: `${thisYear + 1}-06-30`,
+    });
+  });
+
+  it('looks the number up, then asks its primary member instead of saving', async () => {
+    await add(APHA);
+    await userEvent.click(joint());
+    await userEvent.type(holderId(), '123456');
+    // A card may go on it: it is the rider's own.
+    await userEvent.selectOptions(card(), 'amateur');
+    const ask = await screen.findByRole('button', { name: 'Send request' }, { timeout: 2000 });
+    expect(looked).toEqual(['123456']);
+
+    requests.sent = [{
+      id: 'r1', association_id: 'apha', association_code: 'APHA', member_number: '123456', state: 'open',
+      sent_at: '2026-12-27T00:00:00Z', email_sent: true,
+    }];
+    await userEvent.click(ask);
+    expect(await saved()).toMatchObject({
+      url: '/api/exhibitors/ex-1/joint-requests', method: 'POST',
+      body: { association_id: 'apha', member_number: '123456', rider_card: { card_id: 'amateur' } },
+    });
+    expect(await screen.findByText(/^Joint membership request sent/)).toBeTruthy();
+    expect(screen.queryByText(/No email went out/)).toBeNull();
+    // Nothing is on file until they accept.
+    expect(screen.getByText('No memberships on file.')).toBeTruthy();
+  });
+
+  it.each([
+    ['missing', /^Nobody on GaitDesk has this APHA number as their own/],
+    ['own', /^This is the number on your own membership/],
+    ['pending', /^You’ve already asked/],
+  ])('offers no request for a number that is %s', async (state, says) => {
+    numberState = state;
+    await add(APHA);
+    await userEvent.click(joint());
+    await userEvent.type(holderId(), '1');
+    expect(await screen.findByText(says, {}, { timeout: 2000 })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Send request' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save membership' })).toBeNull();
+  });
+
+  it('is saved, with no second request, once the primary member has accepted', async () => {
+    numberState = 'accepted';
+    await add(APHA);
+    await userEvent.click(joint());
+    await userEvent.type(holderId(), '123456');
+    await userEvent.click(await screen.findByRole('button', { name: 'Save membership' }, { timeout: 2000 }));
+    expect(await saved()).toMatchObject({
+      url: '/api/exhibitors/ex-1/registrations', body: { is_joint: true, is_joint_primary: false },
+    });
+  });
+
+  it('is not offered where the association numbers nobody', async () => {
+    await add(WSCA);
+    expect(screen.queryByRole('switch', { name: 'Joint Membership' })).toBeNull();
+  });
+
+  it('leaves a membership of their own as it is until the request is accepted', async () => {
+    render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[membership()]} />);
+    await userEvent.click(title('APHA'));
+    await press('Change the APHA membership');
+    await userEvent.click(joint());
+    expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
+    await userEvent.type(holderId(), '123456');
+    await userEvent.click(await screen.findByRole('button', { name: 'Send request' }, { timeout: 2000 }));
+    expect((await saved()).url).toBe('/api/exhibitors/ex-1/joint-requests');
+    await waitFor(() => expect(title('APHA').textContent).toContain('A-1'));
+  });
+
+  it('reads as one on its line, on either side of it', () => {
+    render(
+      <ExhibitorRegistrations
+        exhibitorId="ex-1"
+        initialRegistrations={[
+          membership({ is_joint: true, expires_at: null }),
+          membership({ ...aqha(), id: 'reg-2', is_joint_primary: true, expires_at: null }),
+        ]}
+      />,
+    );
+    expect(foldedLine('APHA')).toBe('Joint membership · No expiry on file');
+    // The primary member's date is the one everybody's goes by.
+    expect(foldedLine('AQHA')).toBe('Joint membership, primary member · Expiry date needed');
+  });
+
+  it('says who the primary member is once it is open', async () => {
+    render(
+      <ExhibitorRegistrations
+        exhibitorId="ex-1"
+        initialRegistrations={[membership({ is_joint: true, joint_people: [{ name: 'Ann Rider', is_holder: true }] })]}
+      />,
+    );
+    await userEvent.click(title('APHA'));
+    expect(screen.getByText('Primary member: Ann Rider.')).toBeTruthy();
+  });
+});
+
+describe('a request to join a membership', () => {
+  const waiting = {
+    id: 'r1', association_id: 'apha', association_code: 'APHA', member_number: 'A-1', requested_by: 'Bo Rider',
+    sent_at: '2026-12-27T00:00:00Z',
+  };
+  const show = (props = {}) =>
+    render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[membership()]} {...props} />);
+
+  it('says who asked, and accepting makes the membership a joint one', async () => {
+    requests.received = [waiting];
+    answer = () => ({ state: 'accepted', registration: membership({ is_joint_primary: true }) });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Accept Bo Rider' }));
+    expect(await saved()).toMatchObject({ url: '/api/exhibitors/ex-1/joint-requests/r1/accept', method: 'POST' });
+    expect(await screen.findByText('Bo Rider is now a joint member on your APHA membership.')).toBeTruthy();
+    expect(foldedLine('APHA')).toContain('Joint membership, primary member');
+  });
+
+  it('is denied without changing the membership', async () => {
+    requests.received = [waiting];
+    answer = () => ({ state: 'declined' });
+    show();
+    await userEvent.click(await screen.findByRole('button', { name: 'Deny Bo Rider' }));
+    expect((await saved()).url).toBe('/api/exhibitors/ex-1/joint-requests/r1/decline');
+    await waitFor(() => expect(screen.queryByText('Waiting on you')).toBeNull());
+    expect(foldedLine('APHA')).not.toContain('Joint');
+  });
+
+  it('is only shown, not answered, to an admin on somebody’s profile', async () => {
+    requests.received = [waiting];
+    render(
+      <ProfileSubjectProvider value={{ kind: 'admin', userId: 'u1', trainerId: null }}>
+        <ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[membership()]} />
+      </ProfileSubjectProvider>,
+    );
+    expect(await screen.findByText('Waiting for them to answer')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Accept Bo Rider' })).toBeNull();
+  });
+
+  it('says so when the emailed link’s request is not this account’s', async () => {
+    window.history.replaceState(null, '', '/profile?tab=memberships&request=other');
+    show();
+    expect(await screen.findByText(/^The request in that link isn’t waiting on this account/)).toBeTruthy();
+  });
+
+  it('tells the asker it was denied, or that no email went, and clears it', async () => {
+    const row = { ...waiting, member_number: '123456', email_sent: null };
+    requests.sent = [{ ...row, state: 'open' }, { ...row, id: 'r2', association_code: 'AQHA', state: 'declined' }];
+    show();
+    expect(await screen.findByText(/No email went out/)).toBeTruthy();
+    expect(screen.getByText('Joint membership request denied by the primary member.')).toBeTruthy();
+    await press('Clear the AQHA request');
+    expect(await saved()).toMatchObject({ url: '/api/exhibitors/ex-1/joint-requests/r2', method: 'DELETE' });
+    await waitFor(() => expect(screen.queryByText(/denied by the primary member/)).toBeNull());
   });
 });

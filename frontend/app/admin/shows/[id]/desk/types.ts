@@ -10,6 +10,7 @@ import type { TeamMember } from '@/lib/teams';
 import type { ClassRequirements } from '@/lib/relationship-options';
 import type { DeskAgeRule } from '@/lib/division-ages';
 import type { ClubPointsSetup, RiderClubs } from '@/lib/clubs';
+import type { HorseTie } from '@/lib/horse-relationships';
 import type { VerificationCheck } from './CheckRow';
 import type { ShowLevelAnswer } from '@/lib/levels';
 import type { Bill, BillFuturityLine } from '@/lib/my-shows';
@@ -64,6 +65,9 @@ export interface DeskHorse {
   horse_id: string;
   horse_name: string;
   barn_name: string | null;
+  /** Whether this exhibitor owns it, co-owns it or rides it (migration 246).
+   *  Shown, never a check. Null where their details are not the office's. */
+  tie?: HorseTie | null;
   /** The horse's own back number, at a show that numbers horses (migration
    *  161), or this exhibitor's on it at one that numbers pairs (migration
    *  178), and the one asked for. Null at a show that numbers exhibitors. */

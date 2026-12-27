@@ -72,6 +72,13 @@ def _dash(value) -> str:
     return str(value)
 
 
+def _member(row: dict) -> str:
+    """A membership number, saying so where it is the primary member's of a
+    joint membership (migration 246) and not the exhibitor's own."""
+    number = _dash(row["member_number"])
+    return f"{number} (joint)" if row.get("member_is_joint") and row["member_number"] else number
+
+
 def _place(result: dict) -> str:
     """A placing, or what happened instead (migration 121)."""
     if result.get("place") is not None:
@@ -159,7 +166,7 @@ def _results(record: dict) -> dict:
             "back_number": _dash(entry["back_number"]),
             # A team as its riders and their horses (migration 192).
             "exhibitor": _rider(entry),
-            "member_number": _dash(entry["member_number"]),
+            "member_number": _member(entry),
             "horse": _dash(_horse(entry)),
             "registration_number": _dash(entry["registration_number"]),
             "division": _dash(entry["division_label"]),
@@ -228,7 +235,7 @@ def _entry_cards(record: dict) -> dict:
             ),
             "back_number": _dash(entry["back_number"]),
             "exhibitor": _rider(entry),
-            "member_number": _dash(entry["member_number"]),
+            "member_number": _member(entry),
             "horse": _dash(_horse(entry)),
             "registration_number": _dash(entry["registration_number"]),
             "class_number": cls.get("class_number", "—"),
@@ -430,7 +437,7 @@ def _compliance(record: dict) -> dict:
             ),
             "back_number": _dash(person.get("back_numbers_label") or person["back_number"]),
             "exhibitor": person["name"],
-            "member_number": _dash(person["member_number"]),
+            "member_number": _member(person),
             # A life membership has no date and reads "Life" (migration 232).
             "member_expires": "Life" if person.get("member_is_life") else _dash(person["member_expires_at"]),
             "entries": person["entry_count"],

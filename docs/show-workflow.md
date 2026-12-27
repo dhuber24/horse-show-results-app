@@ -266,7 +266,7 @@ Four sign-offs, from the things staff hold in their hands — each one only wher
 | --- | --- | --- |
 | Horse age | The foaling date printed on the registration papers | Horse |
 | Horse registration | Each registration number on the papers | Horse × association |
-| Rider membership | Each membership's number, or that they are a member where the body gives none (WSCA, MNSPHC, a saddle club), with its type and its rider card under the association's own name ("Rider Card: Amateur Walk-Trot — through Dec 31, 2026"; AQHA's is a Skill Level), each with its own date since migration 233 | Exhibitor × association |
+| Rider membership | Each membership's number, or that they are a member where the body gives none (WSCA, MNSPHC, a saddle club), with its type and its rider card under the association's own name ("Rider Card: Amateur Walk-Trot — through Dec 31, 2026"; AQHA's is a Skill Level), each with its own date since migration 233. A joint membership says so and names its primary member where they are at the show (246) | Exhibitor × association |
 | Health document | The Coggins, CVI, or vaccination record itself — markings and description against the horse | Horse × document type |
 
 Trainers' cards are **not** checked here. Migration 098 added a `trainer_membership` kind and 100 reversed it: a professional's card really is what makes an amateur class an amateur class, but the trainer is not at the counter, has no entry and no back number, and their card is the association's business rather than this show's. The check sat permanently unverified and inflated every outstanding count.
@@ -324,7 +324,7 @@ Someone arrives at the desk with a horse that was never added to their profile. 
 - Exhibitors can maintain contact, emergency, and youth guardian fields through exhibitor profile endpoints.
 - Exhibitors can maintain association membership numbers through exhibitor registration endpoints.
 - Exhibitor membership-card documents can be tagged to a specific association (`association_id`) for multi-association shows.
-- Exhibitors can manage horse relationships across owner-linked horses, created horses, and linked horses.
+- Exhibitors can manage horse relationships across owner-linked horses, created horses, and linked horses. The owner marks a rider who co-owns the horse, and how they are related (migration 246); the desk and the horses step say who owns it.
 
 ### Horse Access and Ownership Transfer
 

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { RELATIONSHIP_OPTION_GROUPS } from '@/lib/relationship-options';
 import { errorMessage } from '@/lib/api-error';
+import { tieText } from '@/lib/horse-relationships';
 import { healthWarnings, type PreviewHorse } from './types';
 
 /**
@@ -319,6 +320,14 @@ function HorseCard({
           <RemoveHorse showId={showId} horse={horse} onRemoved={onChanged} />
         </span>
       </div>
+
+      {/* Whose horse it is, where it is not simply theirs (migration 246). The
+          relationship has its own line below where this show asks for it. */}
+      {horse.tie && (horse.tie.role !== 'owner' || horse.tie.other_owners.length > 0) && (
+        <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
+          {tieText({ ...horse.tie, relationship_to_owner: null })}
+        </p>
+      )}
 
       {/* The alert this step exists for — one line, however many bodies are
           short. A dual-sanctioned show produces a flag per association, and

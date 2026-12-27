@@ -330,3 +330,30 @@ def test_the_file_says_it_applies_nobodys_rules():
     notes = " ".join(build_data_export(a_record())["notes"])
     assert "decide who is eligible" in notes
     assert "not checked against" in notes
+
+
+# ── Joint memberships and co-owners (migration 246) ───────────────────────────
+
+def test_a_joint_membership_says_the_number_is_somebody_elses():
+    member = {"number": "M-900", "expires_at": None, "is_joint": True}
+    export = build_data_export(a_record(people={EXHIBITOR_ONE: a_person(memberships={APHA: member})}))
+    row = export["entries"][0]
+    assert (row["member:APHA"], row["member_joint:APHA"]) == ("M-900", "Joint member")
+    assert fields_by_key(export)["member_joint:APHA"]["default"]
+    member = {"number": "M-900", "expires_at": None, "is_joint_primary": True}
+    export = build_data_export(a_record(people={EXHIBITOR_ONE: a_person(memberships={APHA: member})}))
+    assert export["entries"][0]["member_joint:APHA"] == "Primary member"
+    # Nobody here is on one: offered, off and empty.
+    export = build_data_export(a_record())
+    assert export["entries"][0]["member_joint:APHA"] is None
+    assert not fields_by_key(export)["member_joint:APHA"]["default"]
+
+
+def test_an_entry_says_whether_its_rider_owns_the_horse():
+    def said(**horse):
+        row = build_data_export(a_record(horses={HORSE_ONE: a_horse(**horse)}))["entries"][0]
+        return row["owner_or_rider"], row["co_owners"]
+
+    assert said(owner_id=EXHIBITOR_ONE, co_owners=["Bo Reed"], co_owner_ids=[uuid4()]) == ("Owner", "Bo Reed")
+    assert said(owner_id=uuid4(), co_owners=["Ann Reed"], co_owner_ids=[EXHIBITOR_ONE]) == ("Co-owner", "Ann Reed")
+    assert said(owner_id=uuid4()) == ("Rider", None)

@@ -35,6 +35,7 @@ from exhibitor_reach import hidden_at_show
 from registration_profile import ShowExhibitorView, exhibitor_views, load_copies_for_show
 from teams import horse_label, is_team_class, rider_label, teammates_of
 from judging import effective_score, is_overridden
+from horse_relationships import load_horse_ties
 from models import (
     Association,
     Breed,
@@ -208,16 +209,20 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
         await hidden_at_show(db, show_id, role),
     )
 
-    def member(exhibitor) -> tuple[Optional[str], Optional[object], bool]:
-        """This show's association membership number, its expiry, and whether
-        it is a life membership (migration 232), which has none."""
+    def member(exhibitor) -> tuple[Optional[str], Optional[object], bool, bool]:
+        """This show's association membership number, its expiry, whether it is
+        a life membership (migration 232), which has none, and whether it is a
+        joint one (migration 246), whose number is the primary member's."""
         if exhibitor is None:
-            return None, None, False
+            return None, None, False, False
         if association_id:
             for reg in exhibitor.registrations:
                 if reg.association_id == association_id:
-                    return reg.member_number, reg.expires_at, bool(getattr(reg, "is_life", False))
-        return None, None, False
+                    return (
+                        reg.member_number, reg.expires_at,
+                        bool(getattr(reg, "is_life", False)), bool(getattr(reg, "is_joint", False)),
+                    )
+        return None, None, False, False
 
     def registration(horse) -> Optional[str]:
         if horse is None or not association_id:
@@ -229,7 +234,9 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
 
     entries = []
     for e in entry_rows:
-        member_number, member_expires, member_is_life = member(views.get(e.exhibitor_id) or e.exhibitor)
+        member_number, member_expires, member_is_life, member_is_joint = member(
+            views.get(e.exhibitor_id) or e.exhibitor
+        )
         exhibitor_name = (e.exhibitor.full_name if e.exhibitor else None) or "(unnamed)"
         horse_name = e.horse.name if e.horse else None
         team = teammates_of(e)
@@ -261,6 +268,7 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             "member_number": member_number,
             "member_expires_at": member_expires,
             "member_is_life": member_is_life,
+            "member_is_joint": member_is_joint,
             "division_label": classes_by_id[e.class_id]["division_label"],
             "requires_relationship_to_owner": classes_by_id[e.class_id]["requires_relationship_to_owner"],
             "relationship_to_owner": e.relationship_to_owner,
@@ -334,6 +342,7 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             "member_number": e["member_number"],
             "member_expires_at": e["member_expires_at"],
             "member_is_life": e.get("member_is_life", False),
+            "member_is_joint": e.get("member_is_joint", False),
             "entry_count": 0,
             "horse_ids": set(),
             "horses_without_registration": set(),
@@ -364,6 +373,7 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             "member_number": p["member_number"],
             "member_expires_at": p["member_expires_at"],
             "member_is_life": p.get("member_is_life", False),
+            "member_is_joint": p.get("member_is_joint", False),
             # Judged against the show's end date, never today — a card that
             # lapses on the Saturday of a three-day show is what needs chasing.
             # A life membership never lapses (migration 232).
@@ -527,6 +537,8 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
                     "number": reg.member_number,
                     "expires_at": reg.expires_at,
                     "is_life": bool(getattr(reg, "is_life", False)),
+                    "is_joint": bool(getattr(reg, "is_joint", False)),
+                    "is_joint_primary": bool(getattr(reg, "is_joint_primary", False)),
                     "type": type_label(reg),
                     "card": card_at(reg, None),
                 }
@@ -548,13 +560,14 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
     horses: dict = {}
     if horse_ids:
         owner = aliased(Exhibitor)
-        for row in (await db.execute(
+        horse_rows = (await db.execute(
             select(
                 Horse.id,
                 Horse.barn_name,
                 Horse.foaling_date,
                 Horse.sex,
                 Horse.owner_name,
+                Horse.owner_exhibitor_id,
                 Horse.trainer_name,
                 Breed.name.label("breed"),
                 HorseColor.name.label("color"),
@@ -568,7 +581,10 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
             .outerjoin(owner, owner.id == Horse.owner_exhibitor_id)
             .outerjoin(Trainer, Trainer.id == Horse.trainer_id)
             .where(Horse.id.in_(horse_ids))
-        )).all():
+        )).all()
+        # Who co-owns each, and so whether a rider is one (migration 246).
+        ties = await load_horse_ties(db, horse_rows)
+        for row in horse_rows:
             horses[row.id] = {
                 "barn_name": row.barn_name,
                 "foaling_year": row.foaling_date.year if row.foaling_date else None,
@@ -577,6 +593,9 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
                 # A Paint is a colour and a pattern -- "Bay Tobiano" (migration 116).
                 "color": " ".join(p for p in (row.color, row.pattern) if p) or None,
                 "owner": row.owner_exhibitor or row.owner_name,
+                "owner_id": row.owner_exhibitor_id,
+                "co_owners": ties.co_owner_names(row),
+                "co_owner_ids": ties.co_owner_ids(row),
                 "trainer": row.trainer_record or row.trainer_name,
                 "registrations": {},
             }

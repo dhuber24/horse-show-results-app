@@ -5,6 +5,7 @@ import { Fragment, useCallback, useEffect, useId, useState } from 'react';
 import AddEntryForm from './AddEntryForm';
 import BookingsSection from './BookingsSection';
 import CheckoutSection from './CheckoutSection';
+import { tieText } from '@/lib/horse-relationships';
 import CheckRow, { type VerificationKind } from './CheckRow';
 import ContactForm, { type ContactValues } from './ContactForm';
 import DeskStallGroup from './DeskStallGroup';
@@ -1624,6 +1625,9 @@ export default function ExhibitorPanel({
                     </span>
                   )}
                 </p>
+                {horse.tie && (
+                  <p className="text-xs mb-1" style={{ color: COLORS.muted }}>{tieText(horse.tie)}</p>
+                )}
 
                 {(() => {
                   const showingHere =

@@ -5,7 +5,7 @@ from sqlalchemy import select, union, func, or_, and_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload, load_only
 from uuid import UUID
-from typing import Optional
+from typing import NamedTuple, Optional
 from pydantic import BaseModel, EmailStr
 from datetime import date, datetime, timezone
 import bcrypt
@@ -17,6 +17,9 @@ from routers.auth import clear_security_answer_throttle, hash_security_answer
 from staff_certifications import plan_certification_changes
 from membership_cards import card_fields, eligibility_name, resolve_card, resolve_type, set_card, set_type
 from membership_terms import changed_dates, new_dates, numbers_members
+from division_requirements import RELATIONSHIP_OPTIONS
+from horse_relationships import CO_OWNER, forget_owner_ties, joint_people, load_horse_ties, member_key
+from joint_requests import carry_to_members, require_accepted
 from welcome_email import send_welcome_email
 from models import User, Horse, HorseColor, HorsePattern, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
 from registry_search import has_word, registry_db, search_words
@@ -27,7 +30,7 @@ from schemas import (
     HorseCreate, HorseCreateWithRegistrations, HorseWithRegistrationsBase,
     HorseUpdate, HorseOut, MyHorseOut, HorseSearchMatch,
     HorseRegistrationCreate, HorseRegistrationOut,
-    HorseRiderOut, HorseRiderCreate,
+    HorseRiderOut, HorseRiderCreate, HorseRiderUpdate,
     ExhibitorCreate, ExhibitorUpdate, ExhibitorOut, ExhibitorCreateWithUser,
     ExhibitorRegistrationCreate, ExhibitorRegistrationUpdate, ExhibitorRegistrationOut,
     ExhibitorMergeCandidate, ExhibitorMergeRequest, ExhibitorMergeResult,
@@ -1307,6 +1310,10 @@ async def update_horse(
         'trainer_first_name', 'trainer_last_name', 'trainer_email',
     )):
         await _resolve_horse_trainer_fields(update_data, db, current=horse)
+    if 'owner_exhibitor_id' in update_data and horse.owner_exhibitor_id not in (
+        None, update_data['owner_exhibitor_id'],
+    ):
+        await forget_owner_ties(db, horse_id)
     for k, v in update_data.items():
         setattr(horse, k, v)
     if breeds is not None:
@@ -1466,7 +1473,14 @@ async def delete_horse_registration(
 # ── Horse Riders ────────────────────────────────────────────────────────────────
 
 @horses_router.get("/{horse_id}/riders", response_model=list[HorseRiderOut], dependencies=[Depends(require_api_key)])
-async def list_horse_riders(horse_id: UUID, db: AsyncSession = Depends(get_db)):
+async def list_horse_riders(
+    horse_id: UUID,
+    x_user_id: Optional[str] = Header(None),
+    x_user_role: Optional[str] = Header(None),
+    db: AsyncSession = Depends(get_db),
+):
+    """Who rides a horse. How each stands to its owner (migration 246) is for
+    the people on the horse and an admin: family is not a stranger's to read."""
     result = await db.execute(
         select(ExhibitorHorse)
         .options(selectinload(ExhibitorHorse.exhibitor))
@@ -1474,7 +1488,74 @@ async def list_horse_riders(horse_id: UUID, db: AsyncSession = Depends(get_db)):
         .order_by(ExhibitorHorse.created_at)
     )
     rows = result.scalars().all()
-    return [HorseRiderOut(exhibitor_id=r.exhibitor_id, full_name=r.exhibitor.full_name) for r in rows]
+    horse = await db.get(Horse, horse_id)
+    if horse is None or not await _is_on_horse(horse, rows, x_user_id, x_user_role, db):
+        return [HorseRiderOut(exhibitor_id=r.exhibitor_id, full_name=r.exhibitor.full_name) for r in rows]
+    ties = await load_horse_ties(db, [horse])
+    return [_rider_out(horse, r, ties) for r in rows]
+
+
+async def _is_on_horse(horse: Horse, links, user_id: Optional[str], role: Optional[str], db: AsyncSession) -> bool:
+    if role == "ADMIN":
+        return True
+    if not user_id:
+        return False
+    people = {link.exhibitor_id for link in links} | {horse.owner_exhibitor_id}
+    mine = await db.execute(select(Exhibitor.id).where(Exhibitor.user_id == safe_uuid(user_id)))
+    return mine.scalar_one_or_none() in people - {None}
+
+
+def _rider_out(horse: Horse, link: ExhibitorHorse, ties) -> HorseRiderOut:
+    return HorseRiderOut(
+        exhibitor_id=link.exhibitor_id,
+        full_name=link.exhibitor.full_name,
+        is_co_owner=ties.role(horse, link.exhibitor_id) == CO_OWNER,
+        relationship_to_owner=link.relationship_to_owner,
+        joint_codes=ties.tie(horse, link.exhibitor_id)["joint_codes"],
+    )
+
+
+@horses_router.patch("/{horse_id}/riders/{exhibitor_id}", response_model=HorseRiderOut)
+async def update_horse_rider(
+    horse_id: UUID,
+    exhibitor_id: UUID,
+    body: HorseRiderUpdate,
+    user_id: str = Depends(require_authenticated),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Say that a rider co-owns the horse, and how they are related to its owner
+    (migration 246). The owner's to say, and an admin's. Recorded only: it gives
+    a co-owner no access to the horse's record."""
+    horse = await db.get(Horse, horse_id)
+    if not horse:
+        raise HTTPException(404, "Horse not found")
+    await _check_horse_access(horse, user_id, x_user_role, db)
+    result = await db.execute(
+        select(ExhibitorHorse)
+        .options(selectinload(ExhibitorHorse.exhibitor))
+        .where(ExhibitorHorse.horse_id == horse_id, ExhibitorHorse.exhibitor_id == exhibitor_id)
+    )
+    link = result.scalar_one_or_none()
+    if not link:
+        raise HTTPException(404, "Rider not found")
+    if exhibitor_id == horse.owner_exhibitor_id:
+        raise HTTPException(422, "That is the horse's owner already.")
+
+    fields = body.model_dump(exclude_unset=True)
+    if "relationship_to_owner" in fields:
+        relationship = (fields["relationship_to_owner"] or "").strip() or None
+        if relationship is not None and relationship not in RELATIONSHIP_OPTIONS:
+            raise HTTPException(422, "That is not one of the recognised relationships.")
+        link.relationship_to_owner = relationship
+    if fields.get("is_co_owner") is not None:
+        link.is_co_owner = fields["is_co_owner"]
+    # Read before the commit expires the rows, in a session that cannot reload
+    # them on its own.
+    await db.flush()
+    out = _rider_out(horse, link, await load_horse_ties(db, [horse]))
+    await db.commit()
+    return out
 
 @horses_router.post("/{horse_id}/riders", response_model=HorseRiderOut, status_code=201)
 async def add_horse_rider(
@@ -2460,6 +2541,56 @@ async def delete_exhibitor(exhibitor_id: UUID, db: AsyncSession = Depends(get_db
 
 # ── Exhibitor Registrations ───────────────────────────────────────────────────
 
+async def joint_or_refuse(association_id: UUID, is_joint: bool, db: AsyncSession) -> bool:
+    """Whether a membership is a joint one (migration 246), refused where the
+    association numbers nobody: the primary member's number is all that says
+    whose it is."""
+    if not is_joint:
+        return False
+    association = await db.get(Association, association_id)
+    if association is None:
+        raise HTTPException(422, "Association not found")
+    if not numbers_members(association):
+        raise HTTPException(
+            422,
+            f"{association.code} gives its members no number, so a joint membership with it "
+            "cannot be tied to its primary member.",
+        )
+    return True
+
+
+def joint_change(row, fields: dict) -> bool:
+    """Whether a PATCH leaves a membership joint. Going from one to the other
+    must bring the number it now goes by, or somebody's own number would stand
+    as the primary member's, or the reverse."""
+    was = bool(getattr(row, "is_joint", False))
+    sent = fields.get("is_joint")
+    joint = was if sent is None else bool(sent)
+    if joint != was and "member_number" not in fields:
+        raise HTTPException(
+            422, "Send the primary member's membership number." if joint else "Send their own membership number.",
+        )
+    return joint
+
+
+def primary_change(row, fields: dict, is_joint: bool) -> bool:
+    """Whether a save leaves a membership the primary one of a joint membership
+    (migration 247): the exhibitor's own, with others on it."""
+    if is_joint:
+        if fields.get("is_joint_primary"):
+            raise HTTPException(422, "A membership is their own or somebody else's, not both.")
+        return False
+    sent = fields.get("is_joint_primary")
+    return bool(getattr(row, "is_joint_primary", False)) if sent is None else bool(sent)
+
+
+def require_primary_date(is_primary: bool, is_life: bool, expires_at) -> None:
+    """The primary member gives the date for everybody on the membership, with
+    a club too, which asks a member of their own for none."""
+    if is_primary and not is_life and expires_at is None:
+        raise HTTPException(422, "Give the membership's expiration date, or tick Life. The primary member's covers everybody on it.")
+
+
 async def _require_expiry_for_breed(
     association_id: UUID, expires_at, db: AsyncSession, is_life: bool = False
 ) -> None:
@@ -2494,7 +2625,9 @@ async def _require_expiry_for_breed(
         )
 
 
-async def _member_number(association_id: UUID, member_number: Optional[str], db: AsyncSession) -> Optional[str]:
+async def _member_number(
+    association_id: UUID, member_number: Optional[str], db: AsyncSession, is_joint: bool = False,
+) -> Optional[str]:
     """The number to store on a membership, refused blank where the association
     gives its members one (`membership_terms.numbers_members`). WSCA, MNSPHC and
     the saddle clubs give none, so a membership with them may be saved without
@@ -2505,12 +2638,58 @@ async def _member_number(association_id: UUID, member_number: Optional[str], db:
     association = await db.get(Association, association_id)
     if association is None:
         raise HTTPException(422, "Association not found")
+    if is_joint:
+        raise HTTPException(422, f"Enter the primary member's {association.code} membership number.")
     if numbers_members(association):
         raise HTTPException(422, f"Enter the {association.code} membership ID.")
     return None
 
 
-def _exhibitor_reg_out(reg: ExhibitorRegistration) -> ExhibitorRegistrationOut:
+class MembershipChange(NamedTuple):
+    """What an edit leaves a membership's number, date and joint sides at."""
+
+    member_number: Optional[str]
+    is_joint: bool
+    is_joint_primary: bool
+    is_life: bool
+    expires_at: Optional[date]
+
+    def apply(self, row) -> None:
+        for field, value in self._asdict().items():
+            setattr(row, field, value)
+
+
+async def membership_change(
+    db: AsyncSession, exhibitor_id: UUID, association_id: UUID, row, fields: dict,
+) -> MembershipChange:
+    """The outcome of an edit to a membership on the profile or on a show's
+    copy, refused where it breaks a rule: joint or their own (migration 246),
+    agreed to by the primary member (247), numbered, and dated. Judged against
+    the row as it stands, so each rule sees what the save leaves behind."""
+    is_joint = joint_change(row, fields)
+    is_primary = primary_change(row, fields, is_joint)
+    was_primary = bool(getattr(row, "is_joint_primary", False))
+    switched = is_joint != bool(getattr(row, "is_joint", False)) or is_primary != was_primary
+    if switched:
+        await joint_or_refuse(association_id, is_joint or is_primary, db)
+    number = row.member_number
+    if "member_number" in fields:
+        number = await _member_number(association_id, fields["member_number"], db, is_joint)
+    dates = changed_dates(row, fields)
+    is_life, expires_at = dates or (bool(row.is_life), row.expires_at)
+    if is_joint:
+        # The date is the primary member's, whatever was sent.
+        is_life, expires_at = bool(row.is_life), row.expires_at
+        if switched or member_key(number) != member_key(row.member_number):
+            is_life, expires_at = await require_accepted(db, exhibitor_id, association_id, number)
+    elif dates is not None or switched:
+        require_primary_date(is_primary, is_life, expires_at)
+        await _require_expiry_for_breed(association_id, expires_at, db, is_life)
+    return MembershipChange(number, is_joint, is_primary, is_life, expires_at)
+
+
+def _exhibitor_reg_out(reg: ExhibitorRegistration, people: Optional[dict] = None) -> ExhibitorRegistrationOut:
+    """`people` is `horse_relationships.joint_people`: who else is on each."""
     return ExhibitorRegistrationOut(
         id=reg.id,
         association_id=reg.association_id,
@@ -2525,6 +2704,9 @@ def _exhibitor_reg_out(reg: ExhibitorRegistration) -> ExhibitorRegistrationOut:
         # `show_registration._membership_out` serializes here.
         **card_fields(reg),
         eligibility_name=eligibility_name(reg.association),
+        is_joint=bool(getattr(reg, "is_joint", False)),
+        is_joint_primary=bool(getattr(reg, "is_joint_primary", False)),
+        joint_people=(people or {}).get(reg.association_id, []),
     )
 
 async def _check_exhibitor_access(exhibitor_id: UUID, x_user_id: str, x_user_role: str, db: AsyncSession):
@@ -2550,7 +2732,9 @@ async def list_exhibitor_registrations(
         .options(selectinload(ExhibitorRegistration.association))
         .order_by(ExhibitorRegistration.created_at)
     )
-    return [_exhibitor_reg_out(r) for r in result.scalars().all()]
+    regs = result.scalars().all()
+    people = await joint_people(db, exhibitor_id, regs)
+    return [_exhibitor_reg_out(r, people) for r in regs]
 
 @exhibitors_router.post("/{exhibitor_id}/registrations", response_model=ExhibitorRegistrationOut, status_code=201)
 async def add_exhibitor_registration(
@@ -2563,15 +2747,28 @@ async def add_exhibitor_registration(
 ):
     await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
     is_life, expires_at = new_dates(body.is_life, body.expires_at)
-    await _require_expiry_for_breed(body.association_id, expires_at, db, is_life)
-    membership_type = await resolve_type(db, body.association_id, body.membership_type_id)
+    is_joint = body.is_joint
+    is_primary = primary_change(None, {"is_joint_primary": body.is_joint_primary}, is_joint)
+    await joint_or_refuse(body.association_id, is_joint or is_primary, db)
+    number = await _member_number(body.association_id, body.member_number, db, is_joint)
+    if is_joint:
+        # Theirs to add once the primary member has accepted, with the
+        # holder's date (migration 247).
+        is_life, expires_at = await require_accepted(db, exhibitor_id, body.association_id, number)
+    else:
+        require_primary_date(is_primary, is_life, expires_at)
+        await _require_expiry_for_breed(body.association_id, expires_at, db, is_life)
+    # The type is the primary member's membership's, not theirs.
+    membership_type = None if is_joint else await resolve_type(db, body.association_id, body.membership_type_id)
     card = await resolve_card(db, body.association_id, body.rider_card)
     reg = ExhibitorRegistration(
         exhibitor_id=exhibitor_id,
         association_id=body.association_id,
-        member_number=await _member_number(body.association_id, body.member_number, db),
+        member_number=number,
         expires_at=expires_at,
         is_life=is_life,
+        is_joint=is_joint,
+        is_joint_primary=is_primary,
     )
     set_type(reg, membership_type)
     set_card(reg, card)
@@ -2587,7 +2784,8 @@ async def add_exhibitor_registration(
         .where(ExhibitorRegistration.id == reg.id)
         .options(selectinload(ExhibitorRegistration.association))
     )
-    return _exhibitor_reg_out(result.scalar_one())
+    reg = result.scalar_one()
+    return _exhibitor_reg_out(reg, await joint_people(db, exhibitor_id, [reg]))
 
 @exhibitors_router.patch("/{exhibitor_id}/registrations/{reg_id}", response_model=ExhibitorRegistrationOut)
 async def update_exhibitor_registration(
@@ -2622,17 +2820,20 @@ async def update_exhibitor_registration(
         raise HTTPException(404, "Registration not found")
 
     fields = body.model_dump(exclude_unset=True)
-    if "member_number" in fields:
-        reg.member_number = await _member_number(reg.association_id, fields["member_number"], db)
-    dates = changed_dates(reg, fields)
-    if dates is not None:
-        is_life, expires_at = dates
-        await _require_expiry_for_breed(reg.association_id, expires_at, db, is_life)
-        reg.is_life, reg.expires_at = is_life, expires_at
-    if "membership_type_id" in fields:
+    before = (reg.member_number, reg.is_life, reg.expires_at)
+    was_primary = bool(getattr(reg, "is_joint_primary", False))
+    change = await membership_change(db, exhibitor_id, reg.association_id, reg, fields)
+    is_joint = change.is_joint
+    change.apply(reg)
+    if is_joint:
+        set_type(reg, None)
+    elif "membership_type_id" in fields:
         set_type(reg, await resolve_type(db, reg.association_id, fields["membership_type_id"]))
     if "rider_card" in fields:
         set_card(reg, await resolve_card(db, reg.association_id, body.rider_card))
+    if was_primary and not is_joint and before != (reg.member_number, reg.is_life, reg.expires_at):
+        # A renewal, or a corrected number, is the same for the people on it.
+        await carry_to_members(db, reg, before[0])
 
     await db.commit()
     result = await db.execute(
@@ -2641,7 +2842,8 @@ async def update_exhibitor_registration(
         .options(selectinload(ExhibitorRegistration.association))
         .execution_options(populate_existing=True)
     )
-    return _exhibitor_reg_out(result.scalar_one())
+    reg = result.scalar_one()
+    return _exhibitor_reg_out(reg, await joint_people(db, exhibitor_id, [reg]))
 
 
 @exhibitors_router.delete("/{exhibitor_id}/registrations/{reg_id}", status_code=204)

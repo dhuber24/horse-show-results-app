@@ -205,6 +205,9 @@ def take_memberships(copy, profile_registrations: Iterable) -> None:
             expires_at=reg.expires_at,
             # A life membership (migration 232) stays one at the show.
             is_life=bool(getattr(reg, "is_life", False)),
+            # And a joint one (migration 246) stays joint, on the same number.
+            is_joint=bool(getattr(reg, "is_joint", False)),
+            is_joint_primary=bool(getattr(reg, "is_joint_primary", False)),
         )
         # Carried across so the row serializes before the next read -- a pending
         # object has nothing to lazy-load its association from.

@@ -65,6 +65,7 @@ from cancellations import is_on_roster
 from class_levels import show_level_answers
 from database import get_db
 from dependencies import require_admin_or_show_admin, safe_uuid
+from horse_relationships import OWNER, load_horse_ties, members_of
 from exhibitor_reach import assert_details_shared, hidden_at_show
 from models import (
     Class,
@@ -115,9 +116,11 @@ from registration_profile import (
     ShowExhibitorView,
     add_horse,
     get_or_create_copy,
+    horse_links,
     load_copies_for_show,
     load_copy,
     membership_for,
+    owns_horses,
     take_details,
 )
 from show_associations import asked_of, show_associations
@@ -393,6 +396,8 @@ def _build_check(
     is_life: bool = False,
     membership_type: Optional[str] = None,
     rider_card: Optional[dict] = None,
+    is_joint: bool = False,
+    joint_people: Optional[list] = None,
 ) -> dict:
     """One line on the check-in sheet.
 
@@ -446,6 +451,10 @@ def _build_check(
         "rider_card": rider_card,
         # The association's own name for that card (migration 245).
         "eligibility_name": eligibility_name(association) if rider_card else None,
+        # A joint membership goes by its primary member's number (migration
+        # 246), so the card in the exhibitor's hand names somebody else.
+        "is_joint": is_joint,
+        "joint_people": joint_people or [],
         "verification_id": verification.id if verification else None,
         "verified_value": verification.verified_value if verification else None,
         "verified_by_name": verification.verified_by_name if verification else None,
@@ -570,12 +579,41 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
     # the checks, never one of them.
     levels_by_exhibitor = await show_level_answers(show_id, db)
 
+    # Who owns the horses here, and who is on whose membership (migration 246),
+    # by what each exhibitor gave this show. Shown beside the checks, never one.
+    views = {exhibitor_id: roster.view(exhibitor_id) for exhibitor_id in roster.exhibitors}
+    ties = await load_horse_ties(
+        db,
+        {h.id: h for by_horse in roster.horses.values() for h in by_horse.values()}.values(),
+        [
+            member
+            for exhibitor_id, view in views.items() if not view.hidden
+            for member in members_of(exhibitor_id, roster.exhibitors[exhibitor_id].full_name, view.registrations)
+        ],
+        roster.exhibitors.keys(),
+    )
+
+    def on_membership(exhibitor_id, reg) -> list[dict]:
+        others = ties.joint.others(
+            exhibitor_id, reg.association_id, reg.member_number, bool(getattr(reg, "is_joint", False))
+        )
+        return [{"name": m.name, "is_holder": not m.is_joint} for m in others]
+
+    def tie_at_show(horse, exhibitor_id) -> dict:
+        # The relationship is the one their registration here gives, where they
+        # changed its horses (migration 145).
+        tie = ties.tie(horse, exhibitor_id)
+        copy = roster.copies.get(exhibitor_id)
+        if tie["role"] != OWNER and owns_horses(copy):
+            tie["relationship_to_owner"] = horse_links(copy, {}).get(horse.id) or tie["relationship_to_owner"]
+        return tie
+
     exhibitors_out = []
     for exhibitor_id, exhibitor in roster.exhibitors.items():
         # What the exhibitor gave *this show* -- a phone number or a membership
         # corrected on their registration here is not on their profile, and the
         # desk has to read the one they gave the show (migration 145).
-        view = roster.view(exhibitor_id)
+        view = views[exhibitor_id]
         shared = not view.hidden
         memberships = []
         for reg in sorted(
@@ -598,6 +636,8 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
                 is_life=bool(getattr(reg, "is_life", False)),
                 membership_type=type_label(reg),
                 rider_card=card_at(reg, show.end_date),
+                is_joint=bool(getattr(reg, "is_joint", False)),
+                joint_people=on_membership(exhibitor_id, reg),
             )))
 
         horses_out = []
@@ -644,6 +684,7 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
                 "horse_id": horse.id,
                 "horse_name": horse.name,
                 "barn_name": horse.barn_name,
+                "tie": tie_at_show(horse, exhibitor_id) if shared else None,
                 # The horse's own number, at a show that numbers horses
                 # (migration 161), or this exhibitor's on it at one that
                 # numbers pairs (migration 178); None at one that numbers

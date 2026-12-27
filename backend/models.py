@@ -192,6 +192,11 @@ MEMBERSHIP_CARD_CHECK = (
 
 #: A life membership has no date (migration 232).
 MEMBERSHIP_LIFE_CHECK = "NOT is_life OR expires_at IS NULL"
+# A joint membership is known by its primary member's number (migration 246).
+MEMBERSHIP_JOINT_CHECK = "NOT is_joint OR length(btrim(coalesce(member_number, ''))) > 0"
+# On somebody else's, or their own with others on it (migration 247): not both.
+MEMBERSHIP_PRIMARY_CHECK = "NOT (is_joint AND is_joint_primary)"
+_JOINT_REQUEST_OPEN = "accepted_at IS NULL AND declined_at IS NULL AND withdrawn_at IS NULL"
 
 
 # There is no `ShowType` (migration 236): a show runs under a breed association
@@ -1638,6 +1643,9 @@ class ExhibitorHorse(Base):
     # Here rather than on `horses` because two people may show the same horse
     # and their relationships to its owner are different answers.
     relationship_to_owner = Column(Text, nullable=True)
+    # Owns the horse together with its owner of record (migration 246), as that
+    # owner says. Recorded only: it gives no access (`horse_relationships`).
+    is_co_owner = Column(Boolean, nullable=False, server_default="false", default=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     __table_args__ = (UniqueConstraint("exhibitor_id", "horse_id"),)
@@ -1798,12 +1806,19 @@ class ExhibitorRegistration(Base):
     card_expires_at = Column(Date, nullable=True)
     # A life membership (migration 232): no date, and never lapses.
     is_life = Column(Boolean, nullable=False, server_default="false", default=False)
+    # On somebody else's membership (migration 246): `member_number` is the
+    # primary member's, and ties the two together (`horse_relationships`).
+    is_joint = Column(Boolean, nullable=False, server_default="false", default=False)
+    # The other side of one (migration 247): their own, with others on it.
+    is_joint_primary = Column(Boolean, nullable=False, server_default="false", default=False)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("exhibitor_id", "association_id", name="uq_exhibitor_registrations_exhibitor_association"),
         CheckConstraint(MEMBERSHIP_CARD_CHECK, name="ck_exhibitor_registrations_card"),
         CheckConstraint(MEMBERSHIP_LIFE_CHECK, name="ck_exhibitor_registrations_life"),
+        CheckConstraint(MEMBERSHIP_JOINT_CHECK, name="ck_exhibitor_registrations_joint"),
+        CheckConstraint(MEMBERSHIP_PRIMARY_CHECK, name="ck_exhibitor_registrations_joint_primary"),
     )
 
     exhibitor = relationship("Exhibitor", back_populates="registrations")
@@ -1812,6 +1827,57 @@ class ExhibitorRegistration(Base):
     # association: an unloaded relationship in an async request is a
     # MissingGreenlet rather than a slow query.
     membership_type = relationship("AssociationCard", foreign_keys=[membership_type_id], lazy="selectin")
+    card = relationship("AssociationCard", foreign_keys=[card_id], lazy="selectin")
+
+
+class JointMembershipRequest(Base):
+    """Somebody asks the primary member of a membership to be put on it
+    (migration 247, `joint_requests.py`).
+
+    Addressed to the number: whoever has it as their own with the association
+    answers, signed in. Accepting writes the asker's joint membership, with the
+    rider card kept here until then, and marks the holder's as a joint one.
+    """
+    __tablename__ = "joint_membership_requests"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
+    requester_exhibitor_id = Column(
+        UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="CASCADE"), nullable=False
+    )
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), nullable=False)
+    # As typed, and as `horse_relationships.member_key` compares it.
+    member_number = Column(Text, nullable=False)
+    member_key = Column(Text, nullable=False)
+    card_id = Column(
+        UUID(as_uuid=True), ForeignKey("association_cards.id", ondelete="SET NULL"), nullable=True
+    )
+    card_name = Column(Text, nullable=True)
+    card_expires_at = Column(Date, nullable=True)
+    # NULL: no mail set up (a laptop); False: tried and failed.
+    email_sent = Column(Boolean, nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+    accepted_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    declined_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    withdrawn_at = Column(TIMESTAMP(timezone=True), nullable=True)
+    answered_by_exhibitor_id = Column(
+        UUID(as_uuid=True), ForeignKey("exhibitors.id", ondelete="SET NULL"), nullable=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("member_key ~ '^[0-9A-Z]+$'", name="ck_joint_membership_requests_key"),
+        Index(
+            "uq_joint_membership_requests_open",
+            "requester_exhibitor_id",
+            "association_id",
+            unique=True,
+            postgresql_where=text(_JOINT_REQUEST_OPEN),
+        ),
+        Index("ix_joint_membership_requests_number", "association_id", "member_key"),
+        Index("ix_joint_membership_requests_answered_by", "answered_by_exhibitor_id"),
+    )
+
+    requester = relationship("Exhibitor", foreign_keys=[requester_exhibitor_id])
+    association = relationship("Association")
     card = relationship("AssociationCard", foreign_keys=[card_id], lazy="selectin")
 
 
@@ -3903,12 +3969,16 @@ class ShowRegistrationMembership(Base):
     card_name = Column(Text, nullable=True)
     card_expires_at = Column(Date, nullable=True)
     is_life = Column(Boolean, nullable=False, server_default="false", default=False)
+    is_joint = Column(Boolean, nullable=False, server_default="false", default=False)
+    is_joint_primary = Column(Boolean, nullable=False, server_default="false", default=False)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
         UniqueConstraint("registration_id", "association_id"),
         CheckConstraint(MEMBERSHIP_CARD_CHECK, name="ck_show_registration_memberships_card"),
         CheckConstraint(MEMBERSHIP_LIFE_CHECK, name="ck_show_registration_memberships_life"),
+        CheckConstraint(MEMBERSHIP_JOINT_CHECK, name="ck_show_registration_memberships_joint"),
+        CheckConstraint(MEMBERSHIP_PRIMARY_CHECK, name="ck_show_registration_memberships_joint_primary"),
     )
 
     registration = relationship("ShowRegistrationProfile", back_populates="memberships")

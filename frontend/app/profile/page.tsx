@@ -8,11 +8,18 @@ import ProfileTabs from './ProfileTabs';
 export default async function ProfilePage({
   searchParams,
 }: {
-  searchParams: Promise<{ tab?: string }>;
+  searchParams: Promise<{ tab?: string; request?: string }>;
 }) {
-  const { tab } = await searchParams;
+  const { tab, request } = await searchParams;
   const session = await auth();
-  if (!session?.user) redirect('/login');
+  if (!session?.user) {
+    // An emailed link to a tab, such as a joint membership request's
+    // (migration 247), comes back to it after signing in.
+    const query = new URLSearchParams();
+    if (tab) query.set('tab', tab);
+    if (request) query.set('request', request);
+    redirect(query.size ? `/login?next=${encodeURIComponent(`/profile?${query}`)}` : '/login');
+  }
 
   const role = (session.user as any).role;
 

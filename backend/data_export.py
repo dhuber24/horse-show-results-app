@@ -99,6 +99,7 @@ BASE_FIELDS = [
     _field("gate_no_show", "No-show at the gate", "entry"),
     _field("entry_division", "Entered as (division)", "entry"),
     _field("relationship_to_owner", "Relationship to owner", "entry"),
+    _field("owner_or_rider", "Owner, co-owner or rider", "entry"),
     _field("exhibitor_name", "Exhibitor", "exhibitor", default=True),
     _field("exhibitor_id", "GaitDesk exhibitor ID", "exhibitor", default=True),
     _field("birth_year", "Birth year", "exhibitor"),
@@ -116,6 +117,7 @@ BASE_FIELDS = [
     _field("breed", "Breed", "horse"),
     _field("color", "Color", "horse"),
     _field("owner", "Owner", "horse"),
+    _field("co_owners", "Co-owners", "horse"),
     _field("trainer", "Trainer", "horse"),
 ]
 
@@ -159,6 +161,12 @@ def _member_expires_key(code: str) -> str:
 def _member_type_key(code: str) -> str:
     """What type of base membership it is (migration 233): Individual, Youth."""
     return f"member_type:{code}"
+
+
+def _member_joint_key(code: str) -> str:
+    """Whether they are on somebody else's membership (migration 246), so the
+    number beside it is the primary member's."""
+    return f"member_joint:{code}"
 
 
 def _member_card_key(code: str) -> str:
@@ -235,6 +243,7 @@ def fields_for(record: dict) -> list[dict]:
     member_held: set = set()
     expiry_held: set = set()
     type_held: set = set()
+    joint_held: set = set()
     card_held: set = set()
     card_expiry_held: set = set()
     levels_held: set = set()
@@ -246,6 +255,8 @@ def fields_for(record: dict) -> list[dict]:
                 expiry_held.add(association_id)
             if membership.get("type"):
                 type_held.add(association_id)
+            if membership.get("is_joint") or membership.get("is_joint_primary"):
+                joint_held.add(association_id)
             card = membership.get("card")
             if card:
                 card_held.add(association_id)
@@ -282,6 +293,14 @@ def fields_for(record: dict) -> list[dict]:
                 f"{code} membership type",
                 "memberships",
                 default=body["id"] in type_held,
+            )
+        )
+        member_fields.append(
+            _field(
+                _member_joint_key(code),
+                f"{code} joint membership",
+                "memberships",
+                default=body["id"] in joint_held,
             )
         )
         member_fields.append(
@@ -336,6 +355,15 @@ def fields_for(record: dict) -> list[dict]:
     return out
 
 
+def _owner_or_rider(entry: dict, horse: dict) -> Optional[str]:
+    """How the exhibitor stands to the horse they entered (migration 246)."""
+    if not horse or not entry["exhibitor_id"]:
+        return None
+    if entry["exhibitor_id"] == horse.get("owner_id"):
+        return "Owner"
+    return "Co-owner" if entry["exhibitor_id"] in (horse.get("co_owner_ids") or ()) else "Rider"
+
+
 def _entry_cells(record: dict, entry: dict, bodies: list[dict]) -> dict:
     """Everything about one class entry: the show, the class, the person, the
     horse. Shared by both row kinds so a placing and its entry cannot describe
@@ -374,6 +402,7 @@ def _entry_cells(record: dict, entry: dict, bodies: list[dict]) -> dict:
         "gate_no_show": entry_extra.get("gate_no_show"),
         "entry_division": entry["division_label"],
         "relationship_to_owner": entry["relationship_to_owner"],
+        "owner_or_rider": _owner_or_rider(entry, horse),
         "exhibitor_name": entry["exhibitor_name"],
         "exhibitor_id": str(entry["exhibitor_id"]) if entry["exhibitor_id"] else None,
         "birth_year": dob.year if dob else None,
@@ -391,6 +420,7 @@ def _entry_cells(record: dict, entry: dict, bodies: list[dict]) -> dict:
         "breed": horse.get("breed"),
         "color": horse.get("color"),
         "owner": horse.get("owner"),
+        "co_owners": "; ".join(horse.get("co_owners") or []) or None,
         "trainer": horse.get("trainer"),
         **_team_cells(entry),
     }
@@ -407,6 +437,10 @@ def _entry_cells(record: dict, entry: dict, bodies: list[dict]) -> dict:
             "Life" if membership.get("is_life") else membership.get("expires_at")
         )
         cells[_member_type_key(body["code"])] = membership.get("type")
+        cells[_member_joint_key(body["code"])] = (
+            "Joint member" if membership.get("is_joint")
+            else "Primary member" if membership.get("is_joint_primary") else None
+        )
         card = membership.get("card") or {}
         cells[_member_card_key(body["code"])] = card.get("name")
         cells[_member_card_expires_key(body["code"])] = "Life" if card.get("is_life") else card.get("ends_on")

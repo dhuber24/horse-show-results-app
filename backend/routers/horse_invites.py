@@ -47,6 +47,7 @@ from horse_invites import (
     token_hash,
 )
 from mailer import public_app_url, send_email
+from horse_relationships import forget_owner_ties
 from models import Exhibitor, ExhibitorHorse, Horse, HorseAccessRequest, HorseInvite, User
 from routers.horse_access import _ensure_profile_link
 
@@ -504,6 +505,7 @@ async def _answer(
     if invite.kind == TRANSFER:
         # The former owner keeps the horse on their profile, as a sale always
         # has (`horse_access._apply_decision`); they stop being its owner.
+        await forget_owner_ties(db, horse.id)
         horse.owner_exhibitor_id = exhibitor.id
     await _ensure_profile_link(exhibitor.id, horse.id, db)
     invite.accepted_at = now

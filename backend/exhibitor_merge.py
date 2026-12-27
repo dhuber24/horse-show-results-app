@@ -52,6 +52,7 @@ from models import (
     Association,
     Horse,
     HorseAccessRequest,
+    JointMembershipRequest,
     Show,
     ShowContactMessage,
     ShowEntry,
@@ -459,6 +460,9 @@ def _membership_text(row, association=None) -> str:
     """A membership in one line, for the office to choose between two. What the
     rider holds on it goes by the association's own name (migration 245)."""
     parts = [(row.member_number or "").strip() or "no number"]
+    if getattr(row, "is_joint", False):
+        # The number is somebody else's (migration 246).
+        parts.append("joint membership")
     kind = type_label(row)
     if kind:
         parts.append(kind)
@@ -512,10 +516,14 @@ def fill_membership(row, other) -> None:
     its number, date and type, its rider card, and the date of the same card
     held without one."""
     if _blank(row.member_number):
-        row.member_number = other.member_number
+        # Whose number it is goes with it (migration 246).
+        row.member_number, row.is_joint = other.member_number, bool(getattr(other, "is_joint", False))
+    if getattr(other, "is_joint_primary", False) and not getattr(row, "is_joint", False):
+        # People are on it (migration 247), whichever record said so.
+        row.is_joint_primary = True
     if _expiry(row) is None:
         row.expires_at, row.is_life = other.expires_at, bool(getattr(other, "is_life", False))
-    if type_label(row) is None and type_label(other) is not None:
+    if type_label(row) is None and type_label(other) is not None and not getattr(row, "is_joint", False):
         set_type(row, other.membership_type)
     if card_label(row) is None:
         copy_card(row, other)
@@ -537,6 +545,12 @@ def membership_choice(keep_row, remove_row) -> Optional[str]:
     if _blank(kept_number) and not _blank(other_number):
         return OTHER
     if not _blank(kept_number) and not _blank(other_number) and not _same("member_number", kept_number, other_number):
+        return "conflict"
+    # One says the number is theirs and the other that it is somebody else's
+    # they are joined to (migration 246).
+    if not _blank(kept_number) and not _blank(other_number) and (
+        bool(getattr(keep_row, "is_joint", False)) != bool(getattr(remove_row, "is_joint", False))
+    ):
         return "conflict"
     if kept_expiry is None:
         return OTHER if other_expiry is not None else None
@@ -608,6 +622,55 @@ def unanswered(conflicts: list[dict], choices: Mapping[str, str]) -> list[dict]:
 
 
 # ── Doing it ──────────────────────────────────────────────────────────────────
+
+
+async def _keep_co_ownership(db: AsyncSession, keep_id: UUID, remove_id: UUID) -> None:
+    """Where both records ride one horse, the link that stands takes what only
+    the other said: that they co-own it, and how they are related to its owner
+    (migration 246)."""
+    rows = await db.execute(
+        select(ExhibitorHorse).where(ExhibitorHorse.exhibitor_id.in_([keep_id, remove_id]))
+    )
+    links = list(rows.scalars().all())
+    kept = {link.horse_id: link for link in links if link.exhibitor_id == keep_id}
+    for link in links:
+        stands = kept.get(link.horse_id)
+        if link.exhibitor_id != remove_id or stands is None:
+            continue
+        stands.is_co_owner = bool(stands.is_co_owner or link.is_co_owner)
+        stands.relationship_to_owner = stands.relationship_to_owner or link.relationship_to_owner
+    await db.flush()
+
+
+async def _move_joint_requests(db: AsyncSession, keep_id: UUID, remove_id: UUID) -> None:
+    """Joint membership requests (migration 247) follow the person, asked or
+    answered. A record has one open per association, so where both have one the
+    kept record's stands and the other is withdrawn."""
+    open_ones = (
+        JointMembershipRequest.accepted_at.is_(None)
+        & JointMembershipRequest.declined_at.is_(None)
+        & JointMembershipRequest.withdrawn_at.is_(None)
+    )
+    kept = select(JointMembershipRequest.association_id).where(
+        JointMembershipRequest.requester_exhibitor_id == keep_id, open_ones
+    )
+    await db.execute(
+        update(JointMembershipRequest)
+        .where(
+            JointMembershipRequest.requester_exhibitor_id == remove_id,
+            open_ones,
+            JointMembershipRequest.association_id.in_(kept),
+        )
+        .values(withdrawn_at=func.now())
+        .execution_options(synchronize_session=False)
+    )
+    for column in (JointMembershipRequest.requester_exhibitor_id, JointMembershipRequest.answered_by_exhibitor_id):
+        await db.execute(
+            update(JointMembershipRequest)
+            .where(column == remove_id)
+            .values({column.key: keep_id})
+            .execution_options(synchronize_session=False)
+        )
 
 
 async def _move_unique_children(
@@ -996,10 +1059,13 @@ async def merge_exhibitors(
             .execution_options(synchronize_session=False)
         )
 
+    await _move_joint_requests(db, keep.id, remove.id)
+
     duplicates = 0
     duplicates += await _fold_pair_numbers(db, keep.id, remove.id)
     duplicates += await _fold_team_seats(db, keep.id, remove.id)
     duplicates += await _fold_stall_groups(db, keep.id, remove.id)
+    await _keep_co_ownership(db, keep.id, remove.id)
     duplicates += await _move_unique_children(db, ExhibitorHorse, ("horse_id",), keep.id, remove.id)
     # A membership both records hold for one association: the kept one stands,
     # unless it is blank where the other is not, or the office picked the other

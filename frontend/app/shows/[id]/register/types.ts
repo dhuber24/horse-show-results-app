@@ -8,6 +8,7 @@
  * types is the kind of pair that drifts.
  */
 
+import type { HorseTie } from '@/lib/horse-relationships';
 import type { TeamMember } from '@/lib/teams';
 import type { Bill } from '@/lib/my-shows';
 import type { Registration } from '@/components/ExhibitorRegistrations';
@@ -149,6 +150,8 @@ export type PreviewHorse = {
   /** Who owns it, when that is not the exhibitor — names the person the
    *  relationship is being asked about. */
   owner_name?: string | null;
+  /** Whether they own it, co-own it or ride it, and with whom (migration 246). */
+  tie?: HorseTie;
   /** How many classes at this show it is entered in. Taking it off the
    *  registration while it is down the card would leave entries on a horse the
    *  exhibitor can no longer pick, so the control says so and the endpoint

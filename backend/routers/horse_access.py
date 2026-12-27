@@ -48,6 +48,7 @@ from sqlalchemy.orm import selectinload
 from database import get_db
 from dependencies import require_api_key, require_authenticated, safe_uuid
 from mailer import public_app_url, send_email
+from horse_relationships import forget_owner_ties
 from models import Exhibitor, ExhibitorHorse, Horse, HorseAccessRequest, User
 
 router = APIRouter(prefix="/horse-access-requests", tags=["Horse Access Requests"])
@@ -535,6 +536,7 @@ async def _apply_decision(
         # The former owner keeps whatever profile access they already had — a
         # sale shouldn't erase the horse from the seller's record mid-show — but
         # they stop being the owner of record.
+        await forget_owner_ties(db, horse.id)
         horse.owner_exhibitor_id = request.approver_exhibitor_id
         await _ensure_profile_link(request.approver_exhibitor_id, horse.id, db)
 

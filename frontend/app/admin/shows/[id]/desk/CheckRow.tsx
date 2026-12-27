@@ -1,5 +1,6 @@
 'use client';
 
+import { deskJointText, type JointPerson } from '@/lib/horse-relationships';
 import { eligibilityName } from '@/lib/membership-cards';
 import { rowFrame, ToDo } from './NeedsAction';
 
@@ -48,6 +49,10 @@ export interface VerificationCheck {
   eligibility_name?: string | null;
   /** A life membership (migration 232): no date, and never lapsed. */
   is_life?: boolean;
+  /** On somebody else's membership (migration 246), whose number and card this
+   *  is, and the people at this show on the same one. */
+  is_joint?: boolean;
+  joint_people?: JointPerson[];
   verification_id: string | null;
   verified_value: string | null;
   verified_by_name: string | null;
@@ -120,6 +125,7 @@ export default function CheckRow({
 }) {
   const pill = STATUS_PILL[check.status];
   const card = check.rider_card;
+  const joint = deskJointText(check);
   const canVerify = check.status !== 'not_on_file';
   // Everything short of verified is in the outstanding count, so everything
   // short of verified is outlined: the badge and the red boxes agree.
@@ -193,6 +199,10 @@ export default function CheckRow({
           <p className="text-xs mt-0.5" style={{ color: 'var(--muted)' }}>
             No membership expiry on file — standing unknown.
           </p>
+        )}
+
+        {joint && (
+          <p className="text-xs mt-0.5" style={{ color: 'var(--foreground)' }}>{joint}</p>
         )}
 
         {/* The rider card, with its own date (migration 233): it can end while

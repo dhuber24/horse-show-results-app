@@ -6,6 +6,8 @@ import BreedCheckboxGroup from '@/components/BreedCheckboxGroup';
 import { registrableAssociations, registrationsWithoutBreed } from '@/lib/breed-associations';
 import TrainerSelect from '@/components/TrainerSelect';
 import RiderInvites from './RiderInvites';
+import RiderTie, { type HorseRider } from './RiderTie';
+import { listNames } from '@/lib/horse-relationships';
 import LevelsGrid from '@/components/LevelsGrid';
 import AssociationSelect, { AssociationTypeBadge, AssociationType } from '@/components/AssociationSelect';
 import HorseDocuments, {
@@ -19,7 +21,7 @@ interface HorseColor { id: string; name: string; }
 interface HorsePattern { id: string; name: string; }
 interface Association { id: string; code: string; name: string; association_type: AssociationType; }
 interface Registration { id: string; association_id: string; association_code: string; association_name: string; association_type: AssociationType; registration_number: string; registration_type?: string | null; }
-interface Rider { exhibitor_id: string; full_name: string; }
+type Rider = HorseRider;
 
 interface Horse {
   id: string;
@@ -337,7 +339,11 @@ export default function EditMyHorseForm({
     return [{ exhibitor_id: horse.owner_exhibitor_id, full_name: horse.owner_exhibitor_name }, ...riders];
   })();
 
-  const ownerLabel = horse.owner_exhibitor_name || horse.owner_name;
+  // With everybody who owns it together with them (migration 246).
+  const ownerLabel = listNames([
+    ...[horse.owner_exhibitor_name || horse.owner_name || ''].filter(Boolean),
+    ...riders.filter((r) => r.is_co_owner).map((r) => r.full_name),
+  ]) || null;
 
   const saveRow = (origin: SaveOrigin) => (
     <div className="space-y-2">
@@ -509,25 +515,38 @@ export default function EditMyHorseForm({
               {displayRiders.map((r) => {
                 const isOwnerRow = horse.owner_exhibitor_id && r.exhibitor_id === horse.owner_exhibitor_id;
                 return (
-                  <li key={r.exhibitor_id} className="flex items-center justify-between p-3 rounded border text-sm" style={{ ...ROW_STYLE, color: 'var(--foreground)' }}>
-                    <span>{r.full_name}</span>
-                    <div className="flex items-center gap-2">
-                      {isOwnerRow && (
-                        <span className="text-xs px-1.5 py-0.5 rounded" style={OWNER_BADGE}>Owner</span>
-                      )}
-                      {isOwner && !isOwnerRow && (
-                        <>
-                          <button onClick={() => setConfirmRemoveRiderId(r.exhibitor_id)} className="text-xs text-red-600 hover:text-red-800">Remove</button>
-                          {confirmRemoveRiderId === r.exhibitor_id && (
-                            <span className="flex items-center gap-1">
-                              <span className="text-xs" style={{ color: 'var(--foreground)' }}>Remove {r.full_name}?</span>
-                              <button onClick={() => { handleRemoveRider(r.exhibitor_id); setConfirmRemoveRiderId(null); }} className="text-xs text-red-700 font-semibold hover:text-red-900">Yes</button>
-                              <button onClick={() => setConfirmRemoveRiderId(null)} className="text-xs" style={{ color: 'var(--muted)' }}>Cancel</button>
-                            </span>
-                          )}
-                        </>
-                      )}
+                  <li key={r.exhibitor_id} className="p-3 rounded border text-sm space-y-2" style={{ ...ROW_STYLE, color: 'var(--foreground)' }}>
+                    <div className="flex items-center justify-between gap-2">
+                      <span>{r.full_name}</span>
+                      <div className="flex items-center gap-2">
+                        {isOwnerRow && (
+                          <span className="text-xs px-1.5 py-0.5 rounded" style={OWNER_BADGE}>Owner</span>
+                        )}
+                        {r.is_co_owner && !isOwnerRow && (
+                          <span className="text-xs px-1.5 py-0.5 rounded" style={OWNER_BADGE}>Co-owner</span>
+                        )}
+                        {isOwner && !isOwnerRow && (
+                          <>
+                            <button onClick={() => setConfirmRemoveRiderId(r.exhibitor_id)} className="text-xs text-red-600 hover:text-red-800">Remove</button>
+                            {confirmRemoveRiderId === r.exhibitor_id && (
+                              <span className="flex items-center gap-1">
+                                <span className="text-xs" style={{ color: 'var(--foreground)' }}>Remove {r.full_name}?</span>
+                                <button onClick={() => { handleRemoveRider(r.exhibitor_id); setConfirmRemoveRiderId(null); }} className="text-xs text-red-700 font-semibold hover:text-red-900">Yes</button>
+                                <button onClick={() => setConfirmRemoveRiderId(null)} className="text-xs" style={{ color: 'var(--muted)' }}>Cancel</button>
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
                     </div>
+                    {!isOwnerRow && (
+                      <RiderTie
+                        horseId={horse.id}
+                        rider={r}
+                        editable={isOwner}
+                        onSaved={(saved) => setRiders((prev) => prev.map((x) => (x.exhibitor_id === saved.exhibitor_id ? saved : x)))}
+                      />
+                    )}
                   </li>
                 );
               })}

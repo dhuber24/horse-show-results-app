@@ -162,11 +162,21 @@ from models import (
     ShowRegistrationMembership,
 )
 from routers.futurities import load_billable_futurities, missing_horse_details
-from routers.people import _exhibitor_reg_out, _member_number, _require_expiry_for_breed
+from horse_relationships import joint_people, load_horse_ties, members_of
+from joint_requests import require_accepted
+from routers.people import (
+    _exhibitor_reg_out,
+    _member_number,
+    _require_expiry_for_breed,
+    joint_or_refuse,
+    membership_change,
+    primary_change,
+    require_primary_date,
+)
 from routers.horse_documents import health_by_horse
 from division_ages import age_breach, age_reason
 from membership_cards import resolve_card, resolve_type, set_card, set_type
-from membership_terms import changed_dates, new_dates
+from membership_terms import new_dates
 from division_requirements import (
     RELATIONSHIP_OPTIONS,
     entry_issues,
@@ -1320,7 +1330,7 @@ async def _membership_out(show_id: UUID, exhibitor_id: UUID, association_id: UUI
         if row.association_id == association_id:
             # Same shape as the profile's own membership rows, so the one editor
             # component serves both screens.
-            return _exhibitor_reg_out(row)
+            return _exhibitor_reg_out(row, await joint_people(db, exhibitor_id, [row]))
     raise HTTPException(404, "Membership not found")
 
 
@@ -1359,8 +1369,16 @@ async def add_registration_membership(
     if await db.get(Association, body.association_id) is None:
         raise HTTPException(422, "Association not found")
     is_life, expires_at = new_dates(body.is_life, body.expires_at)
-    await _require_expiry_for_breed(body.association_id, expires_at, db, is_life)
-    membership_type = await resolve_type(db, body.association_id, body.membership_type_id)
+    is_joint = body.is_joint
+    is_primary = primary_change(None, {"is_joint_primary": body.is_joint_primary}, is_joint)
+    await joint_or_refuse(body.association_id, is_joint or is_primary, db)
+    number = await _member_number(body.association_id, body.member_number, db, is_joint)
+    if is_joint:
+        is_life, expires_at = await require_accepted(db, exhibitor.id, body.association_id, number)
+    else:
+        require_primary_date(is_primary, is_life, expires_at)
+        await _require_expiry_for_breed(body.association_id, expires_at, db, is_life)
+    membership_type = None if is_joint else await resolve_type(db, body.association_id, body.membership_type_id)
     card = await resolve_card(db, body.association_id, body.rider_card)
 
     copy = await get_or_create_copy(show.id, exhibitor.id, db)
@@ -1372,9 +1390,11 @@ async def add_registration_membership(
     row = ShowRegistrationMembership(
         id=uuid.uuid4(),
         association_id=body.association_id,
-        member_number=await _member_number(body.association_id, body.member_number, db),
+        member_number=number,
         expires_at=expires_at,
         is_life=is_life,
+        is_joint=is_joint,
+        is_joint_primary=is_primary,
     )
     set_type(row, membership_type)
     set_card(row, card)
@@ -1408,8 +1428,6 @@ async def update_registration_membership(
     type_sent = "membership_type_id" in fields
     if type_sent:
         membership_type = await resolve_type(db, association_id, fields["membership_type_id"])
-    if "member_number" in fields:
-        number = await _member_number(association_id, fields["member_number"], db)
     if "rider_card" in fields:
         card = await resolve_card(db, association_id, body.rider_card)
 
@@ -1418,16 +1436,12 @@ async def update_registration_membership(
     row = next((m for m in copy.memberships if m.association_id == association_id), None)
     if row is None:
         raise HTTPException(404, "Membership not found")
-    # The date and Life (migration 232) are judged against the row as it
-    # stands, so the breed rule sees what the save leaves behind.
-    dates = changed_dates(row, fields)
-    if dates is not None:
-        await _require_expiry_for_breed(association_id, dates[1], db, dates[0])
-    if "member_number" in fields:
-        row.member_number = number
-    if dates is not None:
-        row.is_life, row.expires_at = dates
-    if type_sent:
+    # On the profile's own terms, a joint membership's agreement included.
+    change = await membership_change(db, exhibitor.id, association_id, row, fields)
+    change.apply(row)
+    if change.is_joint:
+        set_type(row, None)
+    elif type_sent:
         set_type(row, membership_type)
     if "rider_card" in fields:
         set_card(row, card)
@@ -1900,6 +1914,13 @@ async def preview_registration(
         for row in reg_rows.scalars().all():
             registrations_by_horse.setdefault(row.horse_id, []).append(row)
 
+    # Who else owns each horse, and whose membership each person is on
+    # (migration 246), going by the memberships on this registration.
+    horse_ties = await load_horse_ties(
+        db, horses, members_of(exhibitor.id, exhibitor.full_name, view.registrations), [exhibitor.id],
+    )
+    on_membership = await joint_people(db, exhibitor.id, view.registrations)
+
     # Profile horses this registration no longer lists, so the horses step can
     # offer them back. Empty while the step follows the profile, when every one
     # of them is already listed.
@@ -2026,7 +2047,7 @@ async def preview_registration(
         # memberships step is changed here. Sent with the preview rather than
         # fetched separately because both halves are already loaded, and the
         # membership row on the checklist above is built from these same rows.
-        "registrations": [_exhibitor_reg_out(r) for r in (view.registrations or [])],
+        "registrations": [_exhibitor_reg_out(r, on_membership) for r in (view.registrations or [])],
         # Whether cancelling is still the exhibitor's to do, and by when.
         "cancellation": cancellation_window(
             show.status, show.start_date, await self_cancel_days_before(show, db)
@@ -2181,6 +2202,10 @@ async def preview_registration(
                 # than from an answer somebody typed. The screen states it
                 # instead of offering a picker.
                 "owns_horse": owns_horse(h, exhibitor.id),
+                # Whether they own it, co-own it or ride it, with whom, and the
+                # associations they are on the owner's membership with
+                # (migration 246). Said on the screen, asked of nobody.
+                "tie": horse_ties.tie(h, exhibitor.id),
                 # How many classes at *this* show it is entered in. Removing a
                 # horse from the registration is refused while it is down the
                 # card, so the control says what it would cost rather than

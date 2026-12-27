@@ -458,3 +458,13 @@ def test_judge_name_without_a_judge_is_none():
     from routers.show_reports import judge_name
 
     assert judge_name(None) is None
+
+
+def test_a_joint_membership_number_is_marked_as_one():
+    """Migration 246: the number is the primary member's, so the sheet says so
+    beside the exhibitor's name. It is on file, so it is not missing."""
+    [row] = build_report("compliance", a_record(
+        exhibitors=[a_person(member_number="M-900", member_is_joint=True, member_expires_at=None)]
+    ))["rows"]
+    assert row["member_number"] == "M-900 (joint)"
+    assert "membership number" not in row["missing"]

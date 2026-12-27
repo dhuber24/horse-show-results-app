@@ -2,9 +2,14 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { TapOrClick, useTapOrClick } from '@/components/LayoutMode';
+import JointRequestAction from '@/components/JointRequestAction';
+import JointRequests from '@/components/JointRequests';
 import MembershipFields, { type MembershipDraft } from '@/components/MembershipFields';
 import RiderCard from '@/components/RiderCard';
 import RiderCardFields from '@/components/RiderCardFields';
+import { useProfileSubject } from '@/app/profile/profile-subject';
+import { jointText, type JointPerson } from '@/lib/horse-relationships';
+import { sendJointRequest } from '@/lib/joint-requests';
 import {
   BLANK_CARD,
   cardBody,
@@ -67,6 +72,12 @@ export interface Registration {
   eligibility_name?: string | null;
   /** A life membership (migration 232): no date, and never lapses. */
   is_life?: boolean;
+  /** On somebody else's membership (migration 246), whose number this is, and
+   *  the other people on it that GaitDesk knows of. */
+  is_joint?: boolean;
+  /** Theirs, with others on it (migration 247). */
+  is_joint_primary?: boolean;
+  joint_people?: JointPerson[];
 }
 interface Certificate {
   id: string;
@@ -113,7 +124,7 @@ interface NewMembership extends MembershipDraft {
 
 const BLANK_NEW: NewMembership = {
   association_id: '', member_number: '', membership_type_id: '', expires_at: '', is_life: false,
-  card: BLANK_CARD,
+  is_joint: false, is_joint_primary: false, card: BLANK_CARD,
 };
 
 type CertStatus = 'expired' | 'soon' | 'valid' | 'undated';
@@ -184,6 +195,8 @@ export default function ExhibitorRegistrations({
   showCertificates = true,
 }: Props) {
   const regsUrl = registrationsUrl ?? `/api/exhibitors/${exhibitorId}/registrations`;
+  const subject = useProfileSubject();
+  const [requestsKey, setRequestsKey] = useState(0);
   const [regs, setRegs] = useState<Registration[]>(initialRegistrations ?? []);
   const [associations, setAssociations] = useState<Association[]>([]);
   const [newReg, setNewReg] = useState<NewMembership>(BLANK_NEW);
@@ -338,9 +351,11 @@ export default function ExhibitorRegistrations({
       setAddError(`Enter your ${selectedAssociation.code} membership ID.`);
       return;
     }
-    if (expiryRequired && !newReg.expires_at && !newReg.is_life) {
+    if ((expiryRequired || newReg.is_joint_primary) && !newReg.expires_at && !newReg.is_life && !newReg.is_joint) {
       setAddError(
-        `Give your ${selectedAssociation.code} membership’s expiry date. It has to be current on the day of the show. If it is for life, tick Life.`,
+        newReg.is_joint_primary
+          ? `Give your ${selectedAssociation.code} membership’s expiration date. As the primary member, yours covers everybody on it. If it is for life, tick Life.`
+          : `Give your ${selectedAssociation.code} membership’s expiry date. It has to be current on the day of the show. If it is for life, tick Life.`,
       );
       return;
     }
@@ -359,6 +374,8 @@ export default function ExhibitorRegistrations({
         member_number: newReg.member_number.trim() || null,
         expires_at: newReg.is_life ? null : newReg.expires_at || null,
         is_life: newReg.is_life,
+        is_joint: newReg.is_joint,
+        is_joint_primary: newReg.is_joint_primary,
         membership_type_id: newReg.membership_type_id || null,
         rider_card: cardBody(newReg.card, picked, newReg.is_life),
       }),
@@ -373,6 +390,49 @@ export default function ExhibitorRegistrations({
       const err = await res.json().catch(() => ({}));
       setAddError(typeof err.detail === 'string' ? err.detail : 'Failed to save the membership.');
     }
+  };
+
+  /** Ask the primary member, in place of a save (migration 247). The rider card
+   *  goes with the request, and on the membership once they accept. */
+  const handleRequestNew = async () => {
+    if (!selectedAssociation) return;
+    if (isDateAlone(newReg.card)) {
+      setAddError(`Say which ${eligibilityName(selectedAssociation)} that date is for.`);
+      return;
+    }
+    const picked = selectedCards.find((card) => card.id === newReg.card.card_id);
+    setSaving(true);
+    setAddError(null);
+    const problem = await sendJointRequest(exhibitorId, {
+      association_id: newReg.association_id,
+      member_number: newReg.member_number.trim(),
+      rider_card: cardBody(newReg.card, picked, false),
+    });
+    setSaving(false);
+    if (problem) {
+      setAddError(problem);
+      return;
+    }
+    closeAdd();
+    setRequestsKey((n) => n + 1);
+  };
+
+  const handleRequestChange = async (reg: Registration) => {
+    setSavingTermsFor(reg.id);
+    setTermsError(null);
+    const problem = await sendJointRequest(exhibitorId, {
+      association_id: reg.association_id,
+      member_number: termsDraft.member_number.trim(),
+      rider_card: null,
+    });
+    setSavingTermsFor(null);
+    if (problem) {
+      setTermsError(problem);
+      return;
+    }
+    // The membership stands as it is until they accept.
+    setTermsEditFor(null);
+    setRequestsKey((n) => n + 1);
   };
 
   const handleDeleteReg = async (regId: string) => {
@@ -412,6 +472,8 @@ export default function ExhibitorRegistrations({
       member_number: reg.member_number ?? '',
       expires_at: reg.expires_at ?? '',
       is_life: !!reg.is_life,
+      is_joint: !!reg.is_joint,
+      is_joint_primary: !!reg.is_joint_primary,
     });
     setTermsEditFor(reg.id);
     setTermsError(null);
@@ -422,7 +484,7 @@ export default function ExhibitorRegistrations({
       setTermsError(`Enter the ${reg.association_code} membership ID.`);
       return;
     }
-    if (isBreed(reg) && !termsDraft.expires_at && !termsDraft.is_life) {
+    if ((isBreed(reg) || termsDraft.is_joint_primary) && !termsDraft.expires_at && !termsDraft.is_life && !termsDraft.is_joint) {
       setTermsError(`Give the ${reg.association_code} membership’s expiry date.`);
       return;
     }
@@ -433,6 +495,8 @@ export default function ExhibitorRegistrations({
       {
         membership_type_id: termsDraft.membership_type_id || null,
         member_number: termsDraft.member_number.trim() || null,
+        is_joint: termsDraft.is_joint,
+        is_joint_primary: termsDraft.is_joint_primary,
         // Life clears the date; a date ends a life membership (migration 232).
         is_life: termsDraft.is_life,
         expires_at: termsDraft.is_life ? null : termsDraft.expires_at || null,
@@ -488,6 +552,16 @@ export default function ExhibitorRegistrations({
 
   return (
     <div className="space-y-3">
+      <JointRequests
+        exhibitorId={exhibitorId}
+        refreshKey={requestsKey}
+        showReceived={!registrationsUrl}
+        canAnswer={subject.kind === 'self'}
+        onAccepted={(accepted) => {
+          const updated = accepted as Registration;
+          commitRegs((held) => held.map((r) => (r.association_id === updated.association_id ? updated : r)));
+        }}
+      />
       {/* What is on file, and the one way to add another: a button, whose form
           opens here at the top, so however long the list it is in sight. */}
       <div className="flex items-center justify-between flex-wrap gap-2">
@@ -553,6 +627,7 @@ export default function ExhibitorRegistrations({
           {selectedAssociation && (
             <>
               <MembershipFields
+                key={selectedAssociation.id}
                 id="new-membership"
                 code={selectedAssociation.code}
                 types={selectedTypes}
@@ -583,8 +658,19 @@ export default function ExhibitorRegistrations({
             </>
           )}
           {addError && <p className="text-red-600 text-sm">{addError}</p>}
+          {selectedAssociation && newReg.is_joint && (
+            <JointRequestAction
+              exhibitorId={exhibitorId}
+              associationId={selectedAssociation.id}
+              code={selectedAssociation.code}
+              number={newReg.member_number}
+              saving={saving}
+              onRequest={handleRequestNew}
+              onSave={handleAddReg}
+            />
+          )}
           <div className="flex flex-wrap gap-2">
-            {selectedAssociation && (
+            {selectedAssociation && !newReg.is_joint && (
               <button onClick={handleAddReg} disabled={saving}
                 className="px-3 py-2 rounded text-sm font-medium disabled:opacity-50"
                 style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
@@ -609,7 +695,11 @@ export default function ExhibitorRegistrations({
             const status = cert ? certStatus(cert.expiry_date) : null;
             const isUploadOpen = uploadOpenFor === reg.association_id;
             const state = standing(reg.expires_at, !!reg.is_life, today);
-            const expiryMissing = state === 'unknown' && isBreed(reg);
+            // A joint member's date is the primary member's to know.
+            const expiryMissing = state === 'unknown' && !reg.is_joint && (isBreed(reg) || !!reg.is_joint_primary);
+            const jointKind = reg.is_joint ? 'Joint membership' : reg.is_joint_primary ? 'Joint membership, primary member' : null;
+            const kind = jointKind ?? reg.membership_type;
+            const linked = jointText(reg);
             const body = bodyOf(reg.association_id);
             const isOpen = openFor.has(reg.association_id);
             // Folded, a card is named, and said to need renewing when it does.
@@ -642,8 +732,8 @@ export default function ExhibitorRegistrations({
 
                 {!isOpen && (
                   <p className="text-xs">
-                    {reg.membership_type && (
-                      <span style={{ color: 'var(--foreground)' }}>{reg.membership_type}{' · '}</span>
+                    {kind && (
+                      <span style={{ color: 'var(--foreground)' }}>{kind}{' · '}</span>
                     )}
                     <span style={{ color: expiryMissing ? 'var(--error)' : STANDING_COLOR[state] }}>
                       {membershipText(reg, state, expiryMissing)}
@@ -679,11 +769,13 @@ export default function ExhibitorRegistrations({
                             small
                             actions={
                               <>
-                                <button onClick={() => handleSaveTerms(reg)} disabled={savingTermsFor === reg.id}
-                                  className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
-                                  style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
-                                  {savingTermsFor === reg.id ? 'Saving…' : 'Save'}
-                                </button>
+                                {!termsDraft.is_joint && (
+                                  <button onClick={() => handleSaveTerms(reg)} disabled={savingTermsFor === reg.id}
+                                    className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
+                                    style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
+                                    {savingTermsFor === reg.id ? 'Saving…' : 'Save'}
+                                  </button>
+                                )}
                                 <button onClick={() => { setTermsEditFor(null); setTermsError(null); }}
                                   className="px-3 py-1.5 rounded text-xs border"
                                   style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
@@ -692,13 +784,27 @@ export default function ExhibitorRegistrations({
                               </>
                             }
                           />
+                          {termsDraft.is_joint && (
+                            <JointRequestAction
+                              exhibitorId={exhibitorId}
+                              associationId={reg.association_id}
+                              code={reg.association_code}
+                              number={termsDraft.member_number}
+                              saving={savingTermsFor === reg.id}
+                              onRequest={() => handleRequestChange(reg)}
+                              onSave={() => handleSaveTerms(reg)}
+                              small
+                            />
+                          )}
                           {termsError && <p className="text-red-600 text-xs mt-1">{termsError}</p>}
                         </>
                       ) : (
                         <div className="flex items-center justify-between flex-wrap gap-2 text-xs">
                           <span>
                             <span className="font-medium" style={{ color: 'var(--foreground)' }}>
-                              {reg.membership_type ? `${reg.membership_type} membership` : 'Membership'}
+                              {jointKind
+                                ? [jointKind, reg.membership_type].filter(Boolean).join(' · ')
+                                : reg.membership_type ? `${reg.membership_type} membership` : 'Membership'}
                             </span>
                             <span style={{ color: expiryMissing ? 'var(--error)' : STANDING_COLOR[state] }}>
                               {' · '}{membershipText(reg, state, expiryMissing)}
@@ -718,6 +824,10 @@ export default function ExhibitorRegistrations({
                             {expiryMissing ? 'Add expiry' : 'Change'}
                           </button>
                         </div>
+                      )}
+                      {/* Who else is on it (migration 246). */}
+                      {linked && termsEditFor !== reg.id && (
+                        <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>{linked}</p>
                       )}
                     </div>
 

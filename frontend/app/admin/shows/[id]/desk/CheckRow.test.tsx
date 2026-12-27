@@ -85,3 +85,20 @@ describe('a membership at the desk', () => {
     expect(screen.queryByText(/No membership expiry on file/)).toBeNull();
   });
 });
+
+// Migration 246: the number and the card in their hand are somebody else's.
+describe('a joint membership at the desk', () => {
+  it.each([
+    [{ is_joint: true, joint_people: [{ name: 'Ann Rider', is_holder: true }] }, 'Joint membership. Primary member: Ann Rider.'],
+    [{ is_joint: true, joint_people: [] }, 'Joint membership. The number is the primary member’s, who isn’t at this show.'],
+    [{ joint_people: [{ name: 'Bo Rider', is_holder: false }] }, 'Joint members here: Bo Rider.'],
+  ])('says whose it is: %#', (over, line) => {
+    show(membership(over));
+    expect(screen.getByText(line)).toBeTruthy();
+  });
+
+  it('says nothing of a membership with one person on it', () => {
+    show(membership());
+    expect(screen.queryByText(/joint/i)).toBeNull();
+  });
+});

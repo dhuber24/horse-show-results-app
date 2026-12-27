@@ -31,7 +31,7 @@ from membership_cards import (
     set_card,
     set_type,
 )
-from models import Association, AssociationCard, ExhibitorRegistration, ShowRegistrationMembership
+from models import Association, AssociationCard, Exhibitor, ExhibitorRegistration, ShowRegistrationMembership
 from registration_profile import take_memberships
 from routers.associations import list_associations
 from routers.people import _exhibitor_reg_out, update_exhibitor_registration
@@ -78,6 +78,7 @@ NOT_SAID = a_card("Non Pro (NSBA)", ends=None)
 
 def a_membership(
     card=None, card_expires=None, *, typed=None, kind=None, association=APHA, number="A-1", expires=JUNE, life=False,
+    joint=False, primary=False,
 ):
     return SimpleNamespace(
         id=uuid4(),
@@ -87,6 +88,8 @@ def a_membership(
         member_number=number,
         expires_at=None if life else expires,
         is_life=life,
+        is_joint=joint,
+        is_joint_primary=primary,
         membership_type=kind,
         membership_type_id=kind.id if kind else None,
         card=card,
@@ -357,6 +360,8 @@ class _MembershipDb:
 
     async def execute(self, query):
         entity = query.column_descriptions[0]["entity"]
+        if entity is Exhibitor:  # who else is on the membership: nobody here
+            return SimpleNamespace(all=lambda: [])
         rows = list(self.cards) if entity is AssociationCard else [self.row]
         return SimpleNamespace(
             scalars=lambda: SimpleNamespace(all=lambda: rows),
@@ -446,7 +451,7 @@ class _ShowCopy:
 
         async def out(_show_id, _exhibitor_id, association_id, _db):
             row = next(m for m in self.copy.memberships if m.association_id == association_id)
-            return {"member_number": row.member_number, **card_fields(row)}
+            return {"member_number": row.member_number, "is_joint": row.is_joint, **card_fields(row)}
 
         monkeypatch.setattr(router, "_check_internal_key", lambda _key: None)
         monkeypatch.setattr(router, "_load_registration_show_or_403", show)
