@@ -2,13 +2,14 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { TapOrClick, useTapOrClick } from '@/components/LayoutMode';
+import ConfirmDialog from '@/components/ConfirmDialog';
 import JointRequestAction from '@/components/JointRequestAction';
 import JointRequests from '@/components/JointRequests';
 import MembershipFields, { type MembershipDraft } from '@/components/MembershipFields';
 import RiderCard from '@/components/RiderCard';
 import RiderCardFields from '@/components/RiderCardFields';
 import { useProfileSubject } from '@/app/profile/profile-subject';
-import { jointText, type JointPerson } from '@/lib/horse-relationships';
+import { joinedNames, jointText, listNames, notEmailedText, type JointPerson } from '@/lib/horse-relationships';
 import { sendJointRequest } from '@/lib/joint-requests';
 import {
   BLANK_CARD,
@@ -232,6 +233,12 @@ export default function ExhibitorRegistrations({
   const [termsDraft, setTermsDraft] = useState<MembershipDraft>(BLANK_NEW);
   const [savingTermsFor, setSavingTermsFor] = useState<string | null>(null);
   const [termsError, setTermsError] = useState<string | null>(null);
+  // Switching off Primary Member, or Joint Membership, with people on it: what
+  // the form would hold next, kept until they have read the warning.
+  const [leaving, setLeaving] = useState<{ reg: Registration; next: MembershipDraft } | null>(null);
+  const [removingMembers, setRemovingMembers] = useState(false);
+  // Who was taken off without an email, for the primary member to tell.
+  const [notEmailed, setNotEmailed] = useState<string | null>(null);
 
   useEffect(() => {
     fetch('/api/associations')
@@ -435,12 +442,21 @@ export default function ExhibitorRegistrations({
     setRequestsKey((n) => n + 1);
   };
 
-  const handleDeleteReg = async (regId: string) => {
-    setDeletingRegId(regId);
-    const res = await fetch(`${regsUrl}/${regId}`, { method: 'DELETE' });
+  /** Left standing by a later save that took nobody off: it is still to do. */
+  const noteNotEmailed = (code: string, names?: string[]) => {
+    const note = notEmailedText(code, names);
+    if (note) setNotEmailed(note);
+  };
+
+  const handleDeleteReg = async (reg: Registration) => {
+    setDeletingRegId(reg.id);
+    const res = await fetch(`${regsUrl}/${reg.id}`, { method: 'DELETE' });
+    // A show's list answers with nothing: it takes nobody else's off.
+    const answer = await res.json().catch(() => null);
     setDeletingRegId(null);
     if (res.ok || res.status === 204) {
-      commitRegs((held) => held.filter((r) => r.id !== regId));
+      commitRegs((held) => held.filter((r) => r.id !== reg.id));
+      noteNotEmailed(reg.association_code, answer?.not_emailed);
     }
     setConfirmDeleteRegId(null);
   };
@@ -461,8 +477,9 @@ export default function ExhibitorRegistrations({
       const err = await res.json().catch(() => ({}));
       return typeof err.detail === 'string' ? err.detail : failed;
     }
-    const updated: Registration = await res.json();
+    const { not_emailed, ...updated }: Registration & { not_emailed?: string[] } = await res.json();
     commitRegs((held) => held.map((r) => (r.association_id === updated.association_id ? updated : r)));
+    noteNotEmailed(updated.association_code, not_emailed);
     return null;
   };
 
@@ -508,6 +525,31 @@ export default function ExhibitorRegistrations({
     else setTermsEditFor(null);
   };
 
+  /** The switches and boxes of a membership on file. Not on a show's copy,
+   *  which changes nobody's profile. */
+  const changeTerms = (reg: Registration, next: MembershipDraft) => {
+    const stopsBeingPrimary = termsDraft.is_joint_primary && !next.is_joint_primary;
+    if (stopsBeingPrimary && !registrationsUrl && joinedNames(reg).length > 0) setLeaving({ reg, next });
+    else setTermsDraft(next);
+  };
+
+  /** OK on the warning takes them off there and then, not at the next Save: the
+   *  form may go on to ask another primary member, which saves nothing. */
+  const removeJointMembers = async () => {
+    if (!leaving) return;
+    setRemovingMembers(true);
+    setTermsError(null);
+    const problem = await patchReg(
+      leaving.reg,
+      { is_joint: false, is_joint_primary: false, remove_joint_members: true },
+      'Failed to remove the joint members.',
+    ).catch(() => 'Failed to remove the joint members.');
+    setRemovingMembers(false);
+    setLeaving(null);
+    if (problem) setTermsError(problem);
+    else setTermsDraft(leaving.next);
+  };
+
   const saveCard = (reg: Registration, card: RiderCardBody | null) =>
     patchReg(reg, { rider_card: card }, `Failed to save the ${eligibilityName(reg)}.`);
 
@@ -550,8 +592,44 @@ export default function ExhibitorRegistrations({
     setConfirmDeleteCertId(null);
   };
 
+  const cancelAdd = (
+    <button type="button" onClick={closeAdd}
+      className="px-3 py-2 rounded text-sm border"
+      style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+      Cancel
+    </button>
+  );
+  const cancelTerms = (
+    <button type="button" onClick={() => { setTermsEditFor(null); setTermsError(null); }}
+      className="px-3 py-1.5 rounded text-xs border"
+      style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+      Cancel
+    </button>
+  );
+
+  const leavingNames = leaving ? joinedNames(leaving.reg) : [];
+
   return (
     <div className="space-y-3">
+      {leaving && (
+        <ConfirmDialog
+          title={`Remove the joint member${leavingNames.length === 1 ? '' : 's'}?`}
+          message={
+            `${listNames(leavingNames)} ${leavingNames.length === 1 ? 'is' : 'are'} on this ${leaving.reg.association_code} `
+            + `membership. If you press OK, it is removed from their GaitDesk ${leavingNames.length === 1 ? 'account' : 'accounts'} `
+            + `right away, with any ${eligibilityName(leaving.reg)} on it, and they get an email. To be on it again, `
+            + 'they would have to send a new request.'
+          }
+          confirmLabel="OK"
+          destructive
+          confirming={removingMembers}
+          onConfirm={removeJointMembers}
+          onCancel={() => setLeaving(null)}
+        />
+      )}
+      {notEmailed && (
+        <p role="status" className="text-sm" style={{ color: 'var(--warning)' }}>{notEmailed}</p>
+      )}
       <JointRequests
         exhibitorId={exhibitorId}
         refreshKey={requestsKey}
@@ -667,22 +745,21 @@ export default function ExhibitorRegistrations({
               saving={saving}
               onRequest={handleRequestNew}
               onSave={handleAddReg}
+              cancel={cancelAdd}
             />
           )}
-          <div className="flex flex-wrap gap-2">
-            {selectedAssociation && !newReg.is_joint && (
-              <button onClick={handleAddReg} disabled={saving}
-                className="px-3 py-2 rounded text-sm font-medium disabled:opacity-50"
-                style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
-                {saving ? 'Saving…' : 'Save membership'}
-              </button>
-            )}
-            <button type="button" onClick={closeAdd}
-              className="px-3 py-2 rounded text-sm border"
-              style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
-              Cancel
-            </button>
-          </div>
+          {!(selectedAssociation && newReg.is_joint) && (
+            <div className="flex flex-wrap gap-2">
+              {selectedAssociation && (
+                <button onClick={handleAddReg} disabled={saving}
+                  className="px-3 py-2 rounded text-sm font-medium disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
+                  {saving ? 'Saving…' : 'Save membership'}
+                </button>
+              )}
+              {cancelAdd}
+            </div>
+          )}
         </div>
       )}
 
@@ -700,6 +777,8 @@ export default function ExhibitorRegistrations({
             const jointKind = reg.is_joint ? 'Joint membership' : reg.is_joint_primary ? 'Joint membership, primary member' : null;
             const kind = jointKind ?? reg.membership_type;
             const linked = jointText(reg);
+            // Who loses it too when it is removed; nobody, off a show's list.
+            const goneToo = registrationsUrl ? [] : joinedNames(reg);
             const body = bodyOf(reg.association_id);
             const isOpen = openFor.has(reg.association_id);
             // Folded, a card is named, and said to need renewing when it does.
@@ -745,6 +824,11 @@ export default function ExhibitorRegistrations({
                     )}
                   </p>
                 )}
+                {/* Who else is on it (migration 246), folded too: nobody
+                    should have to open it to see whose membership it is. */}
+                {!isOpen && linked && (
+                  <p className="text-xs" style={{ color: 'var(--foreground)' }}>{linked}</p>
+                )}
 
                 {isOpen && (
                   <>
@@ -765,24 +849,18 @@ export default function ExhibitorRegistrations({
                             required={isBreed(reg)}
                             offerLife={!isSaddleClub(reg) || termsDraft.is_life}
                             draft={termsDraft}
-                            onChange={setTermsDraft}
+                            onChange={(next) => changeTerms(reg, next)}
                             small
-                            actions={
+                            actions={!termsDraft.is_joint && (
                               <>
-                                {!termsDraft.is_joint && (
-                                  <button onClick={() => handleSaveTerms(reg)} disabled={savingTermsFor === reg.id}
-                                    className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
-                                    style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
-                                    {savingTermsFor === reg.id ? 'Saving…' : 'Save'}
-                                  </button>
-                                )}
-                                <button onClick={() => { setTermsEditFor(null); setTermsError(null); }}
-                                  className="px-3 py-1.5 rounded text-xs border"
-                                  style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
-                                  Cancel
+                                <button onClick={() => handleSaveTerms(reg)} disabled={savingTermsFor === reg.id}
+                                  className="px-3 py-1.5 rounded text-xs font-medium disabled:opacity-50"
+                                  style={{ backgroundColor: 'var(--foreground)', color: 'var(--bg-subtle)' }}>
+                                  {savingTermsFor === reg.id ? 'Saving…' : 'Save'}
                                 </button>
+                                {cancelTerms}
                               </>
-                            }
+                            )}
                           />
                           {termsDraft.is_joint && (
                             <JointRequestAction
@@ -793,6 +871,7 @@ export default function ExhibitorRegistrations({
                               saving={savingTermsFor === reg.id}
                               onRequest={() => handleRequestChange(reg)}
                               onSave={() => handleSaveTerms(reg)}
+                              cancel={cancelTerms}
                               small
                             />
                           )}
@@ -825,9 +904,8 @@ export default function ExhibitorRegistrations({
                           </button>
                         </div>
                       )}
-                      {/* Who else is on it (migration 246). */}
                       {linked && termsEditFor !== reg.id && (
-                        <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>{linked}</p>
+                        <p className="text-xs mt-1" style={{ color: 'var(--foreground)' }}>{linked}</p>
                       )}
                     </div>
 
@@ -941,8 +1019,13 @@ export default function ExhibitorRegistrations({
                       <div className="border-t pt-2 flex justify-end" style={{ borderColor: 'var(--bg-subtle)' }}>
                         {confirmDeleteRegId === reg.id ? (
                           <span className="flex items-center gap-2">
-                            <span className="text-xs" style={{ color: 'var(--text-deep)' }}>Remove this membership?</span>
-                            <button onClick={() => handleDeleteReg(reg.id)} disabled={deletingRegId === reg.id}
+                            <span className="text-xs" style={{ color: 'var(--text-deep)' }}>
+                              Remove this membership?
+                              {goneToo.length > 0 && (
+                                ` ${listNames(goneToo)} ${goneToo.length === 1 ? 'is on it, so it comes off their account' : 'are on it, so it comes off their accounts'} too, and they get an email.`
+                              )}
+                            </span>
+                            <button onClick={() => handleDeleteReg(reg)} disabled={deletingRegId === reg.id}
                               className="text-xs text-red-600 hover:text-red-800 disabled:opacity-50">
                               {deletingRegId === reg.id ? 'Removing…' : 'Yes'}
                             </button>

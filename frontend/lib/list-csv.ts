@@ -3,8 +3,8 @@
  * fill in (the Divisions & Events page, `/admin/divisions-events`).
  *
  * **One file per list.** A division's row is its name and, if wanted, the
- * riders' ages; an event's row is its name. GaitDesk offers no ready-made
- * names: an organization types the ones it runs or uploads them.
+ * riders' ages; an event's row is its name. The names are the organization's
+ * own; an association's are picked instead (`lib/association-names.ts`).
  *
  * Read forgivingly, since the file is usually a spreadsheet saved as CSV:
  *
@@ -27,8 +27,16 @@ import { divisionKey } from '@/lib/division-label';
 
 export type ListAxis = 'division' | 'event';
 
-/** A row to add. An event's ages are always null. */
-export type ListCsvRow = { name: string; age_min: number | null; age_max: number | null };
+/** A row to add. An event's ages are always null; its score type is left out
+ *  of a file's, and the save works one out from the name. */
+export type ListCsvRow = {
+  name: string;
+  age_min: number | null;
+  age_max: number | null;
+  default_score_type?: string;
+  /** Whose list it was picked from, by code: left out of a file's. */
+  association?: string;
+};
 
 export type ListCsvResult = {
   /** The names to add, in file order, each once. */

@@ -59,6 +59,8 @@ from self_entry import ON_DATE, class_entry_open, signup_open
 from show_access import SHOW_OFFICE_TABLES, show_office_users, worked_show_ids, works_show
 from testing_visibility import sees_testing_shows, without_testing_shows
 from company_show_defaults import apply_to_new_show, load_defaults
+from company_classes import copy_classes_to_new_show
+from company_classes_on_show import has_one_day
 from company_show_rules import copy_lists_to_new_show
 from company_venues import keep_venue
 from show_companies import (
@@ -342,6 +344,10 @@ async def create_show(
     # Migration 225: the company's own divisions and events, and its Show Rules
     # for them (`company_show_rules.py`).
     await copy_lists_to_new_show(db, show)
+    # Migration 248: and its standard classes, which have no day of their own. A
+    # longer show is offered them in its Class Builder, to be given one each.
+    if has_one_day(show):
+        await copy_classes_to_new_show(db, show)
     await db.commit()
 
     # The creator reaches the show through the company when it has one; a

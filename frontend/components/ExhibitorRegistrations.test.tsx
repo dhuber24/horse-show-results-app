@@ -630,6 +630,12 @@ describe('a joint membership', () => {
   const primary = () => screen.getByRole('switch', { name: 'Primary Member' });
   const isOn = (toggle: HTMLElement) => toggle.getAttribute('aria-checked') === 'true';
   const holderId = () => screen.getByLabelText(/^Primary member’s membership ID/) as HTMLInputElement;
+  const request = () => screen.getByRole('button', { name: 'Send request' }) as HTMLButtonElement;
+  /** Once the number has been looked up, and there is somebody to ask. */
+  const readyRequest = async () => {
+    await waitFor(() => expect(request().disabled).toBe(false), { timeout: 2000 });
+    return request();
+  };
 
   it('shows the Primary Member switch only once Joint Membership is on', async () => {
     await add(APHA);
@@ -674,7 +680,7 @@ describe('a joint membership', () => {
     await userEvent.type(holderId(), '123456');
     // A card may go on it: it is the rider's own.
     await userEvent.selectOptions(card(), 'amateur');
-    const ask = await screen.findByRole('button', { name: 'Send request' }, { timeout: 2000 });
+    const ask = await readyRequest();
     expect(looked).toEqual(['123456']);
 
     requests.sent = [{
@@ -702,7 +708,7 @@ describe('a joint membership', () => {
     await userEvent.click(joint());
     await userEvent.type(holderId(), '1');
     expect(await screen.findByText(says, {}, { timeout: 2000 })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Send request' })).toBeNull();
+    expect(request().disabled).toBe(true);
     expect(screen.queryByRole('button', { name: 'Save membership' })).toBeNull();
   });
 
@@ -729,9 +735,114 @@ describe('a joint membership', () => {
     await userEvent.click(joint());
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     await userEvent.type(holderId(), '123456');
-    await userEvent.click(await screen.findByRole('button', { name: 'Send request' }, { timeout: 2000 }));
+    await userEvent.click(await readyRequest());
     expect((await saved()).url).toBe('/api/exhibitors/ex-1/joint-requests');
     await waitFor(() => expect(title('APHA').textContent).toContain('A-1'));
+  });
+
+  it('always has a button, and says what it waits for, when Primary Member goes off', async () => {
+    render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[membership({ is_joint_primary: true })]} />);
+    await userEvent.click(title('APHA'));
+    await press('Change the APHA membership');
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+
+    await userEvent.click(primary());
+    expect(request().disabled).toBe(true);
+    expect(screen.getByText(/^Enter the primary member’s membership ID to send them a request/)).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Cancel' })).toHaveLength(1);
+
+    // Not shared any more: theirs again, with their own number back.
+    await userEvent.click(joint());
+    expect(membershipId().value).toBe('A-1');
+    await press('Save');
+    expect((await saved()).body).toMatchObject({ is_joint: false, is_joint_primary: false, member_number: 'A-1' });
+  });
+
+  describe('with people on it, when it stops being the primary one', () => {
+    const shared = () => membership({
+      is_joint_primary: true,
+      joint_people: [{ name: 'Bo Rider', is_holder: false }, { name: 'Cy Rider', is_holder: false }],
+    });
+    const change = async (props = {}) => {
+      render(<ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[shared()]} {...props} />);
+      await userEvent.click(title('APHA'));
+      await press('Change the APHA membership');
+    };
+    const warning = () => screen.queryByText(/^Bo Rider and Cy Rider are on this APHA membership/);
+    /** The dialog's, not the form's behind it. */
+    const inDialog = () => within(screen.getByText('Remove the joint members?').parentElement as HTMLElement);
+
+    it.each([['Primary Member', primary], ['Joint Membership', joint]])(
+      'warns before %s goes off, and Cancel changes nothing', async (_name, toggle) => {
+        await change();
+        await userEvent.click(toggle());
+        expect(warning()).toBeTruthy();
+        await userEvent.click(inDialog().getByRole('button', { name: 'Cancel' }));
+        expect(warning()).toBeNull();
+        expect([isOn(joint()), isOn(primary())]).toEqual([true, true]);
+        expect(sent).toHaveLength(0);
+      },
+    );
+
+    const bosEmail = 'No email went out to Bo Rider. Let them know the APHA membership is off their account.';
+    const asked = () => screen.getByText(/^Remove this membership\?/).textContent;
+
+    it('takes them off as soon as OK is pressed', async () => {
+      answer = () => ({ ...membership(), not_emailed: [] });
+      await change();
+      await userEvent.click(primary());
+      expect(warning()?.textContent).toContain('and they get an email');
+      await press('OK');
+      expect(await saved()).toEqual({
+        url: '/api/exhibitors/ex-1/registrations/reg-1', method: 'PATCH',
+        body: { is_joint: false, is_joint_primary: false, remove_joint_members: true },
+      });
+      await waitFor(() => expect(warning()).toBeNull());
+      expect(isOn(primary())).toBe(false);
+      await press('Cancel');
+      expect(screen.queryByText(/^Joint members:/)).toBeNull();
+      expect(screen.queryByText(/No email went out/)).toBeNull();
+    });
+
+    it('says who no email reached, for the primary member to tell', async () => {
+      answer = () => ({ ...membership(), not_emailed: ['Bo Rider'] });
+      await change();
+      await userEvent.click(primary());
+      await press('OK');
+      expect(await screen.findByText(bosEmail)).toBeTruthy();
+    });
+
+    it('names them in the question Remove asks, with no pop-up', async () => {
+      answer = () => ({ not_emailed: ['Bo Rider'] });
+      await change();
+      await press('Remove the APHA membership');
+      expect(asked()).toBe(
+        'Remove this membership? Bo Rider and Cy Rider are on it, so it comes off their accounts too, and they get an email.',
+      );
+      expect(warning()).toBeNull();
+      await press('Yes');
+      expect(await saved()).toMatchObject({ url: '/api/exhibitors/ex-1/registrations/reg-1', method: 'DELETE' });
+      expect(await screen.findByText('No memberships on file.')).toBeTruthy();
+      expect(screen.getByText(bosEmail)).toBeTruthy();
+    });
+
+    it('leaves the switch on, and says why, when that fails', async () => {
+      refuse = 'Not today.';
+      await change();
+      await userEvent.click(primary());
+      await press('OK');
+      expect(await screen.findByText('Not today.')).toBeTruthy();
+      expect(isOn(primary())).toBe(true);
+    });
+
+    it('does not ask on a show’s registration, which changes no profile', async () => {
+      await change({ registrationsUrl: '/api/shows/s1/registration/memberships' });
+      await userEvent.click(primary());
+      expect(warning()).toBeNull();
+      expect(isOn(primary())).toBe(false);
+      await press('Remove the APHA membership');
+      expect(asked()).toBe('Remove this membership?');
+    });
   });
 
   it('reads as one on its line, on either side of it', () => {
@@ -749,15 +860,19 @@ describe('a joint membership', () => {
     expect(foldedLine('AQHA')).toBe('Joint membership, primary member · Expiry date needed');
   });
 
-  it('says who the primary member is once it is open', async () => {
+  it.each([
+    ['a joint member who the primary member is', { is_joint: true }, [{ name: 'Ann Rider', is_holder: true }],
+      'Primary member: Ann Rider.'],
+    ['the primary member who has joined them', { is_joint_primary: true },
+      [{ name: 'Bo Rider', is_holder: false }, { name: 'Cy Rider', is_holder: false }],
+      'Joint members: Bo Rider and Cy Rider.'],
+  ])('tells %s, folded or open', async (_who, side, joint_people, says) => {
     render(
-      <ExhibitorRegistrations
-        exhibitorId="ex-1"
-        initialRegistrations={[membership({ is_joint: true, joint_people: [{ name: 'Ann Rider', is_holder: true }] })]}
-      />,
+      <ExhibitorRegistrations exhibitorId="ex-1" initialRegistrations={[membership({ ...side, joint_people })]} />,
     );
+    expect(screen.getByText(says)).toBeTruthy();
     await userEvent.click(title('APHA'));
-    expect(screen.getByText('Primary member: Ann Rider.')).toBeTruthy();
+    expect(screen.getByText(says)).toBeTruthy();
   });
 });
 

@@ -8,6 +8,7 @@ import {
 } from 'next/dist/shared/lib/app-router-context.shared-runtime';
 import type { ReactElement } from 'react';
 
+import type { StandardClasses } from '@/lib/show-standard-classes';
 import ClassWizardClient, { type DisciplineItem, type DivisionItem } from './ClassWizardClient';
 
 // The grid's scroll box watches its own size; jsdom has no ResizeObserver.
@@ -64,7 +65,7 @@ const DIVISIONS: DivisionItem[] = [
   { id: 'd-jr', name: 'Jr.', sort_order: 20, discipline_ids: [] },
 ];
 
-function renderWizard() {
+function renderWizard(standardClasses?: StandardClasses) {
   return render(
     <ClassWizardClient
       showId="s1"
@@ -74,6 +75,7 @@ function renderWizard() {
       initialDivisions={DIVISIONS}
       initialClasses={[]}
       divisionsHref="/admin/shows/s1/setup/divisions-events"
+      standardClasses={standardClasses}
     />,
   );
 }
@@ -173,5 +175,26 @@ describe('the Add Class form names a new event or division', () => {
 
     expect(calls).toEqual([]);
     expect(screen.getByRole('alert').textContent).toContain('is kept for classes a show bill gave no event');
+  });
+});
+
+describe('a show with no classes yet', () => {
+  const grid = () => screen.getByRole('button', { name: /Quick Class Picker/ }).getAttribute('aria-expanded');
+
+  it('opens on the organization’s standard classes, with the grid folded', () => {
+    mockBackend();
+    renderWizard({
+      classes: [{ id: 'c1', name: 'Open Halter', division: 'Open', event: 'Halter', class_code: null }],
+      not_on_show: 0,
+    });
+    expect(screen.queryByRole('button', { name: 'Add Open Halter' })).not.toBeNull();
+    expect(grid()).toBe('false');
+  });
+
+  it('opens on the grid where the organization has none', () => {
+    mockBackend();
+    renderWizard({ classes: [], not_on_show: 0 });
+    expect(screen.queryByRole('region', { name: 'Your standard classes' })).toBeNull();
+    expect(grid()).toBe('true');
   });
 });

@@ -41,7 +41,7 @@ const POINT_SYSTEMS_TILE: AdminSection = {
 const DIVISIONS_EVENTS_TILE: AdminSection = {
   href: '/admin/divisions-events',
   title: 'Divisions & Events',
-  description: 'The divisions and events your shows run: type them in or upload a CSV file. Every new show starts with them.',
+  description: 'The divisions, events and classes your shows run. Every new show starts with them.',
   icon: 'D',
 };
 
@@ -62,7 +62,7 @@ const adminTiles: AdminSection[] = [
   { href: '/admin/companies', title: 'Show Management Organizations', description: 'The clubs and firms that run shows, and the staff who work for them.', icon: 'S' },
   { href: '/admin/subscriptions', title: 'Manage Subscriptions', description: "Every show management organization's plan and every trainer's Pro: what they owe, comps and free trials, and what GaitDesk charges.", icon: '$' },
   { href: '/admin/exhibitors', title: 'Exhibitor Records', description: 'Everyone who competes, including walk-ups the office typed in and who have no login.', icon: 'E' },
-  { href: '/admin/standard-classes', title: 'Class Codes', description: "Load an association's approved class list from their published file.", icon: 'C' },
+  { href: '/admin/standard-classes', title: 'Class Codes', description: "Correct an association's approved class list, or load their new file.", icon: 'C' },
   // Each association's memberships and rider cards, kept here instead of by a
   // migration (2026-12-22); breeds and clubs apart, the owner's call.
   { href: '/admin/breed-associations', title: 'Breed Associations', description: 'The breed registries a show runs under, the membership types each sells, and its exhibitor eligibility.', icon: 'B' },

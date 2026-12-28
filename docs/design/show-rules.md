@@ -10,6 +10,7 @@ GaitDesk applies no association's rule book (the owner's decision, 2026-12-14). 
 | --- | --- |
 | How an organization's rules reach its shows | `backend/company_show_rules.py` |
 | The organization's Show Rules endpoints | `backend/routers/company_show_rules.py` |
+| The organization's standard classes, and how they reach a new show | `backend/company_classes.py`, `frontend/app/admin/divisions-events/CompanyClassesEditor.tsx`, `AssociationClassesPicker.tsx`, `frontend/lib/company-classes.ts` |
 | A show's Entry Requirements endpoints | `backend/routers/show_entry_requirements.py` |
 | What an entry in a division needs, at entry time | `backend/division_requirements.py` |
 | A division's rider ages, as a requirement | `backend/division_ages.py` |
@@ -179,11 +180,18 @@ Copied, never read live, as the other rules are:
 ## Where the rules are set
 
 - **An organization sets its lists and rules once, on two pages of its own** (2026-12-15), in the sidebar and the admin hub right under Venues: **Divisions & Events** (`/admin/divisions-events?company=`), then **Show Rules** (`/admin/show-rules?company=&tab=`). A secretary, who has no Venues, has them after My Shows. Show Settings links to Show Rules.
-- **Divisions & Events shows one list at a time, on a tab of its own**: *Divisions* and *Events* (`?tab=divisions|events`, 2026-12-15). The editor stays mounted across the tabs, and leaving a tab saves what was left typed on it — ages, or an open rename — as leaving a Show Rules tab does.
+- **Divisions & Events shows one list at a time, on a tab of its own**: *Divisions*, *Events* and *Classes*, which follow each other (`?tab=divisions|events|classes`; [Standard classes](#standard-classes)). Leaving a tab saves what was left typed on it — ages, or an open rename — as leaving a Show Rules tab does.
 - **Show Rules has three tabs**: **Horses & Riders**, **Entry Requirements** and **Judging & Results**. Each saves on its own and answers with the whole page, which the other tabs open on.
 - **Until 2026-12-15 both were one Show Rules page in My Organizations**, with the lists as its first tab and a *Show Rules →* link beside the My Organizations tabs. Its address, `/admin/my-company/show-rules`, still works: `tab=lists` goes to Divisions & Events, anything else to Show Rules.
 - **The pages are a show manager's and a secretary's.** An admin is sent to Companies, as before. Someone in more than one organization picks it above the page (`OrganizationPicker`).
-- **GaitDesk offers no ready-made division or event names** (the owner's decision, 2026-12-15). An organization types the ones its shows run, or uploads them from a CSV file, one file per list.
+- **An organization builds its lists three ways**: adding names from APHA's own list, typing its own, or uploading a CSV file, one file per list. Until 2026-12-27 GaitDesk offered no ready-made names (the owner's decision, 2026-12-15); the owner then asked for APHA's.
+- **_Add APHA divisions_ and _Add APHA events_ open APHA's list on each tab** (the owner's request, 2026-12-27; `AssociationNamesPicker.tsx`, `GET /class-catalogs/by-code/{code}/names`). Each name has a **+** that adds it on the press. One added is the organization's to rename, change or remove. No rule comes with a name but the ages below. Its classes do ([Standard classes](#standard-classes)).
+- **A name on the organization's list is not on APHA's** (the owner's call, the same day): it goes as it is added, whether by its +, typed or from a CSV file, and is back once it is removed or renamed.
+- **The names are read off the association's class list** (`backend/association_names.py`), never written into the code, so they follow the list an admin last uploaded. The divisions are the list's own, less *Calas & Colas*, which is two events under a heading. The events are the names GaitDesk files its classes under (`classify_class_name`), so Boxing is under *Working Cow Horse*, and the picker says so. With no list loaded the panel says there is none.
+- **The organizer says, division by division, whether it is split by age**: the division whole and each of its splits have a + of their own. *Youth* is added whole or split, never both, since its splits cover the same riders: adding it whole takes the splits off APHA's list, and adding one split takes the whole off. *Amateur Masters* stands beside *Amateur*, so each stays until it is added (`divisionOffer`, `lib/association-names.ts`). The splits are the ones the list prints: 13 & Under and 18 & Under for Youth and Novice Youth, 5-10 and 11-18 for Youth Walk-Trot, all ages and Masters 50 & Over for Amateur and Amateur Walk-Trot. APHA has ended its 14-18 classes, so none is offered. Open and Novice Amateur are never split.
+- **A division comes with the ages the list prints, and those are required of riders** like any typed ones. An age the list does not print is left blank: it does not say how old an Amateur must be.
+- **A class picked from APHA's list in the Class Builder files under the age split the show has for it** (`division_on_show`): *Y Trail 13 & Under* goes to *Youth 13 & Under*, and a youth class with no ages to *Youth 18 & Under*. Without that, each pick would bring an unsplit *Youth* back to a show that splits it. A show with no such split files as before.
+- **Another association is added in `association_names.OFFERED`**, once its list has been read against that module: they do not word their classes alike.
 - **Each list has a template to download beside it**, under *Or bulk upload a CSV file of divisions* (or events). The divisions template has the columns *Division*, *Rider Age From* and *Rider Age To*; the events template has one column, *Event*. Each holds a few example rows to replace and a line starting with `#` that says how to fill it in and to delete that line before uploading; one left in is skipped anyway.
 - **A file is read forgivingly** (`lib/list-csv.ts`), since it is usually a spreadsheet saved as CSV. Its heading row finds the columns; with no heading, or a heading over the names alone, names are the first column and ages the next two. Blank rows and rows starting with `#` are skipped, and Excel's byte-order mark and quoted cells are allowed for.
 - **Choosing a file adds nothing.** The page shows the new names, those already on the list, and each line it cannot use, with why. *Add* sends the new rows in one save.
@@ -192,7 +200,7 @@ Copied, never read live, as the other rules are:
 - **The upload is on the organization's page only.** A show's Divisions & Events step types a name or picks one of its organization's.
 - **A show's Divisions & Events step offers its organization's names** as chips, headed *Select from your organization's divisions* (or events), from `GET /shows/{id}/organization-lists`. It offered the show type's standard list until 2026-12-15. A show with no organization, or one whose organization has no lists yet, types its own.
 - **An organization keeps its own division and event lists** (`company_divisions`, `company_disciplines`), so its per-division and per-event rules have something to point at. Its Horses & Riders numbers key to them (`company_horse_rider_limits`); its Entry Requirements are columns on `company_divisions`; back numbers, the two desk checks and Judging & Results are on `show_company_show_defaults`.
-- **The lists save whole** (`PUT /my-company/{id}/show-rules/lists`): a row keeps its id, so a renamed division keeps its rules, and a row left out is removed with them. The page runs these saves one at a time, each built from the lists as last saved; the division and event lists add in queues of their own, and two whole-list saves at once would each drop what the other added.
+- **The lists save whole** (`PUT /my-company/{id}/show-rules/lists`): a row keeps its id, so a renamed division keeps its rules, and a row left out is removed with them. The page runs these saves and the class list's one at a time, each built from the page as last saved (`companySaver`): two whole-list saves at once would each drop what the other added, and a division's save creates classes that a class save after it has to keep.
 - **A new organization event takes a score type** the way a show's does: the standard list's for that name, else a guess from the name (`_infer_score_type`).
 - **An organization's numbers per division per event may be left blank, for no limit**: its lists do not say which events run in which divisions, so the page offers every division under every event and asks for at least one number. A show's step asks for every pair its classes run.
 - **The box for a horse more than once in some classes is only the box** on the organization's page: which classes it covers is each show's own.
@@ -200,11 +208,46 @@ Copied, never read live, as the other rules are:
 - **Leaving a tab saves it**, the way leaving a setup step does (`StepAutosave`): `RulesTabs` waits for the registered saves before it switches, stays on a refusal, and asks about work that cannot save itself.
 - **The membership and papers checks moved off the Paperwork step and Show Settings** to Entry Requirements, beside the other rules about what an entry needs. Paperwork keeps the horse's age and the health originals, and links there.
 
+## Standard classes
+
+**An organization chooses the classes that are standard at every show it puts on** (the owner's request, 2026-12-27; migration 248, `company_classes`): the *Classes* tab of its Divisions & Events page. A class is in one of the organization's divisions and one of its events.
+
+### The three tabs follow each other
+
+The owner's request, the same day: classes are created once a division and an event have been added, and a class added brings its division and event. Both happen in the save itself (`backend/company_classes.py`), and the screen says what a save did besides (`alsoDone`, `frontend/lib/company-classes.ts`).
+
+- **A division or an event added creates its classes**, one pair at a time with each event or division already on the lists.
+- **Where both names are APHA's, the pair gets APHA's classes with their codes.** Any other pair gets a class named after the two, *Trail Small Fry*, as the Class Builder's grid names one.
+- **Where APHA has no class for the two, none is created, and the page says so in both places it is looked for.** The owner's first try (2026-12-27) was *Amateur Walk-Trot* with *Western Riding* there already. APHA has no such class; the page said that once, in the green of something done, and it was taken for a fault. Now the tab the + was pressed on names the event and the division, in amber when nothing at all was created (`SavedNote`), and the *Classes* tab lists every such division and event with a + for a class of the organization's own (`NoClassPanel.tsx`; `no_class` on the page). They are not made up for the organizer: of APHA's seven divisions and 47 events, 107 of 329 pairs have no class.
+- **A pair starts with the fewest classes that take every horse once** (`backend/starting_classes.py`): the All Ages class; with none, Junior and Senior; with neither, one for each horse age (In-Hand Trail, Longe Line). Halter goes by sex, with its Grand and Reserve Champion classes. 343 of APHA's 360 pairs get one class. The others APHA lists for a pair stay on its list, a + away: Junior and Senior beside an All Ages, Green, Overo and Tobiano, Hackamore, and the like. **The owner has not ruled on how many a pair starts with.**
+- **A class APHA allows only in some zones is never created by itself**, even where the pair has no other, as Youth In-Hand Trail has not (*Zone 12, 13, 14 only*): an organization does not say which zone its shows are in. It is on APHA's list to add, and the page says that, not that APHA has none (`some_zones`).
+- **A division not split by age gets the classes for all its riders**: a whole *Youth* gets 18 & Under and not 13 & Under. A whole *Youth Walk-Trot* gets both of its ages, as APHA has no class for all of it. *Amateur* gets no Masters class; *Amateur Masters* is a division of its own.
+- **APHA's classes go only to an organization that uses APHA's list** (`catalogs_used`): one that has added a name or a class from it, or has a show under APHA. A saddle club that typed *Open* and *Trail* gets *Trail Open*. Each name on the lists keeps whose list it came from (`association_id`, migration 250).
+- **A class added brings its division and its event** where the lists lack them, **and no other class**: somebody picking one class has not asked for the rest of a new division's. It goes in the division as the organization has it, split or whole (`association_names.division_for`); with neither on the list, it brings the age split it is for. A class of the organization's own may be in a new event or division, typed with it.
+- **A class removed stays removed.** Only a new division or event creates classes. **_Create missing classes_** creates them for every division and event that have none together: lists made before this, or a class wanted back.
+- **New classes go after the last of their event**, so an event's classes stay together on a new show.
+- **A list holds 1,000 classes** (`MAX_CLASSES`): all of APHA's, and room for the organization's own. A save that would pass it creates none, and says so.
+
+### The tab
+
+- **_Add APHA classes_ offers every class on APHA's list** (`AssociationClassesPicker.tsx`), and opens on those in the organization's own divisions and events: the ones the rules above left out. A line under them says how many more there are or match the search, so a class outside them is not taken for missing. They are grouped by division, the organization's own first, and past 60 each group folds to its name and count.
+- **A press of + adds it with APHA's code**, and it leaves APHA's list until it is removed, as a division or an event does. *Add all* takes what the division, event and search boxes leave, in one save, and is not offered while they leave everything.
+- **The name and code are read off the association's list on the server.** The page sends only the row's id. A class can be renamed after and keeps its code.
+- **A class of the organization's own** is an event, a division and a name, which reads *Trail Open* until typed over. It has no code.
+- **No two have one name, or one code**, since they can all go on one day and a show runs one class of a name a day.
+- **Removing a division or an event takes its classes**, and asks first. Renaming one renames the classes named after it (`rename_built_classes`); an APHA name or a typed one stays.
+- **Past ten classes the table gets boxes to narrow it with**, and ticking and removing reach only the rows shown.
+
+### On a show
+
+- **A standard class has no day** (the owner, 2026-12-27). A show of one day starts with them on it (`copy_classes_to_new_show`), and a longer one is offered them in its Class Builder, where the office gives each its day: [show-setup.md](show-setup.md#the-class-builder). Copied, never read live. A show read off its bill keeps the bill's classes.
+- **A show gets the APHA codes only if it runs under APHA** when it is made, and only a code APHA's list still has. Any other show gets the classes without codes. The tab says when a code has been dropped.
+
 ## How the organization's rules reach a show
 
 **Copied, never read live** — as the show defaults of migration 217 are. Changing an organization's rules changes no show that exists.
 
-- **A show made on Step 1** gets the organization's divisions and events (`copy_lists_to_new_show`), with every rule that points at them: per-division requirements, the Horses & Riders rules and their numbers (through an id map), classes per horse and the class conflicts (migration 228), back numbers, the desk checks and Judging & Results.
+- **A show made on Step 1** gets the organization's divisions and events (`copy_lists_to_new_show`), with every rule that points at them: per-division requirements, the Horses & Riders rules and their numbers (through an id map), classes per horse and the class conflicts (migration 228), back numbers, the desk checks and Judging & Results. On a show of one day its standard classes come after. A longer show is offered them in its Class Builder ([show-setup.md](show-setup.md#the-class-builder)).
 - **A show made from a show bill** keeps the bill's divisions and events. The organization's rules attach wherever a name matches (`adopt_company_rules`), case and punctuation folded as `division_names.division_key` folds them.
 - **A division or event added later** on the show's Divisions & Events step picks up the organization's rules for it when its name matches (`adopt_for_show_id`). Only rows just made are touched: an option the office cleared on an existing division is never put back.
 

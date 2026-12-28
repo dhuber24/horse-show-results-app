@@ -2,6 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import ClassListEditor from './ClassListEditor';
 
 export type CatalogSummary = {
   breed_association_id: string;
@@ -43,6 +44,10 @@ type Row = {
 
 type Change = { key: string; code: string | null; before: Row; after: Row; fields: string[] };
 
+/** A class the file states as it was before a correction by hand, and what the
+ *  list keeps: null where the class was taken off (migration 249). */
+type Kept = { file: Row; kept: Row | null };
+
 type Preview = {
   breed_association_id: string;
   breed_association_code: string;
@@ -52,6 +57,7 @@ type Preview = {
   added: Row[];
   changed: Change[];
   retired: Row[];
+  kept?: Kept[];
   warnings: string[];
   skipped: string[];
 };
@@ -76,6 +82,10 @@ const COLORS = {
   retired: 'var(--error-strong)',
 } as const;
 
+function describe(row: Row): string {
+  return `${[row.code, row.name].filter(Boolean).join(' ')} (${row.division})`;
+}
+
 function formatDate(iso: string): string {
   const d = new Date(iso);
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString();
@@ -93,6 +103,8 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
   const [preview, setPreview] = useState<Preview | null>(null);
   const [retire, setRetire] = useState<Set<string>>(new Set());
   const [result, setResult] = useState<Result | null>(null);
+  /** Counts the files applied, so the list below is read again after each. */
+  const [applied, setApplied] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -151,6 +163,7 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
         return;
       }
       setResult(json);
+      setApplied((n) => n + 1);
       setPreview(null);
       setRetire(new Set());
       router.refresh();
@@ -239,6 +252,19 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
           </div>
         )}
       </section>
+
+      {catalog && (
+        <ClassListEditor
+          key={`${catalog.breed_association_id}-${applied}`}
+          associationId={catalog.breed_association_id}
+          association={catalog.breed_association_code}
+          onChanged={() => {
+            // A comparison on screen was made against the list as it was.
+            reset();
+            router.refresh();
+          }}
+        />
+      )}
 
       {/* ── Upload ───────────────────────────────────────────────────────── */}
       <section
@@ -412,6 +438,30 @@ function PreviewPanel({
           hint="Usually page furniture. A long list here means the association changed its layout."
           items={preview.skipped}
         />
+      )}
+
+      {(preview.kept ?? []).length > 0 && (
+        <Group
+          title={`Your corrections, kept (${preview.kept?.length})`}
+          hint="This file still says what you corrected, so your version stays."
+        >
+          <table className="w-full text-sm">
+            <tbody>
+              {(preview.kept ?? []).map(({ file, kept }) => (
+                <tr key={file.key} style={{ borderTop: `1px solid ${COLORS.borderSoft}` }}>
+                  <td className="py-2">
+                    <div style={{ color: COLORS.muted }}>
+                      File: {describe(file)}
+                    </div>
+                    <div style={{ color: COLORS.text }}>
+                      Kept: {kept ? describe(kept) : 'off the list'}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Group>
       )}
 
       {preview.added.length > 0 && (

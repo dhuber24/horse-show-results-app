@@ -44,7 +44,7 @@ async function fetchCatalog(
 }
 
 /** Loading the associations' published class lists, with codes where the
- *  body gives them.
+ *  body gives them, and correcting what was read wrong (migration 249).
  *
  *  Admin-only: these codes go on entry forms and into association reporting, so
  *  the person changing them is the one who owns the relationship with the
@@ -84,9 +84,9 @@ export default async function StandardClassesPage() {
           Association Class Codes
         </h1>
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-          Load an association&rsquo;s approved class list. The file is compared
-          against what is already stored and you approve the changes before
-          anything is written.
+          Correct a class on an association&rsquo;s approved list, or load its
+          new file. A file is compared against what is already stored, and you
+          approve the changes before anything is written.
         </p>
       </div>
 

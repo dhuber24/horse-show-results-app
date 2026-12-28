@@ -14,8 +14,10 @@ import { hashLabel, hashNumber } from '@/lib/class-number';
 import { TEAM_SIZE_CHOICES, teamSizeLabel } from '@/lib/teams';
 import { UNASSIGNED_LABEL } from '@/lib/class-order';
 import { divisionKey as divisionNameKey } from '@/lib/division-label';
+import type { StandardClasses } from '@/lib/show-standard-classes';
 import { useLayoutMode, useTapOrClick } from '@/components/LayoutMode';
 import ClassListPicker from './ClassListPicker';
+import StandardClassesPanel from './StandardClassesPanel';
 
 export type DisciplineItem = {
   id: string;
@@ -174,6 +176,7 @@ export default function ClassWizardClient({
   divisionsHref,
   numbersAsPrinted = false,
   rings = [],
+  standardClasses,
 }: {
   showId: string;
   showStartDate: string;
@@ -192,6 +195,9 @@ export default function ClassWizardClient({
   numbersAsPrinted?: boolean;
   /** The show's rings, in order. Set up on Basics; picked per class here. */
   rings?: RingItem[];
+  /** The organization's standard classes, to put on the show's days; null where
+   *  they could not be read. */
+  standardClasses?: StandardClasses | null;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -213,6 +219,12 @@ export default function ClassWizardClient({
   }
 
   const showDates = useMemo(() => enumerateDates(showStartDate, showEndDate), [showStartDate, showEndDate]);
+
+  // A show with no classes yet opens on the way to add them. Where its
+  // organization has standard classes that is their list, and the other two ways
+  // start folded.
+  const nothingBuilt = initialClasses.length === 0;
+  const startsFromStandard = nothingBuilt && (standardClasses?.classes.length ?? 0) > 0;
 
   /** Classes came from a list: the schedule, and the divisions and events the
    *  add may have put on Divisions & Events, read again. */
@@ -239,10 +251,23 @@ export default function ClassWizardClient({
         </div>
       )}
 
+      {standardClasses !== undefined && (
+        <StandardClassesPanel
+          showId={showId}
+          dates={showDates}
+          standard={standardClasses}
+          startOpen={startsFromStandard}
+          classes={classes}
+          divisionsHref={divisionsHref}
+          onAdded={reloadAfterListAdd}
+        />
+      )}
+
       <ClassListPicker
         showId={showId}
         dates={showDates}
         defaultDate={showDates[0] ?? showStartDate}
+        startOpen={nothingBuilt && !startsFromStandard}
         classes={classes}
         onAdded={reloadAfterListAdd}
       />
@@ -263,6 +288,7 @@ export default function ClassWizardClient({
         numbersAsPrinted={manualNumbers}
         onNumberingChanged={setManualNumbers}
         rings={rings}
+        startPickerOpen={nothingBuilt && !startsFromStandard}
       />
     </div>
   );
@@ -285,6 +311,11 @@ function enumerateDates(start: string, end: string): string[] {
     cur.setDate(cur.getDate() + 1);
   }
   return dates;
+}
+
+/** A show day as the day pickers name it: "Fri, May 7". */
+function dayName(iso: string): string {
+  return new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 }
 
 /** Orders a class list the way the backend numbers it: by day, then position. */
@@ -419,6 +450,7 @@ function ClassBuilder({
   numbersAsPrinted,
   onNumberingChanged,
   rings,
+  startPickerOpen,
 }: {
   showId: string;
   showStartDate: string;
@@ -438,6 +470,8 @@ function ClassBuilder({
   /** The Class numbers choice was saved. */
   onNumberingChanged: (manual: boolean) => void;
   rings: RingItem[];
+  /** The Quick Class Picker opens with the page. */
+  startPickerOpen: boolean;
 }) {
   const layout = useLayoutMode();
   const tapOrClick = useTapOrClick();
@@ -449,11 +483,12 @@ function ClassBuilder({
   // Which of the two is open depends on whether the show has a schedule yet.
   //
   // A show with no classes has nothing to read, so the picker — the tool that
-  // builds one — owns the screen. Once classes exist the schedule is what
+  // builds one — owns the screen, unless the organization's standard classes are
+  // there to start from. Once classes exist the schedule is what
   // somebody came to look at, and the picker folds out of the way rather than
   // pushing a hundred rows below the fold. Read once, on mount: a manager who
   // folds either one is not overruled by the next class they add.
-  const [pickerOpen, setPickerOpen] = useState(() => classes.length === 0);
+  const [pickerOpen, setPickerOpen] = useState(startPickerOpen);
   const [listOpen, setListOpen] = useState(() => classes.length > 0);
   // Filter over the class list. A show runs to hundreds of classes and the one
   // being removed is found by name, not by scrolling a day at a time.
@@ -465,6 +500,8 @@ function ClassBuilder({
   // The ring the selected classes are about to move to, while the move asks
   // first — the same inline question the bulk delete asks.
   const [confirmRing, setConfirmRing] = useState<string | null>(null);
+  // The same for a move to another of the show's days.
+  const [confirmDay, setConfirmDay] = useState<string | null>(null);
   // The same for the bulk Riders change; `size` null is one rider.
   const [confirmRiders, setConfirmRiders] = useState<{ size: number | null } | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
@@ -844,6 +881,7 @@ function ClassBuilder({
   function toggleSelected(id: string) {
     setConfirmBulk(false);
     setConfirmRing(null);
+    setConfirmDay(null);
     setConfirmRiders(null);
     setSelected((prev) => {
       const next = new Set(prev);
@@ -1061,7 +1099,38 @@ function ClassBuilder({
     } finally {
       setBulkBusy(false);
       setConfirmRing(null);
+      setConfirmDay(null);
       setConfirmRiders(null);
+    }
+  }
+
+  /** Every ticked class onto one of the show's days, at the end of it, in one
+   *  request: a class whose name already runs that day refuses the lot. The
+   *  schedule is read again after, since the numbers move with the days. */
+  async function moveSelectedToShowDay(day: string) {
+    const ids = Array.from(selected);
+    if (ids.length === 0 || !day) return;
+    const failed = 'Could not move the selected classes.';
+    setError(null);
+    setAdded(null);
+    setBulkBusy(true);
+    try {
+      const res = await fetch(`/api/shows/${showId}/classes/day`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ class_ids: ids, class_date: day }),
+      });
+      if (!res.ok) {
+        setError(errorMessage(await res.json().catch(() => null), failed));
+        return;
+      }
+      setSelected(new Set());
+      await refreshClasses();
+    } catch {
+      setError(failed);
+    } finally {
+      setBulkBusy(false);
+      setConfirmDay(null);
     }
   }
 
@@ -1298,6 +1367,7 @@ function ClassBuilder({
       setSelected(new Set());
       setConfirmBulk(false);
       setConfirmRing(null);
+      setConfirmDay(null);
       setConfirmRiders(null);
       await refreshClasses();
     } catch {
@@ -2049,6 +2119,31 @@ function ClassBuilder({
                         Cancel
                       </button>
                     </>
+                  ) : confirmDay ? (
+                    <>
+                      <span className="text-xs" style={{ color: COLORS.warn }}>
+                        Are you sure you want to move the {selected.size} selected class
+                        {selected.size === 1 ? '' : 'es'} to {dayName(confirmDay)}?
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => void moveSelectedToShowDay(confirmDay)}
+                        disabled={bulkBusy}
+                        className="text-xs rounded px-3 py-1.5 disabled:opacity-50"
+                        style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
+                      >
+                        {bulkBusy ? 'Moving…' : `Yes, move ${selected.size}`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDay(null)}
+                        disabled={bulkBusy}
+                        className="text-xs hover:underline disabled:opacity-50"
+                        style={{ color: COLORS.muted }}
+                      >
+                        Cancel
+                      </button>
+                    </>
                   ) : confirmRiders ? (
                     <>
                       <span className="text-xs" style={{ color: COLORS.warn }}>
@@ -2077,6 +2172,30 @@ function ClassBuilder({
                     </>
                   ) : (
                     <>
+                      {dates.length > 1 && (
+                        <label className="flex items-center gap-1.5 text-xs">
+                          Move to day
+                          <select
+                            value=""
+                            disabled={bulkBusy}
+                            onChange={(e) => {
+                              setConfirmRing(null);
+                              setConfirmRiders(null);
+                              setConfirmDay(e.target.value || null);
+                            }}
+                            aria-label={`Move the ${selected.size} selected class${selected.size === 1 ? '' : 'es'} to a day`}
+                            className="rounded border px-1 py-1 text-xs disabled:opacity-50"
+                            style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg, color: COLORS.text }}
+                          >
+                            <option value="">{bulkBusy ? 'Moving…' : 'Pick a day…'}</option>
+                            {dates.map((d) => (
+                              <option key={d} value={d}>
+                                {dayName(d)}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      )}
                       {manyRings && (
                         <label className="flex items-center gap-1.5 text-xs">
                           Move to ring
@@ -2108,6 +2227,7 @@ function ClassBuilder({
                           onChange={(e) => {
                             if (!e.target.value) return;
                             setConfirmRing(null);
+                            setConfirmDay(null);
                             setConfirmRiders({ size: e.target.value === '1' ? null : Number(e.target.value) });
                           }}
                           aria-label={`Set the riders on the ${selected.size} selected class${selected.size === 1 ? '' : 'es'}`}
@@ -2127,6 +2247,7 @@ function ClassBuilder({
                         type="button"
                         onClick={() => {
                           setConfirmRing(null);
+                          setConfirmDay(null);
                           setConfirmRiders(null);
                           setConfirmBulk(true);
                         }}
@@ -2170,6 +2291,7 @@ function ClassBuilder({
                     onChange={() => {
                       setConfirmBulk(false);
                       setConfirmRing(null);
+                      setConfirmDay(null);
                       setConfirmRiders(null);
                       setSelected((prev) => {
                         const next = new Set(prev);

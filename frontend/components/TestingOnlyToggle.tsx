@@ -11,6 +11,11 @@ interface Props {
   initial: boolean;
   label: string;
   description: string;
+  /** On a list's card: the description is the label's tooltip, and the switch
+   *  is named for whose it is, since the page has one per card. */
+  compactFor?: string;
+  /** Told what was saved, for a page that prints the flag elsewhere too. */
+  onSaved?: (on: boolean) => void;
 }
 
 /**
@@ -19,7 +24,7 @@ interface Props {
  * one switch has nothing to gather first -- and flips back if the
  * save fails. Rendered only to admins; the backend refuses anybody else.
  */
-export default function TestingOnlyToggle({ endpoint, field, initial, label, description }: Props) {
+export default function TestingOnlyToggle({ endpoint, field, initial, label, description, compactFor, onSaved }: Props) {
   const [on, setOn] = useState(initial);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,6 +46,7 @@ export default function TestingOnlyToggle({ endpoint, field, initial, label, des
         return;
       }
       setOn(Boolean(json[field]));
+      onSaved?.(Boolean(json[field]));
     } catch {
       setOn(!next);
       setError('Could not save. Try again.');
@@ -53,19 +59,23 @@ export default function TestingOnlyToggle({ endpoint, field, initial, label, des
     <div className="space-y-1">
       {/* The switch sits right after its label, not across the card from it. */}
       <div className="flex items-center gap-3 flex-wrap">
-        <span className="text-sm font-medium" style={{ color: 'var(--foreground)' }}>
+        <span
+          className={compactFor ? 'text-sm' : 'text-sm font-medium'}
+          style={{ color: compactFor ? 'var(--text-deep)' : 'var(--foreground)' }}
+          title={compactFor ? description : undefined}
+        >
           {label}
         </span>
         <ToggleSwitch
           on={on}
           onToggle={() => toggle(!on)}
-          ariaLabel={label}
+          ariaLabel={compactFor ? `${label}: ${compactFor}` : label}
           disabled={saving}
           title={saving ? 'Saving, please wait…' : undefined}
         />
         {saving && <span className="text-xs" style={{ color: 'var(--muted)' }}>Saving…</span>}
       </div>
-      <p className="text-xs" style={{ color: 'var(--muted)' }}>{description}</p>
+      {!compactFor && <p className="text-xs" style={{ color: 'var(--muted)' }}>{description}</p>}
       {error && (
         <p className="text-xs" style={{ color: 'var(--error-strong)' }} role="alert">
           {error}

@@ -14,6 +14,7 @@ import {
   registryDate,
   type RegistrySelect,
 } from '@/components/registry/RegistryPage';
+import TestingOnlyToggle from '@/components/TestingOnlyToggle';
 import { useRegistrySearch } from '@/components/registry/useRegistrySearch';
 import { errorMessage } from '@/lib/api-error';
 
@@ -263,6 +264,17 @@ export default function UsersManager({ options }: { options: UserSearchOptions |
                 <Fact name="Last login">{formatLastLogin(user.last_login_at)}</Fact>
                 <Fact name="Added">{registryDate(user.created_at)}</Fact>
               </RegistryFacts>
+              <div className="pt-1">
+                <TestingOnlyToggle
+                  endpoint={`/api/users/${user.id}/tester`}
+                  field="is_tester"
+                  initial={user.is_tester}
+                  label="Sees testing-only shows"
+                  description="Testing-only shows appear on this account's show lists, and GaitDesk admins can log in as it from Log In As."
+                  compactFor={user.full_name}
+                  onSaved={(is_tester) => search.replace({ ...user, is_tester })}
+                />
+              </div>
             </RegistryCard>
             {approveError?.id === user.id && (
               <p className="mt-2 text-sm" role="alert" style={{ color: 'var(--error-strong)' }}>{approveError.message}</p>

@@ -5,7 +5,9 @@ One place, because the catalog is a view over a Type 2 dimension and every
 caller that wrote its own query would eventually forget that the versions
 table holds retired codes too. Everything here reads
 `association_standard_classes` (the open versions); the importer in
-`imports/class_codes.py` is the only thing that writes the versions table.
+`routers/standard_class_imports.py`, which loads a file and takes corrections by
+hand (`class_code_corrections.py`), is the only thing that writes the versions
+table.
 
 **A show is offered the lists of the bodies it runs under** (`lists_for_show`,
 2026-12-23, the owner's request): its breed association's, and the list of any

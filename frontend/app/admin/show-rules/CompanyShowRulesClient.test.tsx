@@ -14,6 +14,9 @@ const SAVE = /^save$/i;
 const EMPTY: CompanyShowRules = {
   divisions: [],
   disciplines: [],
+  classes: [],
+  missing_classes: 0,
+  no_class: [],
   horses_riders: {
     answered: false,
     back_number_per: 'exhibitor',

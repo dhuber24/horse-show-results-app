@@ -356,6 +356,24 @@ describe('UsersManager', () => {
     expect(mockRefresh).toHaveBeenCalledTimes(1);
   });
 
+  it('switches testing-only shows from the card, and puts it back when the save fails', async () => {
+    const flag = 'PUT /api/users/pat/tester';
+    const { calls } = serve({ ...found, [flag]: { body: { is_tester: false } } });
+    showUsers();
+    const button = await screen.findByRole('switch', { name: 'Sees testing-only shows: Pat Lane' });
+    expect(screen.queryByText('Tester', { selector: 'span' })).not.toBeNull();
+    fireEvent.click(button);
+    await waitFor(() => expect(screen.queryByText('Tester', { selector: 'span' })).toBeNull());
+    expect(calls).toContain(flag);
+    expect(button.getAttribute('aria-checked')).toBe('false');
+
+    serve({ ...found, [flag]: { ok: false, body: { error: 'Backend unavailable' } } });
+    fireEvent.click(button);
+    await screen.findByText('Backend unavailable');
+    expect(button.getAttribute('aria-checked')).toBe('false');
+    expect(screen.queryByText('Tester', { selector: 'span' })).toBeNull();
+  });
+
   it('exports everybody the search matches, not only those on screen', async () => {
     const files: Blob[] = [];
     URL.createObjectURL = ((file: Blob) => (files.push(file), 'blob:')) as typeof URL.createObjectURL;

@@ -16,8 +16,8 @@ export default async function Navbar() {
 
   return (
     <nav style={{ backgroundColor: 'var(--slate)', borderBottom: '3px solid var(--accent)' }}
-      className="px-4 md:px-6 py-2 flex items-center justify-between">
-      <Link href="/" className="flex items-center gap-2.5" aria-label="GaitDesk home">
+      className="px-4 md:px-6 py-2 flex items-center justify-between gap-3">
+      <Link href="/" className="flex shrink-0 items-center gap-2.5" aria-label="GaitDesk home">
         {/* Mark held at its 48px brand minimum — below that the mane strokes
             merge. The wordmark is a separate 4:1 file so the bar can stay
             compact; the full lockup is 1.9:1 and would force a ~118px nav. */}
@@ -39,7 +39,9 @@ export default async function Navbar() {
           className="hidden md:block w-auto h-7"
         />
       </Link>
-      <div className="flex items-center gap-2 md:gap-3">
+      {/* An admin's buttons are more than a phone's width: they wrap to a second
+          row rather than squeeze the mark. */}
+      <div className="flex flex-wrap items-center justify-end gap-2 md:gap-3">
         {session ? (
           <>
             <span className="text-sm hidden md:block" style={{ color: 'var(--on-slate-muted)' }}>
@@ -74,6 +76,18 @@ export default async function Navbar() {
                 className="text-sm px-3 py-2 rounded font-medium transition"
                 style={{ backgroundColor: 'var(--slate-raised)', color: 'var(--on-slate)' }}>
                 Admin
+              </Link>
+            )}
+            {/* Its only door. Folds to its icon on a phone, as the layout toggle
+                does: the bar has no room for another label there. */}
+            {session.user?.role === 'ADMIN' && (
+              <Link href="/admin/login-as"
+                className="text-sm px-3 py-2 rounded font-medium transition inline-flex items-center gap-1.5 whitespace-nowrap"
+                style={{ backgroundColor: 'var(--slate-raised)', color: 'var(--on-slate)' }}
+                aria-label="Log In As"
+                title="Use GaitDesk as one of your test accounts">
+                <span aria-hidden>🎭</span>
+                <span aria-hidden className="hidden sm:inline">Log In As</span>
               </Link>
             )}
             {/* The inbox on every office page — that show's on a show they work,

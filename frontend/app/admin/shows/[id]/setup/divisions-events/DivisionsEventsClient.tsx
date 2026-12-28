@@ -4,11 +4,14 @@ import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRegisterStepAutosave } from '../_lib/StepAutosave';
 import FoldingSection from '@/components/FoldingSection';
+import AssociationNamesPicker from '@/components/show-rules/AssociationNamesPicker';
 import ListCsvUpload from '@/components/show-rules/ListCsvUpload';
-import type { RulesOwner } from '@/components/show-rules/parts';
+import { AddChip, SavedNote, type RulesOwner } from '@/components/show-rules/parts';
+import { useAddQueue } from '@/components/show-rules/useAddQueue';
 import { listSummary } from '@/lib/fold-summary';
 import { errorMessage } from '@/lib/api-error';
 import { UNASSIGNED_LABEL, chosenAxisRows } from '@/lib/class-order';
+import type { SaveNote } from '@/lib/company-classes';
 import { divisionKey, divisionLabel } from '@/lib/division-label';
 import type { ListCsvRow } from '@/lib/list-csv';
 
@@ -21,10 +24,10 @@ import type { ListCsvRow } from '@/lib/list-csv';
  * screen) — and the Class Builder's grid draws exactly these, an event per
  * column and a division per row.
  *
- * **GaitDesk offers no ready-made names** (2026-12-15, the owner's call): the
- * chips are the organization's own divisions and events, from its Divisions &
- * Events page, that the show does not have yet. They were the show type's
- * standard list until then. A show made on Step 1 starts with all of them, so
+ * **The step offers the organization's names only** (2026-12-15, the owner's
+ * call): the chips are the organization's own divisions and events, from its
+ * Divisions & Events page, that the show does not have yet. They were the show
+ * type's standard list until then. A show made on Step 1 starts with all of them, so
  * the chips matter for a show read off its bill, or one older than its
  * organization's lists.
  *
@@ -55,10 +58,13 @@ import type { ListCsvRow } from '@/lib/list-csv';
  * Divisions & Events page, `/admin/divisions-events`, migration 225), which
  * every new show starts with and its per-division and per-event rules point at.
  * A `ListStore` says where a change goes: a show's rows one endpoint at a time,
- * or the organization's two lists saved whole. An organization's rows have no
- * classes, so removing one is one click and takes the rules set for it. A store
- * that can add rows with their ages (`addRows`) also takes a CSV file per list
- * (`ListCsvUpload`): the organization's does.
+ * or the organization's two lists saved whole. Removing one of an organization's
+ * rows takes the rules set for it too, and the classes in it on its Classes tab,
+ * asked about first as a show's are. A store that can add rows with their ages
+ * (`addRows`) also takes a CSV file per list (`ListCsvUpload`), and with
+ * `association` offers that association's own names (`AssociationNamesPicker`,
+ * 2026-12-27): the organization's does both. Adding to an organization's list
+ * creates the classes that go with it, which `note` says.
  */
 
 export type DivisionRow = {
@@ -92,8 +98,8 @@ export type ListStore = {
   /** `withClasses`: take the row's classes too (a show's, once confirmed). */
   remove: (axis: Axis, row: Row, withClasses: boolean) => Promise<void>;
   saveAges: (division: DivisionRow, ages: { age_min: number | null; age_max: number | null }) => Promise<void>;
-  /** Adds rows read off a CSV file, a division with its ages, in one save.
-   *  Left out, the page offers no upload. */
+  /** Adds rows read off a CSV file or picked on an association's list, a
+   *  division with its ages, in one save. Left out, the page offers neither. */
   addRows?: (axis: Axis, rows: ListCsvRow[]) => Promise<void>;
   /** After a list goes from empty to not or back, or classes went with a row:
    *  what the rest of the page shows is out of date. */
@@ -207,7 +213,7 @@ const COPY: Record<
     blurb:
       'Who a class is for — Open, Amateur, Youth 14-18, Walk-Trot, Lead Line. Each is a row of the Class Builder’s grid.',
     companyBlurb:
-      'Who your classes are for — Open, Amateur, Youth 14-18, Walk-Trot. Every new show starts with these, and the rules you set per division point at them.',
+      'Who your classes are for — Open, Amateur, Youth 14-18, Walk-Trot. Adding one also creates its classes for your events, on the Classes tab. Every new show starts with these, and the rules you set per division point at them.',
     placeholder: 'e.g. Jr. 13 & Under',
     libraryHeading: 'Select from your organization’s divisions',
   },
@@ -219,7 +225,7 @@ const COPY: Record<
     blurb:
       'What is shown — Halter, Showmanship, Western Pleasure, Trail, Barrel Racing. Each is a column of the Class Builder’s grid.',
     companyBlurb:
-      'What your shows run — Halter, Showmanship, Western Pleasure, Trail. Every new show starts with these, and the rules you set per event point at them.',
+      'What your shows run — Halter, Showmanship, Western Pleasure, Trail. Adding one also creates its classes for your divisions, on the Classes tab. Every new show starts with these, and the rules you set per event point at them.',
     placeholder: 'e.g. Keyhole Race',
     libraryHeading: 'Select from your organization’s events',
   },
@@ -285,55 +291,6 @@ const sameAges = (a: Ages | undefined, b: Ages | undefined) =>
 
 const classesText = (n: number) => `${n} class${n === 1 ? '' : 'es'}`;
 
-/**
- * Names waiting to be created, sent one request at a time.
- *
- * Each request takes every name queued so far, since the bulk endpoints take a
- * list. A click while a request is out joins the queue and the running drain
- * picks it up; leaving the step waits for the queue to empty (capped, so a
- * request that never returns cannot trap somebody on the step).
- */
-function useAddQueue(post: (names: string[]) => Promise<void>) {
-  const queue = useRef<string[]>([]);
-  const running = useRef(false);
-  const postRef = useRef(post);
-  postRef.current = post;
-  const [pending, setPending] = useState<string[]>([]);
-
-  async function drain() {
-    if (running.current) return;
-    running.current = true;
-    try {
-      while (queue.current.length > 0) {
-        const names = queue.current.splice(0);
-        try {
-          await postRef.current(names);
-        } finally {
-          setPending((prev) => prev.filter((n) => !names.includes(n)));
-        }
-      }
-    } finally {
-      running.current = false;
-    }
-  }
-
-  function enqueue(name: string) {
-    queue.current.push(name);
-    setPending((prev) => [...prev, name]);
-    void drain();
-  }
-
-  const busy = () => queue.current.length > 0 || running.current;
-  useRegisterStepAutosave(async () => {
-    const deadline = Date.now() + 15_000;
-    while (busy() && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }, busy);
-
-  return { pending, enqueue };
-}
-
 /** A show's Divisions & Events step. */
 export default function DivisionsEventsClient({
   showId,
@@ -374,6 +331,8 @@ export function ListsEditor({
   offeredDivisions = [],
   offeredEvents = [],
   startOpen = false,
+  association,
+  note,
   only,
 }: {
   owner: RulesOwner;
@@ -386,6 +345,10 @@ export function ListsEditor({
   /** Both lists open at first: a page of their own. A setup step starts
    *  them folded. */
   startOpen?: boolean;
+  /** An association whose own names are offered, by code; needs `addRows`. */
+  association?: string;
+  /** What the last save did besides, said beside the panel it was made in. */
+  note?: SaveNote | null;
   /** One list alone, for a page that tabs between them; left out, both. The
    *  editor stays mounted across tabs, so what is typed in one survives. */
   only?: Axis;
@@ -459,11 +422,11 @@ export function ListsEditor({
     await reload(axis);
   }
 
-  const divisionQueue = useAddQueue((names) => post('division', names));
-  const eventQueue = useAddQueue((names) => post('event', names));
+  const divisionQueue = useAddQueue<string>((names) => post('division', names));
+  const eventQueue = useAddQueue<string>((names) => post('event', names));
 
-  /** Rows read off a CSV file, in one save. A refusal is thrown back to the
-   *  upload, which says it beside the file. */
+  /** Rows read off a CSV file or picked on an association's list, in one save.
+   *  A refusal is thrown back to be said beside them. */
   const uploadTo = (axis: Axis) =>
     store.addRows
       ? async (rows: ListCsvRow[]) => {
@@ -694,7 +657,9 @@ export function ListsEditor({
           </button>
           {used > 0 && (
             <span className="basis-full text-xs" style={{ color: COLORS.muted }}>
-              Its {classesText(used)} named after it in the Class Builder are renamed to match.
+              {owner === 'show'
+                ? `Its ${classesText(used)} named after it in the Class Builder are renamed to match.`
+                : 'Classes on your Classes tab that are named after it are renamed to match.'}
             </span>
           )}
         </form>
@@ -806,6 +771,8 @@ export function ListsEditor({
           onToggle={() => setDivisionsOpen((prev) => !prev)}
           library={offeredDivisions}
           upload={uploadTo('division')}
+          association={association}
+          note={note}
           pending={divisionQueue.pending}
           onAdd={divisionQueue.enqueue}
           error={errors.division}
@@ -821,7 +788,7 @@ export function ListsEditor({
                 Requirements. Typed ages also print beside the name — &ldquo;Jr. (11-13)&rdquo; — wherever the division
                 shows on its own, and on the show bill.
               </p>
-              <div className="overflow-x-auto">
+              <div className="relative overflow-x-auto">
                 <table className="text-sm w-full">
                   <thead>
                     <tr className="text-xs text-left" style={{ color: COLORS.muted }}>
@@ -918,6 +885,8 @@ export function ListsEditor({
           defaultOpen={startOpen}
           library={offeredEvents}
           upload={uploadTo('event')}
+          association={association}
+          note={note}
           pending={eventQueue.pending}
           onAdd={eventQueue.enqueue}
           error={errors.event}
@@ -961,6 +930,8 @@ function AxisCard({
   defaultOpen,
   library,
   upload,
+  association,
+  note,
   pending,
   onAdd,
   error,
@@ -980,6 +951,9 @@ function AxisCard({
   library: string[];
   /** Adds rows read off a CSV file; left out, no upload is offered. */
   upload?: (rows: ListCsvRow[]) => Promise<void>;
+  /** An association whose names are offered above the *Add* panel. */
+  association?: string;
+  note?: SaveNote | null;
   pending: string[];
   onAdd: (name: string) => void;
   error: string | null;
@@ -994,6 +968,12 @@ function AxisCard({
   const have = new Set(rows.map((r) => keyFor(axis, r.name)));
   const queued = new Set(pending.map((n) => keyFor(axis, n)));
   const offered = library.filter((name) => !have.has(keyFor(axis, name)));
+  // The association's list is long, so what adding from it did is said in it.
+  const [noteInPicker, setNoteInPicker] = useState(false);
+  const addRows = (inPicker: boolean) => async (added: ListCsvRow[]) => {
+    setNoteInPicker(inPicker);
+    await upload?.(added);
+  };
 
   function addTyped() {
     const typed = tidy(draft);
@@ -1009,6 +989,7 @@ function AxisCard({
       return;
     }
     setError(null);
+    setNoteInPicker(false);
     // A name the organization's list carries is added in the list's spelling.
     onAdd(library.find((name) => keyFor(axis, name) === key) ?? typed);
     setDraft('');
@@ -1034,6 +1015,15 @@ function AxisCard({
       defaultOpen={defaultOpen}
     >
       <div className="space-y-3">
+        {association && upload && (
+          <AssociationNamesPicker
+            association={association}
+            axis={axis}
+            names={rows.map((r) => r.name)}
+            note={noteInPicker ? note : null}
+            onAdd={addRows(true)}
+          />
+        )}
         <div className="rounded border" style={{ borderColor: COLORS.border, backgroundColor: COLORS.soft }}>
           <button
             type="button"
@@ -1066,29 +1056,17 @@ function AxisCard({
                     </p>
                   ) : (
                     <div className="flex flex-wrap gap-1.5">
-                      {offered.map((name) => {
-                        const adding = queued.has(keyFor(axis, name));
-                        return (
-                          <button
-                            key={name}
-                            type="button"
-                            onClick={() => {
-                              setError(null);
-                              onAdd(name);
-                            }}
-                            disabled={adding}
-                            aria-label={`Add ${name}`}
-                            className="text-xs rounded-full border px-2.5 py-1 disabled:opacity-60"
-                            style={{
-                              borderColor: COLORS.border,
-                              backgroundColor: adding ? 'var(--warning-bg)' : COLORS.bg,
-                              color: COLORS.text,
-                            }}
-                          >
-                            {adding ? `Adding ${name}…` : `+ ${name}`}
-                          </button>
-                        );
-                      })}
+                      {offered.map((name) => (
+                        <AddChip
+                          key={name}
+                          name={name}
+                          adding={queued.has(keyFor(axis, name))}
+                          onAdd={() => {
+                            setError(null);
+                            onAdd(name);
+                          }}
+                        />
+                      ))}
                     </div>
                   )}
                 </div>
@@ -1135,12 +1113,13 @@ function AxisCard({
                 </button>
               </form>
 
-              {upload && <ListCsvUpload axis={axis} names={rows.map((r) => r.name)} onAdd={upload} />}
+              {upload && <ListCsvUpload axis={axis} names={rows.map((r) => r.name)} onAdd={addRows(false)} />}
             </div>
           )}
         </div>
 
         {errorLine}
+        {!noteInPicker && !error && <SavedNote note={note} />}
 
         {rows.length === 0 ? (
           <p className="text-sm" style={{ color: COLORS.muted }}>
@@ -1148,7 +1127,9 @@ function AxisCard({
             {library.length > 0
               ? `pick the ones ${owner === 'show' ? 'this show runs' : 'your shows run'} from your organization’s list above, or type your own.`
               : upload
-                ? `type the ones ${owner === 'show' ? 'this show runs' : 'your shows run'} above, or upload them from a CSV file.`
+                ? association
+                  ? `pick the ones your shows run from ${association}’s list above, type your own, or upload them from a CSV file.`
+                  : `type the ones ${owner === 'show' ? 'this show runs' : 'your shows run'} above, or upload them from a CSV file.`
                 : `type the ones ${owner === 'show' ? 'this show runs' : 'your shows run'} above.`}
           </p>
         ) : (

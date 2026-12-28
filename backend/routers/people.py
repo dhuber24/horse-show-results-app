@@ -21,7 +21,7 @@ from membership_cards import card_fields, eligibility_name, resolve_card, resolv
 from membership_terms import changed_dates, new_dates, numbers_members
 from division_requirements import RELATIONSHIP_OPTIONS
 from horse_relationships import CO_OWNER, forget_owner_ties, joint_people, load_horse_ties, member_key
-from joint_requests import carry_to_members, require_accepted
+from joint_requests import carry_to_members, email_removed, end_joint_membership, joined_members, require_accepted
 from welcome_email import send_welcome_email
 from models import User, Horse, HorseColor, HorsePattern, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
 from registry_search import has_word, registry_db, search_words
@@ -35,6 +35,7 @@ from schemas import (
     HorseRiderOut, HorseRiderCreate, HorseRiderUpdate,
     ExhibitorCreate, ExhibitorUpdate, ExhibitorOut, ExhibitorCreateWithUser,
     ExhibitorRegistrationCreate, ExhibitorRegistrationUpdate, ExhibitorRegistrationOut,
+    MembershipRemovedOut, MembershipSavedOut,
     ExhibitorMergeCandidate, ExhibitorMergeRequest, ExhibitorMergeResult,
     ExhibitorRegistryOptions, ExhibitorRegistryOut, ExhibitorRegistryRow,
     HorseRegistryOptions, HorseRegistryOut,
@@ -2794,7 +2795,7 @@ async def add_exhibitor_registration(
     reg = result.scalar_one()
     return _exhibitor_reg_out(reg, await joint_people(db, exhibitor_id, [reg]))
 
-@exhibitors_router.patch("/{exhibitor_id}/registrations/{reg_id}", response_model=ExhibitorRegistrationOut)
+@exhibitors_router.patch("/{exhibitor_id}/registrations/{reg_id}", response_model=MembershipSavedOut)
 async def update_exhibitor_registration(
     exhibitor_id: UUID,
     reg_id: UUID,
@@ -2820,6 +2821,10 @@ async def update_exhibitor_registration(
     leaves it. So does the number, whose blank is refused where the association
     gives its members one. A date and Life are `membership_terms.changed_dates`:
     either one replaces the other.
+
+    A primary member's that stops being the primary one takes the people on it
+    off it, so it is refused until `remove_joint_members` says they were warned.
+    Each is emailed, and `not_emailed` names the ones no email reached.
     """
     await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
     reg = await db.get(ExhibitorRegistration, reg_id)
@@ -2831,6 +2836,16 @@ async def update_exhibitor_registration(
     was_primary = bool(getattr(reg, "is_joint_primary", False))
     change = await membership_change(db, exhibitor_id, reg.association_id, reg, fields)
     is_joint = change.is_joint
+    notices = []
+    if was_primary and not change.is_joint_primary:
+        members = await joined_members(db, reg)
+        if members and not body.remove_joint_members:
+            raise HTTPException(
+                409,
+                "Other people are on this membership, and this would remove it from their accounts. "
+                "Reload the page and try again to confirm it.",
+            )
+        notices = await end_joint_membership(db, reg, members, datetime.now(timezone.utc))
     change.apply(reg)
     if is_joint:
         set_type(reg, None)
@@ -2843,6 +2858,7 @@ async def update_exhibitor_registration(
         await carry_to_members(db, reg, before[0])
 
     await db.commit()
+    not_emailed = await email_removed(notices)
     result = await db.execute(
         select(ExhibitorRegistration)
         .where(ExhibitorRegistration.id == reg.id)
@@ -2850,10 +2866,11 @@ async def update_exhibitor_registration(
         .execution_options(populate_existing=True)
     )
     reg = result.scalar_one()
-    return _exhibitor_reg_out(reg, await joint_people(db, exhibitor_id, [reg]))
+    out = _exhibitor_reg_out(reg, await joint_people(db, exhibitor_id, [reg]))
+    return MembershipSavedOut(**out.model_dump(), not_emailed=not_emailed)
 
 
-@exhibitors_router.delete("/{exhibitor_id}/registrations/{reg_id}", status_code=204)
+@exhibitors_router.delete("/{exhibitor_id}/registrations/{reg_id}", response_model=MembershipRemovedOut)
 async def delete_exhibitor_registration(
     exhibitor_id: UUID,
     reg_id: UUID,
@@ -2862,9 +2879,19 @@ async def delete_exhibitor_registration(
     x_user_role: str = Header(...),
     x_api_key: str = Header(...),
 ):
+    """Take a membership off the profile. A primary member's goes from the people
+    on it too, who are emailed (the owner, 2026-12-27: "they should keep
+    nothing"). Not refused first, as an edit is: this is already a removal, and
+    the screen's question names them."""
     await _check_exhibitor_access(exhibitor_id, x_user_id, x_user_role, db)
     reg = await db.get(ExhibitorRegistration, reg_id)
     if not reg or reg.exhibitor_id != exhibitor_id:
         raise HTTPException(404, "Registration not found")
+    notices = []
+    if reg.is_joint_primary:
+        notices = await end_joint_membership(
+            db, reg, await joined_members(db, reg), datetime.now(timezone.utc)
+        )
     await db.delete(reg)
     await db.commit()
+    return MembershipRemovedOut(not_emailed=await email_removed(notices))

@@ -363,6 +363,24 @@ describe('the class list', () => {
     });
   });
 
+  it('asks before moving the selected classes to another of the show’s days', async () => {
+    const day = '2026-12-17';
+    const before = [aClass('a', '1', 'Halter', day, 1), aClass('b', '2', 'Trail', day, 2)];
+    const calls = mockBackend(before.map((c) => ({ ...c, class_date: '2026-12-18' })));
+    renderBuilder(before, false);
+    await userEvent.click(selectAll());
+    const pick = () => screen.getByRole('combobox', { name: 'Move the 2 selected classes to a day' });
+    await userEvent.selectOptions(pick(), '2026-12-18');
+    expect(screen.getByText(/move the 2 selected classes to Fri, Dec 18\?/)).toBeTruthy();
+    const moves = () => calls.filter((c) => c.url.endsWith('/classes/day'));
+    expect(moves()).toHaveLength(0);
+
+    await userEvent.click(screen.getByRole('button', { name: 'Yes, move 2' }));
+    await waitFor(() => expect(screen.getByText(/2026-12-18 — 2 classes/)).toBeTruthy());
+    expect(moves()).toMatchObject([{ method: 'POST', body: { class_ids: ['a', 'b'], class_date: '2026-12-18' } }]);
+    expect(selectAll().checked).toBe(false);
+  });
+
   it('asks before changing the riders on the selected classes, one rider included', async () => {
     const calls = mockBackend();
     renderBuilder(PRINTED, true);

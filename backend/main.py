@@ -68,6 +68,7 @@ from routers.gate import router as gate_router
 from routers.horse_access import router as horse_access_router
 from routers.horse_invites import router as horse_invites_router
 from routers.joint_requests import router as joint_requests_router
+from routers.login_as import router as login_as_router
 from routers.my_shows import router as my_shows_router
 from routers.show_contact import router as show_contact_router
 from routers.show_board import router as show_board_router
@@ -200,6 +201,7 @@ app.include_router(disciplines_router)
 app.include_router(divisions_router)
 app.include_router(classes_router)
 app.include_router(users_router)
+app.include_router(login_as_router)
 app.include_router(horses_router)
 app.include_router(trainers_router)
 app.include_router(trainer_documents_router)

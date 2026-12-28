@@ -22,6 +22,7 @@
  *   whether ties must be broken.
  */
 import type { BackNumberPer } from '@/lib/back-numbers';
+import type { CompanyClass, NoClass } from '@/lib/company-classes';
 import type { ClassConflict, RuleMode, RuleName } from '@/lib/horse-rider-rules';
 
 /** What every rule reads when it is not set. */
@@ -179,6 +180,8 @@ export type CompanyLimit = {
 export type CompanyShowRules = {
   divisions: CompanyDivision[];
   disciplines: CompanyEvent[];
+  /** Its standard classes (migration 248), in the order a new show runs them. */
+  classes: CompanyClass[];
   horses_riders: {
     /** False until the organization first saves the tab. */
     answered: boolean;
@@ -204,6 +207,14 @@ export type CompanyShowRules = {
   judging: Judging;
   updated_at: string | null;
   updated_by_name: string | null;
+  /** How many classes *Create missing classes* would create, for the divisions
+   *  and events that have none together. */
+  missing_classes: number;
+  /** The divisions and events that get none: APHA has no class for the two. */
+  no_class: NoClass[];
+  /** A save had more classes to create than the class list can hold, and
+   *  created none. */
+  no_room_for_classes?: boolean;
 };
 
 /** The Show Rules tabs, in order, as `?tab=` names them: the organization's page
@@ -217,11 +228,15 @@ export const RULE_TAB_LABELS: Record<RuleTab, string> = {
   judging: 'Judging & Results',
 };
 
-/** The Divisions & Events page's tabs, one list each (`?tab=`). Here, not
+/** The Divisions & Events page's tabs: its two lists, and the classes in them (`?tab=`). Here, not
  *  in the page's client component, because the server page reads them too. */
-export const LIST_TABS = ['divisions', 'events'] as const;
+export const LIST_TABS = ['divisions', 'events', 'classes'] as const;
 export type ListTab = (typeof LIST_TABS)[number];
-export const LIST_TAB_LABELS: Record<ListTab, string> = { divisions: 'Divisions', events: 'Events' };
+export const LIST_TAB_LABELS: Record<ListTab, string> = {
+  divisions: 'Divisions',
+  events: 'Events',
+  classes: 'Classes',
+};
 
 /** A `?tab=` value, or the first tab. */
 export function pickTab<T extends string>(tabs: readonly T[], value: string | null | undefined): T {

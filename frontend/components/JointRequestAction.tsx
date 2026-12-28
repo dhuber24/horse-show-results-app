@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { checkNumber, type NumberState } from '@/lib/joint-requests';
 
 /** How long typing has to stop before the number is looked up. */
@@ -9,7 +9,9 @@ const PAUSE_MS = 500;
 /**
  * What takes the Save button's place for a joint member (migration 247): the
  * primary member's number is looked up as it is typed, and where GaitDesk has
- * it, a button asks them. Saving is offered only once they have accepted.
+ * it, a button asks them. Saving is offered only once they have accepted. The
+ * button is always there, switched off with the reason above it until it can be
+ * pressed: a form with none reads as broken (the owner, 2026-12-27).
  */
 export default function JointRequestAction({
   exhibitorId,
@@ -20,6 +22,7 @@ export default function JointRequestAction({
   onRequest,
   onSave,
   small = false,
+  cancel,
 }: {
   exhibitorId: string;
   associationId: string;
@@ -29,6 +32,8 @@ export default function JointRequestAction({
   onRequest: () => void;
   onSave: () => void;
   small?: boolean;
+  /** The form's Cancel, kept beside the button. */
+  cancel?: ReactNode;
 }) {
   const typed = number.trim();
   // Kept with the number it is about, so an answer never stands beside another.
@@ -57,7 +62,7 @@ export default function JointRequestAction({
     accepted: 'The primary member has accepted.',
   };
   const message = !typed
-    ? null
+    ? 'Enter the primary member’s membership ID to send them a request. If nobody shares this membership, turn off Joint Membership to save it as your own.'
     : !known
       ? 'Looking the number up…'
       : state ? say[state] : 'Couldn’t look the number up. Change it or try again in a moment.';
@@ -70,16 +75,18 @@ export default function JointRequestAction({
       <p role="status" className="text-xs" style={{ color: wrong ? 'var(--error)' : 'var(--muted)' }}>
         {message}
       </p>
-      {state === 'found' && (
-        <button type="button" onClick={onRequest} disabled={saving} className={button} style={filled}>
-          {saving ? 'Sending…' : 'Send request'}
-        </button>
-      )}
-      {state === 'accepted' && (
-        <button type="button" onClick={onSave} disabled={saving} className={button} style={filled}>
-          {saving ? 'Saving…' : 'Save membership'}
-        </button>
-      )}
+      <div className="flex flex-wrap gap-2">
+        {state === 'accepted' ? (
+          <button type="button" onClick={onSave} disabled={saving} className={button} style={filled}>
+            {saving ? 'Saving…' : 'Save membership'}
+          </button>
+        ) : (
+          <button type="button" onClick={onRequest} disabled={saving || state !== 'found'} className={button} style={filled}>
+            {saving ? 'Sending…' : 'Send request'}
+          </button>
+        )}
+        {cancel}
+      </div>
     </div>
   );
 }

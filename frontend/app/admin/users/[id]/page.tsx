@@ -195,7 +195,7 @@ export default async function UserDetailPage({
           field="is_tester"
           initial={isTester}
           label="Sees testing-only shows"
-          description="Shows marked testing-only appear on this account's show lists alongside every other show. Only GaitDesk admins see this setting."
+          description="Shows marked testing-only appear on this account's show lists alongside every other show, and GaitDesk admins can log in as this account without its password, from Log In As. Only GaitDesk admins see this setting."
         />
       </section>
 

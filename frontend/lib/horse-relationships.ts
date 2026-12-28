@@ -36,6 +36,22 @@ function people(list: readonly JointPerson[]): string {
   return listNames(unnamed ? [...names, `${unnamed} ${names.length ? 'other ' : ''}${unnamed === 1 ? 'person' : 'people'}`] : names);
 }
 
+/** The people a primary member would take off their membership by no longer
+ *  being its primary member, or by removing it: the ones they accepted, whom
+ *  they know by name. */
+export function joinedNames(reg: { is_joint_primary?: boolean; joint_people?: JointPerson[] | null }): string[] {
+  if (!reg.is_joint_primary) return [];
+  return (reg.joint_people ?? []).flatMap((p) => (!p.is_holder && p.name ? [p.name] : []));
+}
+
+/** Said to a primary member of the people they took off whom no email reached:
+ *  it is then theirs to tell them. Null where everybody was emailed. */
+export function notEmailedText(code: string, names: readonly string[] | undefined): string | null {
+  return names?.length
+    ? `No email went out to ${listNames(names)}. Let them know the ${code} membership is off their account.`
+    : null;
+}
+
 /** Who else is on a membership, on the exhibitor's own screens; null where
  *  there is nobody to say. */
 export function jointText(reg: {
@@ -54,7 +70,7 @@ export function jointText(reg: {
   const also = joined.length ? ` Also on it: ${people(joined)}.` : '';
   if (holders.some((p) => p.name)) return `Primary member: ${people(holders)}.${also}`;
   if (holders.length) return `The primary member is on GaitDesk.${also}`;
-  // They accepted, and have since switched Joint Membership off or removed it.
+  // On a show's own copy, which outlasts the membership it was taken from.
   return `The primary member isn’t sharing this ${reg.association_code} membership on GaitDesk now.${also}`;
 }
 

@@ -5,7 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete
 from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from database import get_db
 from dependencies import require_admin, require_admin_or_show_admin
@@ -28,6 +28,7 @@ from models import (
     discipline_divisions,
 )
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from association_names import OFFERED, division_choices, division_on_show
 from class_names.disciplines import classify_class_name, entered_by_qualification, team_size as team_size_for_name
 from class_numbers import (
     class_label, hash_label, holder_of, next_number, number_in_order, taken_message,
@@ -43,6 +44,7 @@ from card_types import (
 from schemas import (
     ClassCreate, ClassUpdate, ClassOut, ClassReorder, ClassNumbering, ClassBulkDelete, ClassScoringApply,
     ClassBulkEntryFee,
+    ClassBulkDay,
     ClassBulkRing,
     ClassBulkTeamSize,
     ClassAssociationCreate, ClassAssociationOut,
@@ -52,8 +54,12 @@ from schemas import (
     ClassCatalogOut,
     ClassCatalogRowOut,
     ClassesFromCatalogCreate,
+    ShowStandardClassOut,
+    ShowStandardClassesOut,
+    StandardClassesOnDay,
 )
 from routers.shows import _assert_show_access
+from company_classes_on_show import standard_classes_for
 import standard_classes
 from breed_associations import require_breed
 from venue_rings import adopt_venue_rings
@@ -127,7 +133,7 @@ async def _create_classes_auto_routed(
     max_order_result = await db.execute(
         select(func.coalesce(func.max(Class.sort_order), 0)).where(Class.show_id == show_id)
     )
-    next_sort_order = max_order_result.scalar_one()
+    last_sort_order = max_order_result.scalar_one()
 
     # A show numbered as its bill printed it is never renumbered, so a class
     # added to it is given its number here: the next whole number after the
@@ -169,43 +175,50 @@ async def _create_classes_auto_routed(
         division_by_name[division_key(name)] = d
         return d
 
-    membership_seen: set[tuple[UUID, UUID]] = set()
-    created: list[Class] = []
-
+    # Where each class goes, before any class is written: a class's row points at
+    # its (event, division) pair, so every pair has to be on file first.
+    places: list[tuple[Discipline, Division, str]] = []
     for item in items:
-        next_sort_order += 1
-        name = item["name"]
         explicit_discipline = item.get("explicit_discipline")
         if explicit_discipline:
             discipline_name = explicit_discipline
             score_type = item.get("explicit_score_type") or "placement"
         else:
-            classified = classify_class_name(name)
+            classified = classify_class_name(item["name"])
             if classified is not None:
                 discipline_name, score_type = classified
             else:
                 discipline_name, score_type = "Unassigned", "placement"
         bracket_name = (item.get("bracket") or "").strip() or "Unassigned"
+        places.append((
+            await get_or_make_discipline(discipline_name, score_type),
+            await get_or_make_division(bracket_name),
+            score_type,
+        ))
 
-        discipline = await get_or_make_discipline(discipline_name, score_type)
-        division = await get_or_make_division(bracket_name)
+    pairs = {(discipline.id, division.id) for discipline, division, _ in places}
+    if pairs:
+        await db.execute(
+            pg_insert(discipline_divisions)
+            .values([{"discipline_id": d, "division_id": v} for d, v in pairs])
+            .on_conflict_do_nothing()
+        )
 
-        pair = (discipline.id, division.id)
-        if pair not in membership_seen:
-            await db.execute(
-                pg_insert(discipline_divisions)
-                .values(discipline_id=discipline.id, division_id=division.id)
-                .on_conflict_do_nothing()
-            )
-            membership_seen.add(pair)
-
+    # Then the classes and their codes, all in one flush: a flush for each class
+    # took 44 seconds for an organization's list of 394 (2026-12-27). A class has
+    # its id from the start so that its code can be written with it.
+    created: list[Class] = []
+    for place, (item, (discipline, division, score_type)) in enumerate(zip(items, places)):
+        name = item["name"]
+        sort_order = last_sort_order + place + 1
         cls = Class(
+            id=uuid4(),
             show_id=show_id,
-            class_number=str(printed_next + len(created) if as_printed else next_sort_order),
+            class_number=str(printed_next + place if as_printed else sort_order),
             class_name=name,
             class_date=class_date,
             status="OPEN",
-            sort_order=next_sort_order,
+            sort_order=sort_order,
             discipline_id=discipline.id,
             division_id=division.id,
             score_type=score_type,
@@ -218,7 +231,6 @@ async def _create_classes_auto_routed(
             team_size=team_size_for_name(name),
         )
         db.add(cls)
-        await db.flush()
         assoc_code = item.get("association_code")
         if assoc_code and breed_association_id is not None:
             db.add(ClassAssociation(
@@ -227,6 +239,7 @@ async def _create_classes_auto_routed(
                 association_class_code=assoc_code,
             ))
         created.append(cls)
+    await db.flush()
 
     return created
 
@@ -590,7 +603,8 @@ async def create_classes_from_catalog(
     """Create the classes the office ticked on a list, on one day.
 
     Each class takes the name `show_class_names` gives it, files under the
-    show's division of the list's name and the event its name reads as
+    show's division of the list's name -- or the age split the show has for it
+    (`association_names.division_on_show`) -- and the event its name reads as
     (`_create_classes_auto_routed`, which adds either to Divisions & Events
     where the show has not got it), and carries its code where the list is the
     breed association's and gives one. All or nothing: a class whose name the
@@ -609,8 +623,11 @@ async def create_classes_from_catalog(
     wanted = list(dict.fromkeys(body.catalog_ids))
     wanted_set = set(wanted)
     picked: dict = {}
+    choices: dict = {}
     for association, rows in await standard_classes.lists_for_show(db, show):
         names = standard_classes.show_class_names(rows)
+        if association.code in OFFERED:
+            choices[association.id] = division_choices(association.code, rows)
         for row in rows:
             if row.id in wanted_set:
                 picked[row.id] = (association, row, names[row.id])
@@ -622,57 +639,145 @@ async def create_classes_from_catalog(
         )
 
     new_names = [picked[i][2] for i in wanted]
-    keys = [" ".join(n.lower().split()) for n in new_names]
+    keys = [_spaced_key(n) for n in new_names]
     twice = sorted({n for n, k in zip(new_names, keys) if keys.count(k) > 1})
     if twice:
         # "; " between names: PtHA's own names have commas in them.
         raise HTTPException(409, f"Picked twice for the same day: {'; '.join(twice)}.")
-    taken = (
-        await db.execute(
-            select(Class.class_name)
-            .where(Class.show_id == show_id)
-            .where(Class.class_date == body.class_date)
-            .where(func.lower(func.btrim(Class.class_name)).in_(keys))
-        )
-    ).scalars().all()
-    if taken:
-        raise HTTPException(
-            409,
-            f"Already on the schedule on {body.class_date:%A, %B} {body.class_date.day}: "
-            f"{'; '.join(sorted(taken))}. "
-            f"Untick {'it' if len(taken) == 1 else 'them'}, or pick another day.",
-        )
 
+    show_divisions = (
+        await db.execute(select(Division.name).where(Division.show_id == show_id))
+    ).scalars().all()
     items = []
     for i in wanted:
         association, row, name = picked[i]
         items.append(
             {
                 "name": name,
-                "bracket": row.division,
+                "bracket": division_on_show(row, choices.get(association.id, ()), show_divisions),
                 "association_code": (
                     row.code if row.code and standard_classes.gives_codes(show, association.id) else None
                 ),
             }
         )
+    return await _add_on_day(show, items, body.class_date, db, ring_id=body.ring_id)
+
+
+# ── The organization's standard classes (2026-12-27) ──────────────────────────
+
+
+@router.get(
+    "/standard",
+    response_model=ShowStandardClassesOut,
+    dependencies=[Depends(require_admin_or_show_admin)],
+)
+async def list_standard_classes(
+    show_id: UUID,
+    x_api_key: str = Header(...),
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """The organization's standard classes the Class Builder offers this show.
+    They have no day until the office gives them one (`company_classes_on_show`).
+    Classes already on the schedule are in it too: the page leaves them out."""
+    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
+    show = await _get_show_or_404(show_id, db)
+    offered, not_on_show = await standard_classes_for(db, show)
+    return ShowStandardClassesOut(
+        classes=[
+            ShowStandardClassOut(
+                id=c.id,
+                name=c.item["name"],
+                division=c.item["bracket"],
+                event=c.item["explicit_discipline"],
+                class_code=c.item["association_code"],
+            )
+            for c in offered
+        ],
+        not_on_show=not_on_show,
+    )
+
+
+@router.post(
+    "/standard",
+    response_model=list[ClassOut],
+    status_code=201,
+    dependencies=[Depends(require_admin_or_show_admin)],
+)
+async def add_standard_classes(
+    show_id: UUID,
+    body: StandardClassesOnDay,
+    x_api_key: str = Header(...),
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Put some of the organization's standard classes on one of the show's days,
+    at the end of it, in the list's order."""
+    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
+    show = await _get_show_or_404(show_id, db)
+    if body.class_date < show.start_date or body.class_date > show.end_date:
+        raise HTTPException(
+            400,
+            f"Class date must be between {show.start_date} and {show.end_date}",
+        )
+    wanted = set(body.class_ids)
+    offered, _ = await standard_classes_for(db, show)
+    picked = [c.item for c in offered if c.id in wanted]
+    if len(picked) != len(wanted):
+        raise HTTPException(
+            400,
+            "Some of those classes are not on your organization's list any more, or are in a "
+            "division or event this show no longer has. Reload the page and pick again.",
+        )
+    return await _add_on_day(show, picked, body.class_date, db)
+
+
+def _spaced_key(name: str) -> str:
+    return " ".join(name.lower().split())
+
+
+async def _add_on_day(
+    show, items: list[dict], class_date, db: AsyncSession, ring_id: UUID | None = None
+) -> list[Class]:
+    """Create classes picked off a list on one day, at the end of it, and
+    renumber the show. All or nothing: one whose name the show already runs that
+    day refuses the lot, naming it, as the single create refuses one."""
+    taken = (
+        await db.execute(
+            select(Class.class_name)
+            .where(Class.show_id == show.id)
+            .where(Class.class_date == class_date)
+            .where(func.lower(func.btrim(Class.class_name)).in_([_spaced_key(i["name"]) for i in items]))
+        )
+    ).scalars().all()
+    if taken:
+        raise HTTPException(
+            409,
+            f"Already on the schedule on {class_date:%A, %B} {class_date.day}: "
+            f"{'; '.join(sorted(taken))}. "
+            f"Leave {'it' if len(taken) == 1 else 'them'} out, or pick another day.",
+        )
     created = await _create_classes_auto_routed(
-        show_id=show_id,
+        show_id=show.id,
         items=items,
         breed_association_id=show.breed_association_id,
-        class_date=body.class_date,
+        class_date=class_date,
         db=db,
-        ring_id=body.ring_id,
+        ring_id=ring_id,
     )
+    ids = [c.id for c in created]
     try:
         await db.commit()
     except IntegrityError:
         await db.rollback()
         raise HTTPException(409, "One or more class numbers already exist in this show")
-    await _renumber_classes(show_id, db)
+    await _renumber_classes(show.id, db)
     result = await db.execute(
         select(Class)
         .options(selectinload(Class.associations).selectinload(ClassAssociation.association))
-        .where(Class.id.in_([c.id for c in created]))
+        .where(Class.id.in_(ids))
         .order_by(Class.sort_order)
     )
     return result.scalars().all()
@@ -1207,6 +1312,71 @@ async def set_classes_ring(
         cls.ring_id = ring.id
     await db.commit()
     return {"ring_id": str(ring.id), "class_ids": [str(c.id) for c in rows]}
+
+
+def day_move_conflicts(moving: list, others: list, day) -> list[str]:
+    """The names that would run twice on `day` once `moving` is there: one class
+    of a name a day (`_assert_name_free`), read for every class at once."""
+    there = {normalized_class_name(c.class_name) for c in others if c.class_date == day}
+    clashes: set[str] = set()
+    for cls in moving:
+        key = normalized_class_name(cls.class_name)
+        if key in there:
+            clashes.add(cls.class_name)
+        there.add(key)
+    return sorted(clashes)
+
+
+@router.post("/day", dependencies=[Depends(require_admin_or_show_admin)])
+async def set_classes_day(
+    show_id: UUID,
+    body: ClassBulkDay,
+    x_api_key: str = Header(...),
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Run every ticked class on one of the show's days, at the end of it.
+
+    All or nothing, like the ring move. A class whose name already runs that day
+    refuses the lot, naming it. The schedule is renumbered after, unless its
+    numbers are the office's own.
+    """
+    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
+    show = await _get_show_or_404(show_id, db)
+    if body.class_date < show.start_date or body.class_date > show.end_date:
+        raise HTTPException(
+            400,
+            f"Class date must be between {show.start_date} and {show.end_date}",
+        )
+    ids = set(body.class_ids)
+    everything = (
+        await db.execute(
+            select(Class)
+            .where(Class.show_id == show_id)
+            .order_by(Class.class_date, Class.sort_order.nullslast(), Class.class_number)
+        )
+    ).scalars().all()
+    ticked = [c for c in everything if c.id in ids]
+    if len(ticked) != len(ids):
+        raise HTTPException(404, "One or more of those classes are not in this show")
+    # One already there stays where it is in the day.
+    moving = [c for c in ticked if c.class_date != body.class_date]
+    clashes = day_move_conflicts(moving, [c for c in everything if c not in moving], body.class_date)
+    if clashes:
+        raise HTTPException(
+            409,
+            f"One class of a name runs a day, and {body.class_date:%A, %B} {body.class_date.day} "
+            f"would have two of: {'; '.join(clashes)}. Untick {'it' if len(clashes) == 1 else 'them'}, "
+            "or pick another day.",
+        )
+    last = max((c.sort_order or 0 for c in everything), default=0)
+    for place, cls in enumerate(moving, start=1):
+        cls.class_date = body.class_date
+        cls.sort_order = last + place
+    await db.commit()
+    await _renumber_classes(show_id, db)
+    return {"class_date": body.class_date.isoformat(), "class_ids": [str(c.id) for c in ticked]}
 
 
 @router.post("/team-size", dependencies=[Depends(require_admin_or_show_admin)])

@@ -12,12 +12,17 @@ const PATH = '/admin/divisions-events';
  * its own in the staff sidebar beneath Venues (2026-12-15).
  *
  * The divisions and events the organization's shows run, typed in or uploaded
- * from a CSV file per list. GaitDesk offers no ready-made names. Every new show
+ * from a CSV file per list, or added from APHA's own list. Every new show
  * starts with these (`company_show_rules.copy_lists_to_new_show`), and the
  * organization's per-division and per-event rules on Show Rules point at them.
  *
+ * Its third tab, *Classes* (migration 248), is the classes standard at every
+ * show. The three follow each other: a division or an event added creates its
+ * classes, APHA's with their codes, and a class added brings its division and
+ * event.
+ *
  * `?company=` picks the organization for somebody in several; `?tab=` the list
- * on screen, `divisions` or `events`.
+ * on screen, `divisions`, `events` or `classes`.
  */
 export default async function DivisionsEventsPage({
   searchParams,
@@ -36,8 +41,8 @@ export default async function DivisionsEventsPage({
         </h1>
         {company && (
           <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-            The divisions and events your shows run. Type them in, or upload a CSV file of each. Every new show starts
-            with these, and the rules you set per division and per event on{' '}
+            The divisions, events and classes your shows run. Pick them from APHA&rsquo;s list or add your own. Every
+            new show starts with these, and the rules you set per division and per event on{' '}
             <Link
               href={`/admin/show-rules?company=${company.id}`}
               className="underline"

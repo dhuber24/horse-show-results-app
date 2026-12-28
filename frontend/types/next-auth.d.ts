@@ -2,6 +2,9 @@ import NextAuth from 'next-auth';
 
 declare module 'next-auth' {
   interface Session {
+    /** Set while an admin is logged in as a test account (Log In As): the
+     *  admin's own id, and the test account's name. `user` is the test account. */
+    loginAs?: { adminId: string; name: string };
     user: {
       id: string;
       email?: string | null;

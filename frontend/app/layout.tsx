@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import { Inter, Roboto_Mono } from 'next/font/google';
 import { cookies } from 'next/headers';
 import './globals.css';
+import LoginAsBar from './components/LoginAsBar';
 import Navbar from './components/Navbar';
 import ServiceWorkerRegistration from './components/ServiceWorkerRegistration';
 import GoogleAnalytics from './components/GoogleAnalytics';
@@ -95,6 +96,9 @@ export default async function RootLayout({
 
   const [session, cookieStore] = await Promise.all([auth(), cookies()]);
   const role = (session?.user as { role?: string } | undefined)?.role;
+  // An admin trying GaitDesk as a role is still GaitDesk, not a visitor of that
+  // kind, so Google counts them as the admin they are.
+  const analyticsRole = session?.loginAs ? 'ADMIN' : role;
   const layout = layoutFor(role, cookieStore.get(LAYOUT_COOKIE)?.value);
   const collapsed =
     layout === 'desktop' && cookieStore.get(SIDEBAR_COOKIE)?.value === 'collapsed';
@@ -106,6 +110,7 @@ export default async function RootLayout({
           <StepAutosaveProvider>
             {/* Inside the registry, so the layout toggle saves a setup step before
                 it reloads the page. */}
+            <LoginAsBar />
             <Navbar />
             {/* On the desktop layout the body is a column and this row takes what
                 the Navbar leaves, so the sidebar runs to the foot of the window on a
@@ -125,9 +130,9 @@ export default async function RootLayout({
         {measurementId && (
           <GoogleAnalytics
             measurementId={measurementId}
-            userRole={gaUserRole(role)}
-            adsAllowed={gaAdsAllowed(role, cookieStore.get(NO_ADS_COOKIE)?.value)}
-            rememberNoAds={gaRemembersNoAds(role)}
+            userRole={gaUserRole(analyticsRole)}
+            adsAllowed={gaAdsAllowed(analyticsRole, cookieStore.get(NO_ADS_COOKIE)?.value)}
+            rememberNoAds={gaRemembersNoAds(analyticsRole)}
           />
         )}
       </body>

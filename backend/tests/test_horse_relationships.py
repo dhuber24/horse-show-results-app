@@ -265,7 +265,12 @@ def test_the_primary_holder_gives_a_number_and_a_date(monkeypatch):
     assert show.copy.memberships[0].is_joint_primary
 
 
-def test_a_membership_is_not_both_sides_of_a_joint_one(accepted):
+def test_a_membership_is_not_both_sides_of_a_joint_one(accepted, monkeypatch):
+    async def nobody(*_args):
+        return []
+
+    monkeypatch.setattr(people_router, "joined_members", nobody)
+    monkeypatch.setattr(people_router, "end_joint_membership", nobody)
     with pytest.raises(HTTPException) as refused:
         _update(a_membership(), is_joint=True, is_joint_primary=True, member_number="1")
     assert refused.value.status_code == 422

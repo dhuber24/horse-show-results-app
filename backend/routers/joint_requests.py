@@ -28,6 +28,7 @@ from joint_requests import (
     holders_of,
     is_accepted,
     is_open,
+    joined_members,
     request_email,
     their_membership,
 )
@@ -187,6 +188,14 @@ async def send_joint_request(
         raise HTTPException(409, "Your request is already waiting for an answer.")
     if state != "found":
         raise HTTPException(422, "Nobody else on GaitDesk has this membership number as their own.")
+    own = await their_membership(db, exhibitor_id, body.association_id)
+    if own is not None and own.is_joint_primary and await joined_members(db, own):
+        # Accepted, theirs would become the other person's, and leave these behind.
+        raise HTTPException(
+            409,
+            "Other people are on your own membership. Turn off Primary Member on your profile first, "
+            "which removes it from their accounts.",
+        )
     now = _now()
     today = await db.scalar(
         select(func.count()).select_from(JointMembershipRequest).where(
@@ -291,6 +300,13 @@ async def answer_joint_request(
         return {"state": "declined"}
 
     theirs = await their_membership(db, request.requester_exhibitor_id, request.association_id)
+    if theirs is not None and theirs.is_joint_primary and await joined_members(db, theirs):
+        # As when they asked, for anybody they have accepted since.
+        raise HTTPException(
+            409,
+            "They have joint members on a membership of their own, so they can't join yours until they "
+            "take those people off it.",
+        )
     if theirs is None:
         theirs = ExhibitorRegistration(
             exhibitor_id=request.requester_exhibitor_id, association_id=request.association_id,

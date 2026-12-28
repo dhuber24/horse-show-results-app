@@ -10,10 +10,13 @@ from fastapi import HTTPException
 
 import joint_requests as rules
 import routers.joint_requests as router
+import routers.people as people
 from horse_relationships import member_key
 from models import JointMembershipRequest
 from schemas import JointRequestCreate
-from tests.test_membership_cards import AMATEUR, APHA, INDIVIDUAL, JUNE, THIS_YEAR, WALK_TROT, a_membership
+from tests.test_membership_cards import (
+    AMATEUR, APHA, INDIVIDUAL, JUNE, THIS_YEAR, WALK_TROT, _MembershipDb, _update, a_membership,
+)
 
 ANN, BO = uuid4(), uuid4()
 ANN_USER, BO_USER = str(uuid4()), str(uuid4())
@@ -83,7 +86,8 @@ def test_the_card_sent_with_the_request_goes_on_the_membership():
 
 # ── Asking ────────────────────────────────────────────────────────────────────
 
-def _send(monkeypatch, state="found", db=None, email_answers=(None,), number="123-456", as_user=BO_USER):
+def _send(monkeypatch, state="found", db=None, email_answers=(None,), number="123-456", as_user=BO_USER,
+          own=None, on_theirs=()):
     mail = []
     answers = list(email_answers)
 
@@ -104,9 +108,15 @@ def _send(monkeypatch, state="found", db=None, email_answers=(None,), number="12
     async def fine(*_args):
         return True
 
+    async def my_own(*_args):
+        return own
+
+    async def members(*_args):
+        return list(on_theirs)
+
     for name, fake in {
         "_state": the_state, "holders_of": holders, "send_email": send, "_check_exhibitor_access": access,
-        "joint_or_refuse": fine,
+        "joint_or_refuse": fine, "their_membership": my_own, "joined_members": members,
     }.items():
         monkeypatch.setattr(router, name, fake)
     db = db or _Db()
@@ -140,6 +150,14 @@ def test_only_a_number_somebody_else_has_can_be_asked(monkeypatch, state, status
     with pytest.raises(HTTPException) as refused:
         _send(monkeypatch, state, db)
     assert refused.value.status_code == status and not db.added and not db.commits
+
+
+def test_a_primary_member_with_people_on_theirs_cannot_ask_to_join_another(monkeypatch):
+    primary, db = a_membership(primary=True), _Db()
+    with pytest.raises(HTTPException) as refused:
+        _send(monkeypatch, db=db, own=primary, on_theirs=[a_membership(joint=True)])
+    assert refused.value.status_code == 409 and not db.added
+    _send(monkeypatch, own=primary)
 
 
 def test_asking_again_takes_the_earlier_one_off(monkeypatch):
@@ -203,6 +221,20 @@ def test_only_the_holder_answers(monkeypatch, who, user, status):
     assert refused.value.status_code == status and request.accepted_at is None
 
 
+def test_somebody_with_people_on_their_own_is_not_put_on_another(monkeypatch):
+    async def on_his(*_args):
+        return [a_membership(joint=True)]
+
+    monkeypatch.setattr(router, "joined_members", on_his)
+    request, his = a_request(), a_membership(number="999", primary=True)
+    rows = {ANN: a_membership(number="123456"), BO: his}
+    with pytest.raises(HTTPException) as refused:
+        _answer(monkeypatch, request, rows=rows)
+    assert refused.value.status_code == 409 and request.accepted_at is None and not his.is_joint
+    # Denying it is still theirs to do.
+    assert _answer(monkeypatch, request, "decline", rows=rows)[0] == {"state": "declined"}
+
+
 @pytest.mark.parametrize("row", [None, a_membership(number="999"), a_membership(number="123456", joint=True)])
 def test_somebody_without_the_number_as_their_own_does_not_find_it(monkeypatch, row):
     with pytest.raises(HTTPException) as refused:
@@ -236,6 +268,121 @@ def test_a_joint_membership_is_saved_only_once_accepted(monkeypatch, agreed):
     with pytest.raises(HTTPException) as refused:
         asyncio.run(saving)
     assert refused.value.status_code == 409
+
+
+# ── The primary member ends it ────────────────────────────────────────────────
+
+def _ending(monkeypatch, members):
+    """What the endpoints do to the people on a membership, in order. Bo's email
+    does not go out."""
+    log = []
+
+    async def on_it(_db, holder):
+        assert holder.member_number == "123456"  # looked for before anything changes
+        return members
+
+    async def end(_db, _holder, gone, _now):
+        log.append(("end", *gone))
+        return ["a notice"]
+
+    async def mail(notices):
+        log.append(("mail", *notices))
+        return ["Bo Rider"] if notices else []
+
+    for name, fake in {"joined_members": on_it, "end_joint_membership": end, "email_removed": mail}.items():
+        monkeypatch.setattr(people, name, fake)
+    return log
+
+
+def _stop(monkeypatch, members, **body):
+    log = _ending(monkeypatch, members)
+
+    async def commit(_self):
+        log.append("commit")
+
+    monkeypatch.setattr(_MembershipDb, "commit", commit)
+    row = a_membership(number="123456", primary=True)
+    out, _ = _update(row, **body)
+    return row, log, out
+
+
+def _remove(monkeypatch, row, members=()):
+    log = _ending(monkeypatch, list(members))
+
+    class _Row:
+        async def get(self, _model, _id):
+            return row
+
+        async def delete(self, gone):
+            log.append(("delete", gone))
+
+        async def commit(self):
+            log.append("commit")
+
+    out = asyncio.run(people.delete_exhibitor_registration(
+        row.exhibitor_id, row.id, db=_Row(), x_user_id="admin", x_user_role="ADMIN", x_api_key="key",
+    ))
+    return log, out
+
+
+OFF = {"is_joint": False, "is_joint_primary": False}
+
+
+def test_a_primary_member_is_warned_before_the_others_are_taken_off(monkeypatch):
+    members = [a_membership(joint=True)]
+    with pytest.raises(HTTPException) as refused:
+        _stop(monkeypatch, members, **OFF)
+    assert refused.value.status_code == 409
+    row, log, out = _stop(monkeypatch, members, **OFF, remove_joint_members=True)
+    # Nobody is told of a removal that was not saved.
+    assert log == [("end", *members), "commit", ("mail", "a notice")]
+    assert not row.is_joint_primary and row.member_number == "123456" and out.not_emailed == ["Bo Rider"]
+
+
+def test_with_nobody_on_it_there_is_nothing_to_confirm(monkeypatch):
+    row, _, _ = _stop(monkeypatch, [], **OFF)
+    assert not row.is_joint_primary
+
+
+def test_the_flag_alone_removes_and_emails_nobody(monkeypatch):
+    row, log, out = _stop(monkeypatch, [a_membership(joint=True)], remove_joint_members=True)
+    assert row.is_joint_primary and log == ["commit", ("mail",)] and out.not_emailed == []
+
+
+def test_removing_a_primary_members_leaves_the_others_nothing(monkeypatch):
+    hers, his = a_membership(number="123456", primary=True), a_membership(joint=True)
+    log, out = _remove(monkeypatch, hers, [his])
+    assert log == [("end", his), ("delete", hers), "commit", ("mail", "a notice")]
+    assert out.not_emailed == ["Bo Rider"]
+
+
+@pytest.mark.parametrize("joint", [True, False])
+def test_removing_any_other_membership_reaches_nobody_else(monkeypatch, joint):
+    row = a_membership(number="123456", joint=joint)
+    log, out = _remove(monkeypatch, row, [a_membership(joint=True)])
+    assert log == [("delete", row), "commit", ("mail",)] and out.not_emailed == []
+
+
+def test_somebody_taken_off_is_told_who_ended_it_and_what_went():
+    url = "https://gaitdesk.example/profile?tab=memberships"
+    said = dict(primary="Ann Rider", code="AQHA", called="Skill Level", url=url)
+    subject, body = rules.removal_email(**said, card="Amateur")
+    assert subject == "Ann Rider is no longer sharing their AQHA membership with you on GaitDesk"
+    # The association's own name for the card, and never a number.
+    assert "Your Skill Level on it, Amateur, was removed too." in body and url in body
+    assert "Skill Level" not in rules.removal_email(**said, card=None)[1]
+
+
+def test_the_primary_member_hears_who_no_email_reached(monkeypatch):
+    went = {"ann@example.com": True, "bo@example.com": False, None: None}
+
+    async def send(to, _subject, _body):
+        return went[to]
+
+    monkeypatch.setattr(rules, "send_email", send)
+    notices = [rules.RemovalNotice(name, to, "subject", "body") for name, to in zip(("Ann", "Bo", "Cy"), went)]
+    assert asyncio.run(rules.email_removed(notices)) == ["Bo", "Cy"]
+    assert asyncio.run(rules.email_removed([])) == []
 
 
 def test_the_key_is_the_one_the_table_takes():

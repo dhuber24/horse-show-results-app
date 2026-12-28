@@ -18,7 +18,8 @@ import {
  *  and builds its classes as before, on the grid or by name.
  *
  *  One line until opened, as a secondary ask is ("+ Add classes from APHA's
- *  class list"), open from the start while the show has no classes. The office
+ *  class list"), open from the start while the show has no classes and its
+ *  organization no standard ones to start from (`StandardClassesPanel`). The office
  *  picks a day, narrows by division or a search, ticks classes and adds them in
  *  one press, from a footer that stays in view under a long list. A class whose
  *  name the show already runs that day cannot be ticked, the backend's rule for
@@ -27,19 +28,21 @@ export default function ClassListPicker({
   showId,
   dates,
   defaultDate,
+  startOpen,
   classes,
   onAdded,
 }: {
   showId: string;
   dates: string[];
   defaultDate: string;
+  startOpen: boolean;
   classes: { class_name: string; class_date: string }[];
   /** Classes were created: reload the schedule and the show's divisions and
    *  events, which the add may have grown. */
   onAdded: () => Promise<void>;
 }) {
   const [lists, setLists] = useState<ClassCatalog[] | null>(null);
-  const [open, setOpen] = useState(classes.length === 0);
+  const [open, setOpen] = useState(startOpen);
   const [listId, setListId] = useState('');
   const [day, setDay] = useState(defaultDate);
   const [division, setDivision] = useState('');

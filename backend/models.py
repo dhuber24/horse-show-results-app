@@ -2495,6 +2495,9 @@ class CompanyDivision(Base):
     attestation_text = Column(Text, nullable=True)
     # Retired for now, as on `Division.required_card`; still copied to a show.
     required_card = Column(Text, nullable=True)
+    # Whose list it was added from; NULL for one typed or uploaded. Decides
+    # whose classes are created for it (migration 250, `company_classes.py`).
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
@@ -2521,10 +2524,48 @@ class CompanyDiscipline(Base):
     name = Column(Text, nullable=False)
     sort_order = Column(Integer, nullable=False, server_default="0", default=0)
     default_score_type = Column(Text, nullable=False, server_default="placement", default="placement")
+    # Whose list it was added from, as on `CompanyDivision`.
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
         Index("uq_company_disciplines_name", "company_id", text("lower(name)"), unique=True),
+    )
+
+
+class CompanyClass(Base):
+    """One class on an organization's own list (migration 248): what every new
+    show of its starts from -- `company_classes.py`. It has no day. Copied onto a
+    show, never read live."""
+
+    __tablename__ = "company_classes"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), nullable=False)
+    company_division_id = Column(
+        UUID(as_uuid=True), ForeignKey("company_divisions.id", ondelete="CASCADE"), nullable=False
+    )
+    company_discipline_id = Column(
+        UUID(as_uuid=True), ForeignKey("company_disciplines.id", ondelete="CASCADE"), nullable=False
+    )
+    name = Column(Text, nullable=False)
+    # Whose list it was added from, and its code there. Kept as text, as
+    # `ClassAssociation` keeps a show's: the list's row ids change each year.
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True)
+    association_class_code = Column(Text, nullable=True)
+    sort_order = Column(Integer, nullable=False, server_default="0", default=0)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (
+        Index("uq_company_classes_name", "company_id", text("lower(name)"), unique=True),
+        Index(
+            "uq_company_classes_code",
+            "company_id",
+            "association_id",
+            "association_class_code",
+            unique=True,
+            postgresql_where=text("association_class_code IS NOT NULL"),
+        ),
     )
 
 
@@ -4684,6 +4725,17 @@ class AssociationStandardClassVersion(Base):
     effective_date = Column(Date, nullable=False, server_default=func.current_date())
     inactive_date = Column(Date, nullable=True)
     import_id = Column(UUID(as_uuid=True), ForeignKey("association_class_imports.id", ondelete="SET NULL"), nullable=True)
+    # Migration 249: an admin's correction or addition on Class Codes, and the
+    # version it took the place of (none for a class added by hand). What an
+    # upload reads to leave the correction standing.
+    edited_by_hand = Column(Boolean, nullable=False, default=False, server_default="false")
+    removed_by_hand = Column(Boolean, nullable=False, default=False, server_default="false")
+    edited_by = Column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    replaces_id = Column(
+        UUID(as_uuid=True),
+        ForeignKey("association_standard_class_versions.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
 

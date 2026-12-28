@@ -14,6 +14,11 @@ that gets applied because it is recomputed from the same bytes.
 Nothing is updated in place. A changed row closes its version and opens a new
 one, and a retirement only closes -- see migration 114 for why.
 
+**A class can also be corrected, added or taken off by hand** (migration 249,
+the owner, 2026-12-27: a misread code had no way to be fixed). `preview` and
+`apply` leave a correction standing while the file still says what it
+corrected (`class_code_corrections.sort_file`).
+
 A row is matched across uploads by its code, or -- on a list that gives its
 classes no codes (ApHC, NRHA, FQHR, migration 239) -- by its division and name
 (`row_key`). So a code-less class renamed by the association is one class
@@ -28,6 +33,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Header, UploadFile
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
@@ -51,10 +57,19 @@ from schemas import (
     AssociationClassImportOut,
     StandardClassCatalogOut,
     StandardClassChangeOut,
+    StandardClassCorrection,
     StandardClassImportPreviewOut,
     StandardClassImportResultOut,
+    StandardClassKeptOut,
+    StandardClassListRowOut,
     StandardClassRowOut,
+    StandardClassSavedOut,
+    StandardClassUseOut,
+    StandardClassUsesOut,
+    StandardClassWrite,
 )
+import class_code_corrections as corrections
+from division_names import division_key
 import standard_classes
 
 #: How a key with no code joins division and name (`row_key`), shown as ": ".
@@ -140,9 +155,12 @@ async def _current_by_key(db: AsyncSession, association_id: UUID) -> dict[str, o
     return {_key(row): row for row in rows}
 
 
-def _diff(current: dict, parsed: list[ParsedClass]):
+def _diff(current: dict, parsed: list[ParsedClass], work: corrections.HandWork):
+    """The file against the list: added, changed, missing, how many match, and
+    the rows a hand correction answers, which are none of those."""
+    rest, kept, kept_keys = corrections.sort_file(parsed, current, work)
     added, changed, unchanged = [], [], 0
-    for item in parsed:
+    for item in rest:
         existing = current.get(_key(item))
         if existing is None:
             added.append(item)
@@ -152,10 +170,10 @@ def _diff(current: dict, parsed: list[ParsedClass]):
             changed.append((existing, item, fields))
         else:
             unchanged += 1
-    incoming_keys = {_key(c) for c in parsed}
+    incoming_keys = {_key(c) for c in rest} | kept_keys
     retired = [row for key, row in current.items() if key not in incoming_keys]
     retired.sort(key=lambda r: (r.division, r.sort_order or 0, r.code or "", r.name))
-    return added, changed, retired, unchanged
+    return added, changed, retired, unchanged, kept
 
 
 @router.get("/{association_id}", response_model=StandardClassCatalogOut)
@@ -236,7 +254,8 @@ async def preview_import(
     parsed = _parse(file, data, association)
 
     current = await _current_by_key(db, association_id)
-    added, changed, retired, unchanged = _diff(current, parsed.classes)
+    work = await corrections.load_hand_work(db, association_id)
+    added, changed, retired, unchanged, kept = _diff(current, parsed.classes, work)
 
     return StandardClassImportPreviewOut(
         breed_association_id=association_id,
@@ -256,6 +275,10 @@ async def preview_import(
             for existing, incoming, fields in changed
         ],
         retired=[_row(row) for row in retired],
+        kept=[
+            StandardClassKeptOut(file=_row(item), kept=_row(version) if version is not None else None)
+            for item, version in kept
+        ],
         warnings=parsed.warnings,
         skipped=parsed.skipped[:50],
     )
@@ -292,7 +315,8 @@ async def apply_import(
         year = int(source_year.strip())
 
     current = await _current_by_key(db, association_id)
-    added, changed, retired, unchanged = _diff(current, parsed.classes)
+    work = await corrections.load_hand_work(db, association_id)
+    added, changed, retired, unchanged, kept = _diff(current, parsed.classes, work)
 
     requested = {c.strip() for c in retire_codes.split(",") if c.strip()}
     if retire_keys.strip():
@@ -317,6 +341,8 @@ async def apply_import(
         )
     to_retire = [retirable[key] for key in sorted(requested)]
 
+    # A correction left standing changes nothing, so it is counted with the rest.
+    unchanged += len(kept)
     today = date.today()
     record = AssociationClassImport(
         breed_association_id=association_id,
@@ -415,3 +441,204 @@ async def class_history(
         )
     ).scalars().all()
     return [_row(row) for row in rows]
+
+
+# ── By hand (migration 249) ──────────────────────────────────────────────────
+
+
+@router.get("/{association_id}/classes", response_model=list[StandardClassListRowOut])
+async def list_for_editing(association_id: UUID, db: AsyncSession = Depends(get_db)):
+    """The whole list, each corrected class with what the file said."""
+    await _get_association(db, association_id)
+    rows = await standard_classes.list_classes(db, association_id)
+    typed = {v.id: v for v in await corrections.versions_by_hand(db, association_id)}
+    editors = {v.edited_by for v in typed.values() if v.edited_by}
+    names = {}
+    if editors:
+        found = await db.execute(select(User.id, User.full_name).where(User.id.in_(editors)))
+        names = {user_id: name for user_id, name in found.all()}
+    return [_list_row(row, typed, names) for row in rows]
+
+
+def _list_row(row, typed: dict, names: dict) -> StandardClassListRowOut:
+    version = typed.get(row.id)
+    by_hand = version is not None and version.edited_by_hand
+    loaded = corrections.as_loaded(version, typed) if by_hand else None
+    return StandardClassListRowOut(
+        id=row.id,
+        code=row.code,
+        name=row.name,
+        division=row.division,
+        notes=row.notes,
+        by_hand=by_hand,
+        edited_by_name=names.get(version.edited_by) if by_hand else None,
+        was=_row(loaded) if loaded is not None and not corrections.same_text(row, loaded) else None,
+    )
+
+
+@router.get("/{association_id}/classes/{row_id}/uses", response_model=StandardClassUsesOut)
+async def class_uses(association_id: UUID, row_id: UUID, db: AsyncSession = Depends(get_db)):
+    """Where a class's code is in use, for the choice to correct it there too."""
+    version = await _open_version(db, association_id, row_id)
+    return StandardClassUsesOut(
+        shows=[
+            StandardClassUseOut(
+                show_id=u.id, show_name=u.name, start_date=u.start_date, class_count=u.class_count
+            )
+            for u in await corrections.shows_using(db, association_id, version.code)
+        ],
+        organization_count=await corrections.organizations_using(db, association_id, version.code),
+    )
+
+
+@router.post("/{association_id}/classes", response_model=StandardClassSavedOut, status_code=201)
+async def add_class(
+    association_id: UUID,
+    body: StandardClassWrite,
+    x_user_id: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Add a class the file has and the reader missed."""
+    association = await _get_association(db, association_id)
+    rows = await standard_classes.list_classes(db, association_id)
+    code, name, division = _checked(association, rows, body)
+    version = AssociationStandardClassVersion(
+        breed_association_id=association_id,
+        code=code,
+        name=name,
+        division=division,
+        sort_order=_last_in(rows, division) + 1,
+        source_year=max((r.source_year for r in rows if r.source_year), default=None),
+        effective_date=date.today(),
+        edited_by_hand=True,
+        edited_by=safe_uuid(x_user_id),
+    )
+    db.add(version)
+    await _commit(db)
+    return await _saved(db, association_id, version.id)
+
+
+@router.put("/{association_id}/classes/{row_id}", response_model=StandardClassSavedOut)
+async def correct_class(
+    association_id: UUID,
+    row_id: UUID,
+    body: StandardClassCorrection,
+    x_user_id: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Correct one class's code, name or division."""
+    association = await _get_association(db, association_id)
+    old = await _open_version(db, association_id, row_id)
+    rows = await standard_classes.list_classes(db, association_id)
+    code, name, division = _checked(association, rows, body, but=row_id)
+    if (code, name, division) == (old.code, old.name, old.division):
+        return await _saved(db, association_id, row_id)
+
+    old_name = await corrections.class_name(db, association_id, row_id)
+    today = date.today()
+    # Close then open: one open version per code.
+    old.inactive_date = max(today, old.effective_date)
+    await db.flush()
+    new = AssociationStandardClassVersion(
+        breed_association_id=association_id,
+        code=code,
+        name=name,
+        division=division,
+        sort_order=old.sort_order if division == old.division else _last_in(rows, division) + 1,
+        source_year=old.source_year,
+        notes=old.notes,
+        effective_date=today,
+        edited_by_hand=True,
+        edited_by=safe_uuid(x_user_id),
+        replaces_id=old.id,
+    )
+    db.add(new)
+    try:
+        await db.flush()
+        organizations = await corrections.carry_to_organizations(
+            db, association_id, old, new, old_name,
+            await corrections.class_name(db, association_id, new.id),
+        )
+        shows = 0
+        if body.update_shows and old.code and code and code != old.code:
+            shows = await corrections.carry_to_shows(db, association_id, old.code, code)
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "The list changed while you were editing. Reload it and try again.") from exc
+    await _commit(db)
+    saved = await _saved(db, association_id, new.id)
+    saved.show_classes_updated = shows
+    saved.organization_classes_updated = organizations
+    return saved
+
+
+@router.delete("/{association_id}/classes/{row_id}", status_code=204)
+async def remove_class(
+    association_id: UUID,
+    row_id: UUID,
+    x_user_id: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Take a class off the list. It only closes, as a retirement does: a show
+    that has it keeps its class and code."""
+    version = await _open_version(db, association_id, row_id)
+    version.inactive_date = max(date.today(), version.effective_date)
+    version.removed_by_hand = True
+    version.edited_by = safe_uuid(x_user_id)
+    await _commit(db)
+
+
+async def _open_version(db: AsyncSession, association_id: UUID, row_id: UUID):
+    version = await db.get(AssociationStandardClassVersion, row_id)
+    if version is None or version.breed_association_id != association_id:
+        raise HTTPException(404, "That class is not on this list.")
+    if version.inactive_date is not None:
+        raise HTTPException(409, "That class was changed since you loaded the list. Reload it and try again.")
+    return version
+
+
+def _checked(association, rows, body: StandardClassWrite, but: UUID | None = None):
+    """The code, name and division as they are stored, or a refusal saying
+    what to change. A division already on the list keeps its spelling."""
+    code = "".join((body.code or "").split()).upper() or None
+    name = " ".join(body.name.split())
+    division = " ".join(body.division.split())
+    if not name or not division:
+        raise HTTPException(422, "A class needs a name and a division.")
+    spelled = {division_key(r.division): r.division for r in rows}
+    division = spelled.get(division_key(division), division)
+
+    # A list gives its classes codes or it does not (migration 239).
+    if rows and any(r.code for r in rows) and code is None:
+        raise HTTPException(422, f"{association.code} gives every class a code, so this one needs its code.")
+    if rows and not any(r.code for r in rows) and code is not None:
+        raise HTTPException(422, f"{association.code}'s list gives its classes no codes.")
+
+    for r in rows:
+        if r.id == but:
+            continue
+        if code and (r.code or "").upper() == code:
+            raise HTTPException(
+                409,
+                f"{code} is already {r.name} ({r.division}). Correct that class first, or swap the two names instead.",
+            )
+        if code is None and _key(r) == row_key(None, division, name):
+            raise HTTPException(409, f"{name} is already on the list under {division}.")
+    return code, name, division
+
+
+def _last_in(rows, division: str) -> int:
+    return max((r.sort_order or 0 for r in rows if r.division == division), default=0)
+
+
+async def _commit(db: AsyncSession) -> None:
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(409, "The list changed while you were editing. Reload it and try again.") from exc
+
+
+async def _saved(db: AsyncSession, association_id: UUID, row_id: UUID) -> StandardClassSavedOut:
+    row = next(r for r in await list_for_editing(association_id, db) if r.id == row_id)
+    return StandardClassSavedOut(row=row)

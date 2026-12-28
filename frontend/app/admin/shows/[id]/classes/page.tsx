@@ -1,4 +1,6 @@
 import { fetchShow, fetchClasses, fetchDisciplines, fetchDivisions, fetchRings } from '@/lib/api';
+import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
+import type { StandardClasses } from '@/lib/show-standard-classes';
 import StepLayout from '../setup/_lib/StepLayout';
 import { fetchStepCounts } from '../setup/_lib/fetchStepCounts';
 import ClassWizardClient, {
@@ -7,6 +9,17 @@ import ClassWizardClient, {
   type ClassItem,
   type RingItem,
 } from './_wizard/ClassWizardClient';
+
+/** The organization's standard classes this show can run; null where they could
+ *  not be read, which the panel says. */
+async function fetchStandardClasses(showId: string): Promise<StandardClasses | null> {
+  const headers = await getAuthHeaders();
+  if (!headers) return null;
+  const res = await fetch(`${API_URL}/shows/${showId}/classes/standard`, { headers, cache: 'no-store' }).catch(
+    () => null,
+  );
+  return res?.ok ? res.json() : null;
+}
 
 /** Setup: the Class Builder. Building the schedule is the longest job in
  *  setting a show up, so it sits in the wizard with the rest of it rather than
@@ -34,13 +47,14 @@ export default async function ShowClassesPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [show, stepsInput, disciplines, divisions, classes, rings] = await Promise.all([
+  const [show, stepsInput, disciplines, divisions, classes, rings, standardClasses] = await Promise.all([
     fetchShow(id),
     fetchStepCounts(id),
     fetchDisciplines(id),
     fetchDivisions(id),
     fetchClasses(id),
     fetchRings(id),
+    fetchStandardClasses(id),
   ]);
 
   return (
@@ -62,6 +76,7 @@ export default async function ShowClassesPage({
         divisionsHref={`/admin/shows/${id}/setup/divisions-events`}
         numbersAsPrinted={Boolean(show.class_numbers_as_printed)}
         rings={rings as RingItem[]}
+        standardClasses={standardClasses}
       />
     </StepLayout>
   );

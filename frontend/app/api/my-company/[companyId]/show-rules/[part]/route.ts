@@ -3,7 +3,7 @@ import { relayToBackend } from '@/lib/backend-fetch';
 
 /** The tabs of an organization's Show Rules, each saved on its own
  *  (migration 225). Each answers with the whole page. */
-const PARTS = new Set(['lists', 'horses-riders', 'entry-requirements', 'judging']);
+const PARTS = new Set(['lists', 'classes', 'horses-riders', 'entry-requirements', 'judging']);
 
 export async function PUT(req: NextRequest, { params }: { params: Promise<{ companyId: string; part: string }> }) {
   const { companyId, part } = await params;

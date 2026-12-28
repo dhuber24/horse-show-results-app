@@ -273,18 +273,20 @@ export default function CompaniesManager({ initialCompanies: companies }: { init
                       </p>
                     )}
                   </div>
-                  {/* What it is on, to read. A plan is changed at Manage
-                      Subscriptions and nowhere else. */}
+                  {/* What it is on, to read, and the way to its own page,
+                      which links on to Manage Subscriptions, the only place a
+                      plan is changed. */}
                   <div className="flex flex-col gap-1.5 sm:items-end">
                     <span className="text-sm" style={{ color: 'var(--text-deep)' }}>
                       {company.effective_plan_label ?? company.plan_label}
                     </span>
                     <Link
-                      href={companySubscriptionHref(company.id)}
+                      href={`/admin/companies/${company.id}`}
                       className="text-sm font-medium hover:underline"
                       style={{ color: 'var(--accent)' }}
+                      aria-label={`Manage Details: ${company.name}`}
                     >
-                      Manage subscription
+                      Manage Details
                     </Link>
                     {company.effective_plan === 'pro_plus' && (
                       <span

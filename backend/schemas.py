@@ -1134,6 +1134,12 @@ class ClassBulkDelete(BaseModel):
     class_ids: list[UUID] = Field(min_length=1, max_length=1000)
 
 
+class ClassBulkDay(BaseModel):
+    """The ticked classes, and the show day they move to."""
+    class_ids: list[UUID] = Field(min_length=1, max_length=1000)
+    class_date: date
+
+
 class ClassBulkRing(BaseModel):
     """Classes to run in one ring, set in one go from the Class Builder's
     ticked list. Capped like `ClassBulkDelete`."""
@@ -3314,6 +3320,9 @@ class ExhibitorRegistrationUpdate(BaseModel):
     # goes by: the primary member's, or theirs.
     is_joint: Optional[bool] = None
     is_joint_primary: Optional[bool] = None
+    # They were warned that no longer being the primary member takes the people
+    # on it off it, and went on. The profile's only: a show's copy has nobody.
+    remove_joint_members: bool = False
     # Its type (migration 233); null for not given. Left out, it stands.
     membership_type_id: Optional[UUID] = None
     # The rider card on it, in place of the one it held; null takes that off.
@@ -3354,6 +3363,18 @@ class ExhibitorRegistrationOut(BaseModel):
     joint_people: list[JointPersonOut] = []
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class MembershipRemovedOut(BaseModel):
+    """What taking a membership off a profile answers."""
+    # The joint members it was taken from whom no email reached, by name.
+    not_emailed: list[str] = []
+
+
+class MembershipSavedOut(ExhibitorRegistrationOut):
+    """A membership after an edit, which may have taken people off it."""
+    # As on MembershipRemovedOut.
+    not_emailed: list[str] = []
 
 
 class JointRequestCheck(BaseModel):
@@ -5045,6 +5066,28 @@ class ClassesFromCatalogCreate(BaseModel):
     ring_id: Optional[UUID] = None
 
 
+class ShowStandardClassOut(BaseModel):
+    """One of the organization's standard classes, as this show would run it."""
+    id: UUID
+    name: str
+    division: str
+    event: str
+    #: Its association's code, where the show runs under that association.
+    class_code: Optional[str] = None
+
+
+class ShowStandardClassesOut(BaseModel):
+    classes: list[ShowStandardClassOut] = Field(default_factory=list)
+    #: Standard classes in a division or an event this show does not have.
+    not_on_show: int = 0
+
+
+class StandardClassesOnDay(BaseModel):
+    """The organization's standard classes to run on one of the show's days."""
+    class_date: date
+    class_ids: list[UUID] = Field(min_length=1, max_length=1000)
+
+
 # ── Standard Library Class Picker ──────────────────────────────────────────────
 # Quick-start picker for any show type: cartesian product of selected disciplines
 # and divisions drawn from `standard_disciplines` / `standard_divisions`. The
@@ -6614,6 +6657,57 @@ class StandardClassChangeOut(BaseModel):
     fields: list[str] = Field(default_factory=list)
 
 
+class StandardClassKeptOut(BaseModel):
+    """A class the file states as it was before an admin corrected it."""
+    file: StandardClassRowOut
+    #: None where the admin took the class off the list.
+    kept: Optional[StandardClassRowOut] = None
+
+
+class StandardClassListRowOut(BaseModel):
+    """One class on an association's list, as Class Codes shows it to edit."""
+    id: UUID
+    code: Optional[str] = None
+    name: str
+    division: str
+    notes: Optional[str] = None
+    #: Typed or corrected by an admin, and who by.
+    by_hand: bool = False
+    edited_by_name: Optional[str] = None
+    #: What the loaded file said, where the correction changed it.
+    was: Optional[StandardClassRowOut] = None
+
+
+class StandardClassWrite(BaseModel):
+    code: Optional[str] = Field(default=None, max_length=20)
+    name: str = Field(max_length=200)
+    division: str = Field(max_length=100)
+
+
+class StandardClassCorrection(StandardClassWrite):
+    #: Whether shows' classes that carry the old code take the corrected one.
+    update_shows: bool = False
+
+
+class StandardClassUseOut(BaseModel):
+    show_id: UUID
+    show_name: str
+    start_date: Optional[date] = None
+    class_count: int
+
+
+class StandardClassUsesOut(BaseModel):
+    shows: list[StandardClassUseOut] = Field(default_factory=list)
+    organization_count: int = 0
+
+
+class StandardClassSavedOut(BaseModel):
+    row: StandardClassListRowOut
+    #: Shows' classes and organizations' standard classes given the new code.
+    show_classes_updated: int = 0
+    organization_classes_updated: int = 0
+
+
 class StandardClassImportPreviewOut(BaseModel):
     breed_association_id: UUID
     breed_association_code: str
@@ -6625,6 +6719,9 @@ class StandardClassImportPreviewOut(BaseModel):
     #: In the catalog, absent from this file. Nothing is retired unless the
     #: admin says so — a code an old show used still has to resolve.
     retired: list[StandardClassRowOut] = Field(default_factory=list)
+    #: Corrections made by hand that this file would have undone, left standing
+    #: (migration 249): what the file says, and what the list keeps.
+    kept: list["StandardClassKeptOut"] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     #: Lines the reader could not place. Empty is the expected case; anything
     #: here means the association changed its layout.
