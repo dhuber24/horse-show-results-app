@@ -1263,6 +1263,7 @@ async def create_show_from_read(
                 ShowBillImport.created_by_user_id,
                 ShowBillImport.status,
                 ShowBillImport.show_id,
+                ShowBillImport.company_id,
                 ShowBillImport.extracted,
             ).where(ShowBillImport.id == import_id)
         )
@@ -1309,8 +1310,8 @@ async def create_show_from_read(
             office_notes=start.office_notes,
         )
     )
-    # The company the confirm page picked, for somebody in more than one.
-    payload.show.company_id = start.company_id
+    # The company the confirm page says, else the one the bill was uploaded for.
+    payload.show.company_id = start.company_id or row.company_id
     return await apply_import(import_id, payload, user_id=user_id, user_role=user_role, db=db)
 
 

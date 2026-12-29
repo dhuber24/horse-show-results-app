@@ -51,6 +51,7 @@ def _defaults(**overrides):
         requires_membership_card_check=False,
         requires_horse_age_check=False,
         requires_registration_papers_check=False,
+        requires_class_eligibility_check=True,
         shavings_ban_outside=True,
         stall_per_horse_required=True,
         stall_inspection_required=True,
@@ -162,10 +163,16 @@ def test_a_details_email_must_be_an_email():
 
 def test_the_details_form_and_its_output_name_the_same_columns():
     """`_details_out` copies `CompanyDetailsIn`'s fields off the company row --
-    all but the name, which `MyCompanyOut` already carries."""
+    all but the name and what shows it puts on, which are at the top of
+    `MyCompanyOut`."""
     out = set(my_company.CompanyDetailsOut.model_fields) - {"updated_at"}
-    assert out == set(my_company.CompanyDetailsIn.model_fields) - {"name"}
+    assert out == set(my_company.CompanyDetailsIn.model_fields) - {"name", "association_ids"}
     assert out == set(my_company.DETAIL_COLUMNS)
+
+
+def test_picking_none_is_an_answer_and_leaving_the_question_out_is_not():
+    assert my_company.CompanyDetailsIn(association_ids=[]).association_ids == []
+    assert my_company.CompanyDetailsIn(phone="555-0100").association_ids is None
 
 
 # ── Renaming itself ─────────────────────────────────────────────────────────

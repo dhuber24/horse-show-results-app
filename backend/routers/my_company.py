@@ -49,6 +49,10 @@ people half is handed to the company itself:
     hand their phone to anybody who knew their email. Their association
     certifications do show: which associations they are certified with and
     the number each gave them, which is what a club hires them on.
+  * **What shows it puts on** (migration 251, the owner's request,
+    2026-12-28): the breed associations and clubs it picks, on the same form.
+    They decide whose divisions, events and classes it is offered, and whose
+    rules and points systems (`company_associations.py`).
   * **Its own name**, on the same form. Tidied and refused blank the way the
     admin's rename is, and never one an organization already goes by -- it
     is what people type to ask to join. GaitDesk's admins are emailed each
@@ -69,16 +73,18 @@ from typing import Literal, Optional, Sequence
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from cancellations import MAX_SELF_CANCEL_DAYS_BEFORE
+from company_associations import associations_of, set_associations
 from database import get_db
 from dependencies import require_admin_or_show_admin, safe_uuid
 from models import (
+    Association,
     Class,
     ClassCardPhoto,
     GaitDeskInvoice,
@@ -241,6 +247,17 @@ class MyCompanyOut(BaseModel):
     invites: list[CompanyInviteOut] = Field(default_factory=list)
     # Migration 217: the Details tab.
     details: Optional["CompanyDetailsOut"] = None
+    # The breed associations and clubs whose shows it puts on (migration 251),
+    # asked on that tab.
+    associations: list["CompanyAssociationOut"] = Field(default_factory=list)
+
+
+class CompanyAssociationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: UUID
+    code: str
+    name: str
+    association_type: str
 
 
 class CompanyDetailsOut(BaseModel):
@@ -279,9 +296,11 @@ _EMAIL_FIELDS = ("contact_email", "email", "billing_email")
 
 
 class CompanyDetailsIn(BaseModel):
-    """Written whole: the tab sends every box, so a cleared one clears. The
-    name is the one box that may be left out, and then it stays as it is."""
+    """Written whole: the tab sends every box, so a cleared one clears. The name
+    and the associations may be left out, and then stay as they are."""
     name: Optional[str] = Field(default=None, max_length=200)
+    # All of those whose shows it puts on: none at all is an answer too.
+    association_ids: Optional[list[UUID]] = Field(default=None, max_length=200)
     contact_name: Optional[str] = Field(default=None, max_length=200)
     contact_title: Optional[str] = Field(default=None, max_length=100)
     contact_email: Optional[EmailStr] = None
@@ -409,6 +428,7 @@ class ShowDefaultsBody(BaseModel):
     vaccination_notes: Optional[str] = Field(default=None, max_length=2000)
     requires_physical_document_check: bool = True
     requires_horse_age_check: bool = True
+    requires_class_eligibility_check: bool = False
     shavings_ban_outside: bool = False
     stall_per_horse_required: bool = False
     stall_inspection_required: bool = False
@@ -533,9 +553,9 @@ def _details_out(company: ShowCompany) -> CompanyDetailsOut:
     )
 
 
-# The details columns: everything on the form but the name, which the company
-# already carries at the top of `MyCompanyOut`.
-DETAIL_COLUMNS = tuple(name for name in CompanyDetailsIn.model_fields if name != "name")
+# The details columns: everything on the form but the name and the associations,
+# which are at the top of `MyCompanyOut`.
+DETAIL_COLUMNS = tuple(name for name in CompanyDetailsIn.model_fields if name not in ("name", "association_ids"))
 
 
 def _renaming(company: ShowCompany, value: Optional[str]) -> Optional[str]:
@@ -552,7 +572,13 @@ def _needs_a_free_name(old: str, new: str) -> bool:
     return new.lower() != old.strip().lower()
 
 
-def _out(company: ShowCompany, caller: UUID, prices: PriceBook, invites: list | None = None) -> MyCompanyOut:
+def _out(
+    company: ShowCompany,
+    caller: UUID,
+    prices: PriceBook,
+    invites: Sequence[UserInvite] = (),
+    associations: Sequence[Association] = (),
+) -> MyCompanyOut:
     members = sorted(
         (m for m in company.members if m.user is not None),
         key=lambda m: (m.user.last_name.lower(), m.user.first_name.lower()),
@@ -568,6 +594,7 @@ def _out(company: ShowCompany, caller: UUID, prices: PriceBook, invites: list | 
         name=company.name,
         personal=company.owner_user_id == caller,
         details=_details_out(company),
+        associations=[CompanyAssociationOut.model_validate(a) for a in associations],
         members=[
             StaffMemberOut(
                 user_id=m.user.id,
@@ -624,7 +651,7 @@ def _out(company: ShowCompany, caller: UUID, prices: PriceBook, invites: list | 
                 role=i.role,
                 expires_at=i.expires_at,
             )
-            for i in (invites or [])
+            for i in invites
         ],
     )
 
@@ -649,7 +676,13 @@ async def _pending_invites(db: AsyncSession, company_id: UUID) -> list[UserInvit
 
 async def _full_out(db: AsyncSession, company_id: UUID, caller: UUID) -> MyCompanyOut:
     """The company as this screen shows it, re-read after a write."""
-    return _out(await _load(db, company_id), caller, await load_prices(db), await _pending_invites(db, company_id))
+    return _out(
+        await _load(db, company_id),
+        caller,
+        await load_prices(db),
+        await _pending_invites(db, company_id),
+        await associations_of(db, company_id),
+    )
 
 
 def _caller(x_user_id: str, x_user_role: str) -> UUID:
@@ -694,7 +727,9 @@ async def list_my_companies(
     # colleagues in it, and so the one this screen is mostly for.
     companies.sort(key=lambda c: (c.owner_user_id == caller, c.name.lower()))
     prices = await load_prices(db)
-    return [_out(c, caller, prices, await _pending_invites(db, c.id)) for c in companies]
+    return [
+        _out(c, caller, prices, await _pending_invites(db, c.id), await associations_of(db, c.id)) for c in companies
+    ]
 
 
 # ── Creating and deleting an organization ──────────────────────────────────────
@@ -852,9 +887,10 @@ async def update_details(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """The company's own details (migration 217): its name, who to ask for, its
-    phone, email and website, and where post and bills go. Written whole,
-    outright -- they are the company's to keep, like its policies.
+    """The company's own details (migration 217): its name, what shows it puts
+    on, who to ask for, its phone, email and website, and where post and bills
+    go. Written whole, outright -- they are the company's to keep, like its
+    policies.
 
     The name is checked the way the admin's rename checks it, and more: only
     organizations need a name nobody else has (migration 143), but no company
@@ -873,6 +909,8 @@ async def update_details(
         company.name = new_name
     for name in DETAIL_COLUMNS:
         setattr(company, name, getattr(body, name))
+    if body.association_ids is not None:
+        await set_associations(db, company_id, body.association_ids)
     company.details_updated_at = datetime.now(timezone.utc)
     if new_name is not None:
         # Written before the commit, which expires what was loaded.
@@ -1122,8 +1160,8 @@ async def get_show_defaults(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """What a new show of the company's starts with. Read by the Show Settings
-    tab, and by New Show to prefill Step 1."""
+    """What a new show of the company's starts with, for the Show Settings tab.
+    New Show reads its two sign-up answers from `GET /users/me/show-organizations`."""
     caller = _caller(x_user_id, x_user_role)
     await _my_company(company_id, caller, db)
     return await _defaults_out(db, await db.get(ShowCompanyShowDefaults, company_id))
@@ -1252,7 +1290,13 @@ async def choose_plan(
                 renews=bool(company.renews_pro_plus),
             )
             background.add_task(email_admins, recipients, subject, mail)
-    return _out(company, caller, await load_prices(db), await _pending_invites(db, company_id))
+    return _out(
+        company,
+        caller,
+        await load_prices(db),
+        await _pending_invites(db, company_id),
+        await associations_of(db, company_id),
+    )
 
 
 # ── The crew: scribes and gate stewards (migration 169) ────────────────────────

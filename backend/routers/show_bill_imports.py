@@ -21,9 +21,10 @@ picks up where it was left if the feature comes back on.
 """
 
 from datetime import datetime, timezone
+from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, Response, UploadFile
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from sqlalchemy import delete, select
@@ -35,7 +36,7 @@ from extraction import extraction_available, supports_extraction
 from models import ShowBillImport, ShowBillImportDocument
 from routers.show_documents import MAX_SHOWBILL_BYTES, _detect_mime
 from schemas import ShowBillImportOut, ShowBillImportStart
-from show_companies import SHOWBILL_IMPORT, enabled_features, require_feature
+from show_companies import SHOWBILL_IMPORT, enabled_features, require_feature, show_setup_company_for
 from showbill_import import (
     INTERRUPTED_MESSAGE,
     MAX_SUPPORTING_DOCUMENTS,
@@ -82,6 +83,7 @@ _META = (
     ShowBillImport.created_at,
     ShowBillImport.completed_at,
     ShowBillImport.show_id,
+    ShowBillImport.company_id,
 )
 
 
@@ -135,6 +137,7 @@ async def list_my_imports(
                 created_at=row.created_at,
                 completed_at=row.completed_at,
                 show_id=row.show_id,
+                company_id=row.company_id,
             )
         )
     return out
@@ -146,12 +149,17 @@ async def upload_show_bill(
     request: Request,
     file: UploadFile = File(...),
     supporting: list[UploadFile] = File(default=[]),
+    company_id: Optional[UUID] = Form(default=None),
     x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
     """Take the bill, and any supporting documents from the same show (a rules
     and information sheet, a futurity or stall form -- migration 201), and
     start reading them together. Answers at once with a `pending` row.
+
+    `company_id` is the company the show is for (migration 253). One that can't
+    set up a show is refused here, before the read rather than at Create.
 
     Rate limited because every read spends model tokens on a document tens of
     pages long. Ten an hour is far more than one show needs and far less than
@@ -160,6 +168,8 @@ async def upload_show_bill(
     """
     if not extraction_available():
         raise HTTPException(503, "Reading show bills is not configured on this server. Set the show up by hand.")
+    if company_id is not None:
+        company_id = await show_setup_company_for(db, safe_uuid(x_user_id), x_user_role, company_id)
     if len(supporting) > MAX_SUPPORTING_DOCUMENTS:
         raise HTTPException(
             400, f"Add at most {MAX_SUPPORTING_DOCUMENTS} supporting documents beside the show bill."
@@ -196,6 +206,7 @@ async def upload_show_bill(
 
     row = ShowBillImport(
         created_by_user_id=safe_uuid(x_user_id),
+        company_id=company_id,
         original_filename=file.filename or "show-bill",
         mime_type=mime,
         file_size=len(content),
@@ -223,6 +234,7 @@ async def upload_show_bill(
         original_filename=row.original_filename,
         supporting_filenames=[name for name, _, _ in extras],
         created_at=row.created_at,
+        company_id=row.company_id,
     )
 
 
@@ -253,6 +265,7 @@ async def get_import(
         created_at=row.created_at,
         completed_at=row.completed_at,
         show_id=row.show_id,
+        company_id=row.company_id,
     )
     if status != STATUS_SUCCEEDED or not row.extracted:
         return out

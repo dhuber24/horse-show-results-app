@@ -1808,6 +1808,11 @@ SHOW_SETUP_LOCKED = (
 )
 
 
+# What New Show says of an organization on Free, with the plans right beneath it.
+# The refusal above has to say where to find them.
+SHOW_SETUP_NEEDS_PLAN = "{name} is on GaitDesk Free, which lets you build your team but not set up a show yet."
+
+
 PRO_PLUS_LAPSED = (
     "{name}'s GaitDesk Pro+ year ended on {ended}. Renew it, or choose GaitDesk Basic or Pro, on "
     "My Organizations to set up a show."
@@ -1866,10 +1871,9 @@ async def show_setup_company_for(
     (403) while that company has a finished show to pay for (migration 173,
     `gaitdesk_invoices.settle_up_block`).
 
-    `chosen` is the company New Show's Step 1 picked, for somebody who could
-    run the show under more than one (`show_setup_companies`). It is held to
-    the same rules as the default: one they work for, on a plan that sets up
-    shows. An ADMIN may name any company."""
+    `chosen` is the company New Show asked for (`show_organizations`). It is
+    held to the same rules as the default: one they work for, on a plan that
+    sets up shows. An ADMIN may name any company."""
     if chosen is None:
         company_id = await _show_setup_company(db, user_id, role)
     elif role in ALL_FEATURE_ROLES:
@@ -1879,8 +1883,8 @@ async def show_setup_company_for(
     elif role not in SHOW_OFFICE_ROLES:
         return None
     else:
-        able, _default = await show_setup_companies(db, user_id, role)
-        if chosen not in {cid for cid, _name, _personal in able}:
+        works_for = {cid for cid, _owner, _name in await _member_companies(db, user_id)}
+        if chosen not in works_for or not sets_up_shows((await effective_plans(db, [chosen])).get(chosen)):
             raise HTTPException(
                 403, "You can only set up a show under an organization you work for that is on Basic or Pro."
             )
@@ -1891,23 +1895,62 @@ async def show_setup_company_for(
     return company_id
 
 
-async def show_setup_companies(
+@dataclass(frozen=True)
+class ShowOrganization:
+    """One company New Show offers, and why it can't set up a show yet."""
+    id: UUID
+    name: str
+    personal: bool
+    # "free", "pro_plus_lapsed" or "settle_up", and the words for it. None when it can.
+    blocked_by: str | None = None
+    blocked_message: str | None = None
+
+
+async def show_organizations(
     db: AsyncSession, user_id: UUID, role: str
-) -> tuple[list[tuple[UUID, str, bool]], UUID | None]:
-    """The companies a new show could run under, as `(id, name, personal)`,
-    organizations first, and the one it runs under unless Step 1 says
-    otherwise. Empty for an ADMIN, who chooses on Basics & Staff once the show
-    exists, and for anybody whose companies are all on Free."""
-    if role in ALL_FEATURE_ROLES or role not in SHOW_OFFICE_ROLES:
+) -> tuple[list[ShowOrganization], UUID | None]:
+    """Every company a new show could be for, organizations first, and the one
+    it is for unless New Show is told otherwise (`default_show_company`) --
+    None asks.
+
+    **A company that can't set up a show yet is listed all the same**, with why.
+    It used to be left out, so somebody in three organizations with one on a
+    plan was never asked: the show went under that one without a word (the
+    owner, 2026-12-28).
+
+    One that can't is never the one picked for them while there is another.
+
+    An ADMIN works for none, so every company is offered and none is picked for
+    them. Theirs is never refused."""
+    if role in ALL_FEATURE_ROLES:
+        rows = (await db.execute(select(ShowCompany.id, ShowCompany.owner_user_id, ShowCompany.name))).all()
+    elif role in SHOW_OFFICE_ROLES:
+        rows = await _member_companies(db, user_id)
+    else:
         return [], None
-    rows = await _member_companies(db, user_id)
-    states = await plan_states(db, [r[0] for r in rows])
-    able = [
-        (cid, owner, name) for cid, owner, name in rows if sets_up_shows(states.get(cid, (FREE, None))[0])
-    ]
-    able.sort(key=lambda c: (c[1] is not None, c[2].lower()))
-    default = default_show_company([(cid, owner) for cid, owner, _name in able])
-    return [(cid, name, owner is not None) for cid, owner, name in able], default
+    rows = sorted(rows, key=lambda c: (c[1] is not None, c[2].lower()))
+    if role in ALL_FEATURE_ROLES:
+        everybodys = [ShowOrganization(cid, name, owner is not None) for cid, owner, name in rows]
+        return everybodys, everybodys[0].id if len(everybodys) == 1 else None
+
+    states = await plan_states(db, [cid for cid, _owner, _name in rows])
+    organizations = []
+    for cid, owner, name in rows:
+        plan, lapse = states.get(cid, (FREE, None))
+        why = message = None
+        if sets_up_shows(plan):
+            message = await settle_up_block(db, cid)
+            why = "settle_up" if message else None
+        elif lapse is not None:
+            why, message = "pro_plus_lapsed", _lapsed_refusal([(cid, owner, name)], {cid: lapse})
+        else:
+            # An independent's own company is named after them.
+            why, message = "free", SHOW_SETUP_NEEDS_PLAN.format(name="Your account" if owner else name)
+        organizations.append(ShowOrganization(cid, name, owner is not None, why, message))
+    default = default_show_company([(cid, owner) for cid, owner, _name in rows])
+    if len(rows) > 1 and any(o.id == default and o.blocked_by for o in organizations):
+        default = None
+    return organizations, default
 
 
 async def settle_up_block(db: AsyncSession, company_id: UUID | None) -> str | None:
@@ -1920,27 +1963,6 @@ async def settle_up_block(db: AsyncSession, company_id: UUID | None) -> str | No
     return await block_for(db, company_id)
 
 
-async def show_setup_blocked(db: AsyncSession, user_id: UUID, role: str) -> str | None:
-    """What the New Show page says instead of Step 1 while the caller's company
-    owes for a finished show -- never the enforcement, which is
-    `show_setup_company_for`. None when nothing holds it back, including when
-    the company is on Free (that wall is `can_set_up_shows`), and when another
-    of theirs could run the show: what one owes is not the others' to wait for,
-    and Step 1 asks which."""
-    try:
-        company_id = await _show_setup_company(db, user_id, role)
-    except HTTPException:
-        return None
-    block = await settle_up_block(db, company_id)
-    if block is None:
-        return None
-    able, _default = await show_setup_companies(db, user_id, role)
-    for other, _name, _personal in able:
-        if other != company_id and await settle_up_block(db, other) is None:
-            return None
-    return block
-
-
 async def _member_companies(db: AsyncSession, user_id: UUID) -> list:
     return (
         await db.execute(
@@ -1949,20 +1971,6 @@ async def _member_companies(db: AsyncSession, user_id: UUID) -> list:
             .where(ShowCompanyMember.user_id == user_id)
         )
     ).all()
-
-
-async def pro_plus_lapsed_message(db: AsyncSession, user_id: UUID, role: str) -> str | None:
-    """What the New Show page says in place of its GaitDesk Free wording when
-    the caller can't set up a show because their company's Pro+ renewal is
-    unpaid (migration 175) -- the words `show_setup_company_for` refuses
-    with. Never the enforcement."""
-    if role in ALL_FEATURE_ROLES or role not in SHOW_OFFICE_ROLES:
-        return None
-    rows = await _member_companies(db, user_id)
-    states = await plan_states(db, [r[0] for r in rows])
-    if any(sets_up_shows(plan) for plan, _lapse in states.values()):
-        return None
-    return _lapsed_refusal(rows, {cid: lapse for cid, (_plan, lapse) in states.items() if lapse is not None})
 
 
 async def _show_setup_company(db: AsyncSession, user_id: UUID, role: str) -> UUID | None:

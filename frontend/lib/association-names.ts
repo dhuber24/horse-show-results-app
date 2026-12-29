@@ -1,16 +1,14 @@
 /**
- * An association's own divisions and events, offered to an organization's lists
- * (the owner's request, 2026-12-27; `GET /api/class-catalogs/by-code/{code}/names`,
- * `backend/association_names.py`). They are read off the association's class
+ * An association's own divisions and events, offered to the lists of an
+ * organization that puts on its shows (the owner's request, 2026-12-27;
+ * `GET /api/class-catalogs/by-code/{code}/names`, `backend/association_names.py`,
+ * `lib/company-associations.ts`). They are read off the association's class
  * list, so what is offered follows the list an admin last uploaded.
  *
  * A name on the organization's list is not offered: it leaves the association's
  * list as it is added, and is back once it is removed or renamed.
  */
 import { listNameKey, type ListAxis, type ListCsvRow } from '@/lib/list-csv';
-
-/** The association the Divisions & Events page offers. */
-export const OFFERED_ASSOCIATION = 'APHA';
 
 export type NameWithAges = { name: string; age_min: number | null; age_max: number | null };
 

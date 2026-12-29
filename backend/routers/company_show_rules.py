@@ -2,8 +2,10 @@
 show of its starts from, in four tabs.
 
 * **Divisions & Events** -- its own division list (with riders' ages), event
-  list (with a default score type) and class list (migration 248), which follow
-  each other: adding to one adds to the others (`company_classes.py`).
+  list (with a default score type) and class list (migration 248). A class added
+  brings its division and event; adding one of those creates no class
+  (`company_classes.py`). Names and classes are offered off the lists of the
+  associations whose shows it puts on (`company_associations.py`), and no other's.
 * **Horses & Riders** -- the rules `routers/horse_rider_rules.py` keeps per
   show, with numbers keyed to the organization's own lists, and back numbers.
 * **Entry Requirements** -- what an entry in each division needs (how a
@@ -26,22 +28,20 @@ from pydantic import AfterValidator, BaseModel, Field, field_validator, model_va
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-import standard_classes
 from association_names import NameWithAges
+from company_associations import associations_of
 from company_classes import (
     MAX_CLASSES,
     OFFERED,
     OrganizationLists,
     beside_their_event,
+    catalogs_of,
     codes_still_listed,
     company_classes,
-    create_classes,
     name_key,
     number_list,
     offered_classes,
     places_for,
-    plan_for_the_rest,
-    read_catalog,
     rename_built_classes,
 )
 from company_show_rules import RULE_COLUMNS, blank_to_none, company_lists
@@ -123,7 +123,7 @@ def _offered_code(value: Optional[str]) -> Optional[str]:
 
 
 #: The association whose list a row new to the organization's was added from, by
-#: code. Not read for a row it has already.
+#: code: one whose shows it puts on. Not read for a row it has already.
 FromList = Annotated[Optional[str], AfterValidator(_offered_code)]
 
 
@@ -214,8 +214,6 @@ class ClassesIn(BaseModel):
     """The whole class list. Those it has stay in the order sent, and one left out
     is removed; a new one goes after the last of its event."""
     classes: list[ClassItemIn] = Field(default_factory=list, max_length=MAX_CLASSES)
-    #: Create the classes of every division and event that has none, too.
-    create_missing: bool = False
 
 
 class CompanyLimitIn(LimitIn):
@@ -298,9 +296,8 @@ async def _defaults_row(db: AsyncSession, company_id: UUID, *, create: bool) -> 
     return row
 
 
-async def _page(db: AsyncSession, company_id: UUID, *, room: bool = True) -> dict:
-    """All four tabs at once: what every PUT answers with too. `room` is False
-    where a save had more classes to create than the list can hold."""
+async def _page(db: AsyncSession, company_id: UUID) -> dict:
+    """All four tabs at once: what every PUT answers with too."""
     divisions, disciplines = await company_lists(db, company_id)
     rules = await db.get(CompanyHorseRiderRules, company_id, populate_existing=True)
     limits = (
@@ -321,7 +318,8 @@ async def _page(db: AsyncSession, company_id: UUID, *, room: bool = True) -> dic
     ).scalars().all()
 
     classes = await company_classes(db, company_id)
-    rest = await plan_for_the_rest(db, company_id, divisions, disciplines, classes)
+    associations = await associations_of(db, company_id)
+    catalogs = {catalog.code: catalog for catalog in await catalogs_of(db, associations)}
     listed = await codes_still_listed(db, classes)
     association_ids = {c.association_id for c in classes if c.association_id is not None}
     association_codes = dict(
@@ -332,6 +330,23 @@ async def _page(db: AsyncSession, company_id: UUID, *, room: bool = True) -> dic
         return division_label(d.name, d.age_min, d.age_max)
 
     return {
+        # Whose shows the organization puts on (My Organizations), breed
+        # associations first. `offered` is whether GaitDesk has its divisions,
+        # events and classes to pick from yet; the names of the others are typed
+        # or uploaded.
+        "associations": [
+            {
+                "code": a.code,
+                "name": a.name,
+                "association_type": a.association_type,
+                "offered": a.code in catalogs,
+                # A breed association's codes go on a show; a club's never do.
+                "gives_codes": (
+                    a.association_type == "breed" and a.code in catalogs and any(r.code for r in catalogs[a.code].rows)
+                ),
+            }
+            for a in associations
+        ],
         "divisions": [
             {
                 "id": str(d.id),
@@ -363,17 +378,9 @@ async def _page(db: AsyncSession, company_id: UUID, *, room: bool = True) -> dic
             }
             for c in classes
         ],
-        # What *Create missing classes* would create, and the divisions and
-        # events whose association has no class for the two to create.
-        "missing_classes": len(rest.create),
-        "no_class": [
-            {
-                "division_id": str(pair.division_id),
-                "discipline_id": str(pair.discipline_id),
-                "some_zones": pair.some_zones,
-            }
-            for pair in rest.no_class
-        ],
+        # Nothing reads this now. The page as released before 2026-12-28 does, and
+        # breaks without it in a tab left open; to go once that is out of use.
+        "no_class": [],
         "horses_riders": {
             "answered": rules is not None,
             "back_number_per": defaults.back_number_per if defaults else "exhibitor",
@@ -409,7 +416,6 @@ async def _page(db: AsyncSession, company_id: UUID, *, room: bool = True) -> dic
         },
         "updated_at": defaults.updated_at.isoformat() if defaults and defaults.updated_at else None,
         "updated_by_name": await _name_of(db, defaults.updated_by_user_id) if defaults else None,
-        "no_room_for_classes": not room,
     }
 
 
@@ -446,9 +452,8 @@ async def put_lists(
 ):
     """Replace the organization's division and event lists. Rows keep their ids
     by `id`, so a renamed division keeps its rules; a row left out is removed
-    with its numbers. A new one has its classes created with the events, or the
-    divisions, already there (`company_classes.create_classes`). Changes no show
-    that exists."""
+    with its numbers and its classes. A new one creates no class (the owner,
+    2026-12-28). Changes no show that exists."""
     await _mine(company_id, x_user_id, x_user_role, db)
     divisions, disciplines = await company_lists(db, company_id)
 
@@ -463,11 +468,13 @@ async def put_lists(
                 raise _refuse(422, "DUPLICATE_NAME", f"Two {kind}s are named {item.name}.")
             names.add(key)
 
-    sources = {
-        code: await standard_classes.breed_association_id_for(db, code)
-        for code in {i.association for i in [*body.divisions, *body.disciplines] if i.id is None and i.association}
-    }
-    added = []
+    from_lists = {i.association for i in [*body.divisions, *body.disciplines] if i.id is None and i.association}
+    sources = {a.code: a.id for a in await associations_of(db, company_id) if a.code in from_lists}
+    if missing := sorted(from_lists - sources.keys()):
+        raise _refuse(
+            422, "NOT_OFFERED",
+            f"{missing[0]} is not one of the shows this organization puts on any more. Reload the page.",
+        )
 
     async def replace(model, rows, sent, fields):
         by_id = {r.id: r for r in rows}
@@ -486,7 +493,6 @@ async def put_lists(
             if row is None:
                 row = model(company_id=company_id, association_id=sources.get(item.association))
                 db.add(row)
-                added.append(row)
             row.sort_order = order * 10
             for field in fields:
                 setattr(row, field, getattr(item, field))
@@ -507,15 +513,8 @@ async def put_lists(
     await _fill_score_types(db, disciplines, body.disciplines)
     await replace(CompanyDivision, divisions, body.divisions, ("name", "age_min", "age_max"))
     await replace(CompanyDiscipline, disciplines, body.disciplines, ("name", "default_score_type"))
-    await db.flush()
-    room = True
-    if added:
-        new = {row.id for row in added}
-        room = await create_classes(
-            db, company_id, *await company_lists(db, company_id), lambda d, e: d.id in new or e.id in new
-        )
     await _commit(db, RACE)
-    return await _page(db, company_id, room=room)
+    return await _page(db, company_id)
 
 
 async def _name_classes(db: AsyncSession, classes: list[CompanyClass], names: dict[UUID, str]) -> None:
@@ -539,14 +538,15 @@ async def get_association_classes(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """The classes on an association's list, each with the division and event the
-    organization would run it in: what its Classes tab offers to add. A division
-    or event without an id is one it would be given with the class. No classes
-    where no list has been loaded."""
+    """The classes on the list of an association whose shows the organization puts
+    on, each with the division and event it would run it in: what its Classes tab
+    offers to add. A division or event without an id is one it would be given with
+    the class."""
     await _mine(company_id, x_user_id, x_user_role, db)
-    if code not in OFFERED:
-        raise HTTPException(404, f"GaitDesk has no classes to offer for {code}.")
-    catalog = await read_catalog(db, code)
+    catalogs = await catalogs_of(db, [a for a in await associations_of(db, company_id) if a.code == code])
+    if not catalogs:
+        raise HTTPException(404, f"GaitDesk has no {code} classes to offer this organization.")
+    catalog = catalogs[0]
     return {
         "association_code": code,
         "source_year": max((row.source_year for row in catalog.rows if row.source_year), default=None),
@@ -588,8 +588,7 @@ async def put_classes(
     # code, and where it goes.
     listed: dict = {}
     wanted = {item.catalog_id for item in body.classes if item.catalog_id is not None}
-    for code in OFFERED if wanted else ():
-        catalog = await read_catalog(db, code)
+    for catalog in await catalogs_of(db, await associations_of(db, company_id)) if wanted else ():
         places = places_for(catalog, wanted, lists)
         for row in catalog.rows:
             if row.id in places:
@@ -666,14 +665,8 @@ async def put_classes(
     db.add_all(new)
     number_list(beside_their_event([row for row, _, _ in planned if row is not None], new))
     await db.flush()
-    room = True
-    if body.create_missing:
-        have = {(c.company_division_id, c.company_discipline_id) for c in await company_classes(db, company_id)}
-        room = await create_classes(
-            db, company_id, lists.divisions, lists.disciplines, lambda d, e: (d.id, e.id) not in have
-        )
     await _commit(db, RACE)
-    return await _page(db, company_id, room=room)
+    return await _page(db, company_id)
 
 
 async def _fill_score_types(db: AsyncSession, rows, sent: list[ListDisciplineIn]) -> None:

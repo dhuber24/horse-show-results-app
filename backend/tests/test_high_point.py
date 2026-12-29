@@ -11,6 +11,7 @@ printed chart, so each is pinned here:
 * a division's classes count together whatever discipline they run in.
 """
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -29,7 +30,7 @@ from high_point import (
     summarize_class,
     tally,
 )
-from routers.high_point import AwardIn, Caller, _validated_awards, owning_company, template_company
+from routers.high_point import AwardIn, Caller, _validated_awards, owner_order, owning_company, template_company
 
 SHOW = uuid4()
 ALICE, BOB, CARA = uuid4(), uuid4(), uuid4()
@@ -278,6 +279,21 @@ def test_nobody_keeps_a_system_under_somebody_elses_company():
     with pytest.raises(HTTPException) as refused:
         owning_company(Caller(ALICE, "SHOW_SECRETARY", [CLUB]), OTHER_CLUB)
     assert refused.value.status_code == 403
+
+
+def test_a_persons_organizations_are_in_the_order_every_page_lists_them():
+    # The order of `GET /my-company`: only their own company goes last. A
+    # colleague's one-person company sorts by name with the rest.
+    mine = SimpleNamespace(name="Alice Smith", owner_user_id=ALICE)
+    colleagues = SimpleNamespace(name="Bob Jones", owner_user_id=uuid4())
+    club = SimpleNamespace(name="valley Riders", owner_user_id=None)
+    companies = [mine, club, colleagues]
+
+    manager = Caller(ALICE, "SHOW_MANAGER", [CLUB, OTHER_CLUB])
+    assert sorted(companies, key=lambda c: owner_order(manager, c)) == [colleagues, club, mine]
+    # An admin works for none of them: every one-person company after the clubs.
+    admin = Caller(ALICE, "ADMIN", [])
+    assert sorted(companies, key=lambda c: owner_order(admin, c)) == [club, mine, colleagues]
 
 
 def test_an_admin_may_keep_one_under_any_company_but_must_name_it():

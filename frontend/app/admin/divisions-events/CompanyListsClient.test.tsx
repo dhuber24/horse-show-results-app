@@ -3,14 +3,25 @@ import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import type { SaveNote } from '@/lib/company-classes';
+import type { CompanyAssociation } from '@/lib/company-associations';
 import { csvTemplate } from '@/lib/list-csv';
 import type { CompanyShowRules } from '@/lib/show-rules';
 import { StepAutosaveProvider } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
 import type { ListTab } from '@/lib/show-rules';
 import CompanyListsClient, { companySaver } from './CompanyListsClient';
 
+const puts = (code: string, more: Partial<CompanyAssociation> = {}): CompanyAssociation => ({
+  code,
+  name: code,
+  association_type: 'breed',
+  offered: true,
+  gives_codes: true,
+  ...more,
+});
+
+/** An organization that puts on APHA shows, with nothing on its lists. */
 const EMPTY: CompanyShowRules = {
+  associations: [puts('APHA')],
   divisions: [],
   disciplines: [],
   classes: [],
@@ -36,8 +47,6 @@ const EMPTY: CompanyShowRules = {
   judging: { places_required: null, ties_must_be_broken: false },
   updated_at: null,
   updated_by_name: null,
-  missing_classes: 0,
-  no_class: [],
 };
 
 const division = (id: string, name: string, age_min: number | null = null, age_max: number | null = null) => ({
@@ -78,13 +87,11 @@ type Call = { url: string; method: string; body: Lists };
 /** jsdom has no `structuredClone`; the page is plain JSON. */
 const copy = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-type Opts = { gate?: Promise<void>; refuse?: string; noClasses?: boolean };
+type Opts = { gate?: Promise<void>; refuse?: string };
 
 /** The organization's backend: both lists as last saved, and each save of
- *  them. A division or an event new to its list has a class created with each
- *  of the other list's, unless APHA has `noClasses` for them. A `gate` holds
- *  the first save until the test lets it go; `refuse` turns every save away
- *  with that reason. */
+ *  them. A `gate` holds the first save until the test lets it go; `refuse`
+ *  turns every save away with that reason. */
 function mockBackend(start: CompanyShowRules, opts: Opts = {}): Call[] {
   const calls: Call[] = [];
   let page = copy(start);
@@ -117,26 +124,6 @@ function mockBackend(start: CompanyShowRules, opts: Opts = {}): Call[] {
         default_score_type: d.default_score_type ?? 'placement',
       })),
     };
-    const isNew = (row: { id: string }) => ![...sent.divisions, ...sent.disciplines].some((r) => r.id === row.id);
-    const created = page.disciplines.flatMap((e) =>
-      page.divisions
-        .filter((d) => !opts.noClasses && (isNew(d) || isNew(e)))
-        .map((d) => ({
-          id: `${e.id} ${d.id}`,
-          name: `${e.name} ${d.name}`,
-          division_id: d.id,
-          discipline_id: e.id,
-          association_code: null,
-          class_code: null,
-          code_listed: false,
-        })),
-    );
-    page.classes = [...page.classes, ...created];
-    page.no_class = page.disciplines.flatMap((e) =>
-      page.divisions
-        .filter((d) => opts.noClasses && !page.classes.some((c) => c.division_id === d.id && c.discipline_id === e.id))
-        .map((d) => ({ division_id: d.id, discipline_id: e.id, some_zones: false })),
-    );
     const answer = copy(page);
     return { ok: true, status: 200, json: async () => answer } as Response;
   }) as unknown as typeof fetch;
@@ -144,10 +131,13 @@ function mockBackend(start: CompanyShowRules, opts: Opts = {}): Call[] {
 }
 
 const draw = (initial: CompanyShowRules, tab?: ListTab) =>
-  render(<CompanyListsClient companyId="co-1" initial={initial} initialTab={tab} />);
+  render(<CompanyListsClient companyId="co-1" companyName="River City" initial={initial} initialTab={tab} />);
 
 type User = ReturnType<typeof userEvent.setup>;
 const showTab = (user: User, name: 'Divisions' | 'Events') => user.click(screen.getByRole('tab', { name }));
+/** The *Add* panel starts closed, on an empty list too (the owner, 2026-12-28). */
+const openAdd = (user: User, plural: 'divisions' | 'events') =>
+  user.click(screen.getByRole('button', { name: `Add ${plural}` }));
 
 const csv = (text: string, name: string) => new File([text], name, { type: 'text/csv' });
 
@@ -183,7 +173,7 @@ describe('CompanyListsClient', () => {
     const calls = mockBackend(WITH_LISTS);
     render(
       <StepAutosaveProvider>
-        <CompanyListsClient companyId="co-1" initial={WITH_LISTS} />
+        <CompanyListsClient companyId="co-1" companyName="River City" initial={WITH_LISTS} />
       </StepAutosaveProvider>,
     );
     await user.type(screen.getByLabelText('Rider age from, Amateur'), '19');
@@ -197,22 +187,29 @@ describe('CompanyListsClient', () => {
     expect((screen.getByLabelText('Rider age from, Amateur') as HTMLInputElement).value).toBe('19');
   });
 
-  it('starts an empty organization with nothing on its lists, to pick, type or upload', async () => {
+  it('starts an empty organization with nothing on its lists and both Add panels closed', async () => {
     const user = userEvent.setup();
     mockBackend(EMPTY);
     draw(EMPTY);
-    expect(screen.getByLabelText('Add a division')).toBeTruthy();
-    expect(screen.getByText('Or bulk upload a CSV file of divisions')).toBeTruthy();
-    expect(screen.queryByText(/Select from/)).toBeNull();
-    expect(screen.queryAllByRole('button', { name: /^Add (?!divisions|events|APHA)/ })).toEqual([]);
-    expect(
-      screen.getByText(
-        'No divisions yet — pick the ones your shows run from APHA’s list above, type your own, or upload them from a CSV file.',
-      ),
-    ).toBeTruthy();
-    await showTab(user, 'Events');
-    expect(screen.getByLabelText('Add an event')).toBeTruthy();
-    expect(screen.getByText('Or bulk upload a CSV file of events')).toBeTruthy();
+    for (const [tab, plural, box] of [
+      ['Divisions', 'divisions', 'Add a division'],
+      ['Events', 'events', 'Add an event'],
+    ] as const) {
+      await showTab(user, tab);
+      expect(screen.getByRole('button', { name: `Add ${plural}` }).getAttribute('aria-expanded')).toBe('false');
+      expect(screen.queryByLabelText(box)).toBeNull();
+      expect(
+        screen.getByText(
+          `No ${plural} yet — pick the ones your shows run from APHA’s list above, or open Add ${plural} to type your own or upload a CSV file.`,
+        ),
+      ).toBeTruthy();
+
+      await openAdd(user, plural);
+      expect(screen.getByLabelText(box)).toBeTruthy();
+      expect(screen.getByText(`Or bulk upload a CSV file of ${plural}`)).toBeTruthy();
+      expect(screen.queryByText(/Select from/)).toBeNull();
+      expect(screen.queryAllByRole('button', { name: /^Add (?!divisions|events|APHA)/ })).toEqual([]);
+    }
   });
 
   it('saves both lists whole, one change at a time, so a division and an event added together both stay', async () => {
@@ -223,9 +220,11 @@ describe('CompanyListsClient', () => {
     });
     const calls = mockBackend(EMPTY, { gate });
     draw(EMPTY);
+    await openAdd(user, 'divisions');
     await user.type(screen.getByLabelText('Add a division'), 'Amateur{Enter}');
     await waitFor(() => expect(calls).toHaveLength(1));
     await showTab(user, 'Events');
+    await openAdd(user, 'events');
     await user.type(screen.getByLabelText('Add an event'), 'Trail{Enter}');
     // The event waits for the division's save: two saves of both lists at
     // once would each drop what the other added.
@@ -274,8 +273,7 @@ describe('CompanyListsClient', () => {
     const user = userEvent.setup();
     const calls = mockBackend(WITH_LISTS);
     draw(WITH_LISTS);
-    // A list with rows folds its Add panel away.
-    await user.click(screen.getByRole('button', { name: 'Add divisions' }));
+    await openAdd(user, 'divisions');
     const file = csv(
       'Division,Rider Age From,Rider Age To\r\n# Ours\r\nAMATEUR,,\r\nJr.,11,13\r\nWalk-Trot,,10\r\nTeen,18,13\r\n',
       'divisions.csv',
@@ -300,7 +298,8 @@ describe('CompanyListsClient', () => {
     // The events are sent back as they were.
     expect(calls[0].body.disciplines.map((d) => d.id)).toEqual(['e-wp', 'e-trail']);
     expect(await screen.findByText('Added 2 divisions from divisions.csv.')).toBeTruthy();
-    expect(screen.getByText('Created 4 classes on your Classes tab.')).toBeTruthy();
+    // An upload is one more way to add names, and creates no class either.
+    expect(screen.queryByText(/^Created/)).toBeNull();
     expect(screen.queryByRole('group', { name: 'What divisions.csv holds' })).toBeNull();
     expect((screen.getByLabelText('Rider age from, Jr.') as HTMLInputElement).value).toBe('11');
     expect((screen.getByLabelText('Rider age to, Walk-Trot') as HTMLInputElement).value).toBe('10');
@@ -311,6 +310,7 @@ describe('CompanyListsClient', () => {
     const calls = mockBackend(EMPTY);
     draw(EMPTY);
     const events = () => csv(csvTemplate('event'), 'events-template.csv');
+    await openAdd(user, 'divisions');
     await user.upload(screen.getByLabelText('Choose a CSV file of divisions'), events());
     const wrong = await screen.findByRole('group', {
       name: 'What events-template.csv holds',
@@ -323,6 +323,7 @@ describe('CompanyListsClient', () => {
     expect(screen.queryByRole('group', { name: 'What events-template.csv holds' })).toBeNull();
 
     await showTab(user, 'Events');
+    await openAdd(user, 'events');
     await user.upload(screen.getByLabelText('Choose a CSV file of events'), events());
     const right = await screen.findByRole('group', {
       name: 'What events-template.csv holds',
@@ -339,6 +340,7 @@ describe('CompanyListsClient', () => {
     const user = userEvent.setup();
     mockBackend(EMPTY, { refuse: 'Your lists could not be saved just now.' });
     draw(EMPTY);
+    await openAdd(user, 'divisions');
     await user.upload(
       screen.getByLabelText('Choose a CSV file of divisions'),
       csv(csvTemplate('division'), 'divisions-template.csv'),
@@ -361,6 +363,7 @@ describe('CompanyListsClient', () => {
       ['event', 'events', 'Events'],
     ] as const) {
       await showTab(user, tab);
+      await openAdd(user, plural);
       const link = screen.getByRole('link', {
         name: `Download the ${plural} template`,
       });
@@ -424,6 +427,10 @@ function mockWithApha(
   return { calls, reads };
 }
 
+/** What a folding panel holds, open, by the button over it. */
+const panelOf = (button: string) =>
+  document.getElementById(screen.getByRole('button', { name: button }).getAttribute('aria-controls')!)!;
+
 /** The + that adds a name, or null when it is not on offer. */
 const plus = (name: string) => screen.queryByRole('button', { name: `Add ${name}` }) as HTMLButtonElement | null;
 const namesIn = (call: Call) => call.body.divisions.map((d) => d.name);
@@ -457,7 +464,7 @@ describe('Add APHA divisions and events', () => {
     await user.click(plus('Open')!);
     await waitFor(() => expect(plus('Open')).toBeNull());
     expect(calls).toHaveLength(1);
-    // Whose name it is goes with it: the classes created for it are APHA's.
+    // Whose name it is goes with it.
     expect(calls[0].body.divisions).toEqual([{ name: 'Open', age_min: null, age_max: null, association: 'APHA' }]);
     expect(screen.getByRole('status').textContent).toBe('Added Open to your list.');
 
@@ -530,7 +537,7 @@ describe('Add APHA divisions and events', () => {
     ]);
     expect(calls[0].body.divisions.map((d) => d.id)).toEqual(['d-am', 'd-youth']);
 
-    await user.click(screen.getByRole('button', { name: 'Add events' }));
+    await openAdd(user, 'events');
     await user.type(screen.getByLabelText('Add an event'), 'Keyhole Race{Enter}');
     expect(await screen.findByRole('button', { name: 'Remove Keyhole Race' })).toBeTruthy();
     // One typed by hand leaves APHA's list the same way.
@@ -547,7 +554,7 @@ describe('Add APHA divisions and events', () => {
     const { calls } = mockWithApha(EMPTY, undefined, { gate });
     render(
       <StepAutosaveProvider>
-        <CompanyListsClient companyId="co-1" initial={EMPTY} />
+        <CompanyListsClient companyId="co-1" companyName="River City" initial={EMPTY} />
       </StepAutosaveProvider>,
     );
     await openApha(user, 'divisions');
@@ -600,95 +607,123 @@ describe('Add APHA divisions and events', () => {
   });
 });
 
-// ── The classes that go with them (2026-12-27) ──────────────────────────────
+// ── Whose names are offered (migration 251) ──────────────────────────────────
 
-describe('A division or an event added creates its classes', () => {
+/** The organization says on My Organizations which shows it puts on. */
+describe('the associations whose divisions and events are offered', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/admin/divisions-events');
   });
 
-  it('says which, and shows them on the Classes tab', async () => {
+  const pickers = () => screen.queryAllByRole('button', { name: /^Add [A-Z]+ (divisions|events)$/ });
+
+  it('offers a list for each, and says what adding from one did in that one', async () => {
     const user = userEvent.setup();
-    mockBackend(WITH_LISTS);
-    draw(WITH_LISTS, 'events');
-    await user.click(screen.getByRole('button', { name: 'Add events' }));
-    await user.type(screen.getByLabelText('Add an event'), 'Reining{Enter}');
-    expect(
-      await screen.findByText('Created 2 classes on your Classes tab: Reining Amateur; Reining Youth.'),
-    ).toBeTruthy();
+    const both = {
+      ...WITH_LISTS,
+      associations: [puts('APHA'), puts('NSBA', { association_type: 'club', gives_codes: false })],
+    };
+    const { calls, reads } = mockWithApha(both);
+    draw(both);
+    expect(pickers().map((b) => b.textContent)).toEqual(['▸Add APHA divisions', '▸Add NSBA divisions']);
+    await user.click(screen.getByRole('button', { name: 'Add NSBA divisions' }));
+    await user.click(await screen.findByRole('button', { name: 'Add Open' }));
+    const said = await screen.findByText(/^Added Open to your list\./);
+    expect(panelOf('Add NSBA divisions').contains(said)).toBe(true);
+    expect(reads).toEqual(['/api/class-catalogs/by-code/NSBA/names']);
+    expect(calls[0].body.divisions[2]).toEqual({ name: 'Open', ...none, association: 'NSBA' });
 
-    // Anything else saved after it, and the line goes.
-    await user.click(screen.getByRole('button', { name: 'Remove Trail' }));
-    await waitFor(() => expect(screen.queryByText(/^Created/)).toBeNull());
-    // An event with classes asks before it takes them with it.
-    await user.click(screen.getByRole('button', { name: 'Remove Reining' }));
-    expect(screen.getByText('Remove Reining and its 2 classes?')).toBeTruthy();
-
-    await user.click(screen.getByRole('tab', { name: 'Classes' }));
-    expect(screen.getByRole('button', { name: 'Remove Reining Amateur' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Remove Reining Youth' })).toBeTruthy();
+    await showTab(user, 'Events');
+    expect(pickers().map((b) => b.textContent)).toEqual(['▸Add APHA events', '▸Add NSBA events']);
   });
 
-  it('says it in APHA’s list when that is where the name was added', async () => {
-    const user = userEvent.setup();
-    mockWithApha(WITH_LISTS);
-    draw(WITH_LISTS, 'events');
-    await user.click(screen.getByRole('button', { name: 'Add APHA events' }));
-    await user.click(await screen.findByRole('button', { name: 'Add Reining' }));
-    const said = await screen.findByRole('status');
-    expect(said.textContent).toBe(
-      'Added Reining to your list. Created 2 classes on your Classes tab: Reining Amateur; Reining Youth.',
-    );
-    expect(said.closest('#event-association-panel')).toBeTruthy();
+  it('speaks of the lists together on an empty list', () => {
+    draw({ ...EMPTY, associations: [puts('APHA'), puts('NSBA')] });
+    expect(screen.getByText(/pick the ones your shows run from your associations’ lists above/)).toBeTruthy();
   });
 
-  it('says when APHA has none, so that nothing created does not look like a fault', async () => {
+  it('offers none where the organization has picked none, or none GaitDesk has names for', async () => {
     const user = userEvent.setup();
-    mockBackend(WITH_LISTS, { noClasses: true });
+    for (const associations of [[], [puts('AQHA', { offered: false })]]) {
+      const { unmount } = draw({ ...EMPTY, associations });
+      expect(pickers()).toEqual([]);
+      expect(
+        screen.getByText(
+          'No divisions yet — open Add divisions above to type the ones your shows run, or to upload them from a CSV file.',
+        ),
+      ).toBeTruthy();
+      await openAdd(user, 'divisions');
+      expect(screen.getByLabelText('Add a division')).toBeTruthy();
+      await showTab(user, 'Events');
+      expect(pickers()).toEqual([]);
+      unmount();
+    }
+  });
+});
+
+// ── Nothing but a class brings anything with it (the owner, 2026-12-28) ─────
+
+describe('A division or an event added creates no class', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/admin/divisions-events');
+  });
+
+  it('adds it alone, off APHA’s list or typed, and leaves the Classes tab as it was', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockWithApha(WITH_LISTS);
     draw(WITH_LISTS);
-    await user.click(screen.getByRole('button', { name: 'Add divisions' }));
-    await user.type(screen.getByLabelText('Add a division'), 'Open{Enter}');
-    expect(
-      await screen.findByText(
-        'APHA has no Western Pleasure or Trail class for Open, so none was created. You can still add one on the Classes tab.',
-      ),
-    ).toBeTruthy();
-    // The Classes tab goes on saying it, where the class would be looked for.
+    await user.click(screen.getByRole('button', { name: 'Add APHA divisions' }));
+    await user.click(await screen.findByRole('button', { name: 'Add Open' }));
+    // It says what it did, and there is no word of classes.
+    expect((await screen.findByRole('status')).textContent).toBe('Added Open to your list.');
+
+    await showTab(user, 'Events');
+    await openAdd(user, 'events');
+    await user.type(screen.getByLabelText('Add an event'), 'Reining{Enter}');
+    expect(await screen.findByRole('button', { name: 'Remove Reining' })).toBeTruthy();
+    expect(screen.queryByRole('status')).toBeNull();
+
     await user.click(screen.getByRole('tab', { name: 'Classes' }));
-    expect(screen.getByRole('button', { name: /^Divisions and events APHA has no class for \(6\)$/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Add Trail Open' })).toBeTruthy();
+    expect(screen.getByText(/^No classes yet\./)).toBeTruthy();
+    expect(calls.map((c) => c.url)).toEqual([
+      '/api/my-company/co-1/show-rules/lists',
+      '/api/my-company/co-1/show-rules/lists',
+    ]);
   });
 
-  it('keeps the classes a list save creates when a class save follows close behind', async () => {
+  it('keeps the division a class brought when a save of the lists follows close behind', async () => {
+    const brought: CompanyShowRules = {
+      ...WITH_LISTS,
+      divisions: [...WITH_LISTS.divisions, division('d-new', 'Open')],
+    };
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const calls = mockBackend(WITH_LISTS, { gate });
-    const latest = { current: WITH_LISTS };
-    const notes: (SaveNote | null)[] = [];
-    const save = companySaver('co-1', latest, (note) => notes.push(note));
-    const { divisions, disciplines } = WITH_LISTS;
-    const first = save(
+    const sent: { url: string; body: Lists }[] = [];
+    global.fetch = jest.fn(async (input: unknown, init?: unknown) => {
+      sent.push({ url: String(input), body: JSON.parse((init as { body: string }).body) as Lists });
+      if (sent.length === 1) await gate;
+      return { ok: true, status: 200, json: async () => brought } as Response;
+    }) as unknown as typeof fetch;
+
+    const notes: (string | null)[] = [];
+    const save = companySaver('co-1', { current: WITH_LISTS }, (note) => notes.push(note));
+    const first = save('classes', () => ({ classes: [{ catalog_id: 'k-1' }] }), 'Could not save.');
+    const second = save(
       'lists',
-      () => ({ divisions, disciplines: [...disciplines, { name: 'Reining' }] }),
+      ({ divisions, disciplines }) => ({ divisions, disciplines: [...disciplines, { name: 'Reining' }] }),
       'Could not save.',
     );
-    const second = save('classes', (page) => ({ classes: page.classes.map((c) => ({ id: c.id })) }), 'Could not save.');
-    await waitFor(() => expect(calls).toHaveLength(1));
+    await waitFor(() => expect(sent).toHaveLength(1));
     release();
-    // The mock answers a list save only: what matters is what the second sent.
-    await Promise.all([first, second.catch(() => undefined)]);
-    expect(calls.map((c) => c.url)).toEqual([
-      '/api/my-company/co-1/show-rules/lists',
+    await Promise.all([first, second]);
+    expect(sent.map((s) => s.url)).toEqual([
       '/api/my-company/co-1/show-rules/classes',
+      '/api/my-company/co-1/show-rules/lists',
     ]);
-    expect(calls[1].body).toEqual({ classes: [{ id: 'ev-1 d-am' }, { id: 'ev-1 d-youth' }] });
+    expect(sent[1].body.divisions.map((d) => d.name)).toEqual(['Amateur', 'Youth', 'Open']);
     // What the last save said goes as the next one starts.
-    expect(notes).toEqual([
-      null,
-      { did: 'Created 2 classes on your Classes tab: Reining Amateur; Reining Youth.', none: null },
-      null,
-    ]);
+    expect(notes).toEqual([null, 'Also added Open to your divisions.', null]);
   });
 });

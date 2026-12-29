@@ -14,6 +14,7 @@ The queries are not tested here -- the repo's tests run without a database on
 purpose -- so the access check is exercised with its lookups replaced.
 """
 import asyncio
+from datetime import date
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -143,20 +144,20 @@ def test_an_admin_may_always_move_it():
     assert may_change_company("ADMIN", GUEST, {ME}, set())
 
 
-# ── New Show's Step 1 asks which company, when there is a choice ─────────────
+# ── New Show asks which company the show is for ──────────────────────────────
 
 
-def _companies(monkeypatch, plans):
-    """The caller works for CLUB, OTHER_CLUB (Free) and their own MY_OWN."""
+def _companies(monkeypatch, plans, lapsed=None):
+    """The caller works for CLUB, OTHER_CLUB and their own MY_OWN."""
     import show_companies
 
-    rows = [(CLUB, None, "Dan's Show Staff"), (OTHER_CLUB, None, "Free Club"), (MY_OWN, ME, "Show Manager")]
+    rows = [(MY_OWN, ME, "Show Manager"), (OTHER_CLUB, None, "Free Club"), (CLUB, None, "Dan's Show Staff")]
 
     async def member_companies(db, user_id):
         return rows
 
     async def plan_states(db, ids, on=None):
-        return {cid: (plans[cid], None) for cid in ids}
+        return {cid: (plans[cid], (lapsed or {}).get(cid)) for cid in ids}
 
     async def clear(db, cid):
         return None
@@ -167,18 +168,82 @@ def _companies(monkeypatch, plans):
     return show_companies
 
 
-def test_step_1_offers_every_company_on_a_plan_and_preselects_the_club(monkeypatch):
-    sc = _companies(monkeypatch, {CLUB: "basic", OTHER_CLUB: "free", MY_OWN: "pro"})
-    able, default = asyncio.run(sc.show_setup_companies(None, ME, "SHOW_MANAGER"))
-    # Organizations first; a company on Free is never offered.
-    assert [cid for cid, _name, _personal in able] == [CLUB, MY_OWN]
-    assert [personal for _cid, _name, personal in able] == [False, True]
-    assert default == CLUB
+def _offered(sc, role="SHOW_MANAGER", db=None):
+    return asyncio.run(sc.show_organizations(db, ME, role))
 
 
-def test_an_admin_is_offered_nothing_on_step_1(monkeypatch):
+def test_new_show_offers_every_company_and_asks_which(monkeypatch):
+    """One on Free used to be left out, so somebody with a single company on a
+    plan was never asked: the show went under it without a word."""
     sc = _companies(monkeypatch, {CLUB: "basic", OTHER_CLUB: "free", MY_OWN: "pro"})
-    assert asyncio.run(sc.show_setup_companies(None, ME, "ADMIN")) == ([], None)
+    organizations, default = _offered(sc)
+    # Organizations first, by name, then their own.
+    assert [(o.id, o.personal) for o in organizations] == [(CLUB, False), (OTHER_CLUB, False), (MY_OWN, True)]
+    assert default is None
+
+
+def test_a_company_that_cannot_set_up_a_show_yet_says_why(monkeypatch):
+    lapsed = {MY_OWN: date(2026, 12, 1)}
+    sc = _companies(monkeypatch, {CLUB: "basic", OTHER_CLUB: "free", MY_OWN: "free"}, lapsed)
+
+    async def owes(db, cid):
+        return "owes for Summer Classic" if cid == CLUB else None
+
+    monkeypatch.setattr(sc, "settle_up_block", owes)
+    by_id = {o.id: (o.blocked_by, o.blocked_message) for o in _offered(sc)[0]}
+    assert by_id[CLUB] == ("settle_up", "owes for Summer Classic")
+    assert by_id[OTHER_CLUB][0] == "free" and by_id[OTHER_CLUB][1].startswith("Free Club is on GaitDesk Free")
+    # Their own company is named after them, so it is "Your account".
+    assert by_id[MY_OWN][0] == "pro_plus_lapsed"
+    assert by_id[MY_OWN][1].startswith("Your account's GaitDesk Pro+ year ended on November 30, 2026")
+
+
+@pytest.mark.parametrize(
+    "club_plan, opens_on",
+    [("basic", CLUB), ("free", None)],
+    ids=["the club they work for", "asks, since the club can't set one up"],
+)
+def test_the_club_is_picked_over_their_own_only_while_it_can_set_up_a_show(monkeypatch, club_plan, opens_on):
+    sc = _companies(monkeypatch, {CLUB: club_plan, MY_OWN: "pro"})
+
+    async def club_and_own(db, user_id):
+        return [(CLUB, None, "Dan's Show Staff"), (MY_OWN, ME, "Show Manager")]
+
+    monkeypatch.setattr(sc, "_member_companies", club_and_own)
+    assert _offered(sc)[1] == opens_on
+
+
+def test_somebody_in_one_company_is_not_asked(monkeypatch):
+    """Not even while it can't set up a show: there is nothing else to pick."""
+    sc = _companies(monkeypatch, {CLUB: "free"})
+
+    async def only_the_club(db, user_id):
+        return [(CLUB, None, "Dan's Show Staff")]
+
+    monkeypatch.setattr(sc, "_member_companies", only_the_club)
+    organizations, default = _offered(sc)
+    assert default == CLUB and organizations[0].blocked_by == "free"
+
+
+def test_an_admin_is_offered_every_company_and_none_is_picked_for_them(monkeypatch):
+    sc = _companies(monkeypatch, {})
+
+    class Every:
+        async def execute(self, _statement):
+            return SimpleNamespace(
+                all=lambda: [(MY_OWN, ME, "Jo Lane"), (OTHER_CLUB, None, "Free Club"), (CLUB, None, "Dan's Show Staff")]
+            )
+
+    organizations, default = _offered(sc, "ADMIN", Every())
+    assert [o.id for o in organizations] == [CLUB, OTHER_CLUB, MY_OWN]
+    # An admin is never refused, whatever plan it is on.
+    assert all(o.blocked_by is None for o in organizations)
+    assert default is None
+
+
+def test_somebody_who_sets_up_no_shows_is_offered_none(monkeypatch):
+    sc = _companies(monkeypatch, {CLUB: "basic", OTHER_CLUB: "free", MY_OWN: "pro"})
+    assert _offered(sc, "SCRIBE") == ([], None)
 
 
 def test_the_company_step_1_picked_runs_the_show(monkeypatch):

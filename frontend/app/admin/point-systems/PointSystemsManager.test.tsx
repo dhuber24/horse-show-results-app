@@ -1,8 +1,12 @@
 // Globals are imported rather than declared ambiently: see `safe-next.test.ts`.
 import { describe, expect, it } from '@jest/globals';
-import { fireEvent, render, screen } from '@testing-library/react';
-import PointSystemsManager from './PointSystemsManager';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { StepAutosaveProvider } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
 import type { PointSystem } from '@/lib/high-point';
+import OrganizationPicker from '../_lib/OrganizationPicker';
+import PointSystemsManager from './PointSystemsManager';
+
+declare const jest: typeof import('@jest/globals').jest;
 
 const club = { id: 'club', name: 'Valley Saddle Club', personal: false };
 
@@ -67,6 +71,54 @@ describe('a show manager or secretary', () => {
 });
 
 const otherClub = { id: 'other', name: 'Hill Country Riders', personal: false };
+
+describe('somebody in more than one organization', () => {
+  // The page picks one and passes that one's templates and itself as the owner.
+  const page = () =>
+    render(
+      <StepAutosaveProvider>
+        <OrganizationPicker path="/admin/point-systems" companies={[club, otherClub]} currentId="club" />
+        <PointSystemsManager initialSystems={[template]} associations={[]} owners={[club]} isAdmin={false} />
+      </StepAutosaveProvider>,
+    );
+
+  it('picks it from a button for each, as on the other organization pages', () => {
+    page();
+    const buttons = screen.getByRole('group', { name: 'Which organization' }).querySelectorAll('a');
+    expect(Array.from(buttons, (b) => [b.textContent, b.getAttribute('href'), b.getAttribute('aria-current')])).toEqual([
+      ['Valley Saddle Club', '/admin/point-systems?company=club', 'page'],
+      ['Hill Country Riders', '/admin/point-systems?company=other', null],
+    ]);
+  });
+
+  it('is not asked for it in the form, and a template is saved under the one picked', async () => {
+    const sent: unknown[] = [];
+    global.fetch = jest.fn(async (_url: unknown, init?: unknown) => {
+      sent.push(JSON.parse((init as { body: string }).body));
+      return { ok: true, json: async () => ({ ...template, id: 't2', name: 'Fall Points' }) } as Response;
+    }) as unknown as typeof fetch;
+    page();
+    fireEvent.click(screen.getByRole('button', { name: 'Make a copy' }));
+    expect(screen.queryByRole('combobox')).toBeNull();
+
+    fireEvent.change(screen.getByDisplayValue('Valley Points (copy)'), { target: { value: 'Fall Points' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save template' }));
+    await waitFor(() => expect(screen.getByText('Fall Points')).toBeTruthy());
+    expect(sent).toEqual([expect.objectContaining({ name: 'Fall Points', company_id: 'club' })]);
+  });
+
+  it('is asked before another organization’s button loses a chart being typed', async () => {
+    page();
+    const other = screen.getByRole('link', { name: 'Hill Country Riders' });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.change(screen.getByDisplayValue('Valley Points'), { target: { value: 'Valley Points 2027' } });
+    fireEvent.click(other);
+    expect(await screen.findByRole('alertdialog')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Stay on this page' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(screen.getByDisplayValue('Valley Points 2027')).toBeTruthy();
+  });
+});
 
 describe('a GaitDesk admin', () => {
   const admin = () =>

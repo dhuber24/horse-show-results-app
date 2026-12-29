@@ -17,6 +17,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from association_names import OFFERED, division_choices, event_choices
@@ -94,7 +95,8 @@ async def get_association_names(code: str, db: AsyncSession = Depends(get_db)):
     association's class list. Both empty where no list has been loaded."""
     if code not in OFFERED:
         raise HTTPException(404, f"GaitDesk has no divisions or events to offer for {code}.")
-    association_id = await standard_classes.breed_association_id_for(db, code)
+    # Not `breed_association_id_for`: NSBA and NRHA are clubs.
+    association_id = (await db.execute(select(Association.id).where(Association.code == code))).scalar_one_or_none()
     rows = await standard_classes.list_classes(db, association_id) if association_id else []
     return AssociationNamesOut(
         association_code=code,

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { listsOf } from '@/lib/company-associations';
 import { MAX_CLASS_NAME, builtName, type OwnClass } from '@/lib/company-classes';
 import { MAX_LIST_NAME_LENGTH } from '@/lib/list-csv';
 import type { CompanyShowRules } from '@/lib/show-rules';
@@ -82,14 +83,14 @@ function NamePick({
  * 2026-12-27).
  */
 export default function OwnClassForm({
-  association,
+  coded,
   divisions,
   events,
   busy,
   onAdd,
 }: {
-  /** Whose codes a class of your own does not have, "APHA". */
-  association: string;
+  /** The associations whose classes have codes, which one of your own does not. */
+  coded: string[];
   divisions: Named[];
   events: Named[];
   busy: boolean;
@@ -193,8 +194,9 @@ export default function OwnClassForm({
             Add
           </button>
           <p className="basis-full" style={{ color: COLORS.muted }}>
-            A new event or division is added to your lists with the class. A class of your own has no {association}{' '}
-            code: for one with a code, add it from {association}&rsquo;s list above; you can rename it after.
+            A new event or division is added to your lists with the class.
+            {coded.length > 0 &&
+              ` A class of your own has no association code: for one with a code, add it from ${listsOf(coded)} above; you can rename it after.`}
           </p>
         </form>
       )}

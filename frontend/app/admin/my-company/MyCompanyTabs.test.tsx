@@ -1,7 +1,9 @@
 // Globals are imported rather than declared ambiently: see `safe-next.test.ts`.
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { AssociationOption } from '../../../components/AssociationSelect';
+import { StepAutosaveProvider } from '../shows/[id]/setup/_lib/StepAutosave';
 import MyCompanyTabs from './MyCompanyTabs';
 import type { PlanInfo } from '../../../lib/show-companies';
 import type { MyCompany } from './types';
@@ -52,19 +54,23 @@ const draw = (
   companies: MyCompany[],
   initialTab: 'details' | 'payments' | 'subscription' = 'details',
   plans: PlanInfo[] = [],
+  associations: AssociationOption[] | null = null,
 ) =>
   render(
-    <MyCompanyTabs
-      initialCompanies={companies}
-      extras={{}}
-      plans={plans}
-      canBuyOnline={false}
-      initialTab={initialTab}
-      initialCompanyId={companies[0]?.id ?? null}
-      stripeReturn={null}
-      stripeCompanyId={null}
-      openInvoiceId={null}
-    />,
+    <StepAutosaveProvider>
+      <MyCompanyTabs
+        initialCompanies={companies}
+        extras={{}}
+        associations={associations}
+        plans={plans}
+        canBuyOnline={false}
+        initialTab={initialTab}
+        initialCompanyId={companies[0]?.id ?? null}
+        stripeReturn={null}
+        stripeCompanyId={null}
+        openInvoiceId={null}
+      />
+    </StepAutosaveProvider>,
   );
 
 describe('the tabs', () => {
@@ -155,5 +161,100 @@ describe('deleting an organization', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/Spring Fling/);
     expect(mockRefresh).not.toHaveBeenCalled();
     expect(screen.getByRole('tab', { name: 'Valley Saddle Club Details' })).toBeTruthy();
+  });
+});
+
+/** What type of Breed/Club shows it puts on (migration 251), which decides whose
+ *  divisions, events and classes its Divisions & Events page offers. */
+describe('the shows an organization puts on', () => {
+  const option = (code: string, association_type: 'breed' | 'club' = 'breed'): AssociationOption => ({
+    id: `a-${code}`,
+    code,
+    name: `The ${code}`,
+    association_type,
+  });
+  const OPTIONS = [option('APHA'), option('AQHA'), option('NSBA', 'club')];
+  const answered = (...associations: AssociationOption[]): MyCompany => ({ ...VALLEY, associations });
+  const question = () =>
+    within(screen.getByRole('group', { name: 'What type of Breed/Club shows does your organization put on?' }));
+  const checked = () =>
+    question()
+      .getAllByRole('checkbox', { checked: true })
+      .map((box) => box.closest('label')!.textContent);
+  const save = () => screen.getByRole('button', { name: 'Save details' }) as HTMLButtonElement;
+  const sent = (call = calls[0]) => JSON.parse(call.body!) as { association_ids?: string[]; name: string };
+
+  it('lists the breed associations and the clubs, and saves as many as are checked', async () => {
+    const user = userEvent.setup();
+    answer({ ok: true, body: answered(OPTIONS[0], OPTIONS[2]) });
+    draw([answered(OPTIONS[1])], 'details', [], OPTIONS);
+    const under = (heading: string) =>
+      within(question().getByRole('group', { name: heading }))
+        .getAllByRole('checkbox')
+        .map((box) => box.closest('label')!.textContent);
+    expect(under('Breed Associations')).toEqual(['APHA — The APHA', 'AQHA — The AQHA']);
+    expect(under('Clubs')).toEqual(['NSBA — The NSBA']);
+    expect(checked()).toEqual(['AQHA — The AQHA']);
+    expect(save().disabled).toBe(true);
+
+    await user.click(screen.getByLabelText('NSBA — The NSBA'));
+    await user.click(screen.getByLabelText('AQHA — The AQHA'));
+    await user.click(screen.getByLabelText('APHA — The APHA'));
+    await user.click(save());
+    expect((await screen.findByRole('status')).textContent).toBe('Saved.');
+    expect(calls.map((c) => [c.method, c.url])).toEqual([['PUT', '/api/my-company/co-1/details']]);
+    // Every answer, in the question's order, with the rest of the form.
+    expect(sent()).toMatchObject({ name: 'Valley Saddle Club', association_ids: ['a-APHA', 'a-NSBA'] });
+    expect(checked()).toEqual(['APHA — The APHA', 'NSBA — The NSBA']);
+    expect(save().disabled).toBe(true);
+  });
+
+  it('can be answered with none', async () => {
+    const user = userEvent.setup();
+    answer({ ok: true, body: answered() });
+    draw([answered(OPTIONS[0])], 'details', [], OPTIONS);
+    await user.click(screen.getByLabelText('APHA — The APHA'));
+    await user.click(save());
+    await screen.findByRole('status');
+    expect(sent().association_ids).toEqual([]);
+  });
+
+  it('keeps one GaitDesk has retired until it is unchecked', async () => {
+    const user = userEvent.setup();
+    const gone = option('GONE', 'club');
+    answer({ ok: true, body: answered(OPTIONS[0], gone) });
+    draw([answered(gone)], 'details', [], OPTIONS);
+    expect(checked()).toEqual(['GONE — The GONE']);
+    await user.click(screen.getByLabelText('APHA — The APHA'));
+    await user.click(save());
+    await screen.findByRole('status');
+    expect(sent().association_ids).toEqual(['a-APHA', 'a-GONE']);
+  });
+
+  it('is left out where the associations could not be read, and a save keeps the answers', async () => {
+    const user = userEvent.setup();
+    answer({ ok: true, body: answered(OPTIONS[0]) });
+    draw([answered(OPTIONS[0])], 'details', [], null);
+    expect(screen.queryByRole('checkbox', { name: /APHA/ })).toBeNull();
+    await user.type(screen.getByLabelText('Office phone'), '555-0100');
+    await user.click(save());
+    await screen.findByRole('status');
+    expect(sent()).not.toHaveProperty('association_ids');
+  });
+
+  it('asks before an answer not saved is lost to another tab', async () => {
+    const user = userEvent.setup();
+    draw([answered()], 'details', [], OPTIONS);
+    await user.click(screen.getByLabelText('APHA — The APHA'));
+    // The tab it is on loses nothing.
+    await user.click(screen.getByRole('tab', { name: 'Valley Saddle Club Details' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await user.click(screen.getByRole('tab', { name: 'Show Settings' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /stay/i }));
+    expect(checked()).toEqual(['APHA — The APHA']);
+
+    await user.click(screen.getByRole('tab', { name: 'Show Settings' }));
+    await user.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: /leave/i }));
+    await waitFor(() => expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Show Settings'));
   });
 });

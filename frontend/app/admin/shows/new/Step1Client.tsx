@@ -2,15 +2,17 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import AutomateShowCard from '@/components/AutomateShowCard';
 import VenueOptions from '@/components/VenueOptions';
 import FoldingSection from '@/components/FoldingSection';
 import RegistrationQuestions from '@/components/RegistrationQuestions';
 import { errorMessage } from '@/lib/api-error';
 import { formatDateRange } from '@/lib/my-shows';
-import type { CompanyRef } from '@/lib/show-companies';
+import type { MyFeatures } from '@/lib/show-companies';
+import { keepInAddress, type ShowOrganization } from '@/lib/show-organizations';
 import type { SelfEntryCloses } from '@/lib/registration-window';
-import type { ShowDefaults } from '@/app/admin/my-company/types';
 import { OPEN_LABEL, type BreedAssociationOption } from '@/lib/show-breed-association';
+import { OrganizationBlocked, OrganizationQuestion } from './ShowOrganization';
 
 type Venue = {
   id: string;
@@ -56,43 +58,50 @@ type RegistrationAnswers = {
 };
 
 /**
- * Step 1's sign-up questions as the company's Show Settings answer them
+ * Step 1's sign-up questions as the organization's Show Settings answer them
  * (migration 217), for whatever the office has not answered itself
- * (`touched`). The sign-up deadline and an `on_date` window are counted back
- * from the first day, so they wait for it; the window never passes the last.
+ * (`touched`). One it has no setting for is blank, so another organization's
+ * answer goes when the show is changed to this one. The sign-up deadline and an
+ * `on_date` window are counted back from the first day, so they wait for it;
+ * the window never passes the last.
  */
 export function prefillRegistration<T extends RegistrationAnswers>(
   form: T,
-  defaults: Pick<ShowDefaults, 'entry_deadline_days_before' | 'self_entry_closes' | 'self_entry_days_before'> | undefined,
+  defaults:
+    | Pick<ShowOrganization, 'entry_deadline_days_before' | 'self_entry_closes' | 'self_entry_days_before'>
+    | undefined,
   touched: { entry_deadline: boolean; self_entry: boolean },
 ): T {
-  if (!defaults) return form;
   const next = { ...form };
-  if (!touched.entry_deadline && defaults.entry_deadline_days_before != null && form.start_date) {
-    next.entry_deadline = daysBefore(form.start_date, defaults.entry_deadline_days_before);
+  if (!touched.entry_deadline) {
+    const days = defaults?.entry_deadline_days_before;
+    next.entry_deadline = days != null && form.start_date ? daysBefore(form.start_date, days) : '';
   }
-  if (!touched.self_entry && defaults.self_entry_closes) {
-    next.self_entry_closes = defaults.self_entry_closes;
-    if (defaults.self_entry_closes === 'on_date' && form.start_date) {
+  if (!touched.self_entry) {
+    next.self_entry_closes = defaults?.self_entry_closes ?? '';
+    next.self_entry_closes_on = '';
+    if (defaults?.self_entry_closes === 'on_date' && form.start_date) {
       const closes = daysBefore(form.start_date, defaults.self_entry_days_before ?? 0);
       next.self_entry_closes_on = form.end_date && closes > form.end_date ? form.end_date : closes;
-    } else if (defaults.self_entry_closes !== 'on_date') {
-      next.self_entry_closes_on = '';
     }
   }
   return next;
 }
 
+/**
+ * Step 1 of a new show. Which organization it is for comes first, and the rest
+ * waits for it: the show starts with that organization's settings, rules and
+ * lists, and its sign-up answers and venues fill in this page.
+ */
 export default function Step1Client({
   callerRole,
   callerUserId,
   venues,
   breedAssociations,
   secretaries,
-  companies = [],
-  defaultCompanyId = null,
-  companyDefaults = {},
-  companyVenues = {},
+  organizations,
+  initialCompanyId,
+  mine,
 }: {
   callerRole: string;
   callerUserId: string | null;
@@ -101,16 +110,12 @@ export default function Step1Client({
    *  (migration 236). */
   breedAssociations: BreedAssociationOption[];
   secretaries: ExistingSecretary[];
-  /** The companies this show could run under (`show_setup_companies`). Asked
-   *  only when there is more than one; otherwise the backend picks the only one. */
-  companies?: CompanyRef[];
-  /** The one it runs under unless the office picks another — preselected. */
-  defaultCompanyId?: string | null;
-  /** Each company's Show Settings (migration 217), which prefill the sign-up
-   *  questions until the office answers them itself. */
-  companyDefaults?: Record<string, ShowDefaults>;
-  /** The venue ids on each company's own list (migration 223), offered first. */
-  companyVenues?: Record<string, string[]>;
+  /** Every organization the show could be for. Empty only for an admin on a
+   *  GaitDesk with none, whose show is then for nobody. */
+  organizations: ShowOrganization[];
+  /** '' asks. */
+  initialCompanyId: string;
+  mine: MyFeatures;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
@@ -119,14 +124,9 @@ export default function Step1Client({
   // from its title (`FoldingSection`), and a refusal opens the one at fault.
   const [folded, setFolded] = useState({ details: false, secretary: false });
   const reopen = (key: 'details' | 'secretary') => setFolded((prev) => ({ ...prev, [key]: false }));
-  const asksCompany = companies.length > 1;
-  const [companyId, setCompanyId] = useState<string>(
-    defaultCompanyId && companies.some((c) => c.id === defaultCompanyId) ? defaultCompanyId : '',
-  );
-
-  // The company whose Show Settings prefill the sign-up questions: the one
-  // picked, or the one the show runs under when nobody is asked.
-  const defaultsFor = (id: string) => companyDefaults[id || defaultCompanyId || companies[0]?.id || ''];
+  const [companyId, setCompanyId] = useState(initialCompanyId);
+  const organizationOf = (id: string) => organizations.find((o) => o.id === id);
+  const organization = organizationOf(companyId);
   const [touched, setTouched] = useState({ entry_deadline: false, self_entry: false });
 
   const [form, setForm] = useState(() =>
@@ -141,14 +141,13 @@ export default function Step1Client({
         self_entry_closes: '' as SelfEntryCloses | '',
         self_entry_closes_on: '',
       },
-      defaultsFor(companyId),
+      organization,
       { entry_deadline: false, self_entry: false },
     ),
   );
-  const activeDefaults = defaultsFor(companyId);
+  // Whatever is answered and not by the office came from the organization.
   const prefilled =
-    (activeDefaults?.entry_deadline_days_before != null && !touched.entry_deadline && Boolean(form.entry_deadline)) ||
-    (Boolean(activeDefaults?.self_entry_closes) && !touched.self_entry);
+    (!touched.entry_deadline && Boolean(form.entry_deadline)) || (!touched.self_entry && Boolean(form.self_entry_closes));
 
   const callerIsSecretary = callerRole === 'SHOW_SECRETARY';
 
@@ -170,16 +169,15 @@ export default function Step1Client({
     if (key === 'self_entry_closes_on') setTouched((prev) => ({ ...prev, self_entry: true }));
     setForm((prev) => {
       const next = { ...prev, [key]: value };
-      // New dates move whatever the company's settings filled in.
-      return key === 'start_date' || key === 'end_date'
-        ? prefillRegistration(next, defaultsFor(companyId), touched)
-        : next;
+      // New dates move whatever the organization's settings filled in.
+      return key === 'start_date' || key === 'end_date' ? prefillRegistration(next, organization, touched) : next;
     });
   }
 
   function pickCompany(id: string) {
     setCompanyId(id);
-    setForm((prev) => prefillRegistration(prev, defaultsFor(id), touched));
+    setForm((prev) => prefillRegistration(prev, organizationOf(id), touched));
+    keepInAddress(id);
   }
 
   function handleNewSecField<K extends keyof typeof newSecretary>(
@@ -190,7 +188,6 @@ export default function Step1Client({
   }
 
   function validateBasics(): string | null {
-    if (asksCompany && !companyId) return 'Choose the show management organization that runs this show.';
     if (!form.name.trim()) return 'Show name is required.';
     if (!form.start_date) return 'Start date is required.';
     if (!form.end_date) return 'End date is required.';
@@ -262,7 +259,7 @@ export default function Step1Client({
           self_entry_closes: form.self_entry_closes,
           self_entry_closes_on: form.self_entry_closes === 'on_date' ? form.self_entry_closes_on : null,
           status: 'DRAFT',
-          ...(asksCompany ? { company_id: companyId } : {}),
+          ...(organization ? { company_id: organization.id } : {}),
         }),
       });
       const created = await createRes.json().catch(() => null);
@@ -350,8 +347,35 @@ export default function Step1Client({
           : 'None yet'
         : [newSecretary.first_name, newSecretary.last_name].join(' ').trim() || 'A new account, not filled in yet';
 
+  const question = (
+    <OrganizationQuestion
+      organizations={organizations}
+      value={companyId}
+      onChange={pickCompany}
+      hint="The show starts with that organization’s settings, rules, divisions, events and classes."
+    />
+  );
+  // What is typed below stays in this component, and is there again once the
+  // organization is one that can set up a show.
+  if (organizations.length > 0 && (!organization || organization.blocked_by)) {
+    return (
+      <div className="space-y-6">
+        {question}
+        {organization && <OrganizationBlocked organization={organization} mine={mine} />}
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
+      {question}
+
+      {/* The other door: a show whose club has already laid out its bill can
+          start from that instead of being keyed in step by step. A paid
+          feature (migration 142): the card is the same for everybody, and
+          only the button knows whether their company is on the plan. */}
+      <AutomateShowCard mine={mine} companyId={organization?.id} />
+
       {error && (
         <div
           className="rounded border px-3 py-2 text-sm"
@@ -368,28 +392,6 @@ export default function Step1Client({
         open={!folded.details}
         onToggle={() => setFolded((prev) => ({ ...prev, details: !prev.details }))}
       >
-
-        {asksCompany && (
-          <Field label="Show management organization *">
-            <select
-              value={companyId}
-              onChange={(e) => pickCompany(e.target.value)}
-              className="w-full border rounded px-3 py-2"
-              style={{ borderColor: COLORS.border }}
-            >
-              <option value="" disabled>Choose an organization…</option>
-              {companies.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.personal ? ' (independent)' : ''}
-                </option>
-              ))}
-            </select>
-            <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
-              Everyone at this organization works the show. You can move it later on Basics &amp; Staff.
-            </p>
-          </Field>
-        )}
 
         <Field label="Show name *">
           <input
@@ -429,7 +431,7 @@ export default function Step1Client({
             style={{ borderColor: COLORS.border }}
           >
             <option value="">No venue selected</option>
-            <VenueOptions venues={venues} ownIds={companyVenues[companyId || defaultCompanyId || companies[0]?.id || '']} />
+            <VenueOptions venues={venues} ownIds={organization?.venue_ids} />
           </select>
         </Field>
 
@@ -470,7 +472,8 @@ export default function Step1Client({
           />
           {prefilled && (
             <p className="text-xs mt-2" style={{ color: COLORS.muted }}>
-              Filled in from your organization&apos;s Show Settings on My Organizations — change anything for this show.
+              Filled in from {!organization || organization.personal ? 'your' : `${organization.name}’s`} Show Settings
+              on My Organizations — change anything for this show.
             </p>
           )}
         </div>

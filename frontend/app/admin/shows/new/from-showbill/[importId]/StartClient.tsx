@@ -30,7 +30,9 @@ import {
   type StartForm,
   type VenueChoice,
 } from '@/lib/showbill-import';
-import type { CompanyRef } from '@/lib/show-companies';
+import type { MyFeatures } from '@/lib/show-companies';
+import { opensOn, type ShowOrganizations } from '@/lib/show-organizations';
+import { OrganizationBlocked, OrganizationQuestion } from '../../ShowOrganization';
 import CancelUploadButton from '../CancelUploadButton';
 
 type Association = { id: string; code: string; name: string };
@@ -50,8 +52,9 @@ const unsettledStyle = { borderColor: 'var(--warning-border)', backgroundColor: 
  * Between a show bill's read and the show made from it.
  *
  * It waits for the read, then asks for what a read cannot settle on its own:
- * the show's name, dates and breed association (prefilled from the bill),
- * who each judge the bill names is and which venue it is held at — found in
+ * which organization the show is for (as answered at the upload), its name,
+ * dates and breed association (prefilled from the bill), who each judge the
+ * bill names is and which venue it is held at — found in
  * the directory, or added with an email or phone (a judge) or a full address
  * (a venue) — and the two notes drafted from the bill: the show notes
  * exhibitors read and the office notes that list what to look over. Create
@@ -65,8 +68,8 @@ export default function StartClient({
   venueDirectory,
   associations,
   canAddVenue,
-  companies = [],
-  defaultCompanyId = null,
+  choice,
+  mine,
 }: {
   importId: string;
   /** The active breed associations; the show may also run under none (Open). */
@@ -75,10 +78,8 @@ export default function StartClient({
   venueDirectory: DirectoryVenue[];
   associations: Association[];
   canAddVenue: boolean;
-  /** The companies this show could run under (`show_setup_companies`). Asked
-   *  only when there is more than one, as New Show's Step 1 does. */
-  companies?: CompanyRef[];
-  defaultCompanyId?: string | null;
+  choice: ShowOrganizations;
+  mine: MyFeatures;
 }) {
   const router = useRouter();
   const [imp, setImp] = useState<ShowBillImport | null>(null);
@@ -90,10 +91,12 @@ export default function StartClient({
   // A judge saved from this page joins the directory at once, so the row that
   // added them reads as picked and every other row can find them.
   const [directory, setDirectory] = useState<DirectoryJudge[]>(judgeDirectory);
-  const asksCompany = companies.length > 1;
-  const [companyId, setCompanyId] = useState<string>(
-    defaultCompanyId && companies.some((c) => c.id === defaultCompanyId) ? defaultCompanyId : '',
-  );
+  // Null until it is changed here; until then the show is for the upload's.
+  const [picked, setPicked] = useState<string | null>(null);
+  const companyId = picked ?? opensOn(choice, imp?.company_id);
+  const organization = choice.organizations.find((o) => o.id === companyId);
+  const forOrganization = organization ? `?company=${organization.id}` : '';
+  const uploadsHref = `/admin/shows/new/from-showbill${forOrganization}`;
 
   // Anything settled here and not yet created is lost by leaving; ask first.
   useRegisterUnsavedChanges(
@@ -152,7 +155,7 @@ export default function StartClient({
         <p style={muted}>
           A full show bill takes a few minutes. This page checks every few seconds, so you can leave
           it open, or come back from{' '}
-          <Link href="/admin/shows/new/from-showbill" className="underline">
+          <Link href={uploadsHref} className="underline">
             the show bill page
           </Link>{' '}
           later.
@@ -162,7 +165,7 @@ export default function StartClient({
             <CancelUploadButton
               importId={imp.id}
               label={readFilesLabel(imp)}
-              onCancelled={() => router.push('/admin/shows/new/from-showbill')}
+              onCancelled={() => router.push(uploadsHref)}
             />
           </p>
         )}
@@ -184,11 +187,11 @@ export default function StartClient({
       <div className="space-y-3">
         <Alert tone="error">{imp.message ?? 'The show bill could not be read.'}</Alert>
         <p className="text-sm">
-          <Link href="/admin/shows/new/from-showbill" className="underline" style={{ color: 'var(--primary)' }}>
+          <Link href={uploadsHref} className="underline" style={{ color: 'var(--primary)' }}>
             Upload it again
           </Link>{' '}
           or{' '}
-          <Link href="/admin/shows/new" className="underline" style={{ color: 'var(--primary)' }}>
+          <Link href={`/admin/shows/new${forOrganization}`} className="underline" style={{ color: 'var(--primary)' }}>
             set the show up step by step
           </Link>
           .
@@ -218,10 +221,8 @@ export default function StartClient({
   async function create() {
     if (!form || !imp) return;
     setConflictShowId(null);
-    const found = [
-      ...(asksCompany && !companyId ? ['Choose the show management organization that runs this show.'] : []),
-      ...startProblems(form, imp, canAddVenue),
-    ];
+    const unsaid = choice.organizations.length > 0 && !organization ? 'Say which organization this show is for.' : null;
+    const found = [unsaid ?? organization?.blocked_message ?? '', ...startProblems(form, imp, canAddVenue)].filter(Boolean);
     setProblems(found);
     if (found.length) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -232,7 +233,7 @@ export default function StartClient({
       const res = await fetch(`/api/show-bill-imports/${importId}/create-show`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...startBody(form), ...(asksCompany ? { company_id: companyId } : {}) }),
+        body: JSON.stringify({ ...startBody(form), ...(organization ? { company_id: organization.id } : {}) }),
       });
       const body = await res.json().catch(() => null);
       if (res.ok && body?.show_id) {
@@ -273,6 +274,9 @@ export default function StartClient({
           )}
         </Alert>
       )}
+
+      <OrganizationQuestion organizations={choice.organizations} value={companyId} onChange={setPicked} />
+      {organization?.blocked_by && <OrganizationBlocked organization={organization} mine={mine} />}
 
       {summary && (
         <section className="p-4 rounded-lg border text-sm space-y-2" style={box}>
@@ -336,22 +340,6 @@ export default function StartClient({
             A show can&apos;t be created without these four. Check them against the bill.
           </p>
         </div>
-        {asksCompany && (
-          <Field label="Show management organization *">
-            <select className={input} style={inputStyle} value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
-              <option value="" disabled>Choose an organization…</option>
-              {companies.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                  {c.personal ? ' (independent)' : ''}
-                </option>
-              ))}
-            </select>
-            <p className="text-xs mt-1" style={muted}>
-              Everyone at this organization works the show. You can move it later on Basics &amp; Staff.
-            </p>
-          </Field>
-        )}
         <Field label="Show name *">
           <input className={input} style={inputStyle} value={form.name} onChange={(e) => set({ name: e.target.value })} />
         </Field>
@@ -508,10 +496,10 @@ export default function StartClient({
           importId={imp.id}
           label={readFilesLabel(imp)}
           variant="button"
-          onCancelled={() => router.push('/admin/shows/new/from-showbill')}
+          onCancelled={() => router.push(uploadsHref)}
         />
         <Link
-          href="/admin/shows/new/from-showbill"
+          href={uploadsHref}
           className="text-sm rounded px-3 py-2 border"
           style={{ borderColor: 'var(--border)', color: 'var(--foreground)', backgroundColor: 'var(--surface)' }}
         >

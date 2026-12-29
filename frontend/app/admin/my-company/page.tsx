@@ -1,6 +1,8 @@
 import { redirect } from 'next/navigation';
 import { auth } from '@/auth';
+import type { AssociationOption } from '@/components/AssociationSelect';
 import Breadcrumbs from '@/components/Breadcrumbs';
+import { fetchAssociations } from '@/lib/api';
 import { API_URL, getAuthHeaders, readJsonBody } from '@/lib/backend-fetch';
 import type { GaitDeskInvoice, SettleUp } from '@/lib/payments';
 import { fetchMyFeatures } from '@/lib/show-companies';
@@ -41,11 +43,28 @@ export default async function MyCompanyPage({
   const headers = await getAuthHeaders();
   let companies: MyCompany[] = [];
   let loadFailed = false;
+  // The breed associations, then the clubs; null where either could not be read.
+  const readAssociations = async (): Promise<AssociationOption[] | null> => {
+    if (!headers) return null;
+    const lists = await Promise.all([fetchAssociations(headers, 'breed'), fetchAssociations(headers, 'club')]).catch(
+      () => null,
+    );
+    return (
+      lists &&
+      (lists.flat() as AssociationOption[]).map(({ id, code, name, association_type }) => ({
+        id,
+        code,
+        name,
+        association_type,
+      }))
+    );
+  };
   // The plans and their prices ride on the caller's features -- the one place
   // the frontend reads them from.
-  const [res, mine] = await Promise.all([
+  const [res, mine, associations] = await Promise.all([
     headers ? fetch(`${API_URL}/my-company`, { headers, cache: 'no-store' }).catch(() => null) : null,
     fetchMyFeatures(headers),
+    readAssociations(),
   ]);
   if (headers) {
     if (res?.ok) companies = (await readJsonBody(res)) ?? [];
@@ -121,6 +140,7 @@ export default async function MyCompanyPage({
           key={companies.map((c) => c.id).join()}
           initialCompanies={companies}
           extras={extras}
+          associations={associations}
           plans={mine.plans}
           canBuyOnline={mine.can_pay_online === true}
           initialTab={initialTab}

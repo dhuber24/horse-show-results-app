@@ -1,6 +1,7 @@
 """An association's own divisions and events, offered to an organization's lists
 (the owner's request, 2026-12-27): *Add APHA divisions* and *Add APHA events* on
-the Divisions & Events page.
+the Divisions & Events page of an organization that puts on APHA's shows
+(`company_associations.py`).
 
 **Read off the association's class list, never written down here.** GaitDesk
 already keeps that list and an admin uploads each year's (`standard_classes.py`),
@@ -14,6 +15,9 @@ Youth at 13 & Under and 18 & Under.
   "5-10", "Masters 50 & Over". Whether a division is split is the organizer's
   to say, division by division. Ages on one event alone are the horse's
   ("Junior Stallions, 2 & Under"), so a split must be printed on two or more.
+* **Ages stand beside their division where each of their events has a class for
+  everybody too**, and are added without splitting it, as Masters is: NSBA has
+  *Amateur Trail* and *Amateur 50 & Over Trail*.
 * **Ages are offered only as printed.** APHA's list does not say how old an
   Amateur is, so Amateur comes with no age.
 * **An event is the name GaitDesk files the class under**
@@ -49,7 +53,9 @@ class _Offer:
 
 
 #: The associations whose names are offered. Each one's list was read against
-#: this module before it was added: they do not word their classes alike.
+#: this module before it was added: they do not word their classes alike. One not
+#: here is still an answer to *What type of Breed/Club shows does your
+#: organization put on?*; its names are typed or uploaded.
 OFFERED: dict[str, _Offer] = {
     "APHA": _Offer(
         # Two events, filed on the list under a heading of their own.
@@ -64,6 +70,8 @@ OFFERED: dict[str, _Offer] = {
             "Working Cow Horse": "includes Boxing",
         },
     ),
+    "NRHA": _Offer(),
+    "NSBA": _Offer(),
 }
 
 
@@ -90,23 +98,29 @@ class EventChoice:
 
 
 _TRAILING_NOTE = re.compile(r"\s*\([^)]*\)\s*$")
-_LIMIT = re.compile(r"(\d+)\s*(?:&|and)\s*(under|over)$", re.IGNORECASE)
-_RANGE = re.compile(r"(\d+)\s*-\s*(\d+)$")
+_AGES = r"(?:(\d+)\s*(?:&|and)\s*(under|over)|(\d+)\s*-\s*(\d+))"
+_AGES_LAST = re.compile(_AGES + r"$", re.IGNORECASE)
+_AGES_FIRST = re.compile(_AGES + r"\b", re.IGNORECASE)
 _MASTERS = re.compile(r"\bmasters?\b", re.IGNORECASE)
 
 _ALL_AGES = (None, None)
 
 
-def printed_ages(name: str) -> tuple[Optional[int], Optional[int]]:
-    """The ages a class name ends with, or (None, None). One in brackets is the
-    horse's ("A Jr Western Pleasure (5 & Under)") and is not read."""
-    text = _TRAILING_NOTE.sub("", name or "").strip()
-    if m := _LIMIT.search(text):
-        age = int(m.group(1))
-        return (None, age) if m.group(2).lower() == "under" else (age, None)
-    if m := _RANGE.search(text):
-        return int(m.group(1)), int(m.group(2))
-    return _ALL_AGES
+def printed_ages(name: str, division: str = "") -> tuple[Optional[int], Optional[int]]:
+    """The riders' ages a class name gives, or (None, None): at its end ("Y Trail
+    13 & Under") or straight after its division ("Amateur 50 & Over Trail"). One
+    in brackets is the horse's ("A Jr Western Pleasure (5 & Under)") and is not
+    read."""
+    text = _TRAILING_NOTE.sub("", " ".join((name or "").split()))
+    found = _AGES_LAST.search(text)
+    if not found and division and text.casefold().startswith(f"{division.casefold()} "):
+        found = _AGES_FIRST.match(text, len(division) + 1)
+    if not found:
+        return _ALL_AGES
+    limit, side, low, high = found.groups()
+    if side:
+        return (None, int(limit)) if side.lower() == "under" else (int(limit), None)
+    return int(low), int(high)
 
 
 def _age_words(ages: tuple[Optional[int], Optional[int]]) -> str:
@@ -119,25 +133,33 @@ def _age_words(ages: tuple[Optional[int], Optional[int]]) -> str:
 
 
 def _division(name: str, rows: list[Any]) -> DivisionChoice:
+    # The events on the list for each of the division's ages.
     events: dict[tuple, set] = defaultdict(set)
     for row in rows:
-        ages = printed_ages(row.name)
-        if ages != _ALL_AGES:
-            event = classify_class_name(row.name)
-            events[(bool(_MASTERS.search(row.name)), ages)].add(event)
-    groups = [key for key, on in events.items() if len(on) >= 2]
+        events[(bool(_MASTERS.search(row.name)), printed_ages(row.name, name))].add(classify_class_name(row.name))
+    for_everybody = events.pop((False, _ALL_AGES), set())
     by_age = lambda ages: (ages[0] or 0, ages[1] or 999)  # noqa: E731
-    printed = sorted((ages for masters, ages in groups if not masters), key=by_age)
-    masters = sorted((ages for is_masters, ages in groups if is_masters), key=by_age)
+
+    def ages_of(wanted) -> list[tuple]:
+        return sorted(
+            (ages for (masters, ages), on in events.items()
+             if ages != _ALL_AGES and len(on) >= 2 and wanted(masters, on)),
+            key=by_age,
+        )
+
+    printed = ages_of(lambda masters, on: not masters and not on <= for_everybody)
+    beside = ages_of(lambda masters, on: not masters and on <= for_everybody)
+    masters = ages_of(lambda masters, on: masters)
 
     whole = _ALL_AGES
     if printed:
         lows, highs = [a[0] for a in printed], [a[1] for a in printed]
         whole = (None if None in lows else min(lows), None if None in highs else max(highs))
-        splits = [NameWithAges(f"{name} {_age_words(ages)}", *ages) for ages in printed]
+        splits = []
     else:
-        # Classes for every age, beside the Masters ones: the division itself.
+        # Classes for every age, beside the ones for some: the division itself.
         splits = [NameWithAges(name)]
+    splits += [NameWithAges(f"{name} {_age_words(ages)}", *ages) for ages in [*printed, *beside]]
     splits += [NameWithAges(f"{name} Masters", *ages) for ages in masters[:1]]
     return DivisionChoice(name, *whole, splits=tuple(splits) if len(splits) > 1 else ())
 
@@ -177,7 +199,7 @@ def _split_of(row: Any, choice: DivisionChoice) -> Optional[NameWithAges]:
     """The split of its division a class is for: None where the division has
     none, or the class prints no split's ages ("Y Ranch Horse Conformation")."""
     masters = bool(_MASTERS.search(row.name))
-    ages = printed_ages(row.name)
+    ages = printed_ages(row.name, choice.name)
     for split in choice.splits:
         if masters != bool(_MASTERS.search(split.name)):
             continue
@@ -191,6 +213,12 @@ def _split_for_all(choice: DivisionChoice) -> Optional[NameWithAges]:
     """The split that takes in its whole division: *Youth 18 & Under*."""
     whole = (choice.age_min, choice.age_max)
     return next((s for s in choice.splits if (s.age_min, s.age_max) == whole), None)
+
+
+def _beside(split: NameWithAges, choice: DivisionChoice) -> bool:
+    """Whether a split is one an organization may have as well as the whole
+    division: Masters, and NSBA's *Amateur 50 & Over*, next to an *Amateur*."""
+    return bool(_MASTERS.search(split.name)) or any(s.name == choice.name for s in choice.splits)
 
 
 def division_on_show(row: Any, choices: Iterable[DivisionChoice], show_divisions: Iterable[str]) -> str:
@@ -222,8 +250,8 @@ def division_for(row: Any, choices: Iterable[DivisionChoice], held: Iterable[str
     under a heading that is no division (APHA's *Calas & Colas*).
 
     The age split it is for, or the whole division where the organization has
-    that: a division is whole or split, never both. Masters stands beside its
-    division, so its split is added either way. A class printing no ages goes to
+    that: a division is whole or split, never both. A split that stands beside
+    its division (Masters) is added either way. A class printing no ages goes to
     the whole division, or, where that is split, to the split that takes in
     everybody.
     """
@@ -233,14 +261,14 @@ def division_for(row: Any, choices: Iterable[DivisionChoice], held: Iterable[str
     have = {division_key(name) for name in held}
     has = lambda division: division_key(division.name) in have  # noqa: E731
     split = _split_of(row, choice)
-    if split is not None and (has(split) or _MASTERS.search(split.name)):
+    if split is not None and (has(split) or _beside(split, choice)):
         return split
     whole = NameWithAges(choice.name, choice.age_min, choice.age_max)
     if has(whole):
         return whole
     if split is not None:
         return split
-    is_split = any(has(s) and not _MASTERS.search(s.name) for s in choice.splits)
+    is_split = any(has(s) and not _beside(s, choice) for s in choice.splits)
     return (_split_for_all(choice) if is_split else None) or whole
 
 
@@ -248,13 +276,3 @@ def prints_a_split(row: Any, choices: Iterable[DivisionChoice]) -> bool:
     """Whether a class says which split of its division it is for."""
     choice = _choice_of(row, choices)
     return choice is not None and _split_of(row, choice) is not None
-
-
-def for_some_riders(row: Any, choices: Iterable[DivisionChoice], division: str) -> bool:
-    """Whether a class takes only some of the riders in the division it goes to:
-    13 & Under, in a Youth that is not split."""
-    choice = _choice_of(row, choices)
-    split = _split_of(row, choice) if choice is not None else None
-    if split is None or division_key(division) != division_key(choice.name):
-        return False
-    return (split.age_min, split.age_max) != (choice.age_min, choice.age_max)

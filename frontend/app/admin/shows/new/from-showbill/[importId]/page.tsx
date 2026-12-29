@@ -5,6 +5,7 @@ import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
 import type { DirectoryJudge, DirectoryVenue } from '@/lib/showbill-import';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import { SHOWBILL_IMPORT, fetchMyFeatures, hasFeature } from '@/lib/show-companies';
+import { fetchShowOrganizations } from '@/lib/show-organizations';
 import PaidFeatureNotice from '../PaidFeatureNotice';
 import StartClient from './StartClient';
 
@@ -12,10 +13,11 @@ import StartClient from './StartClient';
  * A show bill's read, and the press that makes a show of it.
  *
  * The client polls the read itself, because it may still be running when
- * somebody lands here. Once it is in, the person confirms the show's name,
- * breed association and dates, finds each judge and the venue in the
- * directories (or adds them), looks over the two notes drafted from the bill,
- * and Create makes the show as a DRAFT, filled in as far as the bill allows.
+ * somebody lands here. Once it is in, the person confirms which organization
+ * the show is for, its name, breed association and dates, finds each judge and
+ * the venue in the directories (or adds them), looks over the two notes drafted
+ * from the bill, and Create makes the show as a DRAFT, filled in as far as the
+ * bill allows.
  *
  * Gated like the upload (migration 142): a company whose feature was turned off
  * mid-read sees why rather than a page whose every call is refused.
@@ -59,10 +61,11 @@ export default async function ReviewShowbillPage({
     const res = await fetch(url, { headers: headers ?? {}, cache: 'no-store' }).catch(() => null);
     return res?.ok ? res.json() : fallback;
   };
-  const [judges, venues, associations] = await Promise.all([
+  const [judges, venues, associations, choice] = await Promise.all([
     getJson<DirectoryJudge[]>(`${API_URL}/judges/`, []),
     fetchVenues().catch(() => [] as DirectoryVenue[]),
     getJson<{ id: string; code: string; name: string; association_type: string }[]>(`${API_URL}/associations/`, []),
+    fetchShowOrganizations(headers),
   ]);
   // What the show can run under; none of them is an Open show (migration 236).
   const breedAssociations = associations.filter((a) => a.association_type === 'breed');
@@ -95,8 +98,9 @@ export default async function ReviewShowbillPage({
         venueDirectory={venues}
         associations={associations}
         canAddVenue={role === 'ADMIN' || role === 'SHOW_MANAGER'}
-        companies={myFeatures.show_setup_companies ?? []}
-        defaultCompanyId={myFeatures.default_show_company_id ?? null}
+        // Unread, the backend settles it: the upload's, or their only one.
+        choice={choice ?? { organizations: [], default_id: null }}
+        mine={myFeatures}
       />
     </main>
   );

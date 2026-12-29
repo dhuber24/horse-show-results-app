@@ -1111,8 +1111,10 @@ async def merge_exhibitors(
     duplicates += await _move_unique_children(
         db, ShowRegistrationProfile, ("show_id",), keep.id, remove.id
     )
+    # By horse too: a class eligibility sign-off is for one of their horses
+    # (migration 252), and one on another horse is not a duplicate of it.
     duplicates += await _move_unique_children(
-        db, ShowVerification, ("show_id", "kind", "association_id"), keep.id, remove.id
+        db, ShowVerification, ("show_id", "kind", "association_id", "horse_id"), keep.id, remove.id
     )
 
     # ── The profile itself ────────────────────────────────────────────────────

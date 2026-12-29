@@ -2,10 +2,7 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { render as renderDom, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {
-  AppRouterContext,
-  type AppRouterInstance,
-} from 'next/dist/shared/lib/app-router-context.shared-runtime';
+import { AppRouterContext, type AppRouterInstance } from 'next/dist/shared/lib/app-router-context.shared-runtime';
 import type { ReactElement } from 'react';
 
 import DivisionsEventsClient, { type DivisionRow, type EventRow } from './DivisionsEventsClient';
@@ -39,7 +36,10 @@ function mockBackend(divisions: DivisionRow[], events: EventRow[]): Call[] {
       return { ok: true, status: 201, json: async () => made } as Response;
     }
     if (method === 'DELETE') {
-      list.splice(list.findIndex((r) => r.id === id), 1);
+      list.splice(
+        list.findIndex((r) => r.id === id),
+        1,
+      );
       return { ok: true, status: 204, json: async () => null } as Response;
     }
     if (method === 'PATCH') {
@@ -89,7 +89,7 @@ describe('DivisionsEventsClient', () => {
     calls = mockBackend(DIVISIONS, EVENTS);
   });
 
-  it('folds the Add panels away on lists that have rows, and opens them on a click', async () => {
+  it('starts the Add panels folded, and opens them on a click', async () => {
     const user = userEvent.setup();
     await renderStep(user);
     const toggle = screen.getByRole('button', { name: /Add divisions/ });
@@ -129,21 +129,28 @@ describe('DivisionsEventsClient', () => {
     expect(screen.queryByLabelText('Rider age from, Open')).toBeNull();
   });
 
-  it('opens the Add panel on a list that is still empty', async () => {
+  it('keeps the Add panels folded on a list that is still empty, and says to open them', async () => {
     const user = userEvent.setup();
     render(
       <DivisionsEventsClient
         showId="s1"
         initialDivisions={[]}
-        initialEvents={EVENTS}
+        initialEvents={[]}
         offeredDivisions={['Amateur']}
-        offeredEvents={['Halter']}
-        />,
+        offeredEvents={[]}
+      />,
     );
     expect(screen.getByText('No divisions yet')).toBeTruthy();
     await openBoth(user);
-    expect(screen.getByRole('button', { name: /Add divisions/ }).getAttribute('aria-expanded')).toBe('true');
-    expect(screen.getByRole('button', { name: /Add events/ }).getAttribute('aria-expanded')).toBe('false');
+    for (const name of ['Add divisions', 'Add events'])
+      expect(screen.getByRole('button', { name }).getAttribute('aria-expanded')).toBe('false');
+    expect(
+      screen.getByText(
+        'No divisions yet — open Add divisions above to pick the ones this show runs from your organization’s list, or to type your own.',
+      ),
+    ).toBeTruthy();
+    // An organization with no events of its own has none to pick from.
+    expect(screen.getByText('No events yet — open Add events above to type the ones this show runs.')).toBeTruthy();
   });
 
   it('offers only the organization’s names the show does not have yet', async () => {

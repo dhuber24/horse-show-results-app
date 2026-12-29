@@ -1,25 +1,26 @@
 """An organization's class list (migration 248): what an association's list
-offers it, the classes a new division or event creates and the division and
-event a new class brings, what a rename carries to, and what lands on a new
-show."""
+offers it, the division and event a new class brings, what a rename carries to,
+and what lands on a new show."""
+import asyncio
 from datetime import date
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
+import routers.company_show_rules as show_rules
 from company_classes import (
     Catalog,
     OrganizationLists,
     beside_their_event,
-    classes_for_pairs,
     offered_classes,
     places_for,
     rename_built_classes,
     show_class_items,
 )
+from models import CompanyDiscipline, CompanyDivision
 from routers.classes import day_move_conflicts
-from routers.company_show_rules import ClassesIn, ClassItemIn, ListDisciplineIn, ListDivisionIn
+from routers.company_show_rules import ClassItemIn, ListDisciplineIn, ListDivisionIn, ListsIn
 
 
 def named(name, **more):
@@ -93,89 +94,20 @@ def test_a_name_the_list_prints_in_two_divisions_says_which():
     assert both["AWT4"][0] == "Amateur Walk-Trot Trail All Ages"
 
 
-# ── A division or an event added creates its classes ─────────────────────────
+NSBA = Catalog("NSBA", uuid4(), [
+    listed(None, "Amateur", "Amateur Trail"),
+    listed(None, "Amateur", "Amateur 50 & Over Trail"),
+    listed(None, "Amateur", "Amateur Western Pleasure"),
+    listed(None, "Amateur", "Amateur 50 & Over Western Pleasure"),
+    listed(None, "Green Non Pro", "Green Non Pro Western Horsemanship"),
+])
 
 
-def created(divisions, events, catalogs=(APHA,), held=()):
-    divisions, events = [named(n) for n in divisions], [named(n) for n in events]
-    pairs = [(d, e) for e in events for d in divisions]
-    names = {r.id: r.name for r in [*divisions, *events]}
-    return [
-        (c.name, c.code, names[c.division_id], names[c.discipline_id])
-        for c in classes_for_pairs(pairs, catalogs, divisions, events, held).create
-    ]
-
-
-def test_a_division_and_an_event_off_aphas_list_get_aphas_class_with_its_code():
-    assert created(["Open", "Amateur", "Amateur Masters"], ["Trail"]) == [
-        ("Open Trail All Ages", "TRL1", "Open", "Trail"),
-        ("A Trail All Ages", "AT1", "Amateur", "Trail"),
-        ("A Masters Trail 50 & Over", "AT6", "Amateur Masters", "Trail"),
-    ]
-
-
-def test_nothing_is_created_where_apha_has_no_such_class():
-    assert created(["Open", "Amateur"], ["Showmanship"]) == [
-        ("A Showmanship All Ages", "ASH", "Amateur", "Showmanship")
-    ]
-
-
-def test_a_division_and_event_apha_has_no_class_for_are_said_with_why():
-    catalog = Catalog("APHA", APHA_ID, [
-        listed("AWR1", "Amateur", "A Western Riding All Ages"),
-        listed("AWT4", "Amateur Walk-Trot", "Trail All Ages"),
-        listed("YI1", "Youth", "Y 3-Year-Old & Older In-Hand Trail (Zone 12, 13, 14 only) 18 & Under"),
-        listed("AIHT", "Amateur", "A Yearling In-Hand Trail"),
-    ])
-    divisions = [named(n) for n in ("Amateur", "Amateur Walk-Trot", "Youth", "Small Fry")]
-    events = [named(n) for n in ("Western Riding", "In-Hand Trail")]
-    plan = classes_for_pairs([(d, e) for e in events for d in divisions], [catalog], divisions, events, [])
-    names = {r.id: r.name for r in [*divisions, *events]}
-    assert [(names[p.division_id], names[p.discipline_id], p.some_zones) for p in plan.no_class] == [
-        # The owner's own try, 2026-12-27.
-        ("Amateur Walk-Trot", "Western Riding", False),
-        ("Youth", "Western Riding", False),
-        ("Amateur Walk-Trot", "In-Hand Trail", False),
-        # It has classes for the two, so it is not said to have none.
-        ("Youth", "In-Hand Trail", True),
-    ]
-    assert [c.name for c in plan.create] == [
-        "A Western Riding All Ages", "Western Riding Small Fry", "A Yearling In-Hand Trail", "In-Hand Trail Small Fry",
-    ]
-    # With none of APHA's list in use, nothing is APHA's to lack.
-    assert classes_for_pairs([(divisions[1], events[0])], [], divisions, events, []).no_class == []
-
-
-def test_an_age_split_gets_its_own_classes_and_an_unsplit_division_only_those_for_all_of_it():
-    codes = lambda divisions: [c[1] for c in created(divisions, ["Trail"])]  # noqa: E731
-    assert codes(["Youth 13 & Under", "Youth 18 & Under"]) == ["YT2", "YT1"]
-    assert codes(["Youth"]) == ["YT1"]
-    assert codes(["Youth 13 & Under"]) == ["YT2"]
-    assert codes(["Amateur"]) == ["AT1"]
-    # APHA has no walk-trot class for all of them, so an unsplit one gets both.
-    assert codes(["Youth Walk-Trot"]) == ["WT04", "WT14"]
-
-
-def test_a_name_of_the_organizations_own_gets_a_class_named_after_the_two():
-    assert created(["Open", "Small Fry"], ["Trail", "Egg and Spoon"]) == [
-        ("Open Trail All Ages", "TRL1", "Open", "Trail"),
-        ("Trail Small Fry", None, "Small Fry", "Trail"),
-        ("Egg and Spoon Open", None, "Open", "Egg and Spoon"),
-        ("Egg and Spoon Small Fry", None, "Small Fry", "Egg and Spoon"),
-    ]
-
-
-def test_an_organization_with_nothing_of_aphas_gets_none_of_its_classes():
-    assert created(["Open", "Youth"], ["Trail"], catalogs=()) == [
-        ("Trail Open", None, "Open", "Trail"),
-        ("Trail Youth", None, "Youth", "Trail"),
-    ]
-
-
-def test_a_name_or_a_code_the_organization_has_already_is_not_created_twice():
-    coded = SimpleNamespace(name="Our Open Trail", association_id=APHA_ID, association_class_code="TRL1")
-    same_name = SimpleNamespace(name="a trail  all ages", association_id=None, association_class_code=None)
-    assert created(["Open", "Amateur"], ["Trail"], held=[coded, same_name]) == []
+def test_ages_that_stand_beside_a_division_come_in_beside_it():
+    divisions, events = [named("Amateur")], [named("Trail")]
+    where = {c.name: c.division.name for c in offered_classes(NSBA, divisions, events)}
+    assert where["Amateur Trail"] == "Amateur"
+    assert where["Amateur 50 & Over Trail"] == "Amateur 50 & Over"
 
 
 def test_a_new_class_goes_after_the_last_of_its_event():
@@ -188,16 +120,50 @@ def test_a_new_class_goes_after_the_last_of_its_event():
     ]
 
 
-# ── A class added brings its division and event ──────────────────────────────
-
-
 class Added:
-    """The session, as far as adding a row goes."""
+    """The session, as far as adding rows and saving them goes."""
     def __init__(self):
         self.rows = []
 
     def add(self, row):
         self.rows.append(row)
+
+    async def flush(self):
+        pass
+
+    commit = flush
+
+
+def answers(value):
+    async def answer(*_args, **_kwargs):
+        return value
+    return answer
+
+
+def test_a_division_or_an_event_added_creates_no_class(monkeypatch):
+    """The owner, 2026-12-28. For a day each came with its classes."""
+    amateur, trail = named("Amateur"), named("Trail", default_score_type="pattern")
+    apha = SimpleNamespace(id=APHA_ID, code="APHA")
+    for name, value in {
+        "_mine": None, "_page": {}, "company_lists": ([amateur], [trail]), "company_classes": [], "associations_of": [apha],
+    }.items():
+        monkeypatch.setattr(show_rules, name, answers(value))
+    db = Added()
+    body = ListsIn(
+        divisions=[ListDivisionIn(id=amateur.id, name="Amateur"), ListDivisionIn(name="Open", association="APHA")],
+        disciplines=[
+            ListDisciplineIn(id=trail.id, name="Trail"),
+            ListDisciplineIn(name="Reining", default_score_type="pattern"),
+        ],
+    )
+    asyncio.run(show_rules.put_lists(uuid4(), body, "me", "SHOW_MANAGER", db))
+    assert [(type(row), row.name, row.association_id) for row in db.rows] == [
+        (CompanyDivision, "Open", APHA_ID),
+        (CompanyDiscipline, "Reining", None),
+    ]
+
+
+# ── A class added brings its division and event ──────────────────────────────
 
 
 def brought(codes, divisions=(), events=()):
@@ -292,7 +258,6 @@ def test_a_class_sent_is_one_held_one_listed_or_one_built_whole():
     # In a division and event of its own, new ones by name.
     own = ClassItemIn(name="Trail Small Fry", division_name=" Small  Fry ", discipline_id=uuid4())
     assert (own.division_name, own.division_id) == ("Small Fry", None)
-    assert ClassesIn().create_missing is False
     for bad in (
         {},
         {"name": "Trail Open"},

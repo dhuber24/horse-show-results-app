@@ -66,6 +66,7 @@ export default async function SetupPaperworkPage({
           requires_physical_document_check:
             show.requires_physical_document_check ?? true,
           requires_horse_age_check: show.requires_horse_age_check ?? true,
+          requires_class_eligibility_check: show.requires_class_eligibility_check ?? false,
         }}
         initialWaivers={waivers}
       />

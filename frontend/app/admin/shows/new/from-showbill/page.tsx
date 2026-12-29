@@ -4,7 +4,8 @@ import Link from 'next/link';
 import { API_URL, getAuthHeaders, readJsonBody } from '@/lib/backend-fetch';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import type { ShowBillImport } from '@/lib/showbill-import';
-import { NO_FEATURES, fetchMyFeatures, type MyFeatures } from '@/lib/show-companies';
+import { fetchMyFeatures } from '@/lib/show-companies';
+import { fetchShowOrganizations, opensOn } from '@/lib/show-organizations';
 import PaidFeatureNotice from './PaidFeatureNotice';
 import UploadClient from './UploadClient';
 
@@ -17,10 +18,14 @@ import UploadClient from './UploadClient';
  * draft and the rest of what was read is checked step by step in setup.
  * Nothing is created by the upload — see `docs/showbill-import.md`.
  *
+ * Which organization the show is for is asked first, as on New Show, and
+ * `?company=` answers it: New Show's card passes on what was picked there.
+ *
  * A paid feature (migration 142): a caller whose show company has not paid for
  * it is told so, and offered the ordinary setup, instead of an upload form.
  */
-export default async function FromShowbillPage() {
+export default async function FromShowbillPage({ searchParams }: { searchParams: Promise<{ company?: string }> }) {
+  const { company: companyParam } = await searchParams;
   const session = await auth();
   const role = (session?.user as { role?: string } | undefined)?.role;
   if (!role || !['ADMIN', 'SHOW_MANAGER', 'SHOW_SECRETARY'].includes(role)) {
@@ -28,24 +33,18 @@ export default async function FromShowbillPage() {
   }
 
   const headers = await getAuthHeaders();
-  let available = false;
-  let enabled = false;
-  let mine: MyFeatures = NO_FEATURES;
-  let recent: ShowBillImport[] = [];
-  if (headers) {
-    const availRes = await fetch(`${API_URL}/show-bill-imports/availability`, { headers, cache: 'no-store' }).catch(
-      () => null,
-    );
-    const availability = availRes?.ok ? await readJsonBody(availRes) : null;
-    available = Boolean(availability?.available);
-    enabled = Boolean(availability?.enabled);
-    if (enabled) {
-      const recentRes = await fetch(`${API_URL}/show-bill-imports/`, { headers, cache: 'no-store' }).catch(() => null);
-      if (recentRes?.ok) recent = (await readJsonBody(recentRes)) ?? [];
-    } else {
-      mine = await fetchMyFeatures(headers);
-    }
-  }
+  const read = async (path: string) => {
+    const res = headers ? await fetch(`${API_URL}${path}`, { headers, cache: 'no-store' }).catch(() => null) : null;
+    return res?.ok ? readJsonBody(res) : null;
+  };
+  const [availability, mine, choice] = await Promise.all([
+    read('/show-bill-imports/availability'),
+    fetchMyFeatures(headers),
+    fetchShowOrganizations(headers),
+  ]);
+  const available = Boolean(availability?.available);
+  const enabled = Boolean(availability?.enabled);
+  const recent: ShowBillImport[] = (enabled && (await read('/show-bill-imports/'))) || [];
 
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
@@ -86,7 +85,14 @@ export default async function FromShowbillPage() {
           )}
           {/* The list stays either way: a read that finished before the key was
               removed can still be reviewed and created. */}
-          <UploadClient recent={recent} canUpload={available} />
+          <UploadClient
+            recent={recent}
+            canUpload={available}
+            // Unread, the upload goes without one and the confirm page asks.
+            organizations={choice?.organizations ?? []}
+            initialCompanyId={choice ? opensOn(choice, companyParam) : ''}
+            mine={mine}
+          />
         </>
       )}
     </main>

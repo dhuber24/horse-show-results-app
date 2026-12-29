@@ -205,6 +205,7 @@ def _serialize(show: Show) -> dict:
         "requires_membership_card_check": show.requires_membership_card_check,
         "requires_horse_age_check": show.requires_horse_age_check,
         "requires_registration_papers_check": show.requires_registration_papers_check,
+        "requires_class_eligibility_check": show.requires_class_eligibility_check,
         # Club sanctioning (NSBA, WSCA, ...). Program information — it is on the
         # front of every show bill, and an exhibitor deciding whether to enter
         # needs it to know which of their memberships earn points here. Distinct

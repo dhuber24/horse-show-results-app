@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import FoldingSection from '@/components/FoldingSection';
+import { CLASS_ELIGIBILITY_CHECK } from '@/lib/class-eligibility';
 import { listSummary } from '@/lib/fold-summary';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '../../setup/_lib/StepAutosave';
 
@@ -37,7 +38,9 @@ import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '../../setup/
  * papers checks are set on the Show Rules step's Entry Requirements since
  * migration 225, beside the other rules about what an entry needs — they also
  * decide whether GaitDesk flags a missing membership number or registration —
- * so this card asks only the horse's age and the health originals.
+ * so this card asks the horse's age, the health originals, and whether the desk
+ * confirms horse and exhibitor are eligible for their classes (migration 252;
+ * off unless the office turns it on, because no show did it before).
  *
  * **Waivers.** Free text, because the entry blank and the liability release are
  * written by the venue's insurer or the fair board and this app has no business
@@ -86,6 +89,9 @@ export type HealthRequirements = {
   /** Whether the desk signs off the horse's age (migration 160). Off takes the
    *  check off the desk altogether. The card and papers checks are Show Rules'. */
   requires_horse_age_check: boolean;
+  /** Whether the desk confirms each exhibitor and their horse are eligible for
+   *  the classes they entered (migration 252). */
+  requires_class_eligibility_check: boolean;
 };
 
 /** One tick-box line: what the desk checks, and what that means at the counter. */
@@ -245,6 +251,7 @@ export default function PaperworkClient({
           vaccination_notes: req.vaccination_notes?.trim() || null,
           requires_physical_document_check: req.requires_physical_document_check,
           requires_horse_age_check: req.requires_horse_age_check,
+          requires_class_eligibility_check: req.requires_class_eligibility_check,
         }),
       });
       if (!res.ok) {
@@ -337,6 +344,7 @@ export default function PaperworkClient({
     [
       req.requires_horse_age_check && "Horse's age",
       anyDocumentRequired && req.requires_physical_document_check && 'Health documents in person',
+      req.requires_class_eligibility_check && CLASS_ELIGIBILITY_CHECK,
     ]
       .filter(Boolean)
       .join(', ') || 'Nothing checked at the desk';
@@ -542,6 +550,14 @@ export default function PaperworkClient({
               }
               disabled={!anyDocumentRequired}
               disabledReason="No health document is required above, so there is nothing to show in person."
+            />
+          </div>
+          <div className="pt-2 border-t" style={{ borderColor: COLORS.borderSoft }}>
+            <InspectionOption
+              label={CLASS_ELIGIBILITY_CHECK}
+              detail="Your office confirms that each exhibitor and their horse are eligible for the classes they entered. A class entered later is checked too."
+              checked={req.requires_class_eligibility_check}
+              onChange={(checked) => setReq({ ...req, requires_class_eligibility_check: checked })}
             />
           </div>
           {saveRow('desk')}

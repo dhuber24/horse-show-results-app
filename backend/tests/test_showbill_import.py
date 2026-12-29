@@ -21,15 +21,17 @@ person reviewing that read. Four kinds of rule are pinned:
 The SQL in `apply_import` is not tested here: the repo's tests run without a
 database on purpose (see `tests/factories.py`).
 """
+import asyncio
 from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 
 from extraction.showbill import FEE_UNITS, SHOWBILL_SCHEMAS, normalize_showbill
-from schemas import ShowBillImportApply
+from schemas import ShowBillImportApply, ShowBillImportStart
 from showbill_import import (
     READ_TIMEOUT,
     apply_problems,
@@ -945,3 +947,98 @@ def test_division_ages_ride_the_apply_payload():
     assert [(d.name, d.age_min, d.age_max) for d in (jr, pw)] == [("Jr.", 11, 13), ("PW", None, 10)]
     with pytest.raises(ValidationError):
         ShowBillImportDivision.model_validate({"name": "Int.", "age_min": 17, "age_max": 14})
+
+
+# ── The organization a bill is uploaded for (migration 253) ──────────────────
+
+ME, CLUB, OTHER_CLUB = uuid4(), uuid4(), uuid4()
+
+
+def _upload(monkeypatch, company_id, refused=None):
+    """Post one PDF. Answers with the row written, or raises the refusal; and
+    whether the file was ever looked at. No read is started."""
+    from routers import show_bill_imports as router
+
+    looked_at, rows = [], []
+
+    async def gate(db, user_id, role, chosen):
+        if refused:
+            raise HTTPException(403, refused)
+        return chosen
+
+    async def content():
+        looked_at.append(True)
+        return b"%PDF-1.4 a bill"
+
+    async def nothing():
+        rows[0].id = rows[0].id or uuid4()
+
+    monkeypatch.setattr(router, "extraction_available", lambda: True)
+    monkeypatch.setattr(router, "show_setup_company_for", gate)
+    monkeypatch.setattr(router, "start_read", lambda import_id: None)
+    call = router.upload_show_bill.__wrapped__(
+        request=None,
+        file=SimpleNamespace(filename="bill.pdf", read=content),
+        supporting=[],
+        company_id=company_id,
+        x_user_id=str(ME),
+        x_user_role="SHOW_MANAGER",
+        db=SimpleNamespace(add=rows.append, flush=nothing, commit=nothing),
+    )
+    try:
+        return asyncio.run(call), rows, looked_at
+    except HTTPException as refusal:
+        return refusal, rows, looked_at
+
+
+def test_an_upload_keeps_the_organization_it_is_for(monkeypatch):
+    out, rows, _ = _upload(monkeypatch, CLUB)
+    assert rows[0].company_id == CLUB and out.company_id == CLUB
+    # A page from before the question sends none, and is still taken.
+    out, rows, _ = _upload(monkeypatch, None, refused="never asked")
+    assert rows[0].company_id is None and out.status == "pending"
+
+
+def test_an_organization_that_cannot_set_up_a_show_is_refused_before_the_read(monkeypatch):
+    """A read costs money, and Create would refuse the show in the end."""
+    refusal, rows, looked_at = _upload(monkeypatch, CLUB, refused="on GaitDesk Free")
+    assert (refusal.status_code, refusal.detail) == (403, "on GaitDesk Free")
+    assert rows == [] and looked_at == []
+
+
+@pytest.mark.parametrize(
+    "said, made_for", [(None, CLUB), (OTHER_CLUB, OTHER_CLUB)], ids=["left as it was", "changed on the confirm page"]
+)
+def test_the_show_is_for_the_organization_its_bill_was_uploaded_for(monkeypatch, said, made_for):
+    import showbill_draft
+    import showbill_import
+
+    row = SimpleNamespace(
+        created_by_user_id=ME, status="succeeded", show_id=None, company_id=CLUB, extracted=raw_read(judges=[]),
+    )
+    row.extracted["show"]["venue_name"] = None
+
+    class Db:
+        async def execute(self, _statement):
+            return SimpleNamespace(one_or_none=lambda: row)
+
+    async def resolved(db, extracted):
+        return {}
+
+    day = date(2027, 5, 1)
+    bill = {"show": {"name": "Spring", "start_date": day, "end_date": day}}
+    made = []
+
+    async def apply(import_id, body, **_):
+        made.append(body.show.company_id)
+        return uuid4()
+
+    monkeypatch.setattr(showbill_import, "resolve_read", resolved)
+    monkeypatch.setattr(showbill_import, "settled_class_codes", lambda *_: [])
+    monkeypatch.setattr(showbill_draft, "draft_from_read", lambda *_, **__: SimpleNamespace(payload=lambda **_: bill))
+    monkeypatch.setattr(showbill_import, "apply_import", apply)
+    start = ShowBillImportStart(name="Spring", start_date=day, end_date=day, company_id=said)
+    asyncio.run(
+        showbill_import.create_show_from_read(uuid4(), start, user_id=ME, user_role="SHOW_MANAGER", db=Db())
+    )
+    assert made == [made_for]

@@ -10,7 +10,7 @@ A browser-based application for ranch and western pleasure horse shows.
 - Supports score-driven placings for pattern/time classes.
 - Supports optional side-pot payouts across class bundles.
 - Publishes results live.
-- Keeps each organization's own division and event lists, added from APHA's own list, typed in, or uploaded from a CSV file, and the standard classes in them, with APHA's codes, that every new show starts from. Adding a division or an event creates its classes, and adding a class brings its division and event.
+- Keeps each organization's own division and event lists, added from the own lists of the breed associations and clubs whose shows it puts on (APHA's, NRHA's and NSBA's so far), typed in, or uploaded from a CSV file, and the standard classes in them, with APHA's codes, that every new show starts from. Adding a class brings its division and event.
 - Enforces only the rules a show organizer turns on: an organization sets its Show Rules once, every new show starts from a copy, and each show can change its own. No association's rule book is built in.
 - Loads association class-code catalogs and lets an admin correct them by hand, records association registrations, memberships and the card each carries, staff certifications, and exports a show's entries for any association it runs under.
 - Supports trainer registry links with horse-level free-text fallback.

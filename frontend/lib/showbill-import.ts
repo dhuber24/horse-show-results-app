@@ -162,6 +162,9 @@ export type ShowBillImport = {
   created_at: string | null;
   completed_at: string | null;
   show_id: string | null;
+  /** The organization its show is for, as answered at the upload (migration
+   *  253); null on an earlier upload. */
+  company_id?: string | null;
   extracted: ExtractedShowbill | null;
   resolved: ResolvedShowbill | null;
   drafted?: DraftedNotes | null;

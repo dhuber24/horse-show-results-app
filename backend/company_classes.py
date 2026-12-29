@@ -2,29 +2,15 @@
 2026-12-27): the *Classes* tab of its Divisions & Events page, and the classes
 every new show of its starts from.
 
-A class is in one of the organization's divisions and one of its events, and
-**the three lists follow each other** (the owner, the same day):
+A class is in one of the organization's divisions and one of its events:
 
-* **A division or an event added creates its classes** (`create_classes`), one
-  pair at a time with every event or division already there. Where both names are
-  an association's (`association_names.OFFERED`: APHA) the pair gets that
-  association's class with its code, or the few it starts with
-  (`starting_classes.py`). Any other pair gets a class named after the two,
-  "Trail Small Fry", as the Class Builder's grid names one.
-* **Where the association has none, nothing is created, and the page says so**
-  (`NoClass`): APHA has no Walk-Trot Western Riding. Of its seven divisions and
-  47 events, a third of the pairs have none, so classes made up for them would
-  crowd out the real ones. The organizer adds one of their own with a +.
-* **An association's classes go only to an organization that uses its list**
-  (`catalogs_used`, migration 250): one that added a name or a class from it, or
-  has run a show under it. A saddle club that typed "Open" and "Trail" gets
-  "Trail Open", not APHA's Open Trail.
 * **A class added brings its division and its event** where the organization has
-  not got them (`OrganizationLists`), and nothing else: the classes a new
-  division would create are not wanted by somebody picking one class.
-* **A class removed stays removed.** Only a pair that is new creates anything,
-  unless *Create missing classes* asks for every pair that has none.
-
+  not got them (`OrganizationLists`), and nothing else.
+* **A division or an event added creates no class** (the owner, 2026-12-28; for a
+  day it created its classes). The organizer picks the classes, and nothing on
+  the tab creates or lists the ones they have not picked.
+* **An association's classes are offered only to an organization that puts on its
+  shows**: one that picked it on My Organizations (`company_associations.py`).
 * **The code comes from the association's list, never from the page**: the page
   names the row it wants, and the name and code are read off it here.
 * **A standard class has no day** (the owner, 2026-12-27). A show of one day
@@ -40,7 +26,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Any, Callable, Iterable, Optional
+from typing import Any, Iterable, Optional
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
@@ -53,16 +39,13 @@ from association_names import (
     NameWithAges,
     division_choices,
     division_for,
-    for_some_riders,
     prints_a_split,
-    printed_ages,
 )
 from class_names.disciplines import classify_class_name
 from class_numbers import number_in_order
 from division_names import division_key
 from grid_names import grid_class_name, grid_rename
-from models import CompanyClass, CompanyDiscipline, CompanyDivision, Show
-from starting_classes import starting_classes
+from models import Association, CompanyClass, CompanyDiscipline, CompanyDivision
 
 #: Every class APHA lists, and room for the organization's own.
 MAX_CLASSES = 1000
@@ -106,12 +89,6 @@ class Catalog:
         self.events: dict[UUID, tuple[str, str]] = {
             row.id: event for row in self.rows if (event := classify_class_name(row.name))
         }
-        self._divisions = {division_key(d.name) for c in self.choices for d in (c, *c.splits)}
-        self._events = {division_key(name) for name, _ in self.events.values()}
-
-    def names_both(self, division: str, event: str) -> bool:
-        """Whether the division and the event are both this association's."""
-        return division_key(division) in self._divisions and division_key(event) in self._events
 
 
 @dataclass(frozen=True)
@@ -126,9 +103,6 @@ class OfferedClass:
     #: The organization's own, by id: None for one it would be given with the class.
     division_id: Optional[UUID]
     discipline_id: Optional[UUID]
-    #: Takes only some of the riders in that division: 13 & Under, in a Youth
-    #: that is not split.
-    for_some_riders: bool
 
 
 def offered_classes(catalog: Catalog, divisions: Iterable[Any], disciplines: Iterable[Any]) -> list[OfferedClass]:
@@ -154,20 +128,25 @@ def offered_classes(catalog: Catalog, divisions: Iterable[Any], disciplines: Ite
             event=event,
             division_id=division_ids.get(division_key(division.name)),
             discipline_id=event_ids.get(division_key(event)),
-            for_some_riders=for_some_riders(row, catalog.choices, division.name),
         ))
     return offered
 
 
-async def read_catalog(db: AsyncSession, code: str) -> Catalog:
-    """An offered association's list, with no classes where none is loaded. Read
-    once a request: a save creates classes from it, then says what it lacks."""
+async def catalogs_of(db: AsyncSession, associations: Iterable[Association]) -> list[Catalog]:
+    """The lists of these associations that GaitDesk offers and has loaded, in
+    this order. Each is read once a request: a save takes classes off it, and the
+    page then says whether it is offered."""
     read = db.info.setdefault("class_catalogs", {})
-    if code not in read:
-        association_id = await standard_classes.breed_association_id_for(db, code)
-        rows = await standard_classes.list_classes(db, association_id) if association_id else []
-        read[code] = Catalog(code, association_id, rows)
-    return read[code]
+    catalogs = []
+    for association in associations:
+        if association.code not in OFFERED:
+            continue
+        if association.code not in read:
+            rows = await standard_classes.list_classes(db, association.id)
+            read[association.code] = Catalog(association.code, association.id, rows)
+        if read[association.code].rows:
+            catalogs.append(read[association.code])
+    return catalogs
 
 
 async def codes_still_listed(db: AsyncSession, classes: Iterable[Any]) -> set[tuple[UUID, str]]:
@@ -183,94 +162,7 @@ async def codes_still_listed(db: AsyncSession, classes: Iterable[Any]) -> set[tu
     return found
 
 
-# ── A division or an event added creates its classes ─────────────────────────
-
-
-@dataclass(frozen=True)
-class NewClass:
-    """A class to put on the organization's list."""
-    name: str
-    division_id: UUID
-    discipline_id: UUID
-    association_id: Optional[UUID] = None
-    code: Optional[str] = None
-
-
-@dataclass(frozen=True)
-class NoClass:
-    """A division and an event that get no class, though both names are an
-    association's."""
-    division_id: UUID
-    discipline_id: UUID
-    #: The association has classes for the two, but allows them only in some
-    #: zones. False: it has none.
-    some_zones: bool
-
-
-@dataclass(frozen=True)
-class ClassPlan:
-    """What some divisions and events get."""
-    create: list[NewClass]
-    no_class: list[NoClass]
-
-
-def _starting(offered: list[OfferedClass]) -> list[OfferedClass]:
-    """The classes one pair starts with. Those for all the division's riders, or,
-    where there are none, for each age: APHA splits Youth Walk-Trot at 10 in
-    every event, so an unsplit Youth Walk-Trot gets both."""
-    for_all = [c for c in offered if not c.for_some_riders]
-    if for_all:
-        return starting_classes(for_all, for_all[0].event)
-    by_ages: dict[tuple, list[OfferedClass]] = defaultdict(list)
-    for c in offered:
-        by_ages[printed_ages(c.name)].append(c)
-    first = {c.id for same in by_ages.values() for c in starting_classes(same, same[0].event)}
-    return [c for c in offered if c.id in first]
-
-
-def classes_for_pairs(
-    pairs: Iterable[tuple[Any, Any]],
-    catalogs: Iterable[Catalog],
-    divisions: Iterable[Any],
-    disciplines: Iterable[Any],
-    held: Iterable[Any],
-) -> ClassPlan:
-    """The classes to create for these divisions and events, in their order, and
-    the ones that get none. A class whose name or code the organization has
-    already is left out."""
-    catalogs, divisions, disciplines, held = list(catalogs), list(divisions), list(disciplines), list(held)
-    listed: dict[tuple, tuple[Catalog, list[OfferedClass]]] = {}
-    for catalog in catalogs:
-        by_pair: dict[tuple, list[OfferedClass]] = defaultdict(list)
-        for c in offered_classes(catalog, divisions, disciplines):
-            by_pair[(c.division_id, c.discipline_id)].append(c)
-        for pair, offered in by_pair.items():
-            listed.setdefault(pair, (catalog, offered))
-
-    names = {name_key(c.name) for c in held}
-    codes = {(c.association_id, c.association_class_code) for c in held if c.association_class_code}
-    created: list[NewClass] = []
-    no_class: list[NoClass] = []
-    for division, event in pairs:
-        if (division.id, event.id) in listed:
-            catalog, offered = listed[(division.id, event.id)]
-            wanted = [
-                NewClass(c.name, division.id, event.id, catalog.association_id, c.code) for c in _starting(offered)
-            ]
-            if not wanted:
-                no_class.append(NoClass(division.id, event.id, some_zones=True))
-        elif any(catalog.names_both(division.name, event.name) for catalog in catalogs):
-            no_class.append(NoClass(division.id, event.id, some_zones=False))
-            continue
-        else:
-            wanted = [NewClass(grid_class_name(event.name, division.name), division.id, event.id)]
-        for c in wanted:
-            if name_key(c.name) in names or (c.code and (c.association_id, c.code) in codes):
-                continue
-            names.add(name_key(c.name))
-            codes.add((c.association_id, c.code))
-            created.append(c)
-    return ClassPlan(created, no_class)
+# ── A new class's place on the list ─────────────────────────────────────────
 
 
 def beside_their_event(held: Iterable[Any], new: Iterable[Any]) -> list[Any]:
@@ -286,70 +178,6 @@ def beside_their_event(held: Iterable[Any], new: Iterable[Any]) -> list[Any]:
 def number_list(classes: Iterable[Any]) -> None:
     for place, c in enumerate(classes, start=1):
         c.sort_order = place * 10
-
-
-async def catalogs_used(db: AsyncSession, company_id: UUID, rows: Iterable[Any]) -> list[Catalog]:
-    """The lists of the associations whose classes this organization is given:
-    one that any of `rows` (its divisions, events and classes) came from, or that
-    a show of its has run under."""
-    offered = {code: await standard_classes.breed_association_id_for(db, code) for code in OFFERED}
-    ids = {row.association_id for row in rows if row.association_id is not None}
-    if not ids.issuperset(offered.values()):
-        ids |= set(
-            (await db.execute(select(Show.breed_association_id).where(Show.company_id == company_id).distinct()))
-            .scalars().all()
-        )
-    catalogs = [
-        await read_catalog(db, code) for code, association_id in offered.items() if association_id in ids
-    ]
-    return [catalog for catalog in catalogs if catalog.rows]
-
-
-async def plan_for_the_rest(
-    db: AsyncSession, company_id: UUID, divisions: list[Any], disciplines: list[Any], held: list[Any]
-) -> ClassPlan:
-    """What the divisions and events with no class together would get: the classes
-    *Create missing classes* creates, and the ones there is none for."""
-    have = {(c.company_division_id, c.company_discipline_id) for c in held}
-    pairs = [(d, e) for e in disciplines for d in divisions if (d.id, e.id) not in have]
-    if not pairs:
-        return ClassPlan([], [])
-    catalogs = await catalogs_used(db, company_id, [*divisions, *disciplines, *held])
-    return classes_for_pairs(pairs, catalogs, divisions, disciplines, held)
-
-
-async def create_classes(
-    db: AsyncSession,
-    company_id: UUID,
-    divisions: list[Any],
-    disciplines: list[Any],
-    wanted: Callable[[Any, Any], bool],
-) -> bool:
-    """Create the classes of each division and event `wanted` picks. False, with
-    none created, where the list has no room for them. The caller commits."""
-    pairs = [(d, e) for e in disciplines for d in divisions if wanted(d, e)]
-    if not pairs:
-        return True
-    held = await company_classes(db, company_id)
-    catalogs = await catalogs_used(db, company_id, [*divisions, *disciplines, *held])
-    created = classes_for_pairs(pairs, catalogs, divisions, disciplines, held).create
-    if len(held) + len(created) > MAX_CLASSES:
-        return False
-    new = [
-        CompanyClass(
-            company_id=company_id,
-            name=c.name,
-            company_division_id=c.division_id,
-            company_discipline_id=c.discipline_id,
-            association_id=c.association_id,
-            association_class_code=c.code,
-        )
-        for c in created
-    ]
-    db.add_all(new)
-    number_list(beside_their_event(held, new))
-    await db.flush()
-    return True
 
 
 # ── A class added brings its division and event ──────────────────────────────
@@ -380,9 +208,6 @@ class OrganizationLists:
         return self._named(self.divisions, wanted.name) or self._add(self.divisions, CompanyDivision(
             name=wanted.name, age_min=wanted.age_min, age_max=wanted.age_max, association_id=association_id,
         ))
-
-    def has_event(self, name: str) -> bool:
-        return self._named(self.disciplines, name) is not None
 
     def event(self, name: str, score_type: str, association_id: Optional[UUID] = None) -> Any:
         return self._named(self.disciplines, name) or self._add(self.disciplines, CompanyDiscipline(
@@ -510,24 +335,17 @@ __all__ = [
     "MAX_CLASSES",
     "OFFERED",
     "Catalog",
-    "ClassPlan",
-    "NewClass",
-    "NoClass",
     "OfferedClass",
     "OrganizationLists",
     "beside_their_event",
-    "catalogs_used",
-    "classes_for_pairs",
+    "catalogs_of",
     "codes_still_listed",
     "company_classes",
     "copy_classes_to_new_show",
-    "create_classes",
     "name_key",
     "number_list",
     "offered_classes",
     "places_for",
-    "plan_for_the_rest",
-    "read_catalog",
     "rename_built_classes",
     "show_class_items",
 ]

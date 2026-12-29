@@ -28,6 +28,13 @@ checked by a person.
 **The model fills in; a person decides who a name is.** A show bill decides
 what every exhibitor at the show is charged, so:
 
+- **The upload warns first.** *Read this show bill* opens a pop-up,
+  *Uploading a show bill will override your organization's global settings for
+  this show*, with *Cancel* and *Proceed* (the owner's request and words,
+  2026-12-28), and nothing is sent until *Proceed*. Only the new show differs:
+  what the bill says is used in place of what the organization's shows start
+  with, and the organization's own settings, rules, divisions, events and
+  classes stay as they are.
 - The upload creates **nothing** but a `show_bill_imports` row.
 - Create needs a person's press, with the four values a show row cannot exist
   without — name, breed association, first and last day — confirmed on the page.
@@ -199,8 +206,11 @@ names each class's futurity by what the class name says.
 ## Flow
 
 1. `/admin/shows/new` links to `/admin/shows/new/from-showbill` when the
-   caller's show company has the feature (see above).
-2. The upload (`POST /show-bill-imports/`) checks the file the way
+   caller's show company has the feature (see above). Which organization the
+   show is for comes with the link (`?company=`), or is asked there before the
+   upload.
+2. The upload (`POST /show-bill-imports/`, with that `company_id`, refused
+   before the read if it can't set up a show) checks the file the way
    `show_documents` does — magic bytes, 10 MB — and each supporting document
    (`supporting`, see *More than one document*) the same way, writes a
    `pending` row and answers **202** at once.
@@ -210,7 +220,8 @@ names each class's futurity by what the class name says.
    `GET /show-bill-imports/{id}` every few seconds. Once the read has
    succeeded the response carries `extracted` (what the bill said), `resolved`
    (what the app matched it to) and `drafted` (the two notes). The page asks
-   for the name, breed association and dates; for each judge, a directory
+   which organization the show is for, starting from the upload's; for the
+   name, breed association and dates; for each judge, a directory
    search (the bill's same-surname candidates first), *add them*, or *leave
    them off*; for the venue, a search or *add it*; and shows both notes to edit,
    clear or download.
@@ -549,6 +560,7 @@ schedule with it, day for day.
 | Column | Notes |
 | --- | --- |
 | `created_by_user_id` | Whoever uploaded it; an import is theirs (or an admin's) to read and apply |
+| `company_id` | The organization the show is for, as answered before the upload (migration 253); NULL on an earlier one, and the confirm page asks |
 | `original_filename`, `mime_type`, `file_size`, `file_data` | The bill, kept so the show can have it on file |
 | `status` | `pending` → `succeeded` / `failed` / `unsupported_media` |
 | `extracted` | The normalised read, JSONB |

@@ -10,6 +10,8 @@
 
 - **The rules an organizer is offered are those of the association they are setting rules for, and GaitDesk updates them each year as they are published** (2026-12-24).
 - **AQHA comes first, with AQHA and APHA at one show allowed for from the start** (2026-12-24).
+- **An organization is offered the rules of the associations whose shows it puts on, and of no others** (2026-12-28). It says which on My Organizations, under *What type of Breed/Club shows does your organization put on?* That question is built, and already decides whose divisions, events and classes the organization is offered ([companies.md](companies.md#my-organizations-tabs)).
+- **Points systems are to be offered the same way** (2026-12-28): the owner is to build them for each association as well ([live-boards-and-high-point.md](live-boards-and-high-point.md#high-point-standings)).
 - **Each association goes by its own words**: what says which classes a rider may show in is AQHA's *Skill Level* and APHA's *Rider Card* (2026-12-25). Built apart from this plan, with a tab to manage it ([associations.md](associations.md#memberships-and-their-cards)).
 - **GaitDesk should know which associations are putting on the show before it reads the show bill** (the owner's idea, 2026-12-25). It does make the code simpler and the reading better: see [Reading a show bill](#reading-a-show-bill).
 - **Earlier decisions still stand.** A rule is off until an organizer turns it on, and is copied to a show, never read live (2026-12-14). The desk may always enter anyway. A rider with no card is never stopped, and GaitDesk never verifies a card (2026-12-18). A club's class judged alongside a breed class is a class of its own, with its own entries, fee and placings (2026-11-16).
@@ -26,10 +28,11 @@
 | 6 | What becomes of [Rider Card Rules](show-rules.md)? | Keep them as an organizer's own rules, and finish them with APHA's | AQHA has no rule that a card's holders cannot enter a class. APHA does (AM-300.C) |
 | 7 | Which plans have it? | Every plan, as Show Rules is now | An organization on Basic runs AQHA shows too. The yearly upkeep would be the reason to make it Pro |
 | 8 | Do the Terms need 30 days' notice? | Give it. The rules then go live no sooner than 30 days after the email | Section 4 says GaitDesk applies no association's rule book, and section 12 promises organizations notice of a change that materially affects them |
+| 9 | What does a new show start with, where the organization puts on two associations' shows? | Its own names, and those from the lists of the associations the show runs under or is sanctioned by | Every new show starts with all of the organization's divisions, events and classes, so an APHA show would start with AQHA's as well. Each name and class already keeps whose list it came from |
 
 ## What this changes from the December 14 decision
 
-- **Still true: no rule applies until an organizer ticks it.** No points chart, penalty label or year-end award goes in under an association's name. Judging, results and filing stay with the show office and the association.
+- **Still true: no rule applies until an organizer ticks it.** No penalty label or year-end award goes in under an association's name. A points chart is to (the owner, 2026-12-28). Judging, results and filing stay with the show office and the association.
 - **No longer true: that no rule goes in under an association's name.** Rules taken from a rule book are offered by name, with the book's own numbers.
 - **These say otherwise today, and change in the release that brings the rules, not before:** `Claude.md` (what the app does, what it does not, and two of the rules that apply everywhere), `README.md`, `docs/architecture.md`, the openings of [show-rules.md](show-rules.md) and [associations.md](associations.md), section 4 of the Terms (`frontend/lib/legal/terms.ts` and its Claude Doc), and the FAQ's *Which associations does GaitDesk work with?* and *Does GaitDesk enforce association rules?*
 
@@ -146,7 +149,8 @@ Counted at the same show ([question 2](#to-confirm-before-building)) unless the 
 ## On Show Rules
 
 - **A fourth tab, *Association Rules*,** on the organization's page and on each show's step.
-- **The organizer picks an association at the top and sees its rules**, grouped as above. Each is a tick with the rule in a sentence, AQHA's number, and whether it stops an entry or points it out. *Turn on all* sits over the whole list and over each group.
+- **The organization's page has the rules of the associations it checked on My Organizations** (`company_associations.associations_of`), and no others. With none checked it asks the question, as its Divisions & Events page does.
+- **With more than one, the organizer picks an association at the top and sees its rules**, grouped as above. Each is a tick with the rule in a sentence, AQHA's number, and whether it stops an entry or points it out. *Turn on all* sits over the whole list and over each group.
 - **A show's step lists the rules of the associations it runs under**, and no others. Until APHA's are written, it says: *GaitDesk has no APHA rules yet. APHA classes follow only your own rules.*
 - **The tab names the book its rules come from**: *From AQHA's 2027 handbook, checked January 2027.*
 - **Ticks are copied to a show when it is made**, for the associations it runs under. One added later brings its ticks, and one taken off takes them with it. Changing the organization's ticks changes no show that exists.

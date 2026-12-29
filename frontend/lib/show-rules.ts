@@ -22,7 +22,8 @@
  *   whether ties must be broken.
  */
 import type { BackNumberPer } from '@/lib/back-numbers';
-import type { CompanyClass, NoClass } from '@/lib/company-classes';
+import type { CompanyAssociation } from '@/lib/company-associations';
+import type { CompanyClass } from '@/lib/company-classes';
 import type { ClassConflict, RuleMode, RuleName } from '@/lib/horse-rider-rules';
 
 /** What every rule reads when it is not set. */
@@ -178,6 +179,10 @@ export type CompanyLimit = {
 /** An organization's Show Rules and its two lists (`GET /my-company/{id}/show-rules`),
  *  all at once — what every save of a tab or a list answers with too. */
 export type CompanyShowRules = {
+  /** Whose shows it puts on, breed associations first (migration 251): whose
+   *  names and classes it is offered. Optional so an absent field reads as none
+   *  under a frontend deployed ahead of the backend that sends it. */
+  associations?: CompanyAssociation[];
   divisions: CompanyDivision[];
   disciplines: CompanyEvent[];
   /** Its standard classes (migration 248), in the order a new show runs them. */
@@ -207,14 +212,6 @@ export type CompanyShowRules = {
   judging: Judging;
   updated_at: string | null;
   updated_by_name: string | null;
-  /** How many classes *Create missing classes* would create, for the divisions
-   *  and events that have none together. */
-  missing_classes: number;
-  /** The divisions and events that get none: APHA has no class for the two. */
-  no_class: NoClass[];
-  /** A save had more classes to create than the class list can hold, and
-   *  created none. */
-  no_room_for_classes?: boolean;
 };
 
 /** The Show Rules tabs, in order, as `?tab=` names them: the organization's page

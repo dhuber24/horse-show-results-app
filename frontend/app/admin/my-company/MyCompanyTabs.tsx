@@ -2,6 +2,8 @@
 
 import { useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
+import { useStepAutosaveFlush } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
+import type { AssociationOption } from '@/components/AssociationSelect';
 import type { GaitDeskInvoice, SettleUp } from '@/lib/payments';
 import type { PlanInfo } from '@/lib/show-companies';
 import type { OnlinePayments } from './CompanyBilling';
@@ -86,6 +88,7 @@ function TabButton({
 export default function MyCompanyTabs({
   initialCompanies,
   extras,
+  associations,
   plans,
   canBuyOnline,
   initialTab,
@@ -96,6 +99,9 @@ export default function MyCompanyTabs({
 }: {
   initialCompanies: MyCompany[];
   extras: Record<string, CompanyExtras>;
+  /** The breed associations and clubs an organization may put on shows for; null
+   *  where they could not be loaded. */
+  associations: AssociationOption[] | null;
   plans: PlanInfo[];
   canBuyOnline: boolean;
   initialTab: MyCompanyTab;
@@ -105,6 +111,7 @@ export default function MyCompanyTabs({
   openInvoiceId: string | null;
 }) {
   const router = useRouter();
+  const flush = useStepAutosaveFlush();
   const [companies, setCompanies] = useState<MyCompany[]>(initialCompanies);
   const [selectedId, setSelectedId] = useState<string | null>(initialCompanyId ?? initialCompanies[0]?.id ?? null);
   const [tab, setTab] = useState<MyCompanyTab>(initialTab);
@@ -131,21 +138,27 @@ export default function MyCompanyTabs({
     if (companies.length > 1) params.set('company', nextCompany);
     window.history.replaceState(null, '', `?${params.toString()}`);
   };
-  const pickTab = (next: MyCompanyTab) => {
-    setTab(next);
-    remember(next, company.id);
-  };
-  const pickCompany = (id: string) => {
-    setSelectedId(id);
-    remember(tab, id);
+  /** Another tab, or another organization. Unsaved details are asked about first. */
+  const pick = async (nextTab: MyCompanyTab, nextCompany: string) => {
+    if (nextTab === tab && nextCompany === company.id) return;
+    try {
+      await flush();
+    } catch {
+      return; // Stayed.
+    }
+    setTab(nextTab);
+    setSelectedId(nextCompany);
+    remember(nextTab, nextCompany);
   };
 
   const onChange = (next: MyCompany) => setCompanies((list) => list.map((c) => (c.id === next.id ? next : c)));
   // A new plan changes more than the company: whether Payment Settings may set
   // up Stripe (`plan_allows`) and the plans on offer are read by the page, so
   // read them again. Without this, moving to Pro left Payment Settings saying
-  // online payments need Pro until the page was reloaded.
-  const onPlanChange = (next: MyCompany) => {
+  // online payments need Pro until the page was reloaded. So do its details:
+  // what shows it puts on decides what its Divisions & Events page offers, and
+  // the browser's Back showed that page as it was before the answer.
+  const onChangeAndReread = (next: MyCompany) => {
     onChange(next);
     router.refresh();
   };
@@ -181,7 +194,15 @@ export default function MyCompanyTabs({
 
   let panel: ReactNode;
   if (tab === 'details') {
-    panel = <DetailsTab key={company.id} company={company} onChange={onChange} onDeleted={onDeleted} />;
+    panel = (
+      <DetailsTab
+        key={company.id}
+        company={company}
+        associations={associations}
+        onChange={onChangeAndReread}
+        onDeleted={onDeleted}
+      />
+    );
   } else if (tab === 'staff') {
     panel = <StaffTab key={company.id} company={company} onChange={onChange} onRemoved={onRemoved} />;
   } else if (tab === 'settings') {
@@ -206,7 +227,7 @@ export default function MyCompanyTabs({
         online={extra.online}
         settleUp={extra.settleUp}
         openInvoiceId={openInvoiceId}
-        onChange={onPlanChange}
+        onChange={onChangeAndReread}
       />
     );
   }
@@ -218,7 +239,7 @@ export default function MyCompanyTabs({
           <button
             key={c.id}
             type="button"
-            onClick={() => pickCompany(c.id)}
+            onClick={() => void pick(tab, c.id)}
             aria-pressed={c.id === company.id}
             className="text-sm px-3 py-1 rounded-full border"
             style={
@@ -241,7 +262,7 @@ export default function MyCompanyTabs({
             controls={`my-company-panel-${t.key}`}
             label={t.label}
             active={tab === t.key}
-            onClick={() => pickTab(t.key)}
+            onClick={() => void pick(t.key, company.id)}
             badge={t.badge}
             alert={t.alert}
           />

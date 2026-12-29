@@ -21,6 +21,7 @@ const DEFAULTS: ShowDefaults = {
   requires_membership_card_check: true,
   requires_horse_age_check: true,
   requires_registration_papers_check: true,
+  requires_class_eligibility_check: false,
   shavings_ban_outside: false,
   stall_per_horse_required: false,
   stall_inspection_required: false,
@@ -118,6 +119,17 @@ describe('Exhibitor Registration Settings', () => {
     expect(puts).toEqual([{ url: '/api/my-company/co-1/settings', body: { self_cancel_days_before: 10 } }]);
     expect(screen.getByRole('status').textContent).toMatch(/every show you run/);
     expect(screen.getByRole('status').textContent).not.toMatch(/next new show/);
+  });
+
+  it('checks class eligibility at the desk only once the office asks for it', async () => {
+    draw();
+    const desk = screen.getByRole('group', { name: 'Checked at the registration desk' });
+    const option = within(desk).getByRole('checkbox', { name: /Horse and Exhibitor Class Eligibility/ });
+    expect((option as HTMLInputElement).checked).toBe(false);
+    await userEvent.click(option);
+    await save();
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].body).toMatchObject({ requires_class_eligibility_check: true, requires_horse_age_check: true });
   });
 
   it('leaves the cut-off alone when only a default changed', async () => {

@@ -3,13 +3,17 @@
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import Dialog from "@/components/Dialog";
 import { errorMessage } from "@/lib/api-error";
+import type { MyFeatures } from "@/lib/show-companies";
+import { keepInAddress, type ShowOrganization } from "@/lib/show-organizations";
 import {
   MAX_SUPPORTING_DOCUMENTS,
   readFilesLabel,
   uploadSetProblem,
   type ShowBillImport,
 } from "@/lib/showbill-import";
+import { OrganizationBlocked, OrganizationQuestion } from "../ShowOrganization";
 import CancelUploadButton from "./CancelUploadButton";
 
 // What the backend's magic-byte check accepts (`show_documents._detect_mime`).
@@ -46,9 +50,18 @@ const STATUS_LABEL: Record<ShowBillImport["status"], string> = {
 export default function UploadClient({
   recent: initialRecent,
   canUpload,
+  organizations,
+  initialCompanyId,
+  mine,
 }: {
   recent: ShowBillImport[];
   canUpload: boolean;
+  /** Every organization the show could be for; empty when they could not be
+   * read, and the upload then goes without one. */
+  organizations: ShowOrganization[];
+  /** '' asks. */
+  initialCompanyId: string;
+  mine: MyFeatures;
 }) {
   const router = useRouter();
   // Local so a cancelled upload leaves the list at once.
@@ -60,6 +73,14 @@ export default function UploadClient({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
+  // The warning before an upload: is it on screen?
+  const [warning, setWarning] = useState(false);
+  const [companyId, setCompanyId] = useState(initialCompanyId);
+  const organization = organizations.find((o) => o.id === companyId);
+  // The upload waits for the answer, and for an organization that can set up a
+  // show: a bill read for one that can't would have nowhere to go.
+  const waits =
+    organizations.length > 0 && (!organization || !!organization.blocked_by);
   const input = useRef<HTMLInputElement>(null);
   const supportingInput = useRef<HTMLInputElement>(null);
 
@@ -110,12 +131,19 @@ export default function UploadClient({
     if (input.current) input.current.value = "";
   }
 
+  function pickCompany(id: string) {
+    setCompanyId(id);
+    keepInAddress(id);
+  }
+
   async function upload() {
     if (!file) return;
+    setWarning(false);
     setBusy(true);
     setError(null);
     const form = new FormData();
     form.append("file", file);
+    if (organization) form.append("company_id", organization.id);
     for (const extra of supporting) form.append("supporting", extra);
     try {
       const res = await fetch("/api/show-bill-imports", {
@@ -138,6 +166,16 @@ export default function UploadClient({
   return (
     <div className="space-y-6">
       {canUpload && (
+        <OrganizationQuestion
+          organizations={organizations}
+          value={companyId}
+          onChange={pickCompany}
+        />
+      )}
+      {canUpload && organization?.blocked_by && (
+        <OrganizationBlocked organization={organization} mine={mine} />
+      )}
+      {canUpload && !waits && (
         <section
           className="p-4 rounded-lg border space-y-3"
           style={{
@@ -256,7 +294,7 @@ export default function UploadClient({
             </p>
             <button
               type="button"
-              onClick={upload}
+              onClick={() => setWarning(true)}
               disabled={!file || busy}
               title={!file ? "Choose the show bill file first" : busy ? "Uploading…" : undefined}
               className="text-sm rounded px-4 py-2 disabled:opacity-50"
@@ -272,6 +310,12 @@ export default function UploadClient({
                   : "Read this show bill"}
             </button>
           </div>
+          {warning && (
+            <OverrideWarning
+              onProceed={upload}
+              onCancel={() => setWarning(false)}
+            />
+          )}
         </section>
       )}
 
@@ -348,6 +392,57 @@ export default function UploadClient({
         </section>
       )}
     </div>
+  );
+}
+
+/**
+ * Asked before the bill is sent (the owner's request and words, 2026-12-28):
+ * what a bill says is used in place of what its organization's shows start
+ * with. Nothing is uploaded until *Proceed*.
+ */
+function OverrideWarning({
+  onProceed,
+  onCancel,
+}: {
+  onProceed: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Dialog labelledBy="override-warning" onCancel={onCancel}>
+      <p
+        id="override-warning"
+        className="text-base"
+        style={{ color: "var(--foreground)" }}
+      >
+        Uploading a show bill will override your organization&apos;s global
+        settings for this show.
+      </p>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="text-sm rounded px-4 py-2 border"
+          style={{
+            borderColor: "var(--border)",
+            color: "var(--text-deep)",
+            backgroundColor: "var(--surface)",
+          }}
+        >
+          Cancel
+        </button>
+        <button
+          type="button"
+          onClick={onProceed}
+          className="text-sm font-semibold rounded px-4 py-2"
+          style={{
+            backgroundColor: "var(--accent)",
+            color: "var(--accent-foreground)",
+          }}
+        >
+          Proceed
+        </button>
+      </div>
+    </Dialog>
   );
 }
 

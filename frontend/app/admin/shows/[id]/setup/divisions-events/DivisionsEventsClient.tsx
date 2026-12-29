@@ -5,13 +5,15 @@ import { useRouter } from 'next/navigation';
 import { useRegisterStepAutosave } from '../_lib/StepAutosave';
 import FoldingSection from '@/components/FoldingSection';
 import AssociationNamesPicker from '@/components/show-rules/AssociationNamesPicker';
+import ExportButton from '@/components/show-rules/ExportButton';
 import ListCsvUpload from '@/components/show-rules/ListCsvUpload';
-import { AddChip, SavedNote, type RulesOwner } from '@/components/show-rules/parts';
+import { AddChip, type RulesOwner } from '@/components/show-rules/parts';
 import { useAddQueue } from '@/components/show-rules/useAddQueue';
+import { useRowTicks } from '@/components/show-rules/useRowTicks';
 import { listSummary } from '@/lib/fold-summary';
 import { errorMessage } from '@/lib/api-error';
 import { UNASSIGNED_LABEL, chosenAxisRows } from '@/lib/class-order';
-import type { SaveNote } from '@/lib/company-classes';
+import { listsOf } from '@/lib/company-associations';
 import { divisionKey, divisionLabel } from '@/lib/division-label';
 import type { ListCsvRow } from '@/lib/list-csv';
 
@@ -61,10 +63,10 @@ import type { ListCsvRow } from '@/lib/list-csv';
  * or the organization's two lists saved whole. Removing one of an organization's
  * rows takes the rules set for it too, and the classes in it on its Classes tab,
  * asked about first as a show's are. A store that can add rows with their ages
- * (`addRows`) also takes a CSV file per list (`ListCsvUpload`), and with
- * `association` offers that association's own names (`AssociationNamesPicker`,
- * 2026-12-27): the organization's does both. Adding to an organization's list
- * creates the classes that go with it, which `note` says.
+ * (`addRows`) also takes a CSV file per list (`ListCsvUpload`), and offers the
+ * own names of each of its `associations` (`AssociationNamesPicker`,
+ * 2026-12-27): the organization's does both. With `exportFor` its rows can be
+ * ticked and saved as an Excel file (`ExportButton`, 2026-12-28).
  */
 
 export type DivisionRow = {
@@ -213,7 +215,7 @@ const COPY: Record<
     blurb:
       'Who a class is for — Open, Amateur, Youth 14-18, Walk-Trot, Lead Line. Each is a row of the Class Builder’s grid.',
     companyBlurb:
-      'Who your classes are for — Open, Amateur, Youth 14-18, Walk-Trot. Adding one also creates its classes for your events, on the Classes tab. Every new show starts with these, and the rules you set per division point at them.',
+      'Who your classes are for — Open, Amateur, Youth 14-18, Walk-Trot. A class added on the Classes tab adds its division here. Every new show starts with these, and the rules you set per division point at them.',
     placeholder: 'e.g. Jr. 13 & Under',
     libraryHeading: 'Select from your organization’s divisions',
   },
@@ -225,7 +227,7 @@ const COPY: Record<
     blurb:
       'What is shown — Halter, Showmanship, Western Pleasure, Trail, Barrel Racing. Each is a column of the Class Builder’s grid.',
     companyBlurb:
-      'What your shows run — Halter, Showmanship, Western Pleasure, Trail. Adding one also creates its classes for your divisions, on the Classes tab. Every new show starts with these, and the rules you set per event point at them.',
+      'What your shows run — Halter, Showmanship, Western Pleasure, Trail. A class added on the Classes tab adds its event here. Every new show starts with these, and the rules you set per event point at them.',
     placeholder: 'e.g. Keyhole Race',
     libraryHeading: 'Select from your organization’s events',
   },
@@ -290,6 +292,10 @@ const sameAges = (a: Ages | undefined, b: Ages | undefined) =>
   (a ?? EMPTY_AGES).min === (b ?? EMPTY_AGES).min && (a ?? EMPTY_AGES).max === (b ?? EMPTY_AGES).max;
 
 const classesText = (n: number) => `${n} class${n === 1 ? '' : 'es'}`;
+const countOf = (axis: Axis) => (n: number) => `${n} ${n === 1 ? COPY[axis].singular : COPY[axis].plural}`;
+
+/** What is typed in an age box, for the exported file. */
+const typedAge = (value = '') => (value.trim() === '' ? null : Number(value));
 
 /** A show's Divisions & Events step. */
 export default function DivisionsEventsClient({
@@ -331,8 +337,8 @@ export function ListsEditor({
   offeredDivisions = [],
   offeredEvents = [],
   startOpen = false,
-  association,
-  note,
+  associations = [],
+  exportFor,
   only,
 }: {
   owner: RulesOwner;
@@ -345,10 +351,11 @@ export function ListsEditor({
   /** Both lists open at first: a page of their own. A setup step starts
    *  them folded. */
   startOpen?: boolean;
-  /** An association whose own names are offered, by code; needs `addRows`. */
-  association?: string;
-  /** What the last save did besides, said beside the panel it was made in. */
-  note?: SaveNote | null;
+  /** The associations whose own names are offered, by code; needs `addRows`. */
+  associations?: string[];
+  /** An organization whose lists can be ticked and exported, by the name its file
+   *  goes under. Left out on a show's step, which has no boxes to tick. */
+  exportFor?: string;
   /** One list alone, for a page that tabs between them; left out, both. The
    *  editor stays mounted across tabs, so what is typed in one survives. */
   only?: Axis;
@@ -361,6 +368,8 @@ export function ListsEditor({
   const eventsRef = useRef(events);
   eventsRef.current = events;
   const rowsOf = (axis: Axis): Row[] => (axis === 'division' ? divisionsRef.current : eventsRef.current);
+  const divisionTicks = useRowTicks(divisions);
+  const eventTicks = useRowTicks(events);
   const [errors, setErrors] = useState<Record<Axis, string | null>>({
     division: null,
     event: null,
@@ -771,8 +780,7 @@ export function ListsEditor({
           onToggle={() => setDivisionsOpen((prev) => !prev)}
           library={offeredDivisions}
           upload={uploadTo('division')}
-          association={association}
-          note={note}
+          associations={associations}
           pending={divisionQueue.pending}
           onAdd={divisionQueue.enqueue}
           error={errors.division}
@@ -788,10 +796,34 @@ export function ListsEditor({
                 Requirements. Typed ages also print beside the name — &ldquo;Jr. (11-13)&rdquo; — wherever the division
                 shows on its own, and on the show bill.
               </p>
+              {exportFor && (
+                // Headed as the upload's template is: saved as CSV, the file goes back in.
+                <ExportButton
+                  organization={exportFor}
+                  list={COPY.division.title}
+                  count={countOf('division')}
+                  columns={[
+                    ['Division', (d) => d.name],
+                    ['Rider Age From', (d) => typedAge(ages[d.id]?.min)],
+                    ['Rider Age To', (d) => typedAge(ages[d.id]?.max)],
+                  ]}
+                  rows={divisionTicks.picked}
+                />
+              )}
               <div className="relative overflow-x-auto">
                 <table className="text-sm w-full">
                   <thead>
                     <tr className="text-xs text-left" style={{ color: COLORS.muted }}>
+                      {exportFor && (
+                        <th className="pr-2 pb-1 w-6">
+                          <input
+                            type="checkbox"
+                            checked={divisionTicks.all}
+                            onChange={divisionTicks.toggleAll}
+                            aria-label="Select every division"
+                          />
+                        </th>
+                      )}
                       <th className="pr-4 pb-1 font-normal">Division</th>
                       <th className="pr-2 pb-1 font-normal whitespace-nowrap">Rider Age from:</th>
                       <th className="pr-4 pb-1 font-normal whitespace-nowrap">Rider Age to:</th>
@@ -810,6 +842,16 @@ export function ListsEditor({
                       const label = valid ? divisionLabel(d.name, min, max) : d.name;
                       return (
                         <tr key={d.id} className="border-t align-top" style={{ borderColor: COLORS.soft }}>
+                          {exportFor && (
+                            <td className="pr-2 py-1.5">
+                              <input
+                                type="checkbox"
+                                checked={divisionTicks.has(d.id)}
+                                onChange={() => divisionTicks.toggle(d.id)}
+                                aria-label={`Select ${d.name}`}
+                              />
+                            </td>
+                          )}
                           <td className="pr-4 py-1.5">{nameCell('division', d, label)}</td>
                           <td className="pr-2 py-1.5">
                             <input
@@ -885,28 +927,60 @@ export function ListsEditor({
           defaultOpen={startOpen}
           library={offeredEvents}
           upload={uploadTo('event')}
-          association={association}
-          note={note}
+          associations={associations}
           pending={eventQueue.pending}
           onAdd={eventQueue.enqueue}
           error={errors.event}
           setError={(m) => setError('event', m)}
         >
           {events.length > 0 && (
-            // `data-rows`: lit under the pointer on the desktop layout, like the
-            // Divisions table above it (see `globals.css`).
-            <ul data-rows>
-              {events.map((e) => (
-                <li
-                  key={e.id}
-                  className="flex items-start justify-between gap-3 py-1.5 border-t text-sm"
-                  style={{ borderColor: COLORS.soft }}
-                >
-                  <div className="min-w-0">{nameCell('event', e)}</div>
-                  {actions('event', e)}
-                </li>
-              ))}
-            </ul>
+            <>
+              {exportFor && (
+                <ExportButton
+                  organization={exportFor}
+                  list={COPY.event.title}
+                  count={countOf('event')}
+                  columns={[['Event', (e) => e.name]]}
+                  rows={eventTicks.picked}
+                />
+              )}
+              <div>
+                {exportFor && (
+                  <div className="flex items-center gap-3 pb-1 text-xs" style={{ color: COLORS.muted }}>
+                    <input
+                      type="checkbox"
+                      checked={eventTicks.all}
+                      onChange={eventTicks.toggleAll}
+                      aria-label="Select every event"
+                    />
+                    Event
+                  </div>
+                )}
+                {/* `data-rows`: lit under the pointer on the desktop layout, like
+                    the Divisions table above it (see `globals.css`). */}
+                <ul data-rows>
+                  {events.map((e) => (
+                    <li
+                      key={e.id}
+                      className="flex items-start gap-3 py-1.5 border-t text-sm"
+                      style={{ borderColor: COLORS.soft }}
+                    >
+                      {exportFor && (
+                        <input
+                          type="checkbox"
+                          checked={eventTicks.has(e.id)}
+                          onChange={() => eventTicks.toggle(e.id)}
+                          aria-label={`Select ${e.name}`}
+                          className="mt-1"
+                        />
+                      )}
+                      <div className="min-w-0 grow">{nameCell('event', e)}</div>
+                      {actions('event', e)}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </>
           )}
         </AxisCard>
       )}
@@ -930,8 +1004,7 @@ function AxisCard({
   defaultOpen,
   library,
   upload,
-  association,
-  note,
+  associations,
   pending,
   onAdd,
   error,
@@ -951,9 +1024,8 @@ function AxisCard({
   library: string[];
   /** Adds rows read off a CSV file; left out, no upload is offered. */
   upload?: (rows: ListCsvRow[]) => Promise<void>;
-  /** An association whose names are offered above the *Add* panel. */
-  association?: string;
-  note?: SaveNote | null;
+  /** The associations whose names are offered above the *Add* panel, by code. */
+  associations: string[];
   pending: string[];
   onAdd: (name: string) => void;
   error: string | null;
@@ -962,18 +1034,11 @@ function AxisCard({
 }) {
   const copy = COPY[axis];
   const [draft, setDraft] = useState('');
-  // Open on an empty list, where adding is the only thing to do; folded on
-  // one that has rows. After that it stays as it was left.
-  const [open, setOpen] = useState(() => rows.length === 0);
+  // Folded until it is opened, on an empty list too (the owner, 2026-12-28).
+  const [open, setOpen] = useState(false);
   const have = new Set(rows.map((r) => keyFor(axis, r.name)));
   const queued = new Set(pending.map((n) => keyFor(axis, n)));
   const offered = library.filter((name) => !have.has(keyFor(axis, name)));
-  // The association's list is long, so what adding from it did is said in it.
-  const [noteInPicker, setNoteInPicker] = useState(false);
-  const addRows = (inPicker: boolean) => async (added: ListCsvRow[]) => {
-    setNoteInPicker(inPicker);
-    await upload?.(added);
-  };
 
   function addTyped() {
     const typed = tidy(draft);
@@ -989,13 +1054,23 @@ function AxisCard({
       return;
     }
     setError(null);
-    setNoteInPicker(false);
     // A name the organization's list carries is added in the list's spelling.
     onAdd(library.find((name) => keyFor(axis, name) === key) ?? typed);
     setDraft('');
   }
 
   const panelId = `${axis}-add-panel`;
+  const panelTitle = `Add ${copy.plural}`;
+  const runs = owner === 'show' ? 'this show runs' : 'your shows run';
+  // What an empty list says to do. The panel is folded, so it is named.
+  const howToAdd =
+    library.length > 0
+      ? `open ${panelTitle} above to pick the ones ${runs} from your organization’s list, or to type your own.`
+      : !upload
+        ? `open ${panelTitle} above to type the ones ${runs}.`
+        : associations.length > 0
+          ? `pick the ones ${runs} from ${listsOf(associations)} above, or open ${panelTitle} to type your own or upload a CSV file.`
+          : `open ${panelTitle} above to type the ones ${runs}, or to upload them from a CSV file.`;
   // Shown folded or not: a refusal from leaving the step names a problem in
   // here, and a folded section must still say so.
   const errorLine = error && (
@@ -1015,15 +1090,16 @@ function AxisCard({
       defaultOpen={defaultOpen}
     >
       <div className="space-y-3">
-        {association && upload && (
-          <AssociationNamesPicker
-            association={association}
-            axis={axis}
-            names={rows.map((r) => r.name)}
-            note={noteInPicker ? note : null}
-            onAdd={addRows(true)}
-          />
-        )}
+        {upload &&
+          associations.map((association) => (
+            <AssociationNamesPicker
+              key={association}
+              association={association}
+              axis={axis}
+              names={rows.map((r) => r.name)}
+              onAdd={upload}
+            />
+          ))}
         <div className="rounded border" style={{ borderColor: COLORS.border, backgroundColor: COLORS.soft }}>
           <button
             type="button"
@@ -1036,7 +1112,7 @@ function AxisCard({
             <span aria-hidden="true" className="inline-block w-3">
               {open ? '▾' : '▸'}
             </span>
-            Add {copy.plural}
+            {panelTitle}
             {!open && pending.length > 0 && (
               <span className="text-xs font-normal" style={{ color: COLORS.muted }}>
                 — adding {pending.length}…
@@ -1113,24 +1189,16 @@ function AxisCard({
                 </button>
               </form>
 
-              {upload && <ListCsvUpload axis={axis} names={rows.map((r) => r.name)} onAdd={addRows(false)} />}
+              {upload && <ListCsvUpload axis={axis} names={rows.map((r) => r.name)} onAdd={upload} />}
             </div>
           )}
         </div>
 
         {errorLine}
-        {!noteInPicker && !error && <SavedNote note={note} />}
 
         {rows.length === 0 ? (
           <p className="text-sm" style={{ color: COLORS.muted }}>
-            No {copy.plural} yet —{' '}
-            {library.length > 0
-              ? `pick the ones ${owner === 'show' ? 'this show runs' : 'your shows run'} from your organization’s list above, or type your own.`
-              : upload
-                ? association
-                  ? `pick the ones your shows run from ${association}’s list above, type your own, or upload them from a CSV file.`
-                  : `type the ones ${owner === 'show' ? 'this show runs' : 'your shows run'} above, or upload them from a CSV file.`
-                : `type the ones ${owner === 'show' ? 'this show runs' : 'your shows run'} above.`}
+            No {copy.plural} yet — {howToAdd}
           </p>
         ) : (
           children

@@ -61,6 +61,26 @@ export interface HorseHealthCheck {
   inspection?: HealthInspection;
 }
 
+/** A class on an eligibility check: `added` since it was last signed off. */
+export interface EligibilityClass {
+  class_id: string;
+  class_number: string;
+  class_name: string;
+  added: boolean;
+}
+
+/** Whether the office has confirmed that this exhibitor and this horse are
+ *  eligible for the classes they entered together (migration 252). `stale` is a
+ *  class entered since. */
+export interface ClassEligibility {
+  status: 'unverified' | 'verified' | 'stale';
+  classes: EligibilityClass[];
+  verification_id: string | null;
+  verified_by_name: string | null;
+  verified_at: string | null;
+  note: string | null;
+}
+
 export interface DeskHorse {
   horse_id: string;
   horse_name: string;
@@ -77,6 +97,8 @@ export interface DeskHorse {
   age_check: VerificationCheck | null;
   registrations: VerificationCheck[];
   health?: HorseHealthCheck[];
+  /** Null where the show does not check it, and with every class scratched. */
+  class_eligibility?: ClassEligibility | null;
 }
 
 /** One waiver and whether this exhibitor has signed it. Not a

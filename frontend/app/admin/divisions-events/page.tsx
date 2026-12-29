@@ -2,6 +2,7 @@ import Link from 'next/link';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import OrganizationPicker from '../_lib/OrganizationPicker';
 import { loadOrganizationRules } from '../_lib/organizationRules';
+import { SHOWS_QUESTION, showsLine } from '@/lib/company-associations';
 import { LIST_TABS, pickTab } from '@/lib/show-rules';
 import CompanyListsClient from './CompanyListsClient';
 
@@ -12,14 +13,17 @@ const PATH = '/admin/divisions-events';
  * its own in the staff sidebar beneath Venues (2026-12-15).
  *
  * The divisions and events the organization's shows run, typed in or uploaded
- * from a CSV file per list, or added from APHA's own list. Every new show
- * starts with these (`company_show_rules.copy_lists_to_new_show`), and the
+ * from a CSV file per list, or added from an association's own list. Every new
+ * show starts with these (`company_show_rules.copy_lists_to_new_show`), and the
  * organization's per-division and per-event rules on Show Rules point at them.
  *
  * Its third tab, *Classes* (migration 248), is the classes standard at every
- * show. The three follow each other: a division or an event added creates its
- * classes, APHA's with their codes, and a class added brings its division and
- * event.
+ * show, an association's with their codes. A class added brings its division and
+ * event; adding one of those creates no class.
+ *
+ * **Whose names and classes it offers is asked on My Organizations** (migration
+ * 251): only those of the associations whose shows the organization puts on. The
+ * page says which, and asks for an answer where there is none.
  *
  * `?company=` picks the organization for somebody in several; `?tab=` the list
  * on screen, `divisions`, `events` or `classes`.
@@ -41,8 +45,8 @@ export default async function DivisionsEventsPage({
         </h1>
         {company && (
           <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-            The divisions, events and classes your shows run. Pick them from APHA&rsquo;s list or add your own. Every
-            new show starts with these, and the rules you set per division and per event on{' '}
+            The divisions, events and classes your shows run. Every new show starts with these, and the rules you set
+            per division and per event on{' '}
             <Link
               href={`/admin/show-rules?company=${company.id}`}
               className="underline"
@@ -67,12 +71,16 @@ export default async function DivisionsEventsPage({
         <>
           <OrganizationPicker path={PATH} companies={companies} currentId={company.id} />
           {rules ? (
-            <CompanyListsClient
-              key={company.id}
-              companyId={company.id}
-              initial={rules}
-              initialTab={pickTab(LIST_TABS, tab)}
-            />
+            <>
+              {rules.associations && <ShowsPutOn companyId={company.id} said={showsLine(rules.associations)} />}
+              <CompanyListsClient
+                key={company.id}
+                companyId={company.id}
+                companyName={company.name}
+                initial={rules}
+                initialTab={pickTab(LIST_TABS, tab)}
+              />
+            </>
           ) : (
             <p
               className="text-sm rounded border p-3"
@@ -89,5 +97,35 @@ export default async function DivisionsEventsPage({
         </>
       )}
     </main>
+  );
+}
+
+/** What shows the organization puts on, or the question where nobody has answered it. */
+function ShowsPutOn({ companyId, said }: { companyId: string; said: string | null }) {
+  return (
+    <div
+      className="text-sm rounded border p-3"
+      style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)', color: 'var(--text-deep)' }}
+    >
+      {said ? (
+        <p>{said}</p>
+      ) : (
+        <>
+          <p className="font-medium" style={{ color: 'var(--foreground)' }}>
+            {SHOWS_QUESTION}
+          </p>
+          <p>
+            <Link
+              href={`/admin/my-company?tab=details&company=${companyId}`}
+              className="underline"
+              style={{ color: 'var(--accent)' }}
+            >
+              Answer on My Organizations
+            </Link>
+            , and you can pick from their divisions, events and classes here. Until then, add your own.
+          </p>
+        </>
+      )}
+    </div>
   );
 }

@@ -9,8 +9,8 @@ import {
 } from '@/app/admin/shows/[id]/setup/divisions-events/DivisionsEventsClient';
 import RulesTabs from '@/components/show-rules/RulesTabs';
 import { errorMessage } from '@/lib/api-error';
-import { OFFERED_ASSOCIATION } from '@/lib/association-names';
-import { alsoDone, type ClassItem, type SaveNote, type Saved } from '@/lib/company-classes';
+import { offeredAssociations } from '@/lib/company-associations';
+import { alsoDone, type ClassItem } from '@/lib/company-classes';
 import { LIST_TABS, LIST_TAB_LABELS, type CompanyShowRules, type ListTab } from '@/lib/show-rules';
 import CompanyClassesEditor, { type SaveClasses } from './CompanyClassesEditor';
 
@@ -26,23 +26,17 @@ type ListsBody = {
   disciplines: { id?: string; name: string; default_score_type?: string; association?: string }[];
 };
 
-type SaveBody = ListsBody | { classes: ClassItem[]; create_missing?: boolean };
+type SaveBody = ListsBody | { classes: ClassItem[] };
+
+/** What one save sends whole (`PUT .../show-rules/{part}`): both lists, or the
+ *  class list. */
+type Part = 'lists' | 'classes';
 
 /** Makes one save of the page as it stands, and resolves to the page after it. */
-type SavePart = (
-  saved: Saved,
-  body: (page: CompanyShowRules) => SaveBody,
-  fallback: string,
-) => Promise<CompanyShowRules>;
+type SavePart = (part: Part, body: (page: CompanyShowRules) => SaveBody, fallback: string) => Promise<CompanyShowRules>;
 
-/** Saves both lists, or the class list, whole (`PUT .../show-rules/{part}`);
- *  resolves to the page as saved. */
-async function putPart(
-  companyId: string,
-  part: 'lists' | 'classes',
-  body: SaveBody,
-  fallback: string,
-): Promise<CompanyShowRules> {
+/** Sends one part, and resolves to the page as saved. */
+async function putPart(companyId: string, part: Part, body: SaveBody, fallback: string): Promise<CompanyShowRules> {
   let res: Response;
   try {
     res = await fetch(`/api/my-company/${companyId}/show-rules/${part}`, {
@@ -61,22 +55,22 @@ async function putPart(
 /**
  * Every save of the page, one at a time, each built from the page as the last
  * one left it. **The lists and the classes share the one line**: a save sends a
- * whole list, so two at once would each drop what the other added, and a
- * division's save creates classes that a class save after it has to keep.
- * `say` gets what each did besides, for the screen.
+ * whole list, so two at once would each drop what the other added, and a class's
+ * save adds a division that a save of the divisions after it has to keep.
+ * `say` gets what a class brought with it, for the screen.
  */
 export function companySaver(
   companyId: string,
   latest: { current: CompanyShowRules },
-  say: (note: SaveNote | null) => void,
+  say: (note: string | null) => void,
 ): SavePart {
   let line: Promise<unknown> = Promise.resolve();
-  return (saved, body, fallback) => {
+  return (part, body, fallback) => {
     const run = line.then(async () => {
       const before = latest.current;
       say(null);
-      latest.current = await putPart(companyId, saved === 'lists' ? 'lists' : 'classes', body(before), fallback);
-      say(alsoDone(saved, before, latest.current, OFFERED_ASSOCIATION));
+      latest.current = await putPart(companyId, part, body(before), fallback);
+      if (part === 'classes') say(alsoDone(before, latest.current));
       return latest.current;
     });
     line = run.catch(() => undefined);
@@ -205,15 +199,17 @@ export function companyListStore(latest: { current: CompanyShowRules }, save: Sa
 
 /**
  * An organization's own divisions and events (migration 225): typed in, or
- * uploaded from a CSV file per list, with a template for each, or added
- * from APHA's own list (*Add APHA divisions*, *Add APHA events*, 2026-12-27). Every
- * new show starts with these, and the organization's rules per division and per
- * event (Show Rules) point at them. The third tab, *Classes* (migration 248), is
- * the classes in them.
+ * uploaded from a CSV file per list, with a template for each, or added from the
+ * own lists of the associations whose shows it puts on (*Add APHA divisions*, *Add
+ * APHA events*, 2026-12-27; `lib/company-associations.ts`). Every new show starts
+ * with these, and the organization's rules per division and per event (Show Rules)
+ * point at them. The third tab, *Classes* (migration 248), is the classes in them.
  *
- * **The three follow each other** (the owner, 2026-12-27): a division or an event
- * added creates its classes, and a class added brings its division and event.
- * The save does it, and a line on the tab says what it did.
+ * **A class added brings its division and event, and a division or an event added
+ * creates no class** (the owner, 2026-12-28). The save does it, and a line on the
+ * *Classes* tab says what came with the class.
+ *
+ * Each list can be ticked and saved as an Excel file (`ExportButton`, 2026-12-28).
  *
  * One list at a time, on a tab of its own (2026-12-15, the owner's request).
  * Leaving a tab saves what was left typed on it — ages, or an open rename — as
@@ -221,10 +217,12 @@ export function companyListStore(latest: { current: CompanyShowRules }, save: Sa
  */
 export default function CompanyListsClient({
   companyId,
+  companyName,
   initial,
   initialTab = 'divisions',
 }: {
   companyId: string;
+  companyName: string;
   initial: CompanyShowRules;
   initialTab?: ListTab;
 }) {
@@ -232,15 +230,11 @@ export default function CompanyListsClient({
   // Each editor keeps its own rows, and starts from the page as last saved.
   const [start, setStart] = useState(initial);
   const [tab, setTab] = useState<ListTab>(initialTab);
-  const [note, setNote] = useState<SaveNote | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const { store, saveClasses } = useMemo(() => {
     const save = companySaver(companyId, latest, setNote);
-    const classes: SaveClasses = (change, createMissing = false) =>
-      save(
-        createMissing ? 'missing' : 'classes',
-        (page) => ({ classes: change(page.classes), create_missing: createMissing }),
-        'Could not save your classes.',
-      );
+    const classes: SaveClasses = (change) =>
+      save('classes', (page) => ({ classes: change(page.classes) }), 'Could not save your classes.');
     return { store: companyListStore(latest, save), saveClasses: classes };
   }, [companyId]);
   function pick(next: ListTab) {
@@ -260,7 +254,7 @@ export default function CompanyListsClient({
       {tab === 'classes' ? (
         <CompanyClassesEditor
           companyId={companyId}
-          association={OFFERED_ASSOCIATION}
+          companyName={companyName}
           initial={start}
           save={saveClasses}
           note={note}
@@ -272,8 +266,8 @@ export default function CompanyListsClient({
           initialDivisions={divisionRows(start)}
           initialEvents={eventRows(start)}
           startOpen
-          association={OFFERED_ASSOCIATION}
-          note={note}
+          associations={offeredAssociations(start).map((a) => a.code)}
+          exportFor={companyName}
           only={tab === 'divisions' ? 'division' : 'event'}
         />
       )}

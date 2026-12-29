@@ -11,6 +11,7 @@ import {
   type PointSystemOwner,
 } from '@/lib/high-point';
 import { ChartGridEditor, ChartPreview } from '@/components/PointChart';
+import { useRegisterUnsavedChanges } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
 
 const inputStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--background)' } as const;
 const labelStyle = { color: 'var(--text-deep)' } as const;
@@ -43,14 +44,15 @@ function draftFrom(system: PointSystem): Draft {
 /**
  * Points systems (migrations 147, 148): the charts that turn a posted placing
  * into high-point points, each kept by a show company for its own shows. A
- * manager or secretary is shown their company's alone, called **templates**,
- * and starts with none: GaitDesk ships no charts of its own (migration 224). A
- * GaitDesk admin sees every company's, and keeps a new one under the company
- * they choose. Each association scores its own way, usually scaled by
- * class size, so a chart is a grid — a row per class size the rules name, a
- * column per place. A flat scale is one row starting at 1. The largest row at
- * or below a class's size applies, which is how a printed chart's "11 or more
- * horses" row reads.
+ * manager or secretary is shown one company's alone, called **templates**, and
+ * starts with none: GaitDesk ships no charts of its own (migration 224).
+ * Somebody in several picks the company above the page, never in the form (the
+ * owner's request, 2026-12-28). A GaitDesk admin sees every company's, and
+ * keeps a new one under the company they choose. Each association scores its
+ * own way, usually scaled by class size, so a chart is a grid — a row per class
+ * size the rules name, a column per place. A flat scale is one row starting at
+ * 1. The largest row at or below a class's size applies, which is how a printed
+ * chart's "11 or more horses" row reads.
  *
  * The grid itself is `ChartGridEditor`, shared with a show's own chart on its
  * High Point page (migration 153), so the two cannot disagree about what a row
@@ -65,12 +67,11 @@ export default function PointSystemsManager({
   initialSystems: PointSystem[];
   /** For an admin's association tag; empty for anybody else, who has none. */
   associations: AssociationOption[];
-  /** The companies the caller may keep a system under, organizations first. */
+  /** The companies a system made here may be kept under: the one a manager's or
+   *  secretary's page is for, or every one for an admin, organizations first. */
   owners: PointSystemOwner[];
   isAdmin: boolean;
 }) {
-  // Somebody in one company is never asked which; an admin always is.
-  const choosesOwner = isAdmin || owners.length > 1;
   // An admin with several companies to pick from starts with none chosen, so
   // a chart is never filed under whichever happened to sort first.
   const defaultOwner = isAdmin && owners.length > 1 ? '' : (owners[0]?.id ?? '');
@@ -81,6 +82,10 @@ export default function PointSystemsManager({
   const [systems, setSystems] = useState<PointSystem[]>(initialSystems);
   const ordered = [...systems].sort((a, b) => a.name.localeCompare(b.name));
   const [draft, setDraft] = useState<Draft | null>(null);
+  // The draft as its form opened: a chart typed in is asked about before a link
+  // off the page loses it, another organization's among them.
+  const [opened, setOpened] = useState('');
+  useRegisterUnsavedChanges(() => draft !== null && JSON.stringify(draft) !== opened);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
@@ -88,6 +93,7 @@ export default function PointSystemsManager({
 
   const edit = (next: Draft | null) => {
     setDraft(next);
+    setOpened(JSON.stringify(next));
     setError(null);
   };
   const startNew = () =>
@@ -203,7 +209,7 @@ export default function PointSystemsManager({
             )}
           </div>
 
-          {choosesOwner && (
+          {isAdmin && (
             <label className="flex flex-col gap-1">
               <span className="text-xs font-medium uppercase tracking-wide" style={labelStyle}>Show management organization</span>
               <select
@@ -279,7 +285,7 @@ export default function PointSystemsManager({
                 <div>
                   <div className="font-semibold" style={{ color: 'var(--foreground)' }}>
                     {system.name}
-                    {choosesOwner && system.company_name && (
+                    {isAdmin && system.company_name && (
                       <span className="ml-2 text-xs font-medium px-2 py-0.5 rounded-full" style={{ backgroundColor: 'var(--accent-bg)', color: 'var(--accent-hover)' }}>
                         {system.company_name}
                       </span>

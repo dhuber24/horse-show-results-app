@@ -42,6 +42,20 @@ async def venues_of(db: AsyncSession, company_id: UUID) -> list[Venue]:
     return list(rows.scalars().all())
 
 
+async def venue_ids_of(db: AsyncSession, company_ids: list[UUID]) -> dict[UUID, list[UUID]]:
+    """The ids on several companies' lists, by company id."""
+    lists: dict[UUID, list[UUID]] = {}
+    if company_ids:
+        rows = await db.execute(
+            select(ShowCompanyVenue.company_id, ShowCompanyVenue.venue_id).where(
+                ShowCompanyVenue.company_id.in_(company_ids)
+            )
+        )
+        for company_id, venue_id in rows:
+            lists.setdefault(company_id, []).append(venue_id)
+    return lists
+
+
 # The ways one street address gets typed: "1015 West Airline Highway" is
 # "1015 W Airline Hwy", and "Saint Paul" is "St. Paul".
 _SHORT = {

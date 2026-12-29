@@ -5,6 +5,7 @@ import { Fragment, useCallback, useEffect, useId, useState } from 'react';
 import AddEntryForm from './AddEntryForm';
 import BookingsSection from './BookingsSection';
 import CheckoutSection from './CheckoutSection';
+import ClassEligibilityRow from './ClassEligibilityRow';
 import { tieText } from '@/lib/horse-relationships';
 import CheckRow, { type VerificationKind } from './CheckRow';
 import ContactForm, { type ContactValues } from './ContactForm';
@@ -42,11 +43,14 @@ import { eligibilityName } from '@/lib/membership-cards';
 
 /** The subject of a paperwork sign-off, as the backend wants it posted. */
 type Subject = {
-  kind: VerificationKind;
+  kind: VerificationKind | 'class_eligibility';
   horse_id?: string;
   exhibitor_id?: string;
   association_id?: string | null;
   document_type?: string;
+  /** The classes on screen, so one entered meanwhile is not signed off unseen.
+   *  Not part of what identifies the check. */
+  class_ids?: string[];
 };
 
 function subjectKey(s: Subject): string {
@@ -1754,6 +1758,30 @@ export default function ExhibitorPanel({
                         })
                       )}
 
+                      {horse.class_eligibility && (() => {
+                        const eligibility = horse.class_eligibility;
+                        const subject: Subject = {
+                          kind: 'class_eligibility',
+                          exhibitor_id: exhibitor.exhibitor_id,
+                          horse_id: horse.horse_id,
+                          class_ids: eligibility.classes.map((c) => c.class_id),
+                        };
+                        return (
+                          <div id={anchorFor(subject)}>
+                            <ClassEligibilityRow
+                              check={eligibility}
+                              exhibitorName={exhibitor.exhibitor_name}
+                              horseName={horse.horse_name}
+                              busy={busy.has(subjectKey(subject))}
+                              onVerify={() => verify(subject)}
+                              onUndo={() =>
+                                eligibility.verification_id &&
+                                undoVerify(subject, eligibility.verification_id)
+                              }
+                            />
+                          </div>
+                        );
+                      })()}
                     </>
                   );
 

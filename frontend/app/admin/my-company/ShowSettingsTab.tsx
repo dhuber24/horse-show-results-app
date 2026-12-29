@@ -11,6 +11,7 @@ import {
 } from '@/components/SelfCancelPolicy';
 import SelfEntryQuestion from '@/components/SelfEntryQuestion';
 import { errorMessage } from '@/lib/api-error';
+import { CLASS_ELIGIBILITY_CHECK } from '@/lib/class-eligibility';
 import type { MyCompany, SelfEntryDefault, ShowDefaults } from './types';
 import { Field, Message, inputClass, inputStyle, panelClass, panelStyle, primaryButton, shortDate } from './ui';
 
@@ -60,6 +61,7 @@ function toForm(d: ShowDefaults): Form {
     vaccination_notes: d.vaccination_notes ?? '',
     requires_physical_document_check: d.requires_physical_document_check,
     requires_horse_age_check: d.requires_horse_age_check,
+    requires_class_eligibility_check: d.requires_class_eligibility_check,
     shavings_ban_outside: d.shavings_ban_outside,
     stall_per_horse_required: d.stall_per_horse_required,
     stall_inspection_required: d.stall_inspection_required,
@@ -107,6 +109,7 @@ function toBody(
       vaccination_notes: form.vaccination_notes.trim() || null,
       requires_physical_document_check: form.requires_physical_document_check,
       requires_horse_age_check: form.requires_horse_age_check,
+      requires_class_eligibility_check: form.requires_class_eligibility_check,
       shavings_ban_outside: form.shavings_ban_outside,
       stall_per_horse_required: form.stall_per_horse_required,
       stall_inspection_required: form.stall_inspection_required,
@@ -457,6 +460,12 @@ function ShowDefaultsForm({
           }
           checked={form.requires_physical_document_check}
           onChange={(v) => set('requires_physical_document_check', v)}
+        />
+        <Switch
+          label={CLASS_ELIGIBILITY_CHECK}
+          detail="Your office confirms that each exhibitor and their horse are eligible for the classes they entered. A class entered later is checked too."
+          checked={form.requires_class_eligibility_check}
+          onChange={(v) => set('requires_class_eligibility_check', v)}
         />
       </Group>
 

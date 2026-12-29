@@ -25,9 +25,11 @@ export default function UpgradeToProLink({
 }) {
   if (mine.companies.length === 0) return null;
   const plan = planFor(mine, feature);
+  // Whose plan it is, where only one organization's is in question.
+  const [only, ...others] = mine.companies;
   return (
     <Link
-      href="/admin/my-company?tab=subscription"
+      href={`/admin/my-company?tab=subscription${others.length === 0 ? `&company=${only.id}` : ''}`}
       title={`Choose ${plan} on My Organizations — nothing is charged until after the show`}
       className={`inline-flex items-center justify-center gap-2 w-full sm:w-auto rounded-lg text-sm font-semibold ${compact ? 'px-4 py-2' : 'px-5 py-3'}`}
       style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}

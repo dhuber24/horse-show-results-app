@@ -13,7 +13,7 @@ is the show's own word, and the office checks the draft against it -- so on
 that path a default fills only what the read never sets, or left blank.
 
 Step 1 asks the sign-up deadline and the class-change window on the page, and
-prefills both from these (`GET /my-company/{id}/show-defaults`); what the
+prefills both from these (`GET /users/me/show-organizations`); what the
 office sends there is what the show gets. A caller that sends neither gets the
 defaults here.
 """
@@ -23,6 +23,7 @@ from datetime import date, timedelta
 from typing import Optional
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Show, ShowCompanyShowDefaults
@@ -43,6 +44,7 @@ NEVER_READ_OFF_A_BILL = (
     "requires_membership_card_check",
     "requires_horse_age_check",
     "requires_registration_papers_check",
+    "requires_class_eligibility_check",
     "stall_per_horse_required",
     "stall_inspection_required",
     "stall_inspection_fee_cents",
@@ -59,6 +61,17 @@ async def load_defaults(db: AsyncSession, company_id: Optional[UUID]) -> Optiona
     if company_id is None:
         return None
     return await db.get(ShowCompanyShowDefaults, company_id)
+
+
+async def defaults_of(db: AsyncSession, company_ids: list[UUID]) -> dict[UUID, ShowCompanyShowDefaults]:
+    """`load_defaults` for several companies, by company id. One that never
+    saved any is left out."""
+    if not company_ids:
+        return {}
+    rows = await db.execute(
+        select(ShowCompanyShowDefaults).where(ShowCompanyShowDefaults.company_id.in_(company_ids))
+    )
+    return {row.company_id: row for row in rows.scalars()}
 
 
 def entry_deadline_for(defaults: Optional[ShowCompanyShowDefaults], start: date) -> Optional[date]:

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { errorMessage } from '@/lib/api-error';
 import {
   AXIS_WORDS,
@@ -13,7 +13,6 @@ import {
   type NameWithAges,
 } from '@/lib/association-names';
 import { ageText, divisionLabel } from '@/lib/division-label';
-import type { SaveNote } from '@/lib/company-classes';
 import type { ListAxis, ListCsvRow } from '@/lib/list-csv';
 import { AddChip, SavedNote } from './parts';
 import { useAddQueue } from './useAddQueue';
@@ -32,7 +31,8 @@ const agesNote = (row: NameWithAges) =>
 /**
  * An association's own divisions, or events, to add to an organization's list
  * (the owner's request, 2026-12-27): *Add APHA divisions* opens the
- * association's list, and pressing a name's **+** adds it.
+ * association's list, and pressing a name's **+** adds it. An organization that
+ * puts on more than one association's shows has one of these for each.
  *
  * **A name on the organization's list is not on this one** (the owner, the same
  * day): it goes as it is added, and is back once it is removed or renamed there.
@@ -49,7 +49,6 @@ export default function AssociationNamesPicker({
   association,
   axis,
   names,
-  note,
   onAdd,
 }: {
   /** Its code, "APHA". */
@@ -57,8 +56,6 @@ export default function AssociationNamesPicker({
   axis: ListAxis;
   /** The organization's list as it stands. */
   names: string[];
-  /** What adding the last ones did besides: the classes it created. */
-  note?: SaveNote | null;
   /** Adds the rows; throws an Error saying why not. */
   onAdd: (rows: ListCsvRow[]) => Promise<void>;
 }) {
@@ -125,12 +122,12 @@ export default function AssociationNamesPicker({
       name={row.name}
       note={note}
       adding={hasName(adding, row.name)}
-      // Whose name it is goes with it: the classes created for it are theirs.
+      // Whose name it is goes with it, and is kept on the row (migration 250).
       onAdd={() => enqueue({ ...row, association })}
     />
   );
 
-  const panelId = `${axis}-association-panel`;
+  const panelId = useId();
   return (
     <div className="rounded border" style={{ borderColor: COLORS.border, backgroundColor: COLORS.soft }}>
       <button
@@ -208,9 +205,7 @@ export default function AssociationNamesPicker({
               {error}
             </p>
           )}
-          {justAdded.length > 0 && !error && (
-            <SavedNote said={`Added ${justAdded.join(', ')} to your list.`} note={note} />
-          )}
+          {justAdded.length > 0 && !error && <SavedNote said={`Added ${justAdded.join(', ')} to your list.`} />}
         </div>
       )}
     </div>

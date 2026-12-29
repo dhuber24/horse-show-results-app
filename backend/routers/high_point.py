@@ -201,6 +201,20 @@ def owning_company(caller: Caller, requested: Optional[UUID]) -> Optional[UUID]:
     return requested
 
 
+def owner_order(caller: Caller, company: ShowCompany) -> tuple[bool, str]:
+    """Organizations by name, then the one-person companies.
+
+    Anybody but an admin gets the order `GET /my-company` uses, with only their
+    own company last, so their organizations are listed alike on every page
+    that has a button for each.
+    """
+    if caller.is_admin:
+        last = company.owner_user_id is not None
+    else:
+        last = company.owner_user_id == caller.user_id
+    return last, company.name.lower()
+
+
 def template_company(show_companies: list[UUID], caller: Caller) -> Optional[UUID]:
     """Whose templates a custom chart built at a show joins.
 
@@ -408,7 +422,7 @@ async def point_system_owners(
     if not caller.is_admin:
         query = query.where(ShowCompany.id.in_(caller.member_of))
     companies = (await db.execute(query)).scalars().all()
-    companies = sorted(companies, key=lambda c: (c.owner_user_id is not None, c.name.lower()))
+    companies = sorted(companies, key=lambda c: owner_order(caller, c))
     return [
         {"id": str(c.id), "name": c.name, "personal": c.owner_user_id is not None}
         for c in companies

@@ -59,6 +59,9 @@ def make_show(**overrides) -> SimpleNamespace:
         requires_membership_card_check=True,
         requires_horse_age_check=True,
         requires_registration_papers_check=True,
+        # And whether it checks class eligibility (migration 252): off, since no
+        # show did before the column.
+        requires_class_eligibility_check=False,
     )
     defaults.update(overrides)
     return SimpleNamespace(**defaults)

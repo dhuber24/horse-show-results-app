@@ -575,31 +575,36 @@ def test_creating_a_show_is_refused_while_the_company_owes(monkeypatch):
     from fastapi import HTTPException
 
     company_id = uuid4()
+    works_for = [(company_id, None, "Minnesota Paint Club")]
 
-    async def chosen(db, user_id, role):
-        return company_id
+    async def member_companies(db, user_id):
+        return works_for
+
+    async def on_basic(db, ids, on=None):
+        return {cid: ("basic", None) for cid in ids}
 
     async def owes(db, cid):
         return "owes for Summer Classic" if cid == company_id else None
 
-    able = [(company_id, "Minnesota Paint Club", False)]
-
-    async def could_run(db, user_id, role):
-        return able, company_id
-
-    monkeypatch.setattr(show_companies, "_show_setup_company", chosen)
-    monkeypatch.setattr(show_companies, "show_setup_companies", could_run)
+    monkeypatch.setattr(show_companies, "_member_companies", member_companies)
+    monkeypatch.setattr(show_companies, "plan_states", on_basic)
     monkeypatch.setattr(show_companies, "settle_up_block", owes)
     with pytest.raises(HTTPException) as refused:
         asyncio.run(show_companies.show_setup_company_for(None, uuid4(), "SHOW_MANAGER"))
     assert refused.value.status_code == 403 and "Summer Classic" in refused.value.detail
-    assert asyncio.run(show_companies.show_setup_blocked(None, uuid4(), "SHOW_MANAGER")) == "owes for Summer Classic"
 
-    # Another of theirs that owes nothing can run the show, so New Show opens
-    # and Step 1 asks which; the one that owes is still refused.
+    def new_show():
+        """What New Show says of each company, and the one it opens on."""
+        offered, opens_on = asyncio.run(show_companies.show_organizations(None, uuid4(), "SHOW_MANAGER"))
+        return {o.id: o.blocked_message for o in offered}, opens_on
+
+    assert new_show() == ({company_id: "owes for Summer Classic"}, company_id)
+
+    # Another of theirs that owes nothing can run the show, so New Show asks
+    # which; the one that owes is still refused.
     other = uuid4()
-    able.append((other, "Jo Lane", True))
-    assert asyncio.run(show_companies.show_setup_blocked(None, uuid4(), "SHOW_MANAGER")) is None
+    works_for.append((other, uuid4(), "Jo Lane"))
+    assert new_show() == ({company_id: "owes for Summer Classic", other: None}, None)
     assert asyncio.run(show_companies.show_setup_company_for(None, uuid4(), "SHOW_MANAGER", other)) == other
     with pytest.raises(HTTPException):
         asyncio.run(show_companies.show_setup_company_for(None, uuid4(), "SHOW_MANAGER", company_id))

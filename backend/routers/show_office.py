@@ -3,10 +3,11 @@
 Three jobs, one file, because they are gated the same way — staff with access to
 *this* show, acting only on people who are on *this* show's roster:
 
-  * **Paperwork verification** (migrations 090, 098, 099). What a show
+  * **Paperwork verification** (migrations 090, 098, 099, 252). What a show
     secretary physically inspects at the counter: the horse's age and
     registration papers, the rider's membership cards, the health documents,
-    and the signed entry blank. The office signs each off, and
+    the signed entry blank, and whether horse and rider are eligible for the
+    classes they entered. The office signs each off, and
     a sign-off snapshots the value it was held against, so a later edit makes
     the check read back as stale instead of staying quietly green.
 
@@ -60,6 +61,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlalchemy.sql import func
 
+import class_eligibility
 from backnumbers import ShowBackNumbers, back_numbers_for_show
 from cancellations import is_on_roster
 from class_levels import show_level_answers
@@ -464,17 +466,19 @@ def _build_check(
 
 
 def desk_inspections(show) -> dict:
-    """Which of the card and papers sign-offs this show's office does (migration 160).
+    """Which of the card and papers sign-offs this show's office does (migration
+    160), and whether it checks class eligibility (migration 252).
 
-    True for a show row that predates the columns, which is exactly what every
-    one of them already did. The health originals are the fourth desk
-    inspection and are asked separately (`requires_physical_check`), because
+    The first three are true for a show row that predates the columns, which is
+    exactly what every one of them already did; no show did the fourth. The
+    health originals are asked separately (`requires_physical_check`), because
     switching that one off keeps its rows.
     """
     return {
         "membership_cards": bool(getattr(show, "requires_membership_card_check", True)),
         "horse_age": bool(getattr(show, "requires_horse_age_check", True)),
         "registration_papers": bool(getattr(show, "requires_registration_papers_check", True)),
+        "class_eligibility": bool(getattr(show, "requires_class_eligibility_check", False)),
     }
 
 
@@ -513,6 +517,9 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
     # nobody is asked to do is clutter. Sign-offs already recorded stay in
     # `show_verifications` and reappear if the check is turned back on.
     inspections = desk_inspections(show)
+    classes_by_pair = (
+        await class_eligibility.classes_entered(db, show_id) if inspections["class_eligibility"] else {}
+    )
 
     # Which memberships and which registration papers this show may ask for.
     # An exhibitor's profile carries every card they hold and a horse carries
@@ -680,6 +687,16 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
                     distinct_status[key] = inspection["status"]
                 health_out.append({**check, "inspection": inspection})
 
+            # Theirs on this horse, so a horse two people show has one each.
+            eligibility = None
+            if shared:
+                key = _verification_key(class_eligibility.KIND, horse.id, exhibitor_id)
+                eligibility = class_eligibility.build_check(
+                    classes_by_pair.get((exhibitor_id, horse.id), []), by_key.get(key)
+                )
+                if eligibility:
+                    record(key, eligibility)
+
             horses_out.append({
                 "horse_id": horse.id,
                 "horse_name": horse.name,
@@ -694,6 +711,7 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
                 "age_check": age_check,
                 "registrations": horse_regs,
                 "health": health_out,
+                "class_eligibility": eligibility,
             })
 
         waiver_checks = [
@@ -711,6 +729,8 @@ async def build_verification_checklist(show_id: UUID, db: AsyncSession, role: st
         ]
         for h in horses_out:
             all_checks.extend(h["registrations"])
+            if h["class_eligibility"] is not None:
+                all_checks.append(h["class_eligibility"])
 
         outstanding = sum(1 for c in all_checks if c["status"] != "verified")
         # The health *status* is not counted — a lapsed Coggins is the
@@ -954,6 +974,11 @@ def _assert_subject_shape(body: ShowVerificationCreate) -> None:
     # an expiry to read off it.
     if body.kind != "horse_health_document" and body.attested_expiry is not None:
         raise HTTPException(422, "attested_expiry does not apply to this verification")
+    # Not a column: which classes the desk was showing when it signed.
+    if body.kind == class_eligibility.KIND and not body.class_ids:
+        raise HTTPException(422, "class_ids is required for this verification")
+    if body.kind != class_eligibility.KIND and body.class_ids is not None:
+        raise HTTPException(422, "class_ids does not apply to this verification")
 
 
 async def _current_value_for(
@@ -1010,13 +1035,24 @@ async def _current_value_for(
             raise HTTPException(422, "No registration number on file for that association")
         return registration.registration_number
 
-    # exhibitor_membership
+    # exhibitor_membership and class_eligibility
     if body.exhibitor_id is None:
         raise HTTPException(422, "exhibitor_id is required for this verification")
-    if body.horse_id is not None:
+    if body.kind == class_eligibility.KIND and body.horse_id is None:
+        raise HTTPException(422, "horse_id is required for this verification")
+    if body.kind != class_eligibility.KIND and body.horse_id is not None:
         raise HTTPException(422, "horse_id does not apply to this verification")
     await _assert_exhibitor_on_roster(show_id, body.exhibitor_id, db)
     await assert_details_shared(db, show_id, body.exhibitor_id, role)
+
+    if body.kind == class_eligibility.KIND:
+        entered = await class_eligibility.classes_entered(db, show_id, body.exhibitor_id, body.horse_id)
+        value = class_eligibility.value_to_sign(
+            entered.get((body.exhibitor_id, body.horse_id), []), body.class_ids
+        )
+        if not value:
+            raise HTTPException(409, "These entries have changed. Reload the page and check them again.")
+        return value
 
     # The membership the exhibitor gave this show, which is the profile's until
     # they changed their memberships on the registration (migration 145) -- the
@@ -1067,6 +1103,9 @@ async def record_verification(
     good Coggins should not still be told to go and find one. The caller may
     also send `attested_expiry`, the date printed on the paper, which is kept
     for the record; it is no longer what decides whether the flag clears.
+
+    For class eligibility (migration 252) it is the office's word that the
+    exhibitor and the horse may both show in the classes sent (`class_ids`).
     """
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     show = await _get_show_or_404(show_id, db)

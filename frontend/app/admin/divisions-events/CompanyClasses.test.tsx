@@ -1,9 +1,10 @@
 // Globals are imported rather than declared ambiently: see `safe-next.test.ts`.
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import { StepAutosaveProvider } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
+import type { CompanyAssociation } from '@/lib/company-associations';
 import type { ClassItem, CompanyClass, OfferedClass, OwnClass } from '@/lib/company-classes';
 import type { CompanyShowRules } from '@/lib/show-rules';
 import CompanyListsClient from './CompanyListsClient';
@@ -36,40 +37,53 @@ const own = (id: string, name: string, more: Partial<CompanyClass> = {}): Compan
   ...more,
 });
 
+/** The shows the organization puts on: APHA's, whose classes have codes, and
+ *  NSBA's, whose do not. */
+const puts = (code: string, more: Partial<CompanyAssociation> = {}): CompanyAssociation => ({
+  code,
+  name: code,
+  association_type: 'breed',
+  offered: true,
+  gives_codes: true,
+  ...more,
+});
+const NSBA_SHOWS = puts('NSBA', { association_type: 'club', gives_codes: false });
+
 const PAGE = {
+  associations: [puts('APHA')],
   divisions: [division('d-open', 'Open'), division('d-am', 'Amateur')],
   disciplines: [
     { id: 'e-trail', name: 'Trail', default_score_type: 'pattern' },
     { id: 'e-reining', name: 'Reining', default_score_type: 'pattern' },
   ],
   classes: [],
-  missing_classes: 0,
-  no_class: [],
 } as unknown as CompanyShowRules;
 
+type Listed = { id: string; code: string | null; name: string; division: string; event: string };
 /** APHA's list, short: the last two are in a division or an event `PAGE` has not got. */
-const APHA = [
+const APHA: Listed[] = [
   { id: 'k1', code: 'TRL1', name: 'Trail All Ages', division: 'Open', event: 'Trail' },
   { id: 'k2', code: 'AT1', name: 'A Trail All Ages', division: 'Amateur', event: 'Trail' },
   { id: 'k3', code: 'AR1', name: 'A Reining All Ages', division: 'Amateur', event: 'Reining' },
   { id: 'k4', code: 'Y1R', name: 'Y Reining 13 & Under', division: 'Youth 13 & Under', event: 'Reining' },
   { id: 'k5', code: 'WP1', name: 'Western Pleasure All Ages', division: 'Open', event: 'Western Pleasure' },
 ];
+const NSBA: Listed[] = [
+  { id: 'n1', code: null, name: 'NSBA Amateur Trail', division: 'Amateur', event: 'Trail' },
+  { id: 'n2', code: null, name: 'NSBA Novice Trail', division: 'Novice Amateur', event: 'Trail' },
+];
+const LISTS: Record<string, Listed[]> = { APHA, NSBA };
 
-type Save = { url: string; body: { classes: ClassItem[]; create_missing?: boolean } };
+type Save = { url: string; body: { classes: ClassItem[] } };
 type Loose = { id?: string; catalog_id?: string; name?: string } & Partial<OwnClass>;
 
 /**
- * The organization's backend. A read offers APHA's list, each class with the
- * division and event on the lists as they stand; a save is the whole class
- * list, and one in a division or an event the lists have not got adds it.
- * `missing` are the classes *Create missing classes* makes. A division and event
- * APHA has no class for leaves `no_class` once it has one.
+ * The organization's backend. A read offers an association's list, each class
+ * with the division and event on the lists as they stand, unless it is turned
+ * away as `unlisted`; a save is the whole class list, and one in a division or an
+ * event the lists have not got adds it.
  */
-function mockBackend(
-  start: CompanyShowRules,
-  opts: { refuse?: string; offer?: typeof APHA; missing?: CompanyClass[] } = {},
-) {
+function mockBackend(start: CompanyShowRules, opts: { refuse?: string; unlisted?: string } = {}) {
   const saves: Save[] = [];
   const reads: string[] = [];
   let page = start;
@@ -82,13 +96,15 @@ function mockBackend(
       ({ ok: status < 400, status, json: async () => json }) as unknown as Response;
     if (!sent) {
       reads.push(url);
-      const classes: OfferedClass[] = (opts.offer ?? APHA).map((row) => ({
+      if (opts.unlisted) return answer(404, { detail: opts.unlisted });
+      const code = url.slice(url.lastIndexOf('/') + 1);
+      const classes: OfferedClass[] = LISTS[code].map((row) => ({
         ...row,
         notes: null,
         division_id: idIn(page.divisions, row.division),
         discipline_id: idIn(page.disciplines, row.event),
       }));
-      return answer(200, { association_code: 'APHA', source_year: 2027, classes });
+      return answer(200, { association_code: code, source_year: 2027, classes });
     }
     const body = JSON.parse(sent) as Save['body'];
     saves.push({ url, body });
@@ -104,26 +120,16 @@ function mockBackend(
     const classes = (body.classes as Loose[]).map((item) => {
       const held = page.classes.find((c) => c.id === item.id);
       if (held) return { ...held, name: item.name ?? held.name };
-      const row = APHA.find((o) => o.id === item.catalog_id);
+      const row = [...APHA, ...NSBA].find((o) => o.id === item.catalog_id);
       const [d, e] = [row?.division ?? item.division_name, row?.event ?? item.discipline_name];
       return own(`c${next++}`, row?.name ?? item.name!, {
         division_id: item.division_id ?? put(divisions, d!, (id) => division(id, d!)),
         discipline_id:
           item.discipline_id ?? put(disciplines, e!, (id) => ({ id, name: e!, default_score_type: 'placement' })),
-        ...(row && { association_code: 'APHA', class_code: row.code, code_listed: true }),
+        ...(row?.code && { association_code: 'APHA', class_code: row.code, code_listed: true }),
       });
     });
-    if (body.create_missing) classes.push(...(opts.missing ?? []));
-    page = {
-      ...page,
-      divisions,
-      disciplines,
-      classes,
-      missing_classes: body.create_missing ? 0 : page.missing_classes,
-      no_class: page.no_class.filter(
-        (p) => !classes.some((c) => c.division_id === p.division_id && c.discipline_id === p.discipline_id),
-      ),
-    };
+    page = { ...page, divisions, disciplines, classes };
     return answer(200, page);
   }) as unknown as typeof fetch;
   return { saves, reads };
@@ -132,9 +138,19 @@ function mockBackend(
 const draw = (page: CompanyShowRules) =>
   render(
     <StepAutosaveProvider>
-      <CompanyListsClient companyId="co-1" initial={page} initialTab="classes" />
+      <CompanyListsClient companyId="co-1" companyName="River City" initial={page} initialTab="classes" />
     </StepAutosaveProvider>,
   );
+
+const box = (label: string) => screen.getByLabelText(label) as HTMLSelectElement;
+const chosen = (label: string) => box(label).selectedOptions[0].text;
+/** What a box offers, as it lists it: a name is set in under the choice it is part of. */
+const choices = (label: string) => [...box(label).options].map((o) => o.text);
+/** The classes on APHA's list below the boxes, by code. */
+const offered = () =>
+  screen
+    .queryAllByRole('button', { name: /^Add .+, [A-Z0-9]+$/ })
+    .map((b) => b.getAttribute('aria-label')!.split(', ')[1]);
 
 describe('the Classes tab', () => {
   beforeEach(() => {
@@ -149,12 +165,10 @@ describe('the Classes tab', () => {
     expect(reads).toEqual(['/api/my-company/co-1/show-rules/association-classes/APHA']);
     expect((await screen.findByRole('status')).textContent).toBe('Added A Trail All Ages to your list.');
     expect(saves).toEqual([
-      {
-        url: '/api/my-company/co-1/show-rules/classes',
-        body: { classes: [{ catalog_id: 'k2' }], create_missing: false },
-      },
+      { url: '/api/my-company/co-1/show-rules/classes', body: { classes: [{ catalog_id: 'k2' }] } },
     ]);
-    expect(screen.getByRole('cell', { name: 'APHA AT1' })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'APHA' })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'AT1' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Add A Trail All Ages, AT1' })).toBeNull();
 
     await user.click(screen.getByRole('button', { name: 'Remove A Trail All Ages' }));
@@ -171,7 +185,7 @@ describe('the Classes tab', () => {
     await user.click(screen.getByRole('button', { name: '+ Add all 2' }));
     await waitFor(() => expect(saves).toHaveLength(1));
     expect(saves[0].body.classes).toEqual([{ catalog_id: 'k2' }, { catalog_id: 'k3' }]);
-    expect(await screen.findByText('No class left to add matches.')).toBeTruthy();
+    expect(await screen.findByText('No class left to add matches these filters.')).toBeTruthy();
   });
 
   it('builds a class of the organization’s own, named after its event and division until typed over', async () => {
@@ -207,7 +221,8 @@ describe('the Classes tab', () => {
     expect(saves[0].body.classes).toEqual([{ id: 'c-1', name: 'Amateur Trail' }, { id: 'c-2' }]);
     await user.click(screen.getByRole('tab', { name: 'Classes' }));
     expect(screen.getByRole('button', { name: 'Remove Amateur Trail' })).toBeTruthy();
-    expect(screen.getByRole('cell', { name: 'APHA AT1' })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'APHA' })).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'AT1' })).toBeTruthy();
   });
 
   it('removes the ticked classes together', async () => {
@@ -233,19 +248,20 @@ describe('the Classes tab', () => {
     expect(saves).toHaveLength(0);
   });
 
-  it('opens on the classes in your own divisions and events, and says how many more there are', async () => {
+  it('opens on the classes in your own divisions and events, and the drop-downs reach the rest', async () => {
     const user = userEvent.setup();
     const { saves, reads } = mockBackend(PAGE);
     draw(PAGE);
     await screen.findByRole('button', { name: 'Add Trail All Ages, TRL1' });
-    expect((screen.getByLabelText('Show division') as HTMLSelectElement).selectedOptions[0].text).toBe(
-      'Your divisions',
-    );
-    expect((screen.getByLabelText('Show event') as HTMLSelectElement).selectedOptions[0].text).toBe('Your events');
-    expect(screen.queryByRole('button', { name: 'Add Y Reining 13 & Under, Y1R' })).toBeNull();
-    expect(screen.getByText(/^2 more classes in divisions or events not on your lists yet\./)).toBeTruthy();
+    expect(chosen('Show division')).toBe('Your APHA Divisions');
+    expect(chosen('Show event')).toBe('Your APHA Events');
+    expect(offered()).toEqual(['AT1', 'AR1', 'TRL1']);
+    // The owner had the line saying how many more there are taken off, 2026-12-28.
+    expect(screen.queryByText(/not on your lists yet\. *Show/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Show / })).toBeNull();
 
-    await user.click(screen.getByRole('button', { name: 'Show them' }));
+    await user.selectOptions(box('Show division'), 'All APHA Divisions');
+    await user.selectOptions(box('Show event'), 'All APHA Events');
     // Your own divisions first, then the ones a class would bring.
     expect(screen.getAllByRole('listitem').map((li) => li.firstChild?.textContent)).toEqual([
       'Amateur',
@@ -268,6 +284,63 @@ describe('the Classes tab', () => {
     expect(screen.queryByText(/Also added/)).toBeNull();
   });
 
+  it('shows all of APHA’s, your own, or the ones not added, each with its names under it', async () => {
+    const user = userEvent.setup();
+    mockBackend(PAGE);
+    draw(PAGE);
+    await screen.findByRole('button', { name: 'Add Trail All Ages, TRL1' });
+    // The owner's words and order, 2026-12-28.
+    expect(choices('Show division')).toEqual([
+      'All APHA Divisions',
+      'Your APHA Divisions',
+      '\u2003Amateur',
+      '\u2003Open',
+      'APHA Divisions Not Added',
+      '\u2003Youth 13 & Under',
+    ]);
+    expect(choices('Show event')).toEqual([
+      'All APHA Events',
+      'Your APHA Events',
+      '\u2003Reining',
+      '\u2003Trail',
+      'APHA Events Not Added',
+      '\u2003Western Pleasure',
+    ]);
+
+    await user.selectOptions(box('Show event'), 'All APHA Events');
+    expect(offered()).toEqual(['AT1', 'AR1', 'TRL1', 'WP1']);
+    await user.selectOptions(box('Show event'), 'APHA Events Not Added');
+    expect(offered()).toEqual(['WP1']);
+    await user.selectOptions(box('Show division'), 'APHA Divisions Not Added');
+    expect(offered()).toEqual([]);
+    await user.selectOptions(box('Show event'), 'Your APHA Events');
+    expect(offered()).toEqual(['Y1R']);
+
+    // Its division comes with it, and was the last: there are none not added now.
+    await user.click(screen.getByRole('button', { name: 'Add Y Reining 13 & Under, Y1R' }));
+    await waitFor(() => expect(chosen('Show division')).toBe('All APHA Divisions'));
+    expect(choices('Show division')).toEqual([
+      'All APHA Divisions',
+      'Your APHA Divisions',
+      '\u2003Amateur',
+      '\u2003Open',
+      '\u2003Youth 13 & Under',
+    ]);
+  });
+
+  it('does not offer all of APHA’s in one press as the ones not added', async () => {
+    const user = userEvent.setup();
+    const empty = { ...PAGE, divisions: [], disciplines: [] };
+    mockBackend(empty);
+    draw(empty);
+    await user.selectOptions(await screen.findByLabelText('Show division'), 'APHA Divisions Not Added');
+    expect(chosen('Show division')).toBe('APHA Divisions Not Added');
+    expect(offered()).toHaveLength(APHA.length);
+    expect(screen.queryByRole('button', { name: /^\+ Add all/ })).toBeNull();
+    await user.selectOptions(box('Show event'), 'Trail');
+    expect(screen.getByRole('button', { name: '+ Add all 2' })).toBeTruthy();
+  });
+
   it('offers every division’s classes where none of yours has an APHA name', async () => {
     const user = userEvent.setup();
     const page = { ...PAGE, divisions: [division('d-fry', 'Small Fry')] };
@@ -275,25 +348,45 @@ describe('the Classes tab', () => {
     draw(page);
     // Trail and Reining are APHA's, so those are the classes it opens on.
     expect(await screen.findByRole('button', { name: 'Add Trail All Ages, TRL1' })).toBeTruthy();
-    const box = screen.getByLabelText('Show division') as HTMLSelectElement;
-    expect([...box.options].map((o) => o.text)).toEqual(['All APHA divisions', 'Amateur', 'Open', 'Youth 13 & Under']);
-    expect(box.selectedOptions[0].text).toBe('All APHA divisions');
+    expect(choices('Show division')).toEqual([
+      'All APHA Divisions',
+      'APHA Divisions Not Added',
+      '\u2003Amateur',
+      '\u2003Open',
+      '\u2003Youth 13 & Under',
+    ]);
+    expect(chosen('Show division')).toBe('All APHA Divisions');
     expect(screen.queryByRole('button', { name: 'Add Western Pleasure All Ages, WP1' })).toBeNull();
     // One picked by name keeps to it.
-    await user.selectOptions(box, 'Amateur');
+    await user.selectOptions(box('Show division'), 'Amateur');
     expect(screen.queryByRole('button', { name: 'Add Trail All Ages, TRL1' })).toBeNull();
     expect(screen.getByRole('button', { name: '+ Add all 2' })).toBeTruthy();
   });
 
-  it('finds a class outside your divisions and events when it is searched for', async () => {
+  it('searches the classes the drop-downs are set to', async () => {
     const user = userEvent.setup();
     mockBackend(PAGE);
     draw(PAGE);
     await user.type(await screen.findByLabelText('Search'), 'wp1');
-    expect(screen.getByText('No class left to add matches.')).toBeTruthy();
-    expect(screen.getByText(/^1 more match in divisions or events not on your lists yet\./)).toBeTruthy();
-    await user.click(screen.getByRole('button', { name: 'Show it' }));
-    expect(screen.getByRole('button', { name: 'Add Western Pleasure All Ages, WP1' })).toBeTruthy();
+    // APHA has it, so the page does not say that no class matches at all.
+    expect(screen.getByText('No class left to add matches these filters.')).toBeTruthy();
+    await user.selectOptions(box('Show event'), 'All APHA Events');
+    expect(offered()).toEqual(['WP1']);
+  });
+
+  it('adds the division and event of a class off APHA’s list to their tabs', async () => {
+    const user = userEvent.setup();
+    const empty = { ...PAGE, divisions: [], disciplines: [] };
+    mockBackend(empty);
+    draw(empty);
+    await user.click(await screen.findByRole('button', { name: 'Add Trail All Ages, TRL1' }));
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Added Trail All Ages to your list. Also added Open to your divisions and Trail to your events.',
+    );
+    await user.click(screen.getByRole('tab', { name: 'Divisions' }));
+    expect(screen.getByRole('button', { name: 'Remove Open' })).toBeTruthy();
+    await user.click(screen.getByRole('tab', { name: 'Events' }));
+    expect(screen.getByRole('button', { name: 'Remove Trail' })).toBeTruthy();
   });
 
   it('works before there is a division or an event: a class of your own brings both', async () => {
@@ -335,82 +428,14 @@ describe('the Classes tab', () => {
     ]);
   });
 
-  it('creates the classes of divisions and events that have none together', async () => {
-    const user = userEvent.setup();
-    const held = own('c-1', 'Trail Open');
-    const page = { ...PAGE, classes: [held], missing_classes: 3 };
-    const made = [
-      own('c-2', 'A Trail All Ages', { division_id: 'd-am' }),
-      own('c-3', 'Reining All Ages', { discipline_id: 'e-reining' }),
-      own('c-4', 'A Reining All Ages', { division_id: 'd-am', discipline_id: 'e-reining' }),
-    ];
-    const { saves } = mockBackend(page, { missing: made });
-    draw(page);
-    await user.click(screen.getByRole('button', { name: 'Create 3 missing classes' }));
-    expect(
-      await screen.findByText('Created 3 classes: A Trail All Ages; Reining All Ages; A Reining All Ages.'),
-    ).toBeTruthy();
-    expect(saves).toEqual([
-      {
-        url: '/api/my-company/co-1/show-rules/classes',
-        body: { classes: [{ id: 'c-1' }], create_missing: true },
-      },
-    ]);
-    // There is nothing left to create, so nothing offers to.
-    expect(screen.queryByRole('button', { name: /^Create .* missing/ })).toBeNull();
-  });
-
-  it('lists the divisions and events APHA has no class for, and a + adds one of your own', async () => {
-    const user = userEvent.setup();
-    const lacks = (division_id: string, discipline_id: string) => ({ division_id, discipline_id, some_zones: false });
-    const page = {
-      ...PAGE,
-      classes: [own('c-1', 'Trail Open')],
-      no_class: [lacks('d-am', 'e-reining'), lacks('d-open', 'e-reining')],
-    };
-    const { saves } = mockBackend(page);
-    draw(page);
-    expect(screen.getByRole('button', { name: 'Divisions and events APHA has no class for (2)' })).toBeTruthy();
-    // Nothing can be created for them, so nothing offers to.
-    expect(screen.queryByRole('button', { name: /^Create .* missing/ })).toBeNull();
-
-    await user.click(screen.getByRole('button', { name: 'Add Reining Amateur' }));
-    expect(await screen.findByText('Added Reining Amateur to your list.')).toBeTruthy();
-    expect(saves[0].body.classes).toEqual([
-      { id: 'c-1' },
-      { name: 'Reining Amateur', division_id: 'd-am', discipline_id: 'e-reining' },
-    ]);
-    expect(screen.getByRole('button', { name: 'Remove Reining Amateur' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Add Reining Amateur' })).toBeNull();
-    // The last one takes the list with it, and still says it was added.
-    await user.click(screen.getByRole('button', { name: 'Add Reining Open' }));
-    expect(await screen.findByText('Added Reining Open to your list.')).toBeTruthy();
-    expect(screen.queryByText(/APHA has no class for/)).toBeNull();
-  });
-
-  it('folds a long list of them to its count, and says why one could not be added', async () => {
-    const user = userEvent.setup();
-    const events = Array.from({ length: 7 }, (_, i) => ({ id: `e-${i}`, name: `Event ${i}` }));
-    const page = {
-      ...PAGE,
-      disciplines: events,
-      no_class: events.map((e) => ({ division_id: 'd-am', discipline_id: e.id, some_zones: false })),
-    } as unknown as CompanyShowRules;
-    mockBackend(page, { refuse: 'Two classes are named Event 3 Amateur.' });
-    draw(page);
-    expect(screen.queryByRole('button', { name: 'Add Event 3 Amateur' })).toBeNull();
-    await user.click(screen.getByRole('button', { name: 'Divisions and events APHA has no class for (7)' }));
-    await user.click(screen.getByRole('button', { name: 'Add Event 3 Amateur' }));
-    expect((await screen.findByRole('alert')).textContent).toBe('Two classes are named Event 3 Amateur.');
-    expect(screen.getByRole('button', { name: 'Add Event 3 Amateur' })).toBeTruthy();
-  });
-
-  it('does not say APHA has no class where it keeps them to some zones', () => {
-    const page = { ...PAGE, no_class: [{ division_id: 'd-am', discipline_id: 'e-reining', some_zones: true }] };
+  it('adds from APHA’s list or by hand, and has nothing to say of classes not picked', () => {
+    // No class here is in Amateur or Reining, which are both on the lists.
+    const page = { ...PAGE, classes: [own('c-1', 'Trail Open')] };
     mockBackend(page);
     draw(page);
-    expect(screen.queryByText(/has no class for/)).toBeNull();
-    expect(screen.getByText(/^APHA allows its Reining classes for Amateur only in some zones/)).toBeTruthy();
+    // The first folds the list itself.
+    const [, ...buttons] = screen.getAllByRole('button');
+    expect(buttons.map((b) => b.textContent)).toEqual(['▸Add APHA classes', '▸Add your own class', 'Rename', 'Remove']);
   });
 
   it('narrows a long list, and ticks and removes only what is shown', async () => {
@@ -435,11 +460,13 @@ describe('the Classes tab', () => {
     expect(await screen.findByText('No class on your list matches.')).toBeTruthy();
   });
 
-  it('says when GaitDesk has no APHA list, and why a save was refused', async () => {
+  it('says why a list was not offered, and why a save was refused', async () => {
     const user = userEvent.setup();
-    mockBackend(PAGE, { offer: [] });
+    // The organization has said since that it puts on no APHA shows.
+    const unlisted = 'GaitDesk has no APHA classes to offer this organization.';
+    mockBackend(PAGE, { unlisted });
     const { unmount } = draw(PAGE);
-    expect(await screen.findByText(/no APHA class list yet/)).toBeTruthy();
+    expect((await screen.findByRole('alert')).textContent).toBe(`${unlisted} Try again`);
     unmount();
     mockBackend(PAGE, { refuse: 'Somebody else saved these rules at the same moment. Try again.' });
     draw(PAGE);
@@ -452,5 +479,55 @@ describe('the Classes tab', () => {
     mockBackend(page);
     draw(page);
     expect(screen.getByText(/no longer has this code/)).toBeTruthy();
+  });
+});
+
+/** Whose classes are offered follows the shows the organization puts on, which it
+ *  says on My Organizations (migration 251). */
+describe('the associations whose classes are offered', () => {
+  const pickers = () => screen.queryAllByRole('button', { name: /^Add [A-Z]+ classes$/ });
+  /** What an association's panel says and holds, open. */
+  const panelOf = (code: string) =>
+    document.getElementById(
+      screen.getByRole('button', { name: `Add ${code} classes` }).getAttribute('aria-controls')!,
+    )!;
+
+  it('offers a list for each, and says what adding from one did in that one', async () => {
+    const user = userEvent.setup();
+    const both = { ...PAGE, associations: [puts('APHA'), NSBA_SHOWS] };
+    const { saves, reads } = mockBackend(both);
+    draw(both);
+    expect(pickers().map((b) => [b.textContent, b.getAttribute('aria-expanded')])).toEqual([
+      ['▾Add APHA classes', 'true'],
+      ['▸Add NSBA classes', 'false'],
+    ]);
+    expect(await screen.findByText(/with its APHA code/)).toBeTruthy();
+    expect(reads).toEqual(['/api/my-company/co-1/show-rules/association-classes/APHA']);
+
+    // NSBA's classes have no codes, so none is spoken of.
+    await user.click(screen.getByRole('button', { name: 'Add NSBA classes' }));
+    await user.selectOptions(await within(panelOf('NSBA')).findByLabelText('Show division'), 'All NSBA Divisions');
+    expect(panelOf('NSBA').textContent).not.toMatch(/code/);
+    await user.click(screen.getByRole('button', { name: 'Add NSBA Novice Trail' }));
+    const said = await screen.findByRole('status');
+    expect(said.textContent).toBe('Added NSBA Novice Trail to your list. Also added Novice Amateur to your divisions.');
+    expect(panelOf('NSBA').contains(said)).toBe(true);
+    expect(saves[0].body.classes).toEqual([{ catalog_id: 'n2' }]);
+  });
+
+  it('offers none where the organization has picked none, or none GaitDesk has classes for', async () => {
+    const user = userEvent.setup();
+    for (const associations of [[], [puts('WSCA', { association_type: 'club', offered: false, gives_codes: false })]]) {
+      const page = { ...PAGE, associations };
+      const { reads } = mockBackend(page);
+      const { unmount } = draw(page);
+      expect(pickers()).toEqual([]);
+      expect(reads).toEqual([]);
+      // Its own are to be made all the same, with no word of codes it cannot get.
+      await user.click(screen.getByRole('button', { name: 'Add your own class' }));
+      expect(screen.getByLabelText('Class name')).toBeTruthy();
+      expect(document.body.textContent).not.toMatch(/association code/);
+      unmount();
+    }
   });
 });

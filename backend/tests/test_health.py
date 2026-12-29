@@ -299,7 +299,7 @@ def test_every_document_type_has_attested_wording(document_type):
 
 def test_the_card_and_papers_checks_are_the_show_s_choice():
     """A show that never looks at registration papers must not be handed a red
-    row per horse per association. Each of the three is its own switch: an Open
+    row per horse per association. Each of the four is its own switch: an Open
     show may check foaling dates for its two-year-old classes and nothing else."""
     from routers.show_office import desk_inspections
 
@@ -307,17 +307,20 @@ def test_the_card_and_papers_checks_are_the_show_s_choice():
         requires_membership_card_check=False,
         requires_horse_age_check=True,
         requires_registration_papers_check=False,
+        requires_class_eligibility_check=True,
     )
     assert desk_inspections(show) == {
         "membership_cards": False,
         "horse_age": True,
         "registration_papers": False,
+        "class_eligibility": True,
     }
 
 
 def test_a_show_predating_the_desk_inspection_columns_checks_everything():
     """Every show before migration 160 owed all three sign-offs. A row with no
-    columns must go on owing them, or a live show's chase list empties."""
+    columns must go on owing them, or a live show's chase list empties. None
+    checked class eligibility before migration 252, so that one stays off."""
     from routers.show_office import desk_inspections
 
     bare = make_show()
@@ -325,6 +328,7 @@ def test_a_show_predating_the_desk_inspection_columns_checks_everything():
         "requires_membership_card_check",
         "requires_horse_age_check",
         "requires_registration_papers_check",
+        "requires_class_eligibility_check",
     ):
         if hasattr(bare, column):
             delattr(bare, column)
@@ -333,4 +337,5 @@ def test_a_show_predating_the_desk_inspection_columns_checks_everything():
         "membership_cards": True,
         "horse_age": True,
         "registration_papers": True,
+        "class_eligibility": False,
     }

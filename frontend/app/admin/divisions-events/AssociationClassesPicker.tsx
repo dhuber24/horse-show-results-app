@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AddChip, SavedNote } from '@/components/show-rules/parts';
 import { useAddQueue } from '@/components/show-rules/useAddQueue';
 import { errorMessage } from '@/lib/api-error';
 import {
   ALL,
+  NOT_ADDED,
   YOURS,
   classCount,
   filterClasses,
@@ -13,7 +14,6 @@ import {
   type CompanyClass,
   type OfferedClass,
   type OfferedClasses,
-  type SaveNote,
 } from '@/lib/company-classes';
 
 type Named = { id: string; name: string };
@@ -32,8 +32,14 @@ const FOLD_OVER = 60;
 
 const byName = (a: string, b: string) => a.localeCompare(b);
 
-/** One of the two boxes: your own names, the association's every one, or one by
- *  name, those on your list first. */
+/**
+ * One of the two boxes. Its three choices are in the owner's words and order
+ * (2026-12-28): *All APHA Divisions*, *Your APHA Divisions*, *APHA Divisions Not
+ * Added*. The last two each show all of theirs, and have the names under them to
+ * show one alone. An `<optgroup>` cannot be picked, so when it headed the names
+ * the organization's own were there twice, under *Your divisions* and *On your
+ * list*, and read as two things.
+ */
 function NameBox({
   label,
   plural,
@@ -44,6 +50,7 @@ function NameBox({
   yours,
 }: {
   label: string;
+  /** "Divisions". */
   plural: string;
   association: string;
   value: string;
@@ -53,14 +60,10 @@ function NameBox({
   /** Whether a name is on the organization's list. */
   yours: (name: string) => boolean;
 }) {
-  const have = names.filter(yours);
-  const others = names.filter((name) => !yours(name));
-  const options = (rows: string[]) =>
-    rows.map((name) => (
-      <option key={name} value={name}>
-        {name}
-      </option>
-    ));
+  const groups = [
+    { group: YOURS, title: `Your ${association} ${plural}`, rows: names.filter(yours) },
+    { group: NOT_ADDED, title: `${association} ${plural} Not Added`, rows: names.filter((name) => !yours(name)) },
+  ];
   return (
     <label>
       <span className="font-medium">{label}</span>
@@ -70,12 +73,26 @@ function NameBox({
         className={SELECT}
         style={{ borderColor: COLORS.border }}
       >
-        {have.length > 0 && <option value={YOURS}>Your {plural}</option>}
-        <option value={ALL}>
+        <option value={ALL} className="font-semibold">
           All {association} {plural}
         </option>
-        {have.length > 0 && <optgroup label="On your list">{options(have)}</optgroup>}
-        {others.length > 0 && <optgroup label="Not on your list yet">{options(others)}</optgroup>}
+        {groups.map(
+          ({ group, title, rows }) =>
+            rows.length > 0 && (
+              <Fragment key={group}>
+                <option value={group} className="font-semibold">
+                  {title}
+                </option>
+                {rows.map((name) => (
+                  // Set in by an em space, as Chrome draws no padding on an option.
+                  // Chrome and Safari leave it off the closed box.
+                  <option key={name} value={name}>
+                    {`\u2003${name}`}
+                  </option>
+                ))}
+              </Fragment>
+            ),
+        )}
       </select>
     </label>
   );
@@ -84,18 +101,21 @@ function NameBox({
 /**
  * An association's classes, to add to an organization's list (the owner's
  * request, 2026-12-27): *Add APHA classes*, as *Add APHA divisions* does beside
- * it. Pressing a class's **+** adds it with the association's code; it leaves
- * this list as it is added, and is back once it is removed.
+ * it, one for each association whose shows the organization puts on. Pressing a
+ * class's **+** adds it, with its code where the list has them; it leaves this
+ * list as it is added, and is back once it is removed.
  *
- * **It opens on the classes in the organization's own divisions and events**,
- * which are the ones the automatic list left out (Junior and Senior, Green), and
- * a line says how many more there are. A class in any other brings its division
- * and event with it. They are grouped by division, which fold when there are
- * many. *Add all* takes what the boxes leave, once they leave some out.
+ * **It opens on the classes in the organization's own divisions and events.** The
+ * boxes reach the others, and a class in one brings its division and event with
+ * it. A search covers what the boxes are set to. They are grouped by division,
+ * which fold when there are many. *Add all* takes what the boxes leave, once
+ * they leave some out.
  */
 export default function AssociationClassesPicker({
   companyId,
   association,
+  givesCodes,
+  startOpen,
   divisions,
   events,
   classes,
@@ -105,17 +125,20 @@ export default function AssociationClassesPicker({
   companyId: string;
   /** Its code, "APHA". */
   association: string;
+  /** Whether its classes have codes: APHA's do, and NSBA's do not. */
+  givesCodes: boolean;
+  startOpen: boolean;
   /** The organization's own lists as they stand. */
   divisions: Named[];
   events: Named[];
   /** Its class list as it stands. */
   classes: CompanyClass[];
   /** What adding the last ones did besides: the division and event they brought. */
-  note: SaveNote | null;
+  note: string | null;
   /** Adds the classes; throws an Error saying why not. */
   onAdd: (rows: OfferedClass[]) => Promise<void>;
 }) {
-  const [open, setOpen] = useState(classes.length === 0);
+  const [open, setOpen] = useState(startOpen);
   const [list, setList] = useState<OfferedClasses | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [division, setDivision] = useState<string>(divisions.length > 0 ? YOURS : ALL);
@@ -156,9 +179,8 @@ export default function AssociationClassesPicker({
     setLoadError(problem);
   }, [association, companyId]);
 
-  // Read when the panel is first opened, which on an empty list is at once, and
-  // again when a class has brought a division or event: where the rest go
-  // depends on those.
+  // Read when the panel is first opened, and again when a class has brought a
+  // division or event: where the rest go depends on those.
   const lists = [...divisions, ...events].map((r) => r.name).join('\n');
   const readFor = useRef<string | null>(null);
   useEffect(() => {
@@ -186,9 +208,13 @@ export default function AssociationClassesPicker({
   const namesOf = (key: 'division' | 'event') => [...new Set(every.map((c) => c[key]))].sort(byName);
   const [divisionNames, eventNames] = [namesOf('division'), namesOf('event')];
   /** What a box is set to, or all where that is not a choice: none of your own
-   *  names is the association's, or the list no longer has the one picked. */
-  const boxed = (value: string, names: string[], yours: Set<string>) =>
-    (value === YOURS ? yours.size > 0 : names.includes(value)) ? value : ALL;
+   *  names is the association's, every one of its names is on your list, or the
+   *  list no longer has the one picked. */
+  const boxed = (value: string, names: string[], yours: Set<string>) => {
+    if (value === YOURS) return yours.size > 0 ? YOURS : ALL;
+    if (value === NOT_ADDED) return yours.size < names.length ? NOT_ADDED : ALL;
+    return names.includes(value) ? value : ALL;
+  };
   const box = {
     division: boxed(division, divisionNames, yourDivisions),
     event: boxed(event, eventNames, yourEvents),
@@ -199,11 +225,9 @@ export default function AssociationClassesPicker({
   const left = stillOffered(every, classes, association);
   const shown = filterClasses(left, box);
   const toAdd = shown.filter((row) => !adding.has(row.id));
-  // What the two *Your* boxes hold back, which a search must not hide.
-  const all = (value: string) => (value === YOURS ? ALL : value);
-  const widened = { division: all(box.division), event: all(box.event), query };
-  const outside = filterClasses(left, widened).length - shown.length;
-  const narrowed = box.division !== ALL || box.event !== ALL || query.trim() !== '';
+  /** Whether a box leaves any out. *Not Added* is all of them while none is yours. */
+  const narrows = (value: string, yours: Set<string>) => value !== ALL && !(value === NOT_ADDED && yours.size === 0);
+  const narrowed = narrows(box.division, yourDivisions) || narrows(box.event, yourEvents) || query.trim() !== '';
 
   // Your own divisions first, then the ones a class would bring.
   const groups = [...divisionNames]
@@ -212,7 +236,7 @@ export default function AssociationClassesPicker({
     .filter((g) => g.rows.length > 0);
   const folds = shown.length > FOLD_OVER && groups.length > 1;
 
-  const panelId = 'class-association-panel';
+  const panelId = useId();
   return (
     <div className="rounded border" style={{ borderColor: COLORS.border, backgroundColor: COLORS.soft }}>
       <button
@@ -244,10 +268,6 @@ export default function AssociationClassesPicker({
                 Loading {association}&rsquo;s classes…
               </p>
             )
-          ) : every.length === 0 ? (
-            <p className="text-sm" style={{ color: COLORS.muted }}>
-              GaitDesk has no {association} class list yet, so there are no classes to offer.
-            </p>
           ) : left.length === 0 ? (
             <p className="text-sm" style={{ color: COLORS.muted }}>
               Every {association} class is on your list.
@@ -256,13 +276,13 @@ export default function AssociationClassesPicker({
             <>
               <p className="text-xs" style={{ color: COLORS.muted }}>
                 From {association}&rsquo;s {list.source_year ? `${list.source_year} ` : ''}class list. Press + to add a
-                class to your list below, with its {association} code. If its division or event is not on your lists
-                yet, that is added too. Remove a class there and it comes back here.
+                class to your list below{givesCodes && `, with its ${association} code`}. If its division or event is
+                not on your lists yet, that is added too. Remove a class there and it comes back here.
               </p>
               <div className="flex flex-wrap items-end gap-3 text-xs" style={{ color: COLORS.text }}>
                 <NameBox
                   label="Show division"
-                  plural="divisions"
+                  plural="Divisions"
                   association={association}
                   value={box.division}
                   onChange={setDivision}
@@ -271,7 +291,7 @@ export default function AssociationClassesPicker({
                 />
                 <NameBox
                   label="Show event"
-                  plural="events"
+                  plural="Events"
                   association={association}
                   value={box.event}
                   onChange={setEvent}
@@ -284,7 +304,7 @@ export default function AssociationClassesPicker({
                     type="search"
                     value={query}
                     onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Name or code"
+                    placeholder={givesCodes ? 'Name or code' : 'Name'}
                     className={`${SELECT} w-full`}
                     style={{ borderColor: COLORS.border }}
                   />
@@ -302,7 +322,7 @@ export default function AssociationClassesPicker({
               </div>
               {shown.length === 0 ? (
                 <p className="text-sm" style={{ color: COLORS.muted }}>
-                  No class left to add matches.
+                  No class left to add matches these filters.
                 </p>
               ) : (
                 <ul>
@@ -358,23 +378,6 @@ export default function AssociationClassesPicker({
                     );
                   })}
                 </ul>
-              )}
-              {outside > 0 && (
-                <p className="text-xs" style={{ color: COLORS.muted }}>
-                  {outside} more {query.trim() ? 'match' : 'class'}
-                  {outside === 1 ? '' : 'es'} in divisions or events not on your lists yet.{' '}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDivision(widened.division);
-                      setEvent(widened.event);
-                    }}
-                    className="underline"
-                    style={{ color: 'var(--accent)' }}
-                  >
-                    Show {outside === 1 ? 'it' : 'them'}
-                  </button>
-                </p>
               )}
             </>
           )}

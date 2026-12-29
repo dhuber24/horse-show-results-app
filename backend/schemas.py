@@ -270,9 +270,9 @@ class ShowCreate(BaseModel):
     # or zone as that body writes it (migration 225).
     show_number: Optional[str] = Field(default=None, max_length=50)
     region: Optional[str] = Field(default=None, max_length=50)
-    # The company that runs it, when Step 1 asked: somebody who could run it
-    # under more than one (`show_companies.show_setup_companies`). Left out,
-    # the creator's default company runs it, as before.
+    # The company it is for, New Show's first question
+    # (`show_companies.show_organizations`). Left out, the creator's default
+    # company runs it.
     company_id: Optional[UUID] = None
 
     @model_validator(mode="after")
@@ -352,6 +352,8 @@ class ShowUpdate(BaseModel):
     requires_membership_card_check: Optional[bool] = None
     requires_horse_age_check: Optional[bool] = None
     requires_registration_papers_check: Optional[bool] = None
+    # Each exhibitor and their horse against the classes they entered (migration 252).
+    requires_class_eligibility_check: Optional[bool] = None
 
     @field_validator("public_notes", "office_notes", "stalling_notes")
     @classmethod
@@ -471,10 +473,11 @@ class ShowOut(BaseModel):
     # function builds the payload by hand, so a column named in only one of the
     # two reads back as this default whatever is stored.
     requires_physical_document_check: bool = True
-    # Migration 160, and the same warning: serialized in `_serialize` too.
+    # Migrations 160 and 252, and the same warning: serialized in `_serialize` too.
     requires_membership_card_check: bool = True
     requires_horse_age_check: bool = True
     requires_registration_papers_check: bool = True
+    requires_class_eligibility_check: bool = False
     # Club sanctioning (NSBA, WSCA, ...), for the show bill and the exhibitor's
     # show-details screen. Forward-referenced because ShowSanctioningOut belongs
     # in the sanctioning section below rather than up here; Pydantic resolves it
@@ -1858,6 +1861,8 @@ class ShowBillImportOut(BaseModel):
     created_at: Optional[datetime] = None
     completed_at: Optional[datetime] = None
     show_id: Optional[UUID] = None
+    # The company it was uploaded for (migration 253). None on one from before.
+    company_id: Optional[UUID] = None
     extracted: Optional[dict] = None
     resolved: Optional[dict] = None
     # The show notes and office notes the confirm page starts from
@@ -2143,8 +2148,8 @@ class ShowBillImportStart(BaseModel):
     venue: Optional[ShowBillVenueChoice] = None
     public_notes: Optional[str] = Field(default=None, max_length=5000)
     office_notes: Optional[str] = Field(default=None, max_length=20000)
-    # The company that runs it, for somebody who could run it under more than
-    # one (`show_companies.show_setup_companies`); left out, their default.
+    # The company the show is for; left out, the one the bill was uploaded for
+    # (migration 253), else the caller's default.
     company_id: Optional[UUID] = None
     # The code each class on the bill is created with, in the bill's order,
     # None for none: the matches the confirm page showed, as the office left
@@ -2665,19 +2670,32 @@ class MyFeaturesOut(BaseModel):
     # Migration 169: whether any of the caller's companies is on a plan that
     # sets up shows. What the New Show buttons ask; creating one enforces it.
     can_set_up_shows: bool = False
-    # The companies a new show could run under, and the one it does unless
-    # New Show's Step 1 picks another -- asked there when there is more than one.
-    show_setup_companies: list[ShowCompanyRef] = Field(default_factory=list)
-    default_show_company_id: Optional[UUID] = None
-    # Migration 173: set while the company a new show would run under owes for
-    # a finished show -- the New Show page says so instead of Step 1.
-    settle_up_message: Optional[str] = None
     # Migration 173: online payment is set up, so Pro+ is bought on My Organizations
     # rather than asked for.
     can_pay_online: bool = False
-    # Migration 175: why the caller can't set up a show, when it is their
-    # company's unpaid Pro+ renewal rather than GaitDesk Free.
-    pro_plus_lapsed_message: Optional[str] = None
+
+
+class ShowOrganizationOut(BaseModel):
+    """A company a new show can be for, as New Show's first question offers it
+    (`show_companies.ShowOrganization`), and what Step 1 fills in from it."""
+    id: UUID
+    name: str
+    personal: bool = False
+    # Why it can't set up a show yet, and the words for it. None when it can.
+    blocked_by: Optional[Literal["free", "pro_plus_lapsed", "settle_up"]] = None
+    blocked_message: Optional[str] = None
+    # Its Show Settings for the two questions Step 1 asks (migration 217).
+    entry_deadline_days_before: Optional[int] = None
+    self_entry_closes: Optional[str] = None
+    self_entry_days_before: Optional[int] = None
+    # The venues on its own list (migration 223), which Step 1 offers first.
+    venue_ids: list[UUID] = Field(default_factory=list)
+
+
+class ShowOrganizationsOut(BaseModel):
+    organizations: list[ShowOrganizationOut]
+    # The one a new show is for until the office picks another. None asks.
+    default_id: Optional[UUID] = None
 
 
 # ── Breeds ─────────────────────────────────────────────────────────────────────
@@ -3829,6 +3847,8 @@ VerificationKind = Literal[
     # (migration 098). Keyed on the horse and the document type rather than
     # on an uploaded row, because the paper is often not in the app at all.
     "horse_health_document",
+    # An exhibitor and their horse, for the classes they entered (migration 252).
+    "class_eligibility",
 ]
 
 HealthDocumentType = Literal["COGGINS", "VACCINATION", "HEALTH_CERTIFICATE"]
@@ -3858,6 +3878,10 @@ class ShowVerificationCreate(BaseModel):
     # inspection of an illegible or lapsed document is still worth doing, and
     # leaves the horse flagged.
     attested_expiry: Optional[date] = None
+    # For class_eligibility only: the classes the desk was showing, so one
+    # entered while the page was open is not signed off unseen. Only those of
+    # them still entered are covered.
+    class_ids: Optional[list[UUID]] = Field(default=None, max_length=1000)
     note: Optional[str] = Field(default=None, max_length=500)
 
 
@@ -3992,6 +4016,27 @@ class HorseHealthCheckOut(BaseModel):
     inspection: Optional[HealthInspectionOut] = None
 
 
+class EligibilityClassOut(BaseModel):
+    class_id: UUID
+    class_number: str
+    class_name: str
+    # Entered since the check was last signed off.
+    added: bool = False
+
+
+class ClassEligibilityOut(BaseModel):
+    """Whether the office has confirmed that an exhibitor and this horse of
+    theirs are eligible for the classes they entered (migration 252,
+    `class_eligibility.build_check`). `stale` is a class entered since."""
+
+    status: Literal["verified", "stale", "unverified"]
+    classes: list[EligibilityClassOut]
+    verification_id: Optional[UUID] = None
+    verified_by_name: Optional[str] = None
+    verified_at: Optional[datetime] = None
+    note: Optional[str] = None
+
+
 class HorseTieOut(BaseModel):
     """How an exhibitor stands to a horse they show (migration 246,
     `horse_relationships.HorseTies.tie`)."""
@@ -4022,6 +4067,9 @@ class VerificationHorseOut(BaseModel):
     # the `inspection` on each is counted, because that one is a sign-off the
     # desk still owes.
     health: list[HorseHealthCheckOut] = Field(default_factory=list)
+    # None where the show does not check class eligibility (migration 252), and
+    # for a horse whose classes are all scratched.
+    class_eligibility: Optional[ClassEligibilityOut] = None
 
 
 class WaiverCheckOut(BaseModel):

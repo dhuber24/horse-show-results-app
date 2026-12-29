@@ -363,6 +363,10 @@ class Show(Base):
     requires_membership_card_check = Column(Boolean, nullable=False, server_default="true")
     requires_horse_age_check = Column(Boolean, nullable=False, server_default="true")
     requires_registration_papers_check = Column(Boolean, nullable=False, server_default="true")
+    # Whether the office also confirms that each exhibitor and their horse are
+    # eligible for the classes they entered (migration 252). False, unlike the
+    # three above: no show did this check before the column.
+    requires_class_eligibility_check = Column(Boolean, nullable=False, server_default="false")
     # The show company that runs this show (migration 156). Its managers and
     # secretaries work the show with no per-show row -- see `show_access.py`.
     # NULL: staffed by `show_managers` / `show_secretaries` alone, which is every
@@ -2068,6 +2072,9 @@ class ShowBillImport(Base):
     extracted = Column(JSONB, nullable=True)
     accepted = Column(JSONB, nullable=True)
     show_id = Column(UUID(as_uuid=True), ForeignKey("shows.id", ondelete="SET NULL"), nullable=True)
+    # Migration 253: the company whose show it is, New Show's first question. A
+    # read takes minutes and its page is come back to, so the answer is kept.
+    company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="SET NULL"), nullable=True)
     model = Column(Text, nullable=True)
     input_tokens = Column(Integer, nullable=True)
     output_tokens = Column(Integer, nullable=True)
@@ -2378,6 +2385,17 @@ class ShowCompanyVenue(Base):
     __table_args__ = (Index("idx_show_company_venues_venue", "venue_id"),)
 
 
+class ShowCompanyAssociation(Base):
+    """A breed association or club whose shows a company puts on (migration
+    251), picked on My Organizations. It decides whose lists GaitDesk offers the
+    company: read it through `company_associations.py`."""
+    __tablename__ = "show_company_associations"
+
+    company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="CASCADE"), primary_key=True)
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), primary_key=True)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+
 class ShowCompanyPerson(Base):
     """The company's own card on one of its staff or crew (migration 217):
     what the company typed about them, never what they keep on their own
@@ -2428,6 +2446,7 @@ class ShowCompanyShowDefaults(Base):
     requires_membership_card_check = Column(Boolean, nullable=False, server_default="true", default=True)
     requires_horse_age_check = Column(Boolean, nullable=False, server_default="true", default=True)
     requires_registration_papers_check = Column(Boolean, nullable=False, server_default="true", default=True)
+    requires_class_eligibility_check = Column(Boolean, nullable=False, server_default="false", default=False)
     shavings_ban_outside = Column(Boolean, nullable=False, server_default="false", default=False)
     stall_per_horse_required = Column(Boolean, nullable=False, server_default="false", default=False)
     stall_inspection_required = Column(Boolean, nullable=False, server_default="false", default=False)
@@ -2495,8 +2514,7 @@ class CompanyDivision(Base):
     attestation_text = Column(Text, nullable=True)
     # Retired for now, as on `Division.required_card`; still copied to a show.
     required_card = Column(Text, nullable=True)
-    # Whose list it was added from; NULL for one typed or uploaded. Decides
-    # whose classes are created for it (migration 250, `company_classes.py`).
+    # Whose list it was added from; NULL for one typed or uploaded (migration 250).
     association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
@@ -3253,14 +3271,16 @@ class CogginsOverrideAudit(Base):
 
 
 class ShowVerification(Base):
-    """One document a show's office physically inspected (migrations 090, 098).
+    """One thing a show's office checked at the counter (migrations 090, 098, 252).
 
-    Four kinds, one table, because the actor, the question, and the staleness
+    Five kinds, one table, because the actor, the question, and the staleness
     rule are identical for all of them: `horse_age` (foaling date on the
     registration papers), `horse_registration` (one association's registration
     number), `exhibitor_membership` (one association's membership number),
     `horse_health_document` (a Coggins, CVI, or vaccination record seen at the
-    counter). `kind` fixes which subject columns are populated.
+    counter), `class_eligibility` (an exhibitor and their horse are eligible for
+    the classes they entered: `class_eligibility.py`). `kind` fixes which
+    subject columns are populated.
 
     A `trainer_membership` kind existed briefly (migration 098, reversed by
     100). The trainer is not at the counter, has no entry and no back number,
@@ -3318,16 +3338,26 @@ class ShowVerification(Base):
     # not stop the same horse's age being signed off twice.
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('horse_age', 'horse_registration', 'exhibitor_membership')",
+            "kind IN ('horse_age', 'horse_registration', 'exhibitor_membership',"
+            " 'horse_health_document', 'class_eligibility')",
             name="ck_show_verifications_kind",
         ),
         CheckConstraint(
             "(kind = 'horse_age'"
-            " AND horse_id IS NOT NULL AND exhibitor_id IS NULL AND association_id IS NULL)"
+            " AND horse_id IS NOT NULL AND exhibitor_id IS NULL AND association_id IS NULL"
+            " AND document_type IS NULL)"
             " OR (kind = 'horse_registration'"
-            " AND horse_id IS NOT NULL AND exhibitor_id IS NULL AND association_id IS NOT NULL)"
+            " AND horse_id IS NOT NULL AND exhibitor_id IS NULL AND association_id IS NOT NULL"
+            " AND document_type IS NULL)"
             " OR (kind = 'exhibitor_membership'"
-            " AND exhibitor_id IS NOT NULL AND horse_id IS NULL AND association_id IS NOT NULL)",
+            " AND exhibitor_id IS NOT NULL AND horse_id IS NULL AND association_id IS NOT NULL"
+            " AND document_type IS NULL)"
+            " OR (kind = 'horse_health_document'"
+            " AND horse_id IS NOT NULL AND exhibitor_id IS NULL AND association_id IS NULL"
+            " AND document_type IN ('COGGINS', 'VACCINATION', 'HEALTH_CERTIFICATE'))"
+            " OR (kind = 'class_eligibility'"
+            " AND horse_id IS NOT NULL AND exhibitor_id IS NOT NULL AND association_id IS NULL"
+            " AND document_type IS NULL)",
             name="ck_show_verifications_subject",
         ),
         Index(
@@ -3347,6 +3377,12 @@ class ShowVerification(Base):
             "show_id", "exhibitor_id", "association_id",
             unique=True,
             postgresql_where=text("kind = 'exhibitor_membership'"),
+        ),
+        Index(
+            "uq_show_verifications_class_eligibility",
+            "show_id", "exhibitor_id", "horse_id",
+            unique=True,
+            postgresql_where=text("kind = 'class_eligibility'"),
         ),
         Index("idx_show_verifications_show", "show_id"),
     )

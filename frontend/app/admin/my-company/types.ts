@@ -1,3 +1,4 @@
+import type { AssociationOption } from '@/components/AssociationSelect';
 import type { PlanKey } from '@/lib/show-companies';
 
 /** Shared by My Organizations' tabs, and by setup Step 1's staff section. */
@@ -110,6 +111,8 @@ export type MyCompany = {
   invites?: CompanyInvite[];
   /** Migration 217. */
   details?: CompanyDetails | null;
+  /** The breed associations and clubs whose shows it puts on (migration 251). */
+  associations?: AssociationOption[];
 };
 
 /** The company's own card on one of its people (migration 217). */
@@ -179,6 +182,7 @@ export type ShowDefaults = {
   requires_membership_card_check: boolean;
   requires_horse_age_check: boolean;
   requires_registration_papers_check: boolean;
+  requires_class_eligibility_check: boolean;
   shavings_ban_outside: boolean;
   stall_per_horse_required: boolean;
   stall_inspection_required: boolean;

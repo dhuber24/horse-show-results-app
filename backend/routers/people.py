@@ -11,6 +11,8 @@ from datetime import date, datetime, timezone
 import bcrypt
 
 from certificate_reads import attach_to_horse, number_read, waiting_reads
+from company_show_defaults import defaults_of
+from company_venues import venue_ids_of
 from database import get_db
 from dependencies import require_admin, require_authenticated, require_api_key, safe_uuid
 from horse_numbers import KEY_ON_FILE, horse_with_number, number_key, owner_of
@@ -42,6 +44,7 @@ from schemas import (
     UserSearchOptions, UserSearchOut,
     StaffCertificationOut, StaffCertificationsReplace,
     MyFeaturesOut, ShowCompanyRef, FeatureInfoOut, UpgradeRequestCreate, UpgradeRequestOut,
+    ShowOrganizationOut, ShowOrganizationsOut,
 )
 from exhibitor_merge import (
     merge_candidates,
@@ -58,9 +61,7 @@ from show_companies import (
     REQUESTABLE,
     SHOW_OFFICE_ROLES,
     can_set_up_shows,
-    show_setup_blocked,
-    show_setup_companies,
-    pro_plus_lapsed_message,
+    show_organizations,
     admin_emails,
     companies_for_user,
     email_admins,
@@ -638,7 +639,6 @@ async def list_own_features(
                 )
             )
         ).scalars().all()
-    setup_companies, default_setup_company = await show_setup_companies(db, uid, x_user_role)
     return MyFeaturesOut(
         features=sorted(features),
         companies=[
@@ -651,13 +651,48 @@ async def list_own_features(
         upgrade_requests=[_upgrade_request_out(r, uid) for r in requests if r.feature in REQUESTABLE],
         plans=plan_catalog(await load_prices(db)),
         can_set_up_shows=await can_set_up_shows(db, uid, x_user_role),
-        show_setup_companies=[
-            ShowCompanyRef(id=cid, name=name, personal=personal) for cid, name, personal in setup_companies
-        ],
-        default_show_company_id=default_setup_company,
-        settle_up_message=await show_setup_blocked(db, uid, x_user_role),
         can_pay_online=stripe_configured(),
-        pro_plus_lapsed_message=await pro_plus_lapsed_message(db, uid, x_user_role),
+    )
+
+
+@users_router.get("/me/show-organizations", response_model=ShowOrganizationsOut)
+async def list_show_organizations(
+    user_id: str = Depends(require_authenticated),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """The organizations the caller may set a show up for, each with what New
+    Show fills in from it -- its first question (the owner's request,
+    2026-12-28): a show starts with its organization's settings, rules and
+    lists, so nothing can be filled in before it is known whose it is.
+
+    An offer, like `/me/features`: `show_setup_company_for` is what refuses."""
+    organizations, default_id = await show_organizations(db, safe_uuid(user_id), x_user_role)
+    ids = [o.id for o in organizations]
+    defaults = await defaults_of(db, ids)
+    venue_ids = await venue_ids_of(db, ids)
+    return ShowOrganizationsOut(
+        organizations=[
+            ShowOrganizationOut(
+                id=o.id,
+                name=o.name,
+                personal=o.personal,
+                blocked_by=o.blocked_by,
+                blocked_message=o.blocked_message,
+                venue_ids=venue_ids.get(o.id, []),
+                **(
+                    {
+                        "entry_deadline_days_before": row.entry_deadline_days_before,
+                        "self_entry_closes": row.self_entry_closes,
+                        "self_entry_days_before": row.self_entry_days_before,
+                    }
+                    if (row := defaults.get(o.id))
+                    else {}
+                ),
+            )
+            for o in organizations
+        ],
+        default_id=default_id,
     )
 
 

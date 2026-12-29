@@ -1,6 +1,7 @@
 """An association's divisions, age splits and events, read off its class list
 (2026-12-27): what the Divisions & Events page offers, and where a class picked
-from the list files on a show that uses the splits. Names are APHA's 2027 list's.
+from the list files on a show that uses the splits. Names are those APHA's 2027
+list prints, and below them NSBA's and NRHA's.
 """
 from types import SimpleNamespace
 
@@ -62,6 +63,52 @@ def test_a_division_splits_where_the_list_prints_riders_ages():
         NameWithAges("Youth Walk-Trot 11-18", 11, 18),
     )
     assert BY_NAME["Amateur"].splits == (NameWithAges("Amateur"), NameWithAges("Amateur Masters", 50, None))
+
+
+def test_ages_printed_after_the_division_are_read_there_and_nowhere_else():
+    assert printed_ages("Amateur 50 & Over Trail", "Amateur") == (50, None)
+    assert printed_ages("Novice Amateur  50 & over Trail", "novice amateur") == (50, None)
+    assert printed_ages("Youth 14-18 Reining", "Youth") == (14, 18)
+    assert printed_ages("Youth Rookie 18 & Under Reining", "Youth") == (None, None)
+    assert printed_ages("Amateur 50 & Over Trail") == (None, None)
+
+
+NSBA = [
+    row(division, f"{prefix} {event}")
+    for division, prefix in (
+        ("Amateur", "Amateur"), ("Amateur", "Amateur 50 & Over"),
+        ("Novice Amateur", "Novice Amateur"), ("Novice Amateur", "Novice Amateur 50 & Over"),
+        ("Youth", "Youth"), ("Open", "Junior"), ("Open", "Senior"),
+    )
+    for event in ("Western Pleasure", "Trail", "Showmanship at Halter")
+]
+
+
+def test_ages_beside_a_class_for_everybody_stand_beside_the_division():
+    """NSBA has Amateur Trail and Amateur 50 & Over Trail, so neither takes the
+    other's place, and Amateur is not split by them."""
+    choices = {c.name: c for c in division_choices("NSBA", NSBA)}
+    assert choices["Amateur"].splits == (
+        NameWithAges("Amateur"), NameWithAges("Amateur 50 & Over", 50, None),
+    )
+    assert choices["Novice Amateur"].splits[1] == NameWithAges("Novice Amateur 50 & Over", 50, None)
+    assert (choices["Amateur"].age_min, choices["Amateur"].age_max) == (None, None)
+    assert choices["Youth"].splits == choices["Open"].splits == ()
+    # APHA's Youth has its 13 & Under in place of everybody, so that one is split.
+    assert NameWithAges("Youth") not in BY_NAME["Youth"].splits
+
+
+def test_a_show_files_a_class_beside_its_division_where_it_has_that():
+    choices = division_choices("NSBA", NSBA)
+    trail = row("Amateur", "Amateur 50 & Over Trail")
+    assert division_on_show(trail, choices, ["Amateur", "Amateur 50 & Over"]) == "Amateur 50 & Over"
+    assert division_on_show(trail, choices, ["Amateur"]) == "Amateur"
+
+
+def test_nrhas_one_event_splits_no_division():
+    nrha = [row("Youth", "Youth 13 & Under Reining"), row("Youth", "Youth 14-18 Reining"), row("Open", "Open Reining")]
+    assert [(c.name, c.splits) for c in division_choices("NRHA", nrha)] == [("Open", ()), ("Youth", ())]
+    assert [e.name for e in event_choices("NRHA", nrha)] == ["Reining"]
 
 
 def test_a_horses_age_is_no_split():

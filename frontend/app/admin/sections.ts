@@ -10,6 +10,8 @@ export type AdminSection = {
   icon: string;
 };
 
+// First for a manager and a secretary, so right under Home in the sidebar (the
+// owner's request, 2026-12-28).
 export const MY_COMPANY_TILE: AdminSection = {
   href: '/admin/my-company',
   title: 'My Organizations',
@@ -73,22 +75,22 @@ const adminTiles: AdminSection[] = [
 ];
 
 const showSecretaryTiles: AdminSection[] = [
+  MY_COMPANY_TILE,
   { href: '/admin/shows', title: 'My Shows', description: 'Create and manage the shows you own.', icon: 'T' },
   DIVISIONS_EVENTS_TILE,
   SHOW_RULES_TILE,
   { href: '/admin/circuits', title: 'Season Circuits', description: 'Add your shows together for a season high point.', icon: 'O' },
   POINT_SYSTEMS_TILE,
-  MY_COMPANY_TILE,
 ];
 
 const showManagerTiles: AdminSection[] = [
+  MY_COMPANY_TILE,
   { href: '/admin/shows', title: 'My Shows', description: 'Create and manage the shows you run.', icon: 'T' },
   { href: '/admin/venues', title: 'Venues', description: 'The places your organization holds shows: pick from the venues in GaitDesk, or create a new one.', icon: 'V' },
   DIVISIONS_EVENTS_TILE,
   SHOW_RULES_TILE,
   { href: '/admin/circuits', title: 'Season Circuits', description: 'Add your shows together for a season high point.', icon: 'O' },
   POINT_SYSTEMS_TILE,
-  MY_COMPANY_TILE,
 ];
 
 export function adminSections(role: string | null | undefined): AdminSection[] {

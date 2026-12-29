@@ -18,11 +18,15 @@ import UpgradeToProLink from './UpgradeToProLink';
  *
  * The button is an offer, never the enforcement: every show-bill endpoint
  * checks the feature for itself.
+ *
+ * `companyId` is the organization the show is for, once New Show knows. The
+ * upload page opens on it, and a lock line names it alone.
  */
-export default function AutomateShowCard({ mine }: { mine: MyFeatures }) {
+export default function AutomateShowCard({ mine, companyId }: { mine: MyFeatures; companyId?: string }) {
   const unlocked = hasFeature(mine, SHOWBILL_IMPORT);
   const plan = planFor(mine, SHOWBILL_IMPORT);
-  const locked = unlocked ? null : upgradeText(mine, SHOWBILL_IMPORT);
+  const whose = companyId ? { ...mine, companies: mine.companies.filter((c) => c.id === companyId) } : mine;
+  const locked = unlocked ? null : upgradeText(whose, SHOWBILL_IMPORT);
 
   return (
     <section
@@ -67,7 +71,7 @@ export default function AutomateShowCard({ mine }: { mine: MyFeatures }) {
       <div className="sm:shrink-0">
         {unlocked ? (
           <Link
-            href="/admin/shows/new/from-showbill"
+            href={`/admin/shows/new/from-showbill${companyId ? `?company=${companyId}` : ''}`}
             className="inline-flex items-center justify-center gap-2 w-full sm:w-auto px-4 py-2 rounded-lg text-sm font-semibold"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
           >
@@ -75,7 +79,7 @@ export default function AutomateShowCard({ mine }: { mine: MyFeatures }) {
             Upload show bill
           </Link>
         ) : (
-          <UpgradeToProLink mine={mine} feature={SHOWBILL_IMPORT} compact />
+          <UpgradeToProLink mine={whose} feature={SHOWBILL_IMPORT} compact />
         )}
       </div>
     </section>

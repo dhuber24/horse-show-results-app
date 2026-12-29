@@ -1,8 +1,8 @@
 // Globals are imported rather than declared ambiently: see `safe-next.test.ts`.
 import { beforeEach, describe, expect, it } from '@jest/globals';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import ExhibitorPanel from './ExhibitorPanel';
-import type { Desk, DeskExhibitor } from './types';
+import type { ClassEligibility, Desk, DeskExhibitor } from './types';
 
 // The global `jest`, whose mocks are hoisted above the imports: see
 // `lib/show-companies.test.ts`.
@@ -251,5 +251,76 @@ describe('levels reported', () => {
   it('says nothing when nobody reported any', () => {
     draw(PAT);
     expect(screen.queryByText(/GaitDesk does not check levels/)).toBeNull();
+  });
+});
+
+// Migration 252: at a show that asks its office to check that horse and rider
+// are eligible for the classes they entered.
+describe('class eligibility at the desk', () => {
+  const HALTER = { class_id: 'c-1', class_number: '1', class_name: 'Amateur Halter Mares', added: false };
+  const REINING = { class_id: 'c-22', class_number: '22', class_name: 'Junior Reining', added: false };
+  const NOT_DONE = { verification_id: null, verified_by_name: null, verified_at: null, note: null };
+  const DONE = {
+    verification_id: 'v-1',
+    verified_by_name: 'Sam Reed',
+    verified_at: '2026-12-28T15:00:00Z',
+    note: null,
+  };
+  const riding = (check: ClassEligibility | null): DeskExhibitor => ({
+    ...PAT,
+    horses: [
+      { horse_id: 'h-1', horse_name: 'Sadie', barn_name: null, age_check: null, registrations: [], class_eligibility: check },
+    ],
+  });
+  /** Whatever the panel sends about sign-offs. */
+  const listen = () => {
+    const sent: { url: string; method?: string; body: unknown }[] = [];
+    global.fetch = jest.fn((url: string, init?: RequestInit) => {
+      if (!url.includes('/verifications')) return new Promise(() => {});
+      sent.push({ url, method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : null });
+      return Promise.resolve({ ok: true, status: 201, json: async () => ({}) } as Response);
+    }) as unknown as typeof fetch;
+    return sent;
+  };
+
+  it('names the classes, and one press signs off the ones on screen', async () => {
+    const sent = listen();
+    draw(riding({ status: 'unverified', classes: [HALTER, REINING], ...NOT_DONE }));
+    expect(screen.getByText('Horse and Exhibitor Class Eligibility')).toBeTruthy();
+    expect(within(screen.getByRole('list', { name: 'Classes entered' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      '1 Amateur Halter Mares',
+      '22 Junior Reining',
+    ]);
+    expect(screen.getByText(/Check that Pat Lee and Sadie are both eligible for these classes/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'I checked it' }));
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({
+      url: '/api/shows/show-1/verifications',
+      method: 'POST',
+      body: { kind: 'class_eligibility', exhibitor_id: 'ex-1', horse_id: 'h-1', class_ids: ['c-1', 'c-22'] },
+    });
+  });
+
+  it('comes back for a class entered since, and marks that class', () => {
+    draw(riding({ status: 'stale', classes: [HALTER, { ...REINING, added: true }], ...DONE }));
+    expect(screen.getByText(/Sam Reed checked this before the added class was entered/)).toBeTruthy();
+    expect(screen.getByText(/both eligible for the added class, then press/)).toBeTruthy();
+    expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toContain('22 Junior Reining (added)');
+    expect(screen.getByRole('button', { name: 'I checked it' })).toBeTruthy();
+  });
+
+  it('once checked, says who by and can be undone', async () => {
+    const sent = listen();
+    draw(riding({ status: 'verified', classes: [HALTER], ...DONE }));
+    expect(screen.queryByText(/Check that Pat Lee/)).toBeNull();
+    expect(screen.getByText(/Sam Reed ·/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(sent).toEqual([{ url: '/api/shows/show-1/verifications/v-1', method: 'DELETE', body: null }]));
+  });
+
+  it('is not there at a show that does not check it', () => {
+    draw(riding(null));
+    expect(screen.queryByText('Horse and Exhibitor Class Eligibility')).toBeNull();
   });
 });

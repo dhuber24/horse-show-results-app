@@ -1,8 +1,11 @@
 'use client';
 
 import { useState } from 'react';
+import { useRegisterUnsavedChanges } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
+import type { AssociationOption } from '@/components/AssociationSelect';
 import { errorMessage } from '@/lib/api-error';
 import DeleteOrganization from './DeleteOrganization';
+import ShowsQuestion from './ShowsQuestion';
 import type { CompanyDetails, MyCompany } from './types';
 import { Badge, Field, Message, TextBox, panelClass, panelStyle, primaryButton, shortDate } from './ui';
 
@@ -28,12 +31,26 @@ const EMPTY: CompanyDetails = {
 };
 
 type TextKey = Exclude<keyof CompanyDetails, 'billing_same_as_mailing' | 'updated_at'> | 'name';
-type Form = Record<TextKey, string> & { billing_same_as_mailing: boolean };
+/** `association_ids` is there only where the question is asked: a save without
+ *  it keeps the company's answers. */
+type Form = Record<TextKey, string> & { billing_same_as_mailing: boolean; association_ids?: string[] };
 
-/** The form: the company's name, then its details. */
-function toForm(company: MyCompany): Form {
+/** What the question lists: the ones in use, and any the company picked before
+ *  it was retired. Null where they could not be loaded, or the company came
+ *  without its answers: the question is left out then. */
+function optionsFor({ associations: held }: MyCompany, inUse: AssociationOption[] | null): AssociationOption[] | null {
+  if (!inUse || !held) return null;
+  return [...inUse, ...held.filter((a) => !inUse.some((o) => o.id === a.id))];
+}
+
+/** The form: the company's name, what shows it puts on, then its details. */
+function toForm(company: MyCompany, options: AssociationOption[] | null): Form {
   const d = { ...EMPTY, ...(company.details ?? {}) };
   const form = { name: company.name, billing_same_as_mailing: d.billing_same_as_mailing } as Form;
+  if (options) {
+    const picked = new Set(company.associations?.map((a) => a.id));
+    form.association_ids = options.map((a) => a.id).filter((id) => picked.has(id));
+  }
   for (const key of Object.keys(EMPTY) as (keyof CompanyDetails)[]) {
     if (key === 'billing_same_as_mailing' || key === 'updated_at') continue;
     form[key] = (d[key] as string | null) ?? '';
@@ -76,27 +93,36 @@ function AddressFields({
 }
 
 /**
- * The company's own details (migration 217): its name, who to ask for, how to
- * reach the office, and where post and bills go. All of it is the company's
- * to keep and none of it is checked. The name may not be one another
- * organization goes by, and GaitDesk's admins are told when it changes; a
- * person's own company renamed here stops following their profile. The
- * organization is deleted from the foot of it.
+ * The company's own details (migration 217): its name, what shows it puts on
+ * (`ShowsQuestion`), who to ask for, how to reach the office, and where post and
+ * bills go. All of it is the company's to keep and none of it is checked. The
+ * name may not be one another organization goes by, and GaitDesk's admins are
+ * told when it changes; a person's own company renamed here stops following
+ * their profile. The organization is deleted from the foot of it.
+ *
+ * Only *Save details* saves it. Leaving with something unsaved asks first
+ * (`StepAutosave`): a box checked for the question looks answered.
  */
 export default function DetailsTab({
   company,
+  associations,
   onChange,
   onDeleted,
 }: {
   company: MyCompany;
+  /** Every breed association and club in use, for the question of what shows it
+   *  puts on; null where they could not be loaded, and it is not asked. */
+  associations: AssociationOption[] | null;
   onChange: (next: MyCompany) => void;
   onDeleted: (next: MyCompany[]) => void;
 }) {
-  const [form, setForm] = useState<Form>(() => toForm(company));
+  const options = optionsFor(company, associations);
+  const [form, setForm] = useState<Form>(() => toForm(company, options));
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
-  const saved = toForm(company);
+  const saved = toForm(company, options);
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
+  useRegisterUnsavedChanges(() => dirty);
 
   const set = (key: TextKey, value: string) => {
     setForm((prev) => ({ ...prev, [key]: value }));
@@ -119,7 +145,7 @@ export default function DetailsTab({
     }
     const next = body as MyCompany;
     onChange(next);
-    setForm(toForm(next));
+    setForm(toForm(next, optionsFor(next, associations)));
     setMessage({ ok: true, text: 'Saved.' });
   };
 
@@ -154,6 +180,18 @@ export default function DetailsTab({
         >
           <TextBox value={form.name} onChange={(v) => set('name', v)} autoComplete="organization" maxLength={200} required />
         </Field>
+
+        {options && options.length > 0 && (
+          <ShowsQuestion
+            companyId={company.id}
+            options={options}
+            picked={form.association_ids ?? []}
+            onChange={(association_ids) => {
+              setForm((prev) => ({ ...prev, association_ids }));
+              setMessage(null);
+            }}
+          />
+        )}
 
         <fieldset className="space-y-3 pt-4 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
           <legend className="text-sm font-semibold mb-1 pt-4" style={{ color: 'var(--foreground)' }}>
