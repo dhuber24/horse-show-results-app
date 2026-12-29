@@ -21,8 +21,7 @@
  *
  * Each listed card counts as one of three rider statuses — Youth,
  * Amateur/Non-Pro or Open — which is how the picker groups them. No rule reads
- * that yet: the card is what division rules are to use, in place of the rider
- * status a rider used to give themselves (removed 2026-12-18).
+ * that: a card keeps nobody out of a class.
  *
  * **When a listed card runs out is its association's rule** (`ends`), which is
  * what decides how the form asks for its date (`cardDateAsk`). Display only:

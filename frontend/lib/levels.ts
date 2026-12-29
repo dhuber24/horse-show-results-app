@@ -2,7 +2,7 @@
  * Levels (migration 240): an exhibitor's and a horse's own answers to "are you
  * eligible for this level, in this class, this year?", as AQHA's Find Your
  * Level shows them. Self-reported and never checked — GaitDesk records what
- * people say, and a show office's own rules may read it later.
+ * people say, and no rule reads it.
  *
  * The questions come from the association's own class list
  * (`backend/class_levels.py`): Rookie (any division), and Level 1 and Level 2

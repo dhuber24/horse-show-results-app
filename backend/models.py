@@ -141,8 +141,7 @@ class AssociationCard(Base):
 
     `rider_status` is which of the three rider statuses (Youth, Amateur/Non-Pro,
     Open) a card counts as, NULL for one nobody rides on. A type has none, a
-    Youth one included (the owner, 2026-12-22). No rule reads it yet: the card
-    is to be what division rules use.
+    Youth one included (the owner, 2026-12-22). No rule reads it.
 
     GaitDesk's admin keeps the list (the Breed Associations and Clubs pages,
     2026-12-22, `association_lists`). A row riders hold is removed only once

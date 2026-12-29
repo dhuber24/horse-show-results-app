@@ -40,8 +40,7 @@ A card that goes with the membership may still be given a date of its own
 (NRHA's Professional is also a one-year upgrade on a three-year membership).
 
 **Display only.** Nothing refuses or flags a card for its date, and no rule
-reads a card yet: the owner will bring cards into Show Rules later
-(`docs/design/show-rules.md`, Rider Card Rules). GaitDesk never verifies one.
+reads a card. GaitDesk never verifies one.
 """
 from __future__ import annotations
 

@@ -36,9 +36,8 @@ of one class -- so "Select Western Pleasure - Level 1" and "Western Pleasure
 14-18 - Level 1" ask about Western Pleasure. Halter goes by sex ("Halter
 Mares"), as AQHA's codes group it.
 
-Recorded only, never checked or enforced: the show office's own rules may read
-these answers later. Another association is added with a reader of its own in
-`READERS`.
+Recorded only, never checked or enforced: no rule reads these answers.
+Another association is added with a reader of its own in `READERS`.
 
 **"Levels" is this code's word.** A screen heads them with the association's own
 name for what says which classes a rider may show in: AQHA's Skill Level

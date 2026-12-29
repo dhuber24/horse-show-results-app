@@ -25,7 +25,7 @@
 | 3 | Does an organizer's own limit count both associations' classes together? | Apart, for a limit by division or event. Together, for one on the whole show or on a horse's classes in a day | Otherwise one horse per rider in Amateur Western Pleasure turns away a rider with a Quarter Horse in AQHA's class and a Paint in APHA's |
 | 4 | Does high point add both associations' classes together? | Apart. Each association has its own standings | Standings add up by division, so an Amateur award would mix the two |
 | 5 | Which of AQHA's rules are offered? | [All of those below](#aqhas-rules) | Each is a tick an organizer can leave off |
-| 6 | What becomes of [Rider Card Rules](show-rules.md)? | Keep them as an organizer's own rules, and finish them with APHA's | AQHA has no rule that a card's holders cannot enter a class. APHA does (AM-300.C) |
+| 6 | Is APHA's rule that a card's holders cannot enter some classes (AM-300.C) offered with APHA's rules? | To be asked when APHA's rules are written | The owner scrapped Rider Card Rules, an organizer's own rules by card, on 2026-12-29. AQHA has no such rule |
 | 7 | Which plans have it? | Every plan, as Show Rules is now | An organization on Basic runs AQHA shows too. The yearly upkeep would be the reason to make it Pro |
 | 8 | Do the Terms need 30 days' notice? | Give it. The rules then go live no sooner than 30 days after the email | Section 4 says GaitDesk applies no association's rule book, and section 12 promises organizations notice of a change that materially affects them |
 | 9 | What does a new show start with, where the organization puts on two associations' shows? | Its own names, and those from the lists of the associations the show runs under or is sanctioned by | Every new show starts with all of the organization's divisions, events and classes, so an APHA show would start with AQHA's as well. Each name and class already keeps whose list it came from |
@@ -178,9 +178,7 @@ Counted at the same show ([question 2](#to-confirm-before-building)) unless the 
 ## What happens to the work already done
 
 - **The associations' own names and the Exhibitor Eligibility tab** (migration 245, built 2026-12-25, not released) need nothing here, and can be released first.
-- **Rider Card Rules** (built 2026-12-24 for the organization's page, not released) stay as they are. Steps 2 and 3 of [their build order](show-rules.md#build-order) are on hold until APHA's rules.
-- **Level Rules** (built with them) become AQHA's Levels ticks. Migration 234 has reached only the development database, where its tables are empty, so its two level tables come out before it is released.
-- **The two sets of rules are not committed, and a release needs a clean tree**, so they go on a branch of their own until then.
+- **Rider Card Rules and Level Rules were scrapped** (the owner, 2026-12-29), unreleased, and their code and tables are gone. The Levels ticks [above](#aqhas-rules) are this plan's own, and would be built from nothing.
 - **Small Fry asks for no level today, and should.** `class_levels.read_aqha` leaves those classes out as not leveled, but SHW756.1 asks for Level 1 eligibility. The code is already on `main` and can be fixed on its own.
 - **Unchanged:** Horses & Riders, Rider Ages, Entry Requirements, and Judging & Results.
 
@@ -191,7 +189,7 @@ Counted at the same show ([question 2](#to-confirm-before-building)) unless the 
 2. **The show bill upload asks for the associations first, and reads whose each class is.** Ahead of the rules, because a rule finds its classes by their codes and this is what puts a code on most of them. Tried against the AI service before anything else, because its header form has been refused for size before ([show-setup.md](show-setup.md#setting-a-show-up-from-its-show-bill)).
 3. **AQHA's rules on Show Rules**, the organization's page and each show's copy, with tests.
 4. **AQHA's rules at both entry doors**, and greyed in both class lists. Released together with step 3, along with the Terms, the FAQ and the docs named above.
-5. **APHA's rules**, with a reader for its class codes and the rest of Rider Card Rules. This needs APHA's current rule book from the owner.
+5. **APHA's rules**, with a reader for its class codes and its rule on rider cards if [question 6](#to-confirm-before-building) says so. This needs APHA's current rule book from the owner.
 
 ## What this was read from
 
