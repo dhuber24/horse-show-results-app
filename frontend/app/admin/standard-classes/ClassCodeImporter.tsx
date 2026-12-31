@@ -2,7 +2,9 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { errorMessage } from '@/lib/api-error';
 import ClassListEditor from './ClassListEditor';
+import ReadingPanel, { type Answers, type Reading } from './ReadingPanel';
 
 export type CatalogSummary = {
   breed_association_id: string;
@@ -14,7 +16,10 @@ export type CatalogSummary = {
   /** Of `active_count`, the classes the list gives no code (migration 239). */
   uncoded_count?: number;
   divisions: string[];
+  /** Its PDF has a reader of its own. */
   pdf_supported: boolean;
+  /** An admin has answered how its PDF is laid out (migration 266). */
+  pdf_learned?: boolean;
   last_import: ImportRecord | null;
 };
 
@@ -60,6 +65,9 @@ type Preview = {
   kept?: Kept[];
   warnings: string[];
   skipped: string[];
+  /** How a PDF with no reader of its own was read. While it needs an answer,
+   *  nothing has been compared. */
+  reading?: Reading | null;
 };
 
 type Result = {
@@ -68,6 +76,8 @@ type Result = {
   retired_count: number;
   unchanged_count: number;
   active_count: number;
+  /** How its PDF is laid out was saved with it. */
+  learned: boolean;
 };
 
 const COLORS = {
@@ -82,8 +92,23 @@ const COLORS = {
   retired: 'var(--error-strong)',
 } as const;
 
+/** What a changed row's fields are called on screen. */
+const FIELDS: Record<string, string> = { code: 'code added', sort_order: 'order' };
+
 function describe(row: Row): string {
   return `${[row.code, row.name].filter(Boolean).join(' ')} (${row.division})`;
+}
+
+/** What a file can be, for the association picked. */
+function fileHint(catalog: CatalogSummary): string {
+  const code = catalog.breed_association_code;
+  if (catalog.pdf_supported) {
+    return `The ${code} PDF can be read directly. A CSV with code, name, and division columns also works.`;
+  }
+  const either = `Upload ${code}’s PDF, or a CSV with name and division columns, and a code column if the classes have codes.`;
+  return catalog.pdf_learned
+    ? `${either} The PDF is read the way you answered last time, and GaitDesk asks only about what is new.`
+    : `${either} GaitDesk asks which division each heading in the PDF is, and remembers for the next one. For a scan, or a list without codes, use a CSV.`;
 }
 
 function formatDate(iso: string): string {
@@ -101,6 +126,10 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [sourceYear, setSourceYear] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
+  /** What was last said about how the PDF was read, sent again to apply it. */
+  const [answers, setAnswers] = useState<Answers | null>(null);
+  /** The questions are open, though the last reading left none to answer. */
+  const [asking, setAsking] = useState(false);
   const [retire, setRetire] = useState<Set<string>>(new Set());
   const [result, setResult] = useState<Result | null>(null);
   /** Counts the files applied, so the list below is read again after each. */
@@ -112,12 +141,16 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
 
   function reset() {
     setPreview(null);
+    setAnswers(null);
+    setAsking(false);
     setRetire(new Set());
     setResult(null);
     setError(null);
   }
 
-  async function runPreview() {
+  /** Reads the file, with what the admin has said about it so far. `stillAsking`
+   *  keeps the questions open whatever is left of them. */
+  async function runPreview(said: Answers | null = null, stillAsking = false) {
     if (!file) return;
     setBusy(true);
     setError(null);
@@ -125,17 +158,21 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
     try {
       const body = new FormData();
       body.append('file', file);
+      if (said) body.append('answers', JSON.stringify(said));
       const res = await fetch(`/api/admin/standard-classes/${associationId}/preview`, {
         method: 'POST',
         body,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        setPreview(null);
-        setError(json?.detail || json?.error || 'Could not read that file.');
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json) {
+        // The questions stay, with what has been typed, to answer another way.
+        if (!said) setPreview(null);
+        setError(errorMessage(json, 'Could not read that file.'));
         return;
       }
       setPreview(json);
+      setAnswers(said);
+      setAsking(stillAsking);
       setRetire(new Set());
     } catch {
       setError('Could not reach the server.');
@@ -153,19 +190,19 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
       body.append('file', file);
       body.append('retire_keys', JSON.stringify(Array.from(retire)));
       if (sourceYear.trim()) body.append('source_year', sourceYear.trim());
+      if (answers) body.append('answers', JSON.stringify(answers));
       const res = await fetch(`/api/admin/standard-classes/${associationId}/apply`, {
         method: 'POST',
         body,
       });
-      const json = await res.json();
-      if (!res.ok) {
-        setError(json?.detail || json?.error || 'The import could not be applied.');
+      const json = await res.json().catch(() => null);
+      if (!res.ok || !json) {
+        setError(errorMessage(json, 'The import could not be applied.'));
         return;
       }
-      setResult(json);
+      reset();
+      setResult({ ...json, learned: !!preview.reading });
       setApplied((n) => n + 1);
-      setPreview(null);
-      setRetire(new Set());
       router.refresh();
     } catch {
       setError('Could not reach the server.');
@@ -174,11 +211,13 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
     }
   }
 
+  // Answers are worth keeping for the next PDF even when nothing else changes.
   const nothingToDo =
     preview !== null &&
     preview.added.length === 0 &&
     preview.changed.length === 0 &&
-    retire.size === 0;
+    retire.size === 0 &&
+    !answers;
 
   return (
     <div className="space-y-6">
@@ -303,11 +342,7 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
             )}
           </p>
           <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
-            {catalog?.pdf_supported
-              ? `The ${catalog.breed_association_code} PDF can be read directly. A CSV with code, name, and division columns also works.`
-              : catalog && catalog.active_count > 0 && catalog.uncoded_count === catalog.active_count
-                ? `Upload a CSV with name and division columns. ${catalog.breed_association_code} gives its classes no codes, so the file has no code column.`
-                : `Upload a CSV with code, name, and division columns, or name and division alone for a body that gives its classes no codes. The app has not been taught ${catalog?.breed_association_code}'s PDF layout.`}
+            {catalog && fileHint(catalog)}
           </p>
         </div>
 
@@ -336,7 +371,7 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
 
         <button
           type="button"
-          onClick={runPreview}
+          onClick={() => void runPreview()}
           disabled={!file || busy}
           title={!file ? 'Choose a file first' : undefined}
           className="rounded px-4 py-2 text-sm font-medium border disabled:opacity-50"
@@ -372,11 +407,34 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
             {result.retired_count} retired, {result.unchanged_count} unchanged.{' '}
             {result.active_count.toLocaleString()} codes are now approved.
           </p>
+          {result.learned && (
+            <p>
+              GaitDesk will read {catalog?.breed_association_code}&rsquo;s next PDF the same way, and ask only about what
+              is new.
+            </p>
+          )}
         </div>
       )}
 
-      {preview && <PreviewPanel
+      {preview?.reading && (preview.reading.needs_answer || asking) && (
+        <ReadingPanel
+          filename={preview.filename}
+          association={preview.breed_association_code}
+          reading={preview.reading}
+          answers={answers}
+          agreed={answers !== null && !asking}
+          classCount={preview.parsed_count}
+          skipped={preview.skipped}
+          divisions={catalog?.divisions ?? []}
+          busy={busy}
+          onReadAgain={(said) => void runPreview(said, true)}
+          onAgree={(said) => void runPreview(said)}
+        />
+      )}
+
+      {preview && !preview.reading?.needs_answer && !asking && <PreviewPanel
         preview={preview}
+        onChangeReading={preview.reading ? () => setAsking(true) : undefined}
         retire={retire}
         setRetire={setRetire}
         onApply={apply}
@@ -389,6 +447,7 @@ export default function ClassCodeImporter({ catalogs }: { catalogs: CatalogSumma
 
 function PreviewPanel({
   preview,
+  onChangeReading,
   retire,
   setRetire,
   onApply,
@@ -396,6 +455,8 @@ function PreviewPanel({
   nothingToDo,
 }: {
   preview: Preview;
+  /** Goes back to how the PDF was read; none for a file with nothing to say. */
+  onChangeReading?: () => void;
   retire: Set<string>;
   setRetire: (next: Set<string>) => void;
   onApply: () => void;
@@ -408,6 +469,11 @@ function PreviewPanel({
     else next.add(key);
     setRetire(next);
   }
+
+  // A list that starts giving codes: what is left without one is gone, or is
+  // among the new classes under another name.
+  const codeless = preview.retired.filter((row) => !row.code).length;
+  const givesCodes = [...preview.added, ...preview.changed.map((c) => c.after)].some((row) => row.code);
 
   return (
     <section
@@ -427,6 +493,17 @@ function PreviewPanel({
           </strong>
           , {preview.unchanged_count.toLocaleString()} unchanged.
         </p>
+        {onChangeReading && (
+          <button
+            type="button"
+            onClick={onChangeReading}
+            disabled={busy}
+            className="text-sm mt-1 underline disabled:opacity-50"
+            style={{ color: COLORS.link }}
+          >
+            Change how this file was read
+          </button>
+        )}
       </div>
 
       {preview.warnings.length > 0 && (
@@ -499,15 +576,18 @@ function PreviewPanel({
                   style={{ borderTop: `1px solid ${COLORS.borderSoft}` }}
                 >
                   <td className="py-2 pr-3 font-mono align-top" style={{ color: COLORS.warn }}>
-                    {change.code ?? '—'}
+                    {change.after.code ?? '—'}
                   </td>
                   <td className="py-2">
-                    <div style={{ color: COLORS.muted }}>
-                      <span className="line-through">{change.before.name}</span>
-                      {change.before.division !== change.after.division && (
-                        <span className="ml-2 text-xs">({change.before.division})</span>
-                      )}
-                    </div>
+                    {(change.before.name !== change.after.name ||
+                      change.before.division !== change.after.division) && (
+                      <div style={{ color: COLORS.muted }}>
+                        <span className="line-through">{change.before.name}</span>
+                        {change.before.division !== change.after.division && (
+                          <span className="ml-2 text-xs">({change.before.division})</span>
+                        )}
+                      </div>
+                    )}
                     <div style={{ color: COLORS.text }}>
                       {change.after.name}
                       {change.before.division !== change.after.division && (
@@ -521,7 +601,7 @@ function PreviewPanel({
                     className="py-2 text-right align-top text-xs whitespace-nowrap"
                     style={{ color: COLORS.muted }}
                   >
-                    {change.fields.join(', ')}
+                    {change.fields.map((field) => FIELDS[field] ?? field).join(', ')}
                   </td>
                 </tr>
               ))}
@@ -533,7 +613,11 @@ function PreviewPanel({
       {preview.retired.length > 0 && (
         <Group
           title={`In the catalog, not in this file (${preview.retired.length})`}
-          hint="Nothing here is retired unless you tick it. A class an earlier show ran under still has to resolve on that show's program."
+          hint={`Nothing here is retired unless you tick it. A class an earlier show ran under still has to resolve on that show's program.${
+            givesCodes && codeless > 0
+              ? ` ${codeless === 1 ? 'One of these has' : `${codeless} of these have`} no code, and this file gives every class one: look for each under New classes, where it may be worded another way.`
+              : ''
+          }`}
         >
           <div className="flex items-center gap-3 mb-2">
             <button

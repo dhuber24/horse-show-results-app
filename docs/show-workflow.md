@@ -321,7 +321,7 @@ Someone arrives at the desk with a horse that was never added to their profile. 
 ## Association Class Setup
 
 - Every show can bulk-add classes from the **Standard Library** picker (cartesian product of `standard_divisions` × `standard_sections` for the show's breed association, plus the generic ones) — no typing, no parsing, just check the cells.
-- An association's approved class codes live in the shared class-code catalog (`association_standard_classes`, migration 114), loaded by an admin at `/admin/standard-classes` from the file the association publishes — APHA's Approved Class Codes PDF, AQHA's Class Master Listing (whose first rows came from `database/seeds/aqha_standard_classes.csv`). `GET /apha-standard-classes` and `/aqha-standard-classes` read it. A class read wrong is corrected there by hand, and loading the file again keeps the correction (migration 249).
+- An association's approved class codes live in the shared class-code catalog (`association_standard_classes`, migration 114), loaded by an admin at `/admin/standard-classes` from the file the association publishes — APHA's Approved Class Codes PDF, AQHA's Class Master Listing (whose first rows came from `database/seeds/aqha_standard_classes.csv`), or any other association's PDF once the admin has said which division each of its headings is (migration 266). `GET /apha-standard-classes` and `/aqha-standard-classes` read it. A class read wrong is corrected there by hand, and loading the file again keeps the correction (migration 249).
 - A class carries its association codes in `class_associations`, so the association export reads the class code from one normalized location.
 
 ## Association Data At A Show

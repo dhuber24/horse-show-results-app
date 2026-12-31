@@ -23,15 +23,26 @@ A row is matched across uploads by its code, or -- on a list that gives its
 classes no codes (ApHC, NRHA, FQHR, migration 239) -- by its division and name
 (`row_key`). So a code-less class renamed by the association is one class
 missing and one added, never a "change": there is nothing else to say it is the
-same class.
+same class. A list that starts giving codes keeps the classes it words the same
+(`_given_codes`).
+
+**A PDF with no reader of its own is read by its layout, and asks**
+(`imports/pdf_layout.py`, migration 266). `preview` returns what it read and
+what it needs to know, and compares nothing until the admin has answered. The
+answers go up with the file, to `preview` and again to `apply`, which saves them
+on the import: the association's next PDF is read with them.
 """
 from __future__ import annotations
 
+import asyncio
 import json
+from collections import defaultdict
 from datetime import date
+from typing import Iterable
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Header, UploadFile
+from pydantic import ValidationError
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,10 +53,12 @@ from imports.class_codes import (
     PDF_PARSERS,
     ParseError,
     ParsedClass,
+    ParseResult,
     duplicate_codes,
     parse_upload,
     row_key,
 )
+from imports.pdf_layout import CodeAnswer, Layout
 from models import (
     AssociationClassImport,
     AssociationStandardClass,
@@ -55,6 +68,8 @@ from models import (
 )
 from schemas import (
     AssociationClassImportOut,
+    ClassListAnswers,
+    ClassListReadingOut,
     StandardClassCatalogOut,
     StandardClassChangeOut,
     StandardClassCorrection,
@@ -69,6 +84,7 @@ from schemas import (
     StandardClassWrite,
 )
 import class_code_corrections as corrections
+from class_catalog_match import ListIndex
 from division_names import division_key
 import standard_classes
 
@@ -84,6 +100,10 @@ router = APIRouter(
 #: Class lists are text. Ten megabytes is far past any of them and still small
 #: enough that a mis-picked file fails fast instead of filling a worker.
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+
+#: How many of the lines a reader left out are sent to be looked at.
+MAX_SKIPPED = 200
+
 
 async def _get_association(db: AsyncSession, association_id: UUID) -> Association:
     """The association whose class list this is: a breed association, or a
@@ -105,11 +125,78 @@ async def _read_upload(file: UploadFile) -> bytes:
     return data
 
 
-def _parse(file: UploadFile, data: bytes, association: Association):
+async def _learned_layout(db: AsyncSession, association_id: UUID) -> Layout | None:
+    """How the association's last PDF was laid out, as an admin answered."""
+    saved = await db.execute(
+        select(AssociationClassImport.layout)
+        .where(AssociationClassImport.breed_association_id == association_id)
+        .where(AssociationClassImport.layout.is_not(None))
+        .order_by(AssociationClassImport.uploaded_at.desc())
+        .limit(1)
+    )
+    return Layout.load(saved.scalar_one_or_none())
+
+
+def _answered(answers: str, divisions: list[str]) -> Layout | None:
+    """What the admin has answered on screen. A division already on the list keeps
+    its spelling, as one typed on a class does (`_checked`)."""
+    if not answers.strip():
+        return None
     try:
-        result = parse_upload(file.filename or "", data, association.code)
+        said = ClassListAnswers.model_validate_json(answers)
+    except ValidationError as exc:
+        raise HTTPException(
+            422, "GaitDesk could not read your answers about this PDF. Reload the page and upload it again."
+        ) from exc
+    spelled = {division_key(d): d for d in divisions}
+
+    def division(typed: str | None) -> str | None:
+        return typed and spelled.get(division_key(typed), " ".join(typed.split()))
+
+    def code(printed: str, typed: str | None) -> str | None:
+        typed = typed and "".join(typed.split())
+        return typed if typed is None or typed == printed else typed.upper()
+
+    return Layout(
+        code_look=said.code_look,
+        dash_in_code=said.dash_in_code,
+        headings={h.heading: division(h.division) for h in said.headings},
+        lines=said.lines,
+        not_headings=said.not_headings,
+        codes=[CodeAnswer(c.code, c.name, c.heading, code(c.code, c.use)) for c in said.codes],
+    )
+
+
+async def _read(
+    db: AsyncSession, association: Association, file: UploadFile, answers: str
+) -> tuple[ParseResult, Layout | None]:
+    """The file's classes, and for a PDF read by its layout the answers it was read
+    with: the ones saved from the association's last, under the ones given since."""
+    data = await _read_upload(file)
+    divisions = await standard_classes.list_divisions(db, association.id)
+    layout, now = await _learned_layout(db, association.id), _answered(answers, divisions)
+    if now is not None:
+        layout = (layout or Layout()).answered(now)
+    parsed = await _parse(file, data, association, layout, divisions)
+    return parsed, layout if parsed.reading is not None else None
+
+
+async def _parse(
+    file: UploadFile,
+    data: bytes,
+    association: Association,
+    layout: Layout | None = None,
+    divisions: Iterable[str] = (),
+) -> ParseResult:
+    try:
+        # Off the event loop: a heavy PDF read on it stops every other request.
+        result = await asyncio.to_thread(
+            parse_upload, file.filename or "", data, association.code, layout, divisions
+        )
     except ParseError as exc:
         raise HTTPException(422, str(exc)) from exc
+    if result.reading is not None:
+        return result  # a code on two classes is one of its questions
 
     dupes = duplicate_codes(result.classes)
     if dupes:
@@ -141,6 +228,8 @@ def _row(obj) -> StandardClassRowOut:
 
 def _differing_fields(current, incoming: ParsedClass) -> list[str]:
     fields: list[str] = []
+    if current.code != incoming.code:
+        fields.append("code")
     if (current.name or "").strip() != incoming.name.strip():
         fields.append("name")
     if (current.division or "").strip() != incoming.division.strip():
@@ -159,9 +248,10 @@ def _diff(current: dict, parsed: list[ParsedClass], work: corrections.HandWork):
     """The file against the list: added, changed, missing, how many match, and
     the rows a hand correction answers, which are none of those."""
     rest, kept, kept_keys = corrections.sort_file(parsed, current, work)
+    given = _given_codes([row for key, row in current.items() if key not in kept_keys], rest)
     added, changed, unchanged = [], [], 0
     for item in rest:
-        existing = current.get(_key(item))
+        existing = current.get(_key(item)) or given.get(_key(item))
         if existing is None:
             added.append(item)
             continue
@@ -170,10 +260,27 @@ def _diff(current: dict, parsed: list[ParsedClass], work: corrections.HandWork):
             changed.append((existing, item, fields))
         else:
             unchanged += 1
-    incoming_keys = {_key(c) for c in rest} | kept_keys
+    incoming_keys = {_key(c) for c in rest} | kept_keys | {_key(row) for row in given.values()}
     retired = [row for key, row in current.items() if key not in incoming_keys]
     retired.sort(key=lambda r: (r.division, r.sort_order or 0, r.code or "", r.name))
     return added, changed, retired, unchanged, kept
+
+
+def _given_codes(current: list, incoming: list[ParsedClass]) -> dict[str, object]:
+    """The classes on the list without a code that this file gives one, by that code.
+
+    FQHR's list had no codes and its 2027 one does. 96 of its classes say the same
+    words, and each would otherwise be one class missing and one new. They are
+    matched as a show bill's are (`class_catalog_match.py`), one to one or not at all.
+    """
+    codes = {row.code for row in current}
+    uncoded = ListIndex(row for row in current if not row.code)
+    found = defaultdict(list)
+    for item in incoming:
+        row = uncoded.match(item.name, item.division) if item.code and item.code not in codes else None
+        if row is not None:
+            found[row.id].append((item, row))
+    return {_key(same[0][0]): same[0][1] for same in found.values() if len(same) == 1}
 
 
 @router.get("/{association_id}", response_model=StandardClassCatalogOut)
@@ -201,6 +308,7 @@ async def get_catalog(association_id: UUID, db: AsyncSession = Depends(get_db)):
         uncoded_count=uncoded.scalar_one(),
         divisions=divisions,
         pdf_supported=association.code.upper() in PDF_PARSERS,
+        pdf_learned=await _learned_layout(db, association_id) is not None,
         last_import=last[0] if last else None,
     )
 
@@ -246,16 +354,22 @@ async def list_imports(association_id: UUID, db: AsyncSession = Depends(get_db))
 async def preview_import(
     association_id: UUID,
     file: UploadFile = File(...),
+    answers: str = Form(default=""),
     db: AsyncSession = Depends(get_db),
 ):
-    """Parse the file and diff it against the catalog. Writes nothing."""
-    association = await _get_association(db, association_id)
-    data = await _read_upload(file)
-    parsed = _parse(file, data, association)
+    """Parse the file and diff it against the catalog. Writes nothing.
 
-    current = await _current_by_key(db, association_id)
-    work = await corrections.load_hand_work(db, association_id)
-    added, changed, retired, unchanged, kept = _diff(current, parsed.classes, work)
+    `answers` is what the admin has said about how a PDF was read, as JSON
+    (`ClassListAnswers`). While it still has questions there is no diff.
+    """
+    association = await _get_association(db, association_id)
+    parsed, _layout = await _read(db, association, file, answers)
+
+    added, changed, retired, unchanged, kept = [], [], [], 0, []
+    if not (parsed.reading and parsed.reading.needs_answer):
+        current = await _current_by_key(db, association_id)
+        work = await corrections.load_hand_work(db, association_id)
+        added, changed, retired, unchanged, kept = _diff(current, parsed.classes, work)
 
     return StandardClassImportPreviewOut(
         breed_association_id=association_id,
@@ -280,7 +394,8 @@ async def preview_import(
             for item, version in kept
         ],
         warnings=parsed.warnings,
-        skipped=parsed.skipped[:50],
+        skipped=parsed.skipped[:MAX_SKIPPED],
+        reading=parsed.reading and ClassListReadingOut.model_validate(parsed.reading, from_attributes=True),
     )
 
 
@@ -291,6 +406,7 @@ async def apply_import(
     retire_codes: str = Form(default=""),
     retire_keys: str = Form(default=""),
     source_year: str = Form(default=""),
+    answers: str = Form(default=""),
     x_user_id: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
@@ -303,10 +419,16 @@ async def apply_import(
     ticked is left alone: the file is this year's approved list, not a
     statement that last year's codes never existed, and a show that ran under
     one still has to render its program.
+
+    `answers` is the same as `preview`'s, and is saved for the association's
+    next PDF.
     """
     association = await _get_association(db, association_id)
-    data = await _read_upload(file)
-    parsed = _parse(file, data, association)
+    parsed, layout = await _read(db, association, file, answers)
+    if parsed.reading and parsed.reading.needs_answer:
+        raise HTTPException(
+            409, "GaitDesk still has questions about how this PDF was read. Compare it again and answer them first."
+        )
 
     year = None
     if source_year.strip():
@@ -353,6 +475,7 @@ async def apply_import(
         changed_count=len(changed),
         retired_count=len(to_retire),
         unchanged_count=unchanged,
+        layout=layout.dump() if layout else None,
     )
     db.add(record)
     await db.flush()
@@ -384,7 +507,8 @@ async def apply_import(
                 division=incoming.division,
                 sort_order=incoming.sort_order,
                 source_year=year,
-                notes=incoming.notes,
+                # A class only given its code is still the one its notes are about.
+                notes=incoming.notes or (existing.notes if incoming.code != existing.code else None),
                 effective_date=today,
                 import_id=record.id,
             )

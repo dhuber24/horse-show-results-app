@@ -415,3 +415,69 @@ def test_duplicate_codes_are_reported_so_the_import_can_refuse_them():
     result = parse_csv(b"code,name,division\nWP1,One,Open\nWP1,Two,Youth\n")
     assert duplicate_codes(result.classes) == ["WP1"]
     assert duplicate_codes(parse_csv(b"code,name\nWP1,One\n").classes) == []
+
+
+# ── A PDF with no text in it ─────────────────────────────────────────────────
+
+def _one_page_pdf(resources):
+    import io
+
+    from pypdf import PdfWriter
+    from pypdf.generic import DecodedStreamObject, NameObject
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=200, height=200)
+    stream = DecodedStreamObject()
+    stream.set_data(b"BT /F1 12 Tf 10 100 Td (HS1 Weanling Stallions) Tj ET")
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    page[NameObject("/Resources")] = resources(writer)
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def _font_resources(_writer=None):
+    from pypdf.generic import DictionaryObject, NameObject
+
+    font = DictionaryObject({
+        NameObject("/Type"): NameObject("/Font"),
+        NameObject("/Subtype"): NameObject("/Type1"),
+        NameObject("/BaseFont"): NameObject("/Helvetica"),
+    })
+    return DictionaryObject({
+        NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})
+    })
+
+
+def test_a_print_to_pdf_copy_is_refused_without_reading_its_pages(monkeypatch):
+    """Its letters are drawn as shapes, so no page names a font. Reading the
+    shapes held production up for 28 seconds (2026-12-31)."""
+    from pypdf import PageObject
+    from pypdf.generic import DictionaryObject
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("the page was read")
+
+    data = _one_page_pdf(lambda _w: DictionaryObject())
+    monkeypatch.setattr(PageObject, "extract_text", never)
+    with pytest.raises(ParseError, match="Print to PDF"):
+        parse_upload("codes.pdf", data, "APHA")
+
+
+def test_a_page_with_a_font_is_read():
+    from imports.class_codes import _read_pdf_pages
+
+    assert "Weanling Stallions" in _read_pdf_pages(_one_page_pdf(_font_resources))[0]
+
+
+def test_a_font_inside_a_form_on_the_page_counts():
+    from imports.class_codes import _has_fonts
+    from pypdf.generic import DictionaryObject, NameObject
+
+    form = DictionaryObject({
+        NameObject("/Subtype"): NameObject("/Form"),
+        NameObject("/Resources"): _font_resources(),
+    })
+    assert _has_fonts(DictionaryObject({
+        NameObject("/XObject"): DictionaryObject({NameObject("/X1"): form})
+    }))

@@ -1,11 +1,12 @@
 """Reading an association's published class-code list off an uploaded file.
 
-Two shapes arrive. A CSV works for any association and is the fallback for one
-whose PDF layout nobody has taught the app yet. A PDF is what APHA, AQHA and
-PtHA actually publish, and each lays its list out differently enough to need its
-own reader -- APHA prints "CODE Name" under division headings, AQHA prints
-"Division CODE Name" on every line, PtHA prints a numbered "Master Class List"
-under event headings with the division at the front of each name.
+Two shapes arrive. A CSV works for any association. A PDF is what they actually
+publish. APHA, AQHA and PtHA each have a reader of their own here -- APHA prints
+"CODE Name" under division headings, AQHA prints "Division CODE Name" on every
+line, PtHA prints a numbered "Master Class List" under event headings with the
+division at the front of each name. Any other association's PDF, and one of
+theirs once it is laid out another way, is read by where its words sit on the
+page (`pdf_layout.py`).
 
 A list may give its classes no codes at all (migration 239): ApHC, NRHA and FQHR
 list their approved classes in their rule books and number none of them. Such a
@@ -23,6 +24,7 @@ import io
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from typing import Any, Iterable
 
 
 @dataclass
@@ -52,10 +54,17 @@ class ParseResult:
     #: Lines the reader could not place. Surfaced rather than swallowed -- a
     #: layout change shows up here before it shows up as missing classes.
     skipped: list[str] = field(default_factory=list)
+    #: How a PDF with no reader of its own was read (`pdf_layout.Reading`).
+    reading: Any = None
 
 
 class ParseError(ValueError):
     """The file could not be read as a class list at all."""
+
+
+class NoClassesFound(ParseError):
+    """An association's own reader found none of its classes: another file, or
+    this year's list laid out another way."""
 
 
 # -- shared helpers -----------------------------------------------------------
@@ -71,28 +80,72 @@ def _normalize(line: str) -> str:
     return re.sub(r"\s{2,}", " ", line).strip()
 
 
-def _read_pdf_pages(data: bytes, *, layout: bool = False) -> list[str]:
-    """Each page's text. `layout` keeps the page's lines and columns apart, at
-    the price of spaces inside words ("Halt er"); without it the words come out
-    whole but a page can run together into one line."""
+def _has_fonts(resources, depth: int = 0) -> bool:
+    """Whether a page's resources, or those of a form drawn on it, name a font.
+    Text cannot be printed on a page without one."""
+    resources = resources.get_object() if resources is not None else None
+    if not resources:
+        return False
+    fonts = resources.get("/Font")
+    if fonts is not None and fonts.get_object():
+        return True
+    drawn = resources.get("/XObject")
+    if drawn is None:
+        return False
+    if depth >= 5:
+        return True  # nested past checking: let the reader look
+    for ref in drawn.get_object().values():
+        item = ref.get_object()
+        if item.get("/Subtype") == "/Form" and _has_fonts(item.get("/Resources"), depth + 1):
+            return True
+    return False
+
+
+def may_hold_text(page) -> bool:
+    """False only for a page that certainly has no text. "Microsoft Print to
+    PDF" can draw every letter as a shape: megabytes of outlines per page, which
+    took production 28 seconds to read for nothing (2026-12-31)."""
+    try:
+        return _has_fonts(page.get("/Resources"))
+    except Exception:
+        return True  # an odd file is the reader's to judge
+
+
+NO_TEXT = (
+    "This PDF has no text in it, only a picture of the page. It may be a "
+    "scan, or a copy saved with Print to PDF. Upload the original PDF from "
+    "the association's website, or a CSV."
+)
+
+
+def open_pdf(data: bytes) -> list:
+    """The PDF's pages, as pypdf has them."""
     try:
         from pypdf import PdfReader
     except ImportError as exc:  # pragma: no cover - pypdf is a hard dependency
         raise ParseError("PDF support requires pypdf.") from exc
     try:
-        reader = PdfReader(io.BytesIO(data))
-        if layout:
-            pages = [page.extract_text(extraction_mode="layout") or "" for page in reader.pages]
-        else:
-            pages = [page.extract_text() or "" for page in reader.pages]
+        return list(PdfReader(io.BytesIO(data)).pages)
+    except Exception as exc:
+        raise ParseError(f"Could not read the PDF: {exc}. Upload it again, or a CSV.") from exc
+
+
+def _read_pdf_pages(data: bytes, *, layout: bool = False) -> list[str]:
+    """Each page's text. `layout` keeps the page's lines and columns apart, at
+    the price of spaces inside words ("Halt er"); without it the words come out
+    whole but a page can run together into one line."""
+    options = {"extraction_mode": "layout"} if layout else {}
+    pages = open_pdf(data)
+    try:
+        said = [
+            (page.extract_text(**options) or "") if may_hold_text(page) else ""
+            for page in pages
+        ]
     except Exception as exc:
         raise ParseError(f"Could not read the PDF: {exc}") from exc
-    if not any(page.strip() for page in pages):
-        raise ParseError(
-            "No text could be read from this PDF. A scanned image needs to be "
-            "converted to a CSV first."
-        )
-    return pages
+    if not any(page.strip() for page in said):
+        raise ParseError(NO_TEXT)
+    return said
 
 
 def _read_pdf_lines(data: bytes) -> list[str]:
@@ -243,7 +296,7 @@ def parse_apha_lines(lines: list[str]) -> ParseResult:
     flush()
 
     if not classes:
-        raise ParseError(
+        raise NoClassesFound(
             "No APHA class codes were found. Is this the Approved Class Codes list?"
         )
     return ParseResult(classes=classes, skipped=skipped)
@@ -289,7 +342,7 @@ def parse_aqha_lines(lines: list[str]) -> ParseResult:
         )
 
     if not classes:
-        raise ParseError(
+        raise NoClassesFound(
             "No AQHA class codes were found. Is this the Class Master Listing?"
         )
     return ParseResult(classes=classes, skipped=skipped)
@@ -489,7 +542,7 @@ def parse_ptha_pages(plain_pages: list[str], layout_pages: list[str]) -> ParseRe
             )
 
     if not classes:
-        raise ParseError(
+        raise NoClassesFound(
             "No PtHA classes were found. Is this the show approval form with the Master Class List?"
         )
     return ParseResult(classes=classes, warnings=warnings, skipped=skipped)
@@ -584,10 +637,8 @@ def parse_csv(data: bytes) -> ParseResult:
 
 # -- dispatch -----------------------------------------------------------------
 
-#: Associations whose published PDF the app knows how to read, keyed on the
-#: code in capitals. Anything else uploads a CSV, which is less a limitation of
-#: that association than an admission that nobody has taught the app their
-#: layout yet.
+#: Associations whose published PDF has a reader of its own, keyed on the code in
+#: capitals. Any other PDF is read by its layout (`pdf_layout.py`).
 PDF_PARSERS = {
     "APHA": parse_apha_pdf,
     "AQHA": parse_aqha_pdf,
@@ -595,7 +646,12 @@ PDF_PARSERS = {
 }
 
 
-def parse_upload(filename: str, data: bytes, association_code: str) -> ParseResult:
+def parse_upload(
+    filename: str, data: bytes, association_code: str, layout: Any = None, divisions: Iterable[str] = ()
+) -> ParseResult:
+    """The classes in an uploaded file. `layout` is how the association's last PDF
+    was read (`pdf_layout.Layout`) with whatever the admin has answered since, and
+    `divisions` the ones its list has now, for a PDF with no reader of its own."""
     if not data:
         raise ParseError("The uploaded file is empty.")
     lowered = (filename or "").lower()
@@ -604,12 +660,14 @@ def parse_upload(filename: str, data: bytes, association_code: str) -> ParseResu
         return parse_csv(data)
     if lowered.endswith(".pdf") or data[:5] == b"%PDF-":
         parser = PDF_PARSERS.get((association_code or "").upper())
-        if parser is None:
-            raise ParseError(
-                f"The app does not know how {association_code} lays out its PDF. "
-                "Upload a CSV with code, name, and division columns instead."
-            )
-        return parser(data)
+        if parser is not None:
+            try:
+                return parser(data)
+            except NoClassesFound:
+                pass  # laid out another way than its reader knows
+        from imports.pdf_layout import read_pdf
+
+        return read_pdf(data, layout, divisions)
 
     raise ParseError("Upload a PDF or a CSV.")
 

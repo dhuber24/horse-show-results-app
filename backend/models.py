@@ -4802,6 +4802,10 @@ class AssociationClassImport(Base):
     changed_count = Column(Integer, nullable=False, server_default="0")
     retired_count = Column(Integer, nullable=False, server_default="0")
     unchanged_count = Column(Integer, nullable=False, server_default="0")
+    # What the admin answered about how the PDF is laid out (`Layout`,
+    # imports/pdf_layout.py; migration 266). The latest one is what the
+    # association's next PDF is read with. NULL: a CSV, or a PDF its own reader read.
+    layout = Column(JSONB(none_as_null=True), nullable=True)
 
     association = relationship("Association", lazy="selectin")
 

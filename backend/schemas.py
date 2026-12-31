@@ -7089,6 +7089,71 @@ class StandardClassSavedOut(BaseModel):
     organization_classes_updated: int = 0
 
 
+# How an association's PDF was read, and what an admin answered about it
+# (migration 266; `imports/pdf_layout.py` says what each field is).
+
+
+class ClassListHeadingOut(BaseModel):
+    text: str
+    division: Optional[str] = None
+    answered: bool
+    class_count: int
+    first: str
+    last: str
+    lines: list[str] = Field(default_factory=list)
+
+
+class ClassListCodeOut(BaseModel):
+    code: str
+    name: str
+    heading: str
+    why: Literal["twice", "misprint", "odd"]
+    use: Optional[str] = None
+    answered: bool
+
+
+class ClassListReadingOut(BaseModel):
+    headings: list[ClassListHeadingOut]
+    codes: list[ClassListCodeOut]
+    code_look: str
+    example: str
+    other_example: Optional[str] = None
+    dash_in_code: Optional[bool] = None
+    lines: list[str] = Field(default_factory=list)
+    not_headings: list[str] = Field(default_factory=list)
+    needs_answer: bool
+
+
+ClassListLine = Annotated[str, Field(max_length=600)]
+
+
+class ClassListHeadingAnswer(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    heading: ClassListLine
+    #: None leaves its classes out.
+    division: Optional[str] = Field(default=None, min_length=1, max_length=100)
+
+
+class ClassListCodeAnswer(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    code: str = Field(max_length=40)
+    name: ClassListLine
+    heading: ClassListLine = ""
+    #: The code to file the class under; None leaves it out.
+    use: Optional[str] = Field(default=None, min_length=1, max_length=20)
+
+
+class ClassListAnswers(BaseModel):
+    code_look: str = Field(max_length=40)
+    dash_in_code: Optional[bool] = None
+    headings: list[ClassListHeadingAnswer] = Field(default_factory=list, max_length=500)
+    lines: list[ClassListLine] = Field(default_factory=list, max_length=200)
+    not_headings: list[ClassListLine] = Field(default_factory=list, max_length=200)
+    codes: list[ClassListCodeAnswer] = Field(default_factory=list, max_length=500)
+
+
 class StandardClassImportPreviewOut(BaseModel):
     breed_association_id: UUID
     breed_association_code: str
@@ -7107,6 +7172,9 @@ class StandardClassImportPreviewOut(BaseModel):
     #: Lines the reader could not place. Empty is the expected case; anything
     #: here means the association changed its layout.
     skipped: list[str] = Field(default_factory=list)
+    #: How a PDF with no reader of its own was read. While it `needs_answer`,
+    #: nothing is compared and the lists above are empty.
+    reading: Optional[ClassListReadingOut] = None
 
 
 class StandardClassImportResultOut(BaseModel):
@@ -7145,7 +7213,10 @@ class StandardClassCatalogOut(BaseModel):
     #: Of `active_count`, the classes the list gives no code (migration 239).
     uncoded_count: int = 0
     divisions: list[str] = Field(default_factory=list)
+    #: It has a PDF reader of its own.
     pdf_supported: bool = False
+    #: An admin has answered how its PDF is laid out (migration 266).
+    pdf_learned: bool = False
     last_import: Optional[AssociationClassImportOut] = None
 
 
