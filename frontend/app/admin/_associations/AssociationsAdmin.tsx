@@ -37,7 +37,7 @@ import { listOf } from '@/lib/stall-periods';
  *   and Level 2 are shown beside them but not changed here: they are read from
  *   its class codes (`backend/class_levels.py`).
  *
- * A row is dragged to its place among its kind, as the Class Builder's classes
+ * A row is dragged to its place among its kind, as a show's classes
  * are (the owner, 2026-12-22): a mouse drags at once, a finger holds first.
  *
  * Two things it leaves out, at the owner's word (2026-12-22): a membership
@@ -110,7 +110,7 @@ const COLORS = {
   text: 'var(--foreground)',
   muted: 'var(--muted)',
   border: 'var(--border)',
-  /** The row being dragged, as on the Class Builder. */
+  /** The row being dragged, as on a show's schedule. */
   dragging: 'var(--warning-bg)',
 } as const;
 
@@ -542,7 +542,7 @@ function RowList({
   // which of the two it changes or removes.
   const what = kindName(a, kind);
 
-  // Saved on the drop, the kind's whole order at once, as the Class Builder
+  // Saved on the drop, the kind's whole order at once, as a show's schedule
   // saves its running order; the server refuses it if a row came or went since.
   const drop = async ({ source, destination }: DropResult) => {
     if (!destination || destination.index === source.index) return;
@@ -613,7 +613,7 @@ function RowList({
                           ref={dragProvided.innerRef}
                           {...dragProvided.draggableProps}
                           /* The handle is the whole row, not the ⠿ alone, as on
-                           * the Class Builder: a one-character target is too
+                           * a show's schedule: a one-character target is too
                            * small for a finger. Change and Remove still work,
                            * because the library starts no drag from a button. */
                           {...(dragProvided.dragHandleProps ?? {})}

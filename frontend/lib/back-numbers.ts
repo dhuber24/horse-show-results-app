@@ -5,6 +5,13 @@
  */
 export type BackNumberPer = 'exhibitor' | 'horse' | 'pair';
 
+/** Each answer's name, "One per horse". */
+export const BACK_NUMBER_LABELS: Record<BackNumberPer, string> = {
+  exhibitor: 'One per exhibitor',
+  horse: 'One per horse',
+  pair: 'One per exhibitor and horse',
+};
+
 /** Whether each horse an exhibitor shows carries its own number here, rather
  *  than the exhibitor carrying one. Unset is a payload from before migration
  *  161, when every show numbered exhibitors. */

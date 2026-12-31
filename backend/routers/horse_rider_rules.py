@@ -13,7 +13,7 @@ from class_numbers import class_label
 from database import get_db
 from dependencies import require_admin_or_show_admin
 from division_names import division_label
-from horse_rider_rules import BY_SHOW, MAX_COUNT, MIN_COUNT, NONE, UNASSIGNED
+from horse_rider_rules import BY_SHOW, MAX_COUNT, MIN_COUNT, NONE
 from models import (
     Class,
     ClassConflictMember,
@@ -26,6 +26,7 @@ from models import (
 )
 from routers.shows import _assert_show_access
 from teams import is_team_class
+from whose import is_unassigned
 
 router = APIRouter(tags=["Horses & Riders"])
 
@@ -189,13 +190,39 @@ async def _load(db: AsyncSession, show_id: UUID):
     return show, list(classes), list(divisions), list(disciplines), rules, list(limits), list(conflicts)
 
 
+def answers_out(rules, limits, conflicts=()) -> dict:
+    """The answers alone, a show's or its organization's in the show's own divisions and
+    events; No Rules where there are none."""
+    return {
+        "horses_per_rider": rules.horses_per_rider if rules else NONE,
+        "riders_per_horse": rules.riders_per_horse if rules else NONE,
+        "horses_per_rider_each": bool(rules.horses_per_rider_each) if rules else False,
+        "horses_per_rider_count": rules.horses_per_rider_count if rules else None,
+        "riders_per_horse_each": bool(rules.riders_per_horse_each) if rules else False,
+        "riders_per_horse_count": rules.riders_per_horse_count if rules else None,
+        "horse_more_than_once": bool(rules.horse_more_than_once) if rules else False,
+        "classes_per_horse_day": rules.classes_per_horse_day if rules else None,
+        "classes_per_horse_show": rules.classes_per_horse_show if rules else None,
+        "conflicts": [conflict_out(c) for c in conflicts],
+        "limits": [
+            {
+                "rule": l.rule,
+                "division_id": str(l.division_id) if l.division_id else None,
+                "discipline_id": str(l.discipline_id) if l.discipline_id else None,
+                "max_count": l.max_count,
+            }
+            for l in limits
+        ],
+    }
+
+
 def _rules_out(show, classes, divisions, disciplines, rules, limits, conflicts=()) -> dict:
     """The step's view: the two answers, the numbers, and the divisions,
     events and event-within-division pairs a class runs in -- the only places a
     number can be set. Team classes are counted under their own rules, and
     "Unassigned" is no division or event."""
-    division_by_id = {d.id: d for d in divisions if d.name != UNASSIGNED}
-    discipline_by_id = {d.id: d for d in disciplines if d.name != UNASSIGNED}
+    division_by_id = {d.id: d for d in divisions if not is_unassigned(d.name)}
+    discipline_by_id = {d.id: d for d in disciplines if not is_unassigned(d.name)}
     per_division: dict = {}
     per_discipline: dict = {}
     per_pair: dict = {}
@@ -216,30 +243,12 @@ def _rules_out(show, classes, divisions, disciplines, rules, limits, conflicts=(
 
     return {
         "answered": rules is not None,
-        "horses_per_rider": rules.horses_per_rider if rules else NONE,
-        "riders_per_horse": rules.riders_per_horse if rules else NONE,
-        "horses_per_rider_each": bool(rules.horses_per_rider_each) if rules else False,
-        "horses_per_rider_count": rules.horses_per_rider_count if rules else None,
-        "riders_per_horse_each": bool(rules.riders_per_horse_each) if rules else False,
-        "riders_per_horse_count": rules.riders_per_horse_count if rules else None,
-        "horse_more_than_once": bool(rules.horse_more_than_once) if rules else False,
-        "classes_per_horse_day": rules.classes_per_horse_day if rules else None,
-        "classes_per_horse_show": rules.classes_per_horse_show if rules else None,
-        "conflicts": [conflict_out(c) for c in conflicts],
+        **answers_out(rules, limits, conflicts),
         # Every division and event the conflicts may name, classes or not.
         "all_divisions": [
-            {"id": str(d.id), "name": d.name, "label": label(d)} for d in divisions if d.name != UNASSIGNED
+            {"id": str(d.id), "name": d.name, "label": label(d)} for d in divisions if not is_unassigned(d.name)
         ],
-        "all_disciplines": [{"id": str(d.id), "name": d.name} for d in disciplines if d.name != UNASSIGNED],
-        "limits": [
-            {
-                "rule": l.rule,
-                "division_id": str(l.division_id) if l.division_id else None,
-                "discipline_id": str(l.discipline_id) if l.discipline_id else None,
-                "max_count": l.max_count,
-            }
-            for l in limits
-        ],
+        "all_disciplines": [{"id": str(d.id), "name": d.name} for d in disciplines if not is_unassigned(d.name)],
         "divisions": [
             {"id": str(d.id), "name": d.name, "label": label(d), "class_count": per_division[d.id]}
             for d in divisions
@@ -378,8 +387,8 @@ async def put_horse_rider_rules(
     if body.conflicts is not None:
         problem = conflict_problem(
             body.conflicts,
-            {d.id for d in divisions if d.name != UNASSIGNED},
-            {d.id for d in disciplines if d.name != UNASSIGNED},
+            {d.id for d in divisions if not is_unassigned(d.name)},
+            {d.id for d in disciplines if not is_unassigned(d.name)},
             "this show",
         )
         if problem:

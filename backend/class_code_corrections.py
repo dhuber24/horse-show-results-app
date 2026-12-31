@@ -180,7 +180,7 @@ async def carry_to_organizations(
     """Give the organizations' standard classes the corrected code and name.
 
     A class an organization renamed keeps its name, and one whose new name or
-    code the organization already uses keeps what it has.
+    code another of this association's already has there keeps what it has.
     """
     if not old.code:
         return 0
@@ -197,13 +197,12 @@ async def carry_to_organizations(
             await db.execute(
                 select(CompanyClass)
                 .where(CompanyClass.company_id == row.company_id)
+                .where(CompanyClass.association_id == association_id)
                 .where(CompanyClass.id != row.id)
             )
         ).scalars().all()
         touched = False
-        if new.code != old.code and not any(
-            o.association_id == association_id and o.association_class_code == new.code for o in others
-        ):
+        if new.code != old.code and not any(o.association_class_code == new.code for o in others):
             row.association_class_code = new.code
             touched = True
         if (

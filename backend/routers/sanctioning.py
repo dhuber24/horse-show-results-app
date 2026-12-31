@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Header
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete
+from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from datetime import datetime, timezone
 from uuid import UUID
@@ -25,6 +25,7 @@ from schemas import (
     ShowSanctioningReplace,
     ShowSanctioningOut,
 )
+from show_clubs import club_ids, require_clubs, set_clubs
 
 
 # ── Registry ──────────────────────────────────────────────────────────────────
@@ -243,42 +244,21 @@ async def replace_show_sanctioning(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
+    """What each of the show's clubs charges, and which clubs those are: the list
+    whole. Step 1 is where the office picks them (`show_clubs`)."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    if not await db.get(Show, show_id):
+    show = await db.get(Show, show_id)
+    if not show:
         raise HTTPException(404, "Show not found")
 
-    # Validate referenced associations exist and are active
-    if body.items:
-        ids = [item.association_id for item in body.items]
-        existing = await db.execute(
-            select(Association.id).where(
-                Association.id.in_(ids),
-                Association.association_type == 'club',
-                Association.is_active.is_(True),
-            )
-        )
-        valid_ids = {r[0] for r in existing.all()}
-        invalid = [str(i) for i in ids if i not in valid_ids]
-        if invalid:
-            raise HTTPException(
-                422,
-                f"Unknown or inactive club associations: {', '.join(invalid)}",
-            )
-
-    # Replace: delete then re-insert
-    await db.execute(delete(ShowSanctioning).where(ShowSanctioning.show_id == show_id))
-    for item in body.items:
-        db.add(
-            ShowSanctioning(
-                show_id=show_id,
-                association_id=item.association_id,
-                fee_amount_cents=item.fee_amount_cents,
-                # Validated by the schema against `ClubSanctionUnit`, the same
-                # way a show fee's unit is: what a unit multiplies cannot be
-                # recovered downstream once it is stored wrong.
-                fee_unit=item.fee_unit,
-            )
-        )
+    fees = {item.association_id: item for item in body.items}
+    await set_clubs(db, show, await require_clubs(db, fees, current=club_ids(show)))
+    for row in show.sanctioning:
+        item = fees[row.association_id]
+        # The unit is validated by the schema against `ClubSanctionUnit`, the same
+        # way a show fee's is: what a unit multiplies cannot be recovered
+        # downstream once it is stored wrong.
+        row.fee_amount_cents, row.fee_unit = item.fee_amount_cents, item.fee_unit
     await db.commit()
 
     result = await db.execute(

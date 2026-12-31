@@ -11,6 +11,7 @@ from datetime import date, datetime, timezone
 import bcrypt
 
 from certificate_reads import attach_to_horse, number_read, waiting_reads
+from company_associations import association_ids_of
 from company_show_defaults import defaults_of
 from company_venues import venue_ids_of
 from database import get_db
@@ -25,7 +26,7 @@ from division_requirements import RELATIONSHIP_OPTIONS
 from horse_relationships import CO_OWNER, forget_owner_ties, joint_people, load_horse_ties, member_key
 from joint_requests import carry_to_members, email_removed, end_joint_membership, joined_members, require_accepted
 from welcome_email import send_welcome_email
-from models import User, Horse, HorseColor, HorsePattern, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowEntry, ShowCompanyUpgradeRequest
+from models import User, Horse, HorseColor, HorsePattern, Breed, Exhibitor, Entry, ExhibitorHorse, HorseRegistration, HorseDocument, ExhibitorRegistration, ShowSecretaryCertification, Trainer, Judge, Association, Class, Show, ShowCompany, ShowEntry, ShowCompanyUpgradeRequest
 from registry_search import has_word, registry_db, search_words
 from schemas import (
     StaffPickOut,
@@ -44,7 +45,7 @@ from schemas import (
     UserSearchOptions, UserSearchOut,
     StaffCertificationOut, StaffCertificationsReplace,
     MyFeaturesOut, ShowCompanyRef, FeatureInfoOut, UpgradeRequestCreate, UpgradeRequestOut,
-    ShowOrganizationOut, ShowOrganizationsOut,
+    OrganizationSecretaryOut, ShowOrganizationOut, ShowOrganizationsOut,
 )
 from exhibitor_merge import (
     merge_candidates,
@@ -70,6 +71,8 @@ from show_companies import (
     plan_catalog,
     place_in_company,
     request_upgrade,
+    secretaries_of,
+    show_cannot_take_payments,
     sync_personal_company_name,
     upgrade_request_email,
 )
@@ -616,13 +619,13 @@ async def list_own_features(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """The paid features the caller may use, and the show companies they work
-    for (migration 142).
+    """The paid features the caller's show companies have between them, and
+    those companies (migration 142).
 
     What a page reads to decide whether to *offer* a feature. It is never the
-    enforcement -- each gated endpoint checks for itself through
-    `show_companies.require_feature` -- so a stale answer here costs a screen
-    an offer it should not have made, never a feature somebody did not pay for.
+    enforcement -- each gated endpoint asks the company its show is for -- so a
+    stale answer here costs a screen an offer it should not have made, never a
+    feature somebody did not pay for.
     """
     uid = safe_uuid(user_id)
     features = await enabled_features(db, uid, x_user_role)
@@ -671,6 +674,11 @@ async def list_show_organizations(
     ids = [o.id for o in organizations]
     defaults = await defaults_of(db, ids)
     venue_ids = await venue_ids_of(db, ids)
+    association_ids = await association_ids_of(db, ids)
+    secretaries = await secretaries_of(db, ids)
+    companies = {
+        c.id: c for c in (await db.execute(select(ShowCompany).where(ShowCompany.id.in_(ids)))).scalars().all()
+    }
     return ShowOrganizationsOut(
         organizations=[
             ShowOrganizationOut(
@@ -679,7 +687,15 @@ async def list_show_organizations(
                 personal=o.personal,
                 blocked_by=o.blocked_by,
                 blocked_message=o.blocked_message,
+                features=list(o.features),
                 venue_ids=venue_ids.get(o.id, []),
+                association_ids=association_ids.get(o.id, []),
+                secretaries=[
+                    OrganizationSecretaryOut(id=u.id, full_name=u.full_name, email=u.email)
+                    for u in secretaries.get(o.id, [])
+                ],
+                online_payments_on=bool(companies[o.id].accepts_online_payments),
+                online_payments_unavailable=show_cannot_take_payments(companies[o.id], o.features),
                 **(
                     {
                         "entry_deadline_days_before": row.entry_deadline_days_before,

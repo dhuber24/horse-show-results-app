@@ -18,12 +18,14 @@ const POLL_MS = 8000;
  *
  * Polls while a read is running so "Reading…" turns into "Ready to create"
  * without a refresh, and stops once nothing is pending.
+ *
+ * `companyId` lists only that organization's, on My Shows narrowed to one.
  */
 export function inProgress(reads: ShowBillImport[]): ShowBillImport[] {
   return reads.filter((r) => !r.show_id && (r.status === 'pending' || r.status === 'succeeded'));
 }
 
-export default function ShowbillReads({ initial }: { initial: ShowBillImport[] }) {
+export default function ShowbillReads({ initial, companyId }: { initial: ShowBillImport[]; companyId?: string }) {
   const [reads, setReads] = useState(() => inProgress(initial));
   const pending = reads.some((r) => r.status === 'pending');
 
@@ -48,7 +50,8 @@ export default function ShowbillReads({ initial }: { initial: ShowBillImport[] }
     };
   }, [reads, pending]);
 
-  if (reads.length === 0) return null;
+  const listed = companyId ? reads.filter((r) => r.company_id === companyId) : reads;
+  if (listed.length === 0) return null;
 
   return (
     <section
@@ -60,7 +63,7 @@ export default function ShowbillReads({ initial }: { initial: ShowBillImport[] }
         Shows being set up from a show bill
       </h2>
       <ul className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-        {reads.map((imp) => (
+        {listed.map((imp) => (
           <li key={imp.id} className="py-2 flex items-center justify-between gap-3 flex-wrap text-sm">
             <div className="min-w-0">
               <div className="truncate" style={{ color: 'var(--foreground)' }}>

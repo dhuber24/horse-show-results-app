@@ -1,7 +1,17 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { formatDateRange, formatMoney, hasNoClassesYet, isPastShow, ordinal } from './my-shows';
-import type { MyShow } from './my-shows';
+import {
+  chargeArithmetic,
+  classLinePrice,
+  classPriceArithmetic,
+  classPriceName,
+  formatDateRange,
+  formatMoney,
+  hasNoClassesYet,
+  isPastShow,
+  ordinal,
+} from './my-shows';
+import type { BillClassLine, BillClassPriceLine, MyShow } from './my-shows';
 
 describe('formatMoney', () => {
   it('renders whole and part dollars', () => {
@@ -15,6 +25,58 @@ describe('formatMoney', () => {
     // looks at, and a bill that renders a credit as a charge is worse than one
     // that fails to render.
     expect(formatMoney(-5000)).toBe('-$50.00');
+  });
+});
+
+describe("a class's price on a bill", () => {
+  const line = (over: Partial<BillClassLine>) => ({ fee_cents: 0, sanction_cents: 0, ...over }) as BillClassLine;
+
+  it('says what it is made of, where every entry does not simply pay it', () => {
+    expect(classLinePrice(line({ fee_cents: 2500 }))).toBe('$25.00');
+    expect(classLinePrice(line({ list_fee_cents: 2500, price_unit: 'per_entry', price_cents: 2500 }))).toBe('$25.00');
+    const each = { price_unit: 'per_judge_per_entry', price_cents: 900 };
+    expect(
+      classLinePrice(
+        line({ ...each, list_fee_cents: 3600, price_judge_count: 4, price_judge_association_code: 'APHA' }),
+      ),
+    ).toBe('$36.00 ($9.00 × 4 APHA judges)');
+    expect(classLinePrice(line({ ...each, list_fee_cents: 0, price_judge_count: 0 }))).toBe(
+      '$0.00 ($9.00 × 0 judges)',
+    );
+    expect(classLinePrice(line({ priced_once: true, price_unit: 'per_horse', price_cents: 5000 }))).toBe(
+      '$50.00 per horse, charged once',
+    );
+  });
+
+  it('charged once, is named for whose classes it is and says what it was multiplied by', () => {
+    const once = (over: Partial<BillClassPriceLine>) =>
+      ({
+        whose: 'APHA',
+        amount_cents: 5000,
+        horse_count: 2,
+        judge_count: 3,
+        judge_association_code: 'APHA',
+        class_count: 5,
+        ...over,
+      }) as BillClassPriceLine;
+    expect(classPriceName(once({}))).toBe('APHA class fee');
+    expect(classPriceName(once({ whose: null }))).toBe('Class fee');
+    expect(classPriceArithmetic(once({ unit: 'per_exhibitor' }))).toBe('$50.00, for 5 classes');
+    expect(classPriceArithmetic(once({ unit: 'per_horse' }))).toBe('$50.00 × 2 horses, for 5 classes');
+    expect(classPriceArithmetic(once({ unit: 'per_judge_per_horse', class_count: 1 }))).toBe(
+      '$50.00 × 3 APHA judges × 2 horses, for 1 class',
+    );
+  });
+});
+
+describe("one of the show's own charges on a bill", () => {
+  it('says whose classes it counted, where it is one association’s', () => {
+    const line = { unit: 'per_horse', amount_cents: 500, horse_count: 1, judge_count: 3, entry_count: 4 };
+    expect(chargeArithmetic(line)).toBe('$5.00 × 1 horse');
+    expect(chargeArithmetic({ ...line, whose: 'AQHA' })).toBe('$5.00 × 1 horse in AQHA classes');
+    expect(chargeArithmetic({ ...line, unit: 'per_judge_per_horse', judge_association_code: 'AQHA', whose: 'AQHA' })).toBe(
+      '$5.00 × 3 AQHA judges × 1 horse in AQHA classes',
+    );
   });
 });
 

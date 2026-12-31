@@ -2,10 +2,12 @@
 
 import { useRef, useState } from 'react';
 import FoldingSection from '@/components/FoldingSection';
+import { OrganizationNote } from '@/components/OrganizationSetting';
 import {
   useRegisterStepAutosave,
   useRegisterUnsavedChanges,
 } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
+import { countDifferences, judgingDifferences, type OrganizationSettings } from '@/lib/organization-settings';
 import { MAX_PLACES_REQUIRED, type Judging } from '@/lib/show-rules';
 
 /** What Places Required reads when it is off. */
@@ -56,11 +58,14 @@ export default function JudgingEditor({
   initial,
   onSave,
   owner,
+  organization = null,
 }: {
   initial: Judging;
   /** Saves and resolves to what was saved; throws an Error with the reason. */
   onSave: (body: Judging) => Promise<Judging>;
   owner: RulesOwner;
+  /** A show's: its organization's settings, to highlight what is different. */
+  organization?: OrganizationSettings | null;
 }) {
   const [draft, setDraft] = useState<Draft>(() => draftOf(initial));
   const saved = useRef(draftOf(initial));
@@ -124,11 +129,19 @@ export default function JudgingEditor({
       : Number.isNaN(n)
         ? 'On — not a number'
         : `${n} place${n === 1 ? '' : 's'} required before a class is posted`;
+  const different = organization
+    ? judgingDifferences(organization, {
+        places_required: !draft.placesOn ? null : (n ?? undefined),
+        ties_must_be_broken: draft.ties,
+      })
+    : {};
 
   return (
     <div className="space-y-4">
+      <OrganizationNote organization={organization?.organization} count={countDifferences(different)} />
       <FoldingSection
         title="Places Required"
+        difference={different.places_required}
         hint="How many places each judge must give before a class can be posted. A class with fewer entries than that needs every entry placed."
         summary={placesSummary}
         open={!folded[PLACES]}
@@ -181,6 +194,7 @@ export default function JudgingEditor({
 
       <FoldingSection
         title="Ties"
+        difference={different.ties_must_be_broken}
         hint="In pattern and timed classes, two equal scores or times make a tie."
         summary={draft.ties ? 'Ties must be broken before a class is posted' : TIES_OFF}
         open={!folded[TIES]}

@@ -12,6 +12,7 @@ import logging
 
 from database import get_db
 from models import User, Exhibitor, ShowSecretaryCertification, Association, Trainer
+from account_setup import email_taken
 from show_companies import admin_emails, email_admins, place_in_company
 from trainer_registry import clean_disciplines, listing_email, listing_problem, unknown_disciplines
 from zip_locations import normalize_zip
@@ -344,9 +345,9 @@ async def register_user(
     validate_name_parts(body.first_name, body.last_name)
     email = normalize_email(body.email)
 
-    existing = await db.execute(select(User).where(func.lower(User.email) == email))
-    if existing.scalar_one_or_none():
-        raise HTTPException(409, "Email already registered")
+    existing = (await db.execute(select(User).where(func.lower(User.email) == email))).scalar_one_or_none()
+    if existing is not None:
+        raise await email_taken(db, existing)
 
     full_name = display_name(body.first_name, body.last_name)
     user = User(
@@ -391,9 +392,9 @@ async def register_show_secretary(
     validate_name_parts(body.first_name, body.last_name)
     email = normalize_email(body.email)
 
-    existing = await db.execute(select(User).where(func.lower(User.email) == email))
-    if existing.scalar_one_or_none():
-        raise HTTPException(409, "Email already registered")
+    existing = (await db.execute(select(User).where(func.lower(User.email) == email))).scalar_one_or_none()
+    if existing is not None:
+        raise await email_taken(db, existing)
 
     for cert in body.certifications:
         assoc = await db.get(Association, cert.association_id)
@@ -447,9 +448,9 @@ async def register_show_manager(
     validate_name_parts(body.first_name, body.last_name)
     email = normalize_email(body.email)
 
-    existing = await db.execute(select(User).where(func.lower(User.email) == email))
-    if existing.scalar_one_or_none():
-        raise HTTPException(409, "Email already registered")
+    existing = (await db.execute(select(User).where(func.lower(User.email) == email))).scalar_one_or_none()
+    if existing is not None:
+        raise await email_taken(db, existing)
 
     user = User(
         email=email,
@@ -500,9 +501,9 @@ async def register_trainer(
         "disciplines": clean_disciplines(body.disciplines),
     }
 
-    existing_user = await db.execute(select(User).where(func.lower(User.email) == email))
-    if existing_user.scalar_one_or_none():
-        raise HTTPException(409, "Email already registered")
+    existing_user = (await db.execute(select(User).where(func.lower(User.email) == email))).scalar_one_or_none()
+    if existing_user is not None:
+        raise await email_taken(db, existing_user)
 
     trainer_email_candidates = [email]
     if public_email:

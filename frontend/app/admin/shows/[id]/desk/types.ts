@@ -165,6 +165,8 @@ export interface DeskClass {
   status: string;
   score_type: string;
   entry_fee_cents: number;
+  /** How that is charged (migration 259); every entry pays it unless it says. */
+  entry_fee_unit?: string;
   /** The office made it free (migration 166): nothing is owed on an entry. */
   is_free?: boolean;
   discipline_name: string | null;
@@ -350,8 +352,8 @@ export interface Desk {
   /** Somebody not signed up yet still can, online (`self_entry.signup_open`).
    *  Read through `onlineSignup`. */
   signup_open?: boolean;
-  /** The breed association the show runs under; null at an Open show
-   *  (migration 236). */
+  /** The breed association the show runs under, the first of several; null at
+   *  an Open show. */
   breed_association_code: string | null;
   /** Saddle-club high point setup (migration 193). */
   club_points?: ClubPointsSetup | null;

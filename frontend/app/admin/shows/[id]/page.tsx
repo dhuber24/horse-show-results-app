@@ -22,8 +22,9 @@ import { featureDeclined, featureStepHref } from '../_wizard/steps';
 import { fetchStepCounts } from './setup/_lib/fetchStepCounts';
 import { showSections, type ShowSection as Tile } from './sections';
 import { BOARD_NOT_LIVE, boardReadable } from '@/lib/show-board';
-import { exportBodies } from '@/lib/association-export';
-import { breedCode } from '@/lib/show-breed-association';
+import { classesInNoFile, exportBodies } from '@/lib/association-export';
+import { inWords } from '@/lib/company-associations';
+import { breedCode, showBreeds } from '@/lib/show-breed-association';
 
 /**
  * A tile whose setup step was skipped (migration 154): the show said it does not
@@ -206,6 +207,12 @@ export default async function AdminShowPage({ params }: { params: Promise<{ id: 
   // plan -- not the caller's -- decides it, for whichever office role is reading.
   // Offered for every body the show runs under (migration 225).
   const bodies = exportBodies(show);
+  const inNoFile = classesInNoFile(show, classes);
+  // The number and region each breed association gave the show, or an Open show's own.
+  const breeds = showBreeds(show);
+  const numbers: { code?: string; show_number?: string | null; region?: string | null }[] =
+    breeds.length > 0 ? breeds : [show];
+  const unnumbered = numbers.filter((its) => !its.show_number);
   if (bodies.length > 0) {
     const authHeaders = await getAuthHeaders();
     [showPlan, mine] = await Promise.all([fetchShowPlan(id, authHeaders), fetchMyFeatures(authHeaders)]);
@@ -340,16 +347,18 @@ export default async function AdminShowPage({ params }: { params: Promise<{ id: 
       {bodies.length > 0 && (
         <div className="border rounded-lg p-4 space-y-3" style={{ borderColor: 'var(--border)' }}>
           <h2 className="font-semibold" style={{ color: 'var(--foreground)' }}>Association Export</h2>
-          <p className="text-sm" style={{ color: 'var(--muted)' }}>
-            Show #:{' '}
-            <span className="font-mono" style={{ color: 'var(--foreground)' }}>{show.show_number || 'Not set'}</span>
-            {show.region ? (
-              <>
-                {' '}· Region:{' '}
-                <span className="font-mono" style={{ color: 'var(--foreground)' }}>{show.region}</span>
-              </>
-            ) : null}
-          </p>
+          {numbers.map((its) => (
+            <p key={its.code ?? ''} className="text-sm" style={{ color: 'var(--muted)' }}>
+              {breeds.length > 1 ? `${its.code} show #` : 'Show #'}:{' '}
+              <span className="font-mono" style={{ color: 'var(--foreground)' }}>{its.show_number || 'Not set'}</span>
+              {its.region ? (
+                <>
+                  {' '}· Region:{' '}
+                  <span className="font-mono" style={{ color: 'var(--foreground)' }}>{its.region}</span>
+                </>
+              ) : null}
+            </p>
+          ))}
           {!showHasFeature(showPlan, ASSOCIATION_EXPORT) ? (
             <AssociationExportLocked plan={showPlan} mine={mine} />
           ) : (
@@ -372,7 +381,14 @@ export default async function AdminShowPage({ params }: { params: Promise<{ id: 
               <p className="text-xs" style={{ color: 'var(--muted)' }}>
                 One row per entry: show number and year, back number, the horse&apos;s registration number,
                 class code and name, and the exhibitor&apos;s membership number with that association.
-                {!show.show_number && ' The show number column stays empty until one is set.'}
+                {unnumbered.length > 0 &&
+                  ` The show number column${
+                    breeds.length > 1 ? ` in ${inWords(unnumbered.map((its) => `${its.code}'s`))}` : ''
+                  } stays empty until one is set.`}
+                {inNoFile > 0 &&
+                  ` ${
+                    inNoFile === 1 ? '1 open class is' : `${inNoFile} open classes are`
+                  } in no association’s file.`}
               </p>
             </>
           )}

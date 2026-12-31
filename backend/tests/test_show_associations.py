@@ -19,7 +19,9 @@ from uuid import uuid4
 import pytest
 
 from models import Association
-from show_associations import asked_of, membership_associations, registration_associations
+from horse_eligibility import horse_registration_flags
+from show_associations import asked_of, membership_associations, not_held, registration_associations, show_associations
+from tests.factories import make_association, make_horse, show_under
 
 
 def _reg(association_id):
@@ -100,3 +102,39 @@ def test_a_horse_is_not_flagged_for_a_number_its_club_never_gives():
 ])
 def test_a_check_the_show_turned_off_asks_about_nothing(which, rule):
     assert _codes(which, **{rule: False}) == []
+
+
+# ── A show under two breed associations and a club ───────────────────────────
+
+PAINT, QUARTER, CLUB = make_association("APHA"), make_association("AQHA"), make_association("NSBA", "club")
+ASKED = [(a.id, a.code) for a in (PAINT, QUARTER, CLUB)]
+
+
+def test_a_show_under_two_runs_under_both_and_its_clubs():
+    class _Db:
+        async def execute(self, _query):
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: [CLUB]))
+
+    show = show_under(PAINT, QUARTER, clubs=[CLUB])
+    assert [code for _id, code in asyncio.run(show_associations(show, _Db()))] == ["APHA", "AQHA", "NSBA"]
+
+
+@pytest.mark.parametrize("held, short", [
+    ([], ["APHA", "AQHA", "NSBA"]),
+    ([PAINT], ["AQHA", "NSBA"]),
+    ([QUARTER, CLUB], ["APHA"]),
+    ([PAINT, QUARTER, CLUB], []),
+])
+def test_every_breed_association_and_club_is_asked_for(held, short):
+    """The owner, 2026-12-30: "Horses and Riders both need papers and memberships for
+    ALL breeds/clubs, not just one." None stands in for another."""
+    assert not_held(ASKED, {a.id for a in held}) == short
+
+
+def test_a_horse_is_flagged_for_each_one_it_has_no_papers_with():
+    def flagged(*held):
+        return [f["association_code"] for f in horse_registration_flags(make_horse(), ASKED, {a.id for a in held})]
+
+    assert flagged() == ["APHA", "AQHA", "NSBA"]
+    assert flagged(QUARTER) == ["APHA", "NSBA"]
+    assert flagged(PAINT, QUARTER, CLUB) == []

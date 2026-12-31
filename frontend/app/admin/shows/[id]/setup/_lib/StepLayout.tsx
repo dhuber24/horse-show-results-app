@@ -31,14 +31,15 @@ const navButton = 'text-sm rounded px-3 py-2 border';
 /**
  * What a step offers somebody it does not apply to.
  *
- * `label` is the press — it names the answer being given ("no club sanctioning"),
+ * `label` is the press — it names the answer being given ("no futurities"),
  * not the act of leaving, because *Skip* on its own reads as putting off a job
  * rather than as recording that there is none. `note` says what skipping costs,
- * which is the half a manager cannot work out from the screen.
+ * which is the half a manager cannot work out from the screen. Left out, there is only
+ * the button.
  */
 export type StepSkip = {
   label: string;
-  note: string;
+  note?: string;
 };
 
 /**
@@ -56,7 +57,7 @@ export type StepSkip = {
  * set a futurity up is not skipping anything, and the control would then be
  * offering to walk past work already done. Which steps offer one at all is the
  * same test it always was — leaving it empty has to be a supported answer, so
- * Basics, the Class Builder and the Show Bill have none. A show with no classes
+ * Basics, the classes' step and the Show Bill have none. A show with no classes
  * is not a show, and telling somebody otherwise in a button is worse than
  * silence.
  *
@@ -91,14 +92,16 @@ export default function StepLayout({
    *  every office page is otherwise as wide as the window. For a step made of
    *  a few short boxes — a price, a date, a line of notes — stretched across a
    *  wide monitor, the label ended up on one side of the screen and its box on
-   *  the other. The Class Builder's matrix is why it is not the default. */
+   *  the other. The class list is why it is not the default. */
   width?: 'full' | 'form';
   children: React.ReactNode;
 }) {
   const steps = buildSteps(stepsInput);
   const prev = neighbourStep(steps, current, -1);
   const next = neighbourStep(steps, current, 1);
-  const isSkipped = steps.find((s) => s.key === current)?.skipped ?? false;
+  // Skipped by the office, which can bring it back. The clubs' step is set aside
+  // with no skip to undo, and its page says why.
+  const isSkipped = skipKeysFor(current).length > 0 && (steps.find((s) => s.key === current)?.skipped ?? false);
   const hubHref = `/admin/shows/${showId}/setup`;
   const number = stepNumber(steps, current);
   const heading = number > 0 ? `Step ${number}: ${title.replace(/^Step d+:s*/, '')}` : title;
@@ -143,7 +146,7 @@ export default function StepLayout({
               <SkipStepOffer
                 showId={showId}
                 keys={skipKeysFor(current)}
-                nextHref={next?.href ?? `/admin/shows/${showId}`}
+                nextHref={next?.href ?? hubHref}
                 label={skip.label}
                 note={skip.note}
               />
@@ -172,13 +175,15 @@ export default function StepLayout({
                 the footer is for walking the flow one step at a time. Which is
                 also why the last step gets a way out rather than a lone Back —
                 a wizard whose final screen only goes backwards is one people
-                leave through the browser. */}
+                leave through the browser. It is the setup page, every step and
+                what it has on file, which nobody is sent to before the steps
+                have been walked (the owner, 2026-12-30). */}
             <AutosaveNavLink
-              href={next?.href ?? `/admin/shows/${showId}`}
+              href={next?.href ?? hubHref}
               className="text-sm rounded px-4 py-2"
               style={{ backgroundColor: COLORS.warn, color: 'var(--surface)' }}
             >
-              {next ? `${stepName(next.label)} →` : 'Done — back to the show →'}
+              {next ? `${stepName(next.label)} →` : 'Done — see all steps →'}
             </AutosaveNavLink>
           </div>
         </div>

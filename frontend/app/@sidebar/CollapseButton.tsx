@@ -6,7 +6,7 @@ const YEAR = 60 * 60 * 24 * 365;
 
 /**
  * Folds the sidebar to a rail of icons and back, for the screens that want
- * every pixel — the Class Builder's matrix, the desk's two columns.
+ * every pixel — a long schedule, the desk's two columns.
  *
  * The state is `<html data-sidebar>`, which the root layout writes from a
  * cookie so a folded sidebar arrives folded rather than opening and snapping

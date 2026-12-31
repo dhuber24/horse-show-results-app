@@ -211,7 +211,7 @@ describe('EntryRequirementsEditor', () => {
     render(<EntryRequirementsEditor owner="show" initial={REQ} onSave={saveAs()} />);
     expect(
       screen.getByText(
-        /No division has rider ages, so every division is open to every age\. Type ages beside a division on the Divisions & Events step/,
+        /No division has rider ages, so every division is open to every age\. Type ages beside a division on the Divisions, Events & Classes step/,
       ),
     ).toBeTruthy();
     expect(screen.queryAllByLabelText(/how a rider's age is counted/)).toHaveLength(0);

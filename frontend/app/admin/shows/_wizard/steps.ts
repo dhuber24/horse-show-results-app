@@ -8,8 +8,9 @@ import type { Judging } from '@/lib/show-rules';
  * `sidepots` (Futurities & Side Pots) and `highpoint` (Scoring, beside the
  * judge cards). Mirrors `SKIPPABLE_STEPS` in
  * `backend/routers/show_setup.py`, which refuses any other key. Basics,
- * Divisions & Events, the Class Builder, Paperwork and the Show Bill have none:
- * a show cannot do without them.
+ * Divisions, Events & Classes, Paperwork and the Show Bill have none: a show
+ * cannot do without them. Nor has Club Fees & Classes: Step 1 says whether
+ * the show has a club, and that step folds away by itself when it has none.
  */
 export type SkipKey = WizardStepKey | 'sidepots' | 'highpoint';
 
@@ -23,7 +24,6 @@ export type DeclinableFeature = 'futurities' | 'sidepots' | 'highpoint';
 const STEP_SKIP_KEYS: Partial<Record<WizardStepKey, SkipKey[]>> = {
   judges: ['judges'],
   lodging: ['lodging'],
-  sanctioning: ['sanctioning'],
   futurities: ['futurities', 'sidepots'],
   fees: ['fees'],
   judgecards: ['judgecards', 'highpoint'],
@@ -55,18 +55,24 @@ export type WizardStepsInput = {
    *  show yet (`/admin/shows/new`) need not pass it. */
   registrationAnswered?: boolean;
   judgeCount: number;
-  sanctioningCount: number;
+  /** The clubs that sanction the show, picked on Step 1 (2026-12-29), and how
+   *  many of them approve at least one class yet. */
+  clubCount: number;
+  approvingClubCount: number;
   lodgingFeeCount: number;
+  /** Whether it has a stall period, which is what gives a show the day its stalls
+   *  open. The Lodging step adds a *Full show* one unless it is skipped (2026-12-30).
+   *  Optional so a screen with no show yet need not pass it. */
+  hasStallPeriod?: boolean;
   feesCount: number;
   /** The show's own divisions and events (disciplines), the importer's
-   *  "Unassigned" placeholder left out. The Divisions & Events step ticks once
-   *  there is one of each: the Class Builder's grid is the one crossed with the
-   *  other, and with either list empty it has no squares to click. */
+   *  "Unassigned" placeholder left out. Every class is in one of
+   *  each. */
   divisionCount: number;
   eventCount: number;
   /** Classes on the schedule. Building them is the biggest job in setting up a
-   *  show, so it is a step in the wizard rather than an errand you are expected
-   *  to remember from the dashboard. */
+   *  show, so it is in the wizard rather than an errand you are expected to
+   *  remember from the dashboard. */
   classCount: number;
   /** The show's Horses & Riders answers (`horse_rider_rules` on the show
    *  payload, migration 210): null until the show saves them. Optional so a
@@ -121,8 +127,10 @@ export function buildSteps({
   showId,
   registrationAnswered = true,
   judgeCount,
-  sanctioningCount,
+  clubCount,
+  approvingClubCount,
   lodgingFeeCount,
+  hasStallPeriod = false,
   feesCount,
   divisionCount,
   eventCount,
@@ -158,29 +166,17 @@ export function buildSteps({
       key: 'lodging',
       label: 'Lodging',
       href: `/admin/shows/${showId}/setup/lodging`,
-      done: lodgingFeeCount > 0,
+      done: lodgingFeeCount > 0 || hasStallPeriod,
     },
-    // Straight before the Class Builder, because the builder's grid is these
-    // two lists crossed: each event a column, each division a row. The office
-    // names only what this show runs (2026-12-02, on the user's instruction) —
-    // the grid used to draw the whole of the show type's standard library, and
-    // a show running eight events and six divisions hunted through thirty
-    // columns of somebody else's. No skip: a show with no classes is not a show,
-    // and there are no classes without a division and an event.
+    // What the show runs, a tab for each, as on its organization's own page. It was
+    // two steps, the second the Class Builder, until 2026-12-30: "I want to modify the
+    // show setup for Divisions and Events and combine that step with classes". No skip:
+    // a show with no classes is not a show, and a class is in a division and an event.
     {
       key: 'divisions',
-      label: 'Divisions & Events',
+      label: 'Divisions, Events & Classes',
       href: `/admin/shows/${showId}/setup/divisions-events`,
-      done: divisionCount > 0 && eventCount > 0,
-    },
-    // Classes keep their own URL rather than moving under /setup, the same way
-    // Step 1 stays on /edit — the class wizard is deep-linked from the schedule
-    // and the dashboard, and a step is a position in the flow, not a folder.
-    {
-      key: 'classes',
-      label: 'Class Builder',
-      href: `/admin/shows/${showId}/classes`,
-      done: classCount > 0,
+      done: divisionCount > 0 && eventCount > 0 && classCount > 0,
     },
     // Straight after the schedule, because its rules are about the classes on
     // it and the divisions and events they run in: horses per rider and riders
@@ -194,19 +190,18 @@ export function buildSteps({
       href: `/admin/shows/${showId}/setup/show-rules`,
       done: horseRiderRules != null,
     },
-    // After the schedule exists, not before it. Club sanctioning is three
-    // questions — which clubs, what each charges (an amount and a unit, since
-    // migration 133), and which classes each one approves — and only the first
-    // can be answered without a class list. Asking it before the schedule meant
-    // the answer lived in three places: a step, a box on the fees step, and a
-    // screen hanging off Classes.
+    // After the schedule, not before it: what a club charges is charged on the
+    // classes it approves, and there are none to approve until then. Which clubs
+    // is Step 1's, beside the breed associations (the owner's request,
+    // 2026-12-29); it was the first question here. A club approving no class
+    // charges nobody, so the step is done once each approves one.
     {
       key: 'sanctioning',
-      label: 'Sanctioning',
+      label: 'Club Fees & Classes',
       href: `/admin/shows/${showId}/setup/sanctioning`,
-      done: sanctioningCount > 0,
+      done: clubCount > 0 && approvingClubCount === clubCount,
     },
-    // After Classes for the same reason as Sanctioning: a futurity is defined
+    // After the classes for the same reason as the clubs' step: a futurity is defined
     // by which classes belong to it, and there is nothing to pick from until
     // the schedule exists. Keeps its own URL because the dashboard reaches it.
     {
@@ -222,8 +217,7 @@ export function buildSteps({
     // class fees — one screen with the whole of what an exhibitor will be
     // billed, rather than a fees step that knew nothing about two of the ways a
     // show charges. Also after the schedule, so narrowing a fee to some classes
-    // has classes to pick from; it used to sit before the Class Builder, where
-    // that picker was always empty on a show set up in order.
+    // has classes to pick from.
     {
       key: 'fees',
       label: 'Fees',
@@ -231,7 +225,7 @@ export function buildSteps({
       done: feesCount > 0,
     },
     // Which card each scored class is marked on. A step of its own rather than
-    // a notice at the top of the Class Builder: it is a per-class designation
+    // a notice at the top of the class list: it is a per-class designation
     // made once the schedule exists, and the screen is also the only place the
     // card shapes are explained — a secretary choosing between three of them
     // needs to see what each asks the judge for.
@@ -249,7 +243,7 @@ export function buildSteps({
       done: (classCount > 0 && (scoringChosenCount > 0 || cardedClassCount > 0)) || highPointChosen,
     },
     // Before the show bill, which prints the health papers this step turns on —
-    // the same reason Sanctioning and Futurities come before Fees. It is a step
+    // the same reason the clubs and Futurities come before Fees. It is a step
     // at all because a manager building a show looks for "what do I require of
     // an exhibitor?" while they are building it; it keeps its desk address too,
     // because the answer is the desk's standing order and the people who revise
@@ -282,12 +276,21 @@ export function buildSteps({
     // A skip counts only while the step is empty: somebody who skipped a step
     // and then set something up on it has changed their mind, and it comes back
     // without their having to undo the skip first. A step of two features is
-    // skipped only once both are declined.
+    // skipped only once both are declined. The clubs' step is never declined: it
+    // is set aside while Step 1 has no club.
     skipped:
-      skipKeysFor(step.key).length > 0 &&
-      skipKeysFor(step.key).every((key) => skipped.has(key)) &&
-      !step.done,
+      step.key === 'sanctioning'
+        ? clubCount === 0
+        : skipKeysFor(step.key).length > 0 &&
+          skipKeysFor(step.key).every((key) => skipped.has(key)) &&
+          !step.done,
   }));
+}
+
+/** Why a step is set aside, for its tab, the sidebar and the setup page: it was
+ *  skipped, or Step 1 says there is nothing for it to ask. */
+export function setAsideBecause(step: Pick<StepDef, 'key'>): string {
+  return step.key === 'sanctioning' ? 'no club sanctions this show' : 'skipped, not used at this show';
 }
 
 /**
@@ -300,7 +303,8 @@ export function stepHrefs(showId: string): string[] {
   return buildSteps({
     showId,
     judgeCount: 0,
-    sanctioningCount: 0,
+    clubCount: 0,
+    approvingClubCount: 0,
     lodgingFeeCount: 0,
     feesCount: 0,
     divisionCount: 0,
@@ -328,7 +332,7 @@ export function stepBadge(step: StepDef, index: number): string {
  *  number says it on its own. */
 export function stepStatusTitle(step: StepDef, index: number): string {
   return step.skipped
-    ? `Step ${index + 1} — skipped, not used at this show`
+    ? `Step ${index + 1} — ${setAsideBecause(step)}`
     : step.done
       ? `Step ${index + 1} — set up`
       : `Step ${index + 1} — nothing on file yet`;

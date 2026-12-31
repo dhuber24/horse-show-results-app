@@ -35,7 +35,12 @@ export type PreviewClass = {
   /** Where `horse_limit` is counted: classes sharing a scope are counted
    *  together (migration 210). Null where there is no limit. */
   horse_scope?: string | null;
+  /** The price the show set, how it is charged (migration 259), and what that makes
+   *  one entry here: nothing where the price is charged once over several classes.
+   *  The last two are optional for a frontend deployed ahead of the backend. */
   entry_fee_cents: number;
+  entry_fee_unit?: string;
+  entry_cents?: number;
   /** The office made it free (migration 166): nothing at all is owed on an
    *  entry. Optional for a frontend deployed ahead of the backend. */
   is_free?: boolean;
@@ -70,6 +75,10 @@ export type PreviewClass = {
    *  answered before the entry goes in; the rider's is asked. Optional for a
    *  frontend deployed ahead of the backend that sends it. */
   levels?: ClassLevels | null;
+  /** Whose class it is, by code: a breed association's or a club's (migration
+   *  257), and null for an open one. Optional for a frontend deployed ahead of
+   *  the backend that sends it. */
+  association_code?: string | null;
   sanctioning_codes: string[];
   sanction_cents: number;
   /** The show's own per-class fees one entry here would be charged — a "$5
@@ -321,9 +330,15 @@ export type PreviewData = {
     status: string;
     start_date: string;
     end_date: string;
-    /** The breed association it runs under; null at an Open show (migration
-     *  236). */
+    /** The breed associations it runs under; none at an Open show. The one
+     *  code is the first of them, all an API from before migration 256 sends. */
+    breed_association_codes?: string[];
     breed_association_code: string | null;
+    /** The associations every horse needs papers with, by code: each one the show
+     *  runs under that gives horses a number, and none where the show does not
+     *  check papers. Optional for a frontend deployed ahead of the backend that
+     *  sends it. */
+    papers_association_codes?: string[];
     /** Whether the show sells stalls, shavings or camping at all. False is a
      *  show whose Lodging step was skipped or left empty: registration then has
      *  no stalls step, and finishing the horses step is the sign-up. Optional

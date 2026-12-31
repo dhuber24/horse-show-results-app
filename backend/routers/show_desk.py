@@ -60,6 +60,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from backnumbers import assign_back_number_if_missing
+from billing import class_fee_unit
 from cancellations import (
     CancellationBlocked,
     cancel_registration,
@@ -465,6 +466,7 @@ async def get_desk(
                 "status": cls.status,
                 "score_type": cls.score_type,
                 "entry_fee_cents": cls.entry_fee_cents,
+                "entry_fee_unit": class_fee_unit(cls),
                 "is_free": cls.is_free,
                 "discipline_name": cls.discipline.name if cls.discipline else None,
                 "division_name": cls.division.name if cls.division else None,

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthHeaders, API_URL, safeFetchBackend } from '@/lib/backend-fetch';
 
-/** The Class Builder's "Class numbers" choice: typed by hand, or
+/** The Classes tab's "Class numbers" choice: typed by hand, or
  *  system-generated down the running order (`backend/class_numbers.py`). */
 export async function PUT(request: NextRequest, { params }: { params: Promise<{ showId: string }> }) {
   const { showId } = await params;

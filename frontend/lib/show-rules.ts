@@ -165,9 +165,15 @@ export type Judging = {
   ties_must_be_broken: boolean;
 };
 
-export type CompanyDivision = DivisionRequirement;
+/** Whose a division or an event is, "APHA": null for the organization's own. Two
+ *  associations' of one name are two rows (migration 254, `lib/company-lists.ts`).
+ *  Optional so an absent field reads as none under a frontend deployed ahead of the
+ *  backend that sends it. */
+type FromList = { association_code?: string | null };
 
-export type CompanyEvent = { id: string; name: string; default_score_type: string };
+export type CompanyDivision = DivisionRequirement & FromList;
+
+export type CompanyEvent = { id: string; name: string; default_score_type: string } & FromList;
 
 export type CompanyLimit = {
   rule: RuleName;

@@ -4,6 +4,8 @@ Every class is the default -- an empty list -- and a manager narrows a fee by
 unticking classes. A list is accepted on an automatic charge, which it narrows,
 and on a fee quoted per class, whose list the show bill prints. It is refused on
 a reserved or flat fee, where nothing would ever read it.
+
+A fee may also be for one association's classes (migration 261), under the same rule.
 """
 import asyncio
 import uuid
@@ -12,7 +14,9 @@ import pytest
 from fastapi import HTTPException
 
 from billing import AUTOMATIC_FEE_UNITS, PER_CLASS_FEE_UNITS
-from routers.show_fees import _resolve_scope_classes
+from routers.show_fees import _check_association, _resolve_scope_classes
+from tests.factories import make_association, show_under
+from whose import named_in
 
 
 class _Rows:
@@ -71,3 +75,44 @@ def test_the_per_class_units_that_bill():
     # `per_class_per_horse` is withdrawn: a row still carrying it keeps its list
     # for the show bill alone.
     assert set(PER_CLASS_FEE_UNITS) & set(AUTOMATIC_FEE_UNITS) == {"per_judge_per_entry", "per_entry"}
+
+
+PAINT, QUARTER, NSBA = make_association("APHA"), make_association("AQHA"), make_association("NSBA")
+
+
+@pytest.mark.parametrize("unit", sorted(AUTOMATIC_FEE_UNITS))
+def test_an_automatic_fee_may_be_for_one_of_the_shows_breed_associations(unit):
+    for of in (None, PAINT.id, QUARTER.id):
+        _check_association(show_under(PAINT, QUARTER), unit=unit, association_id=of)
+
+
+@pytest.mark.parametrize(
+    "unit, of",
+    [("per_stall", PAINT), ("flat", PAINT), ("all_day_per_horse", PAINT), ("per_horse", NSBA), ("per_horse", QUARTER)],
+)
+def test_no_other_fee_and_no_other_association(unit, of):
+    # The show is under APHA alone.
+    with pytest.raises(HTTPException) as exc:
+        _check_association(show_under(PAINT), unit=unit, association_id=of.id)
+    assert exc.value.status_code == 422
+
+
+def test_a_fee_keeps_an_association_the_show_has_left_but_not_on_another_kind_of_fee():
+    left = dict(association_id=QUARTER.id, current=QUARTER.id)
+    _check_association(show_under(PAINT), unit="per_horse", **left)
+    with pytest.raises(HTTPException):
+        _check_association(show_under(PAINT), unit="per_stall", **left)
+
+
+def test_a_fee_off_a_show_bill_is_whose_its_name_says():
+    codes = {PAINT.id: "APHA", QUARTER.id: "AQHA"}
+    named = {
+        "AQHA fee": QUARTER.id,
+        "Drug fee (aqha)": QUARTER.id,
+        "APHA/ZONE assessment": PAINT.id,
+        "APHA and AQHA fee": None,
+        "Office fee": None,
+        "AQHAX fee": None,
+        "": None,
+    }
+    assert {text: named_in(text, codes) for text in named} == named

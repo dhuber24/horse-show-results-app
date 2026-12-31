@@ -16,11 +16,13 @@ So every finding here is a warning with a destination attached, and nothing
 here is wired into a refusal.
 
 Scope is deliberately narrow. This reports what the *show's own associations*
-would want -- the breed body it is approved by and the clubs sanctioning it --
+would want -- the breed bodies it is approved by and the clubs sanctioning it --
 and says nothing about whether a number is current, genuine, or describes this
 horse, because the app does not know any of those and the desk does.
 """
 from typing import Iterable, Optional
+
+from show_associations import not_held
 
 
 def horse_registration_flags(
@@ -32,7 +34,8 @@ def horse_registration_flags(
 
     `associations` is `(association_id, code)` pairs for the bodies the show
     runs under, less any that give numbers to nobody
-    (`show_associations.registration_associations`).
+    (`show_associations.registration_associations`). One warning for each the
+    horse has no number with (`show_associations.not_held`).
 
     `registered_association_ids` lets a caller that has already loaded every
     horse's registrations in one query pass them in; without it the horse's own
@@ -54,9 +57,7 @@ def horse_registration_flags(
 
     has_any = bool(registered_association_ids)
     flags: list[dict] = []
-    for association_id, code in assoc_list:
-        if association_id in registered_association_ids:
-            continue
+    for code in not_held(assoc_list, registered_association_ids):
         flags.append(
             {
                 # Two different situations, and the exhibitor's next move

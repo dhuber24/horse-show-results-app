@@ -6,7 +6,11 @@ import { useRouter } from "next/navigation";
 import Dialog from "@/components/Dialog";
 import { errorMessage } from "@/lib/api-error";
 import type { MyFeatures } from "@/lib/show-companies";
-import { keepInAddress, type ShowOrganization } from "@/lib/show-organizations";
+import {
+  keepInAddress,
+  showBillLock,
+  type ShowOrganization,
+} from "@/lib/show-organizations";
 import {
   MAX_SUPPORTING_DOCUMENTS,
   readFilesLabel,
@@ -15,6 +19,7 @@ import {
 } from "@/lib/showbill-import";
 import { OrganizationBlocked, OrganizationQuestion } from "../ShowOrganization";
 import CancelUploadButton from "./CancelUploadButton";
+import PaidFeatureNotice from "./PaidFeatureNotice";
 
 // What the backend's magic-byte check accepts (`show_documents._detect_mime`).
 const ACCEPTED_TYPES = ["application/pdf", "image/jpeg", "image/png", "image/webp"];
@@ -77,10 +82,13 @@ export default function UploadClient({
   const [warning, setWarning] = useState(false);
   const [companyId, setCompanyId] = useState(initialCompanyId);
   const organization = organizations.find((o) => o.id === companyId);
+  const lock = showBillLock(organization, mine);
   // The upload waits for the answer, and for an organization that can set up a
-  // show: a bill read for one that can't would have nowhere to go.
+  // show and whose own plan reads show bills: a bill read for one that can't
+  // would have nowhere to go.
   const waits =
-    organizations.length > 0 && (!organization || !!organization.blocked_by);
+    organizations.length > 0 &&
+    (!organization || !!organization.blocked_by || !!lock);
   const input = useRef<HTMLInputElement>(null);
   const supportingInput = useRef<HTMLInputElement>(null);
 
@@ -175,6 +183,7 @@ export default function UploadClient({
       {canUpload && organization?.blocked_by && (
         <OrganizationBlocked organization={organization} mine={mine} />
       )}
+      {canUpload && lock && <PaidFeatureNotice mine={lock} />}
       {canUpload && !waits && (
         <section
           className="p-4 rounded-lg border space-y-3"

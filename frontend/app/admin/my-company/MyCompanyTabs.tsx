@@ -13,7 +13,7 @@ import PaymentSettingsTab from './PaymentSettingsTab';
 import ShowSettingsTab from './ShowSettingsTab';
 import StaffTab from './StaffTab';
 import SubscriptionTab from './SubscriptionTab';
-import type { MyCompany, MyCompanyTab, ShowDefaults } from './types';
+import { hasLockedDrafts, type MyCompany, type MyCompanyTab, type ShowDefaults } from './types';
 
 /** What the page loaded for one company besides the company itself. A
  *  failure leaves that piece out rather than taking the page down. */
@@ -176,7 +176,10 @@ export default function MyCompanyTabs({
 
   const owed = extra.invoices.filter((i) => i.status === 'open' || i.status === 'overdue');
   const subscriptionAlert =
-    owed.some((i) => i.status === 'overdue') || Boolean(extra.settleUp?.blocked) || Boolean(company.plan?.pro_plus_ended_on);
+    owed.some((i) => i.status === 'overdue') ||
+    Boolean(extra.settleUp?.blocked) ||
+    Boolean(company.plan?.pro_plus_ended_on) ||
+    hasLockedDrafts(company.plan);
 
   const count = (n: number) => (n > 0 ? String(n) : null);
   const tabs: { key: MyCompanyTab; label: string; badge?: string | null; alert?: boolean }[] = [

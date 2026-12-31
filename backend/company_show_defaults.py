@@ -8,9 +8,11 @@ show that exists -- unlike the self-cancel cut-off (migration 157) and the card
 fee, which are company policy read live at every show.
 
 Both ways a show is made call `apply_to_new_show`: `POST /shows` (Step 1) and a
-show bill's Create. What the bill itself says wins over a default -- the bill
-is the show's own word, and the office checks the draft against it -- so on
-that path a default fills only what the read never sets, or left blank.
+show bill's Create. **What the bill says wins over a default** (the owner,
+2026-12-30: "the uploaded bill supersedes what is on the organization's global
+settings") -- it is the show's own word -- and a default fills everything it is
+silent on. Each setup step marks what a show has different from these
+(`routers/organization_settings.py`).
 
 Step 1 asks the sign-up deadline and the class-change window on the page, and
 prefills both from these (`GET /users/me/show-organizations`); what the
@@ -20,7 +22,7 @@ defaults here.
 from __future__ import annotations
 
 from datetime import date, timedelta
-from typing import Optional
+from typing import Any, Collection, Optional
 from uuid import UUID
 
 from sqlalchemy import select
@@ -28,8 +30,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from models import Show, ShowCompanyShowDefaults
 
-# The `shows` columns a default is copied onto, one for one. A show bill reads
-# the first group itself, so a bill's draft keeps what it read.
+# The `shows` columns a default is copied onto, one for one. A show bill can say
+# any of the first group, and never the second.
 BILL_READS = (
     "shavings_ban_outside",
     "requires_coggins",
@@ -53,6 +55,27 @@ NEVER_READ_OFF_A_BILL = (
     "places_required",
     "ties_must_be_broken",
 )
+
+
+#: Every setting on the row: those, and the ones Step 1 asks or the show words.
+SETTINGS = (
+    *BILL_READS,
+    *NEVER_READ_OFF_A_BILL,
+    "back_number_per",
+    "self_entry_closes",
+    "self_entry_days_before",
+    "entry_deadline_days_before",
+    "public_notes",
+)
+
+
+def settings_of(defaults: Optional[ShowCompanyShowDefaults]) -> dict[str, Any]:
+    """Every setting by its name: the app's own where the company never saved any, which
+    is what its Show Settings tab shows."""
+    if defaults is not None:
+        return {name: getattr(defaults, name) for name in SETTINGS}
+    columns = ShowCompanyShowDefaults.__table__.columns
+    return {name: getattr(columns[name].default, "arg", None) for name in SETTINGS}
 
 
 async def load_defaults(db: AsyncSession, company_id: Optional[UUID]) -> Optional[ShowCompanyShowDefaults]:
@@ -98,21 +121,22 @@ def apply_to_new_show(
     show: Show,
     defaults: Optional[ShowCompanyShowDefaults],
     *,
-    from_bill: bool = False,
+    said_on_bill: Collection[str] = (),
     back_number_per: Optional[str] = None,
 ) -> None:
     """Copy the company's defaults onto a show not yet flushed.
 
-    `back_number_per` is what the caller chose, when it chose; otherwise the
-    default. The sign-up deadline and the class-change window are filled only
-    where the caller left them empty."""
+    `said_on_bill` are the `BILL_READS` its show bill says something about, which
+    stay as the bill has them. `back_number_per` is what the caller chose, when it
+    chose; otherwise the default. The sign-up deadline and the class-change window
+    are filled only where the caller left them empty."""
     show.back_number_per = back_number_per or (defaults.back_number_per if defaults else None) or "exhibitor"
     if defaults is None:
         return
 
-    fields = NEVER_READ_OFF_A_BILL if from_bill else NEVER_READ_OFF_A_BILL + BILL_READS
-    for name in fields:
-        setattr(show, name, getattr(defaults, name))
+    for name in NEVER_READ_OFF_A_BILL + BILL_READS:
+        if name not in said_on_bill:
+            setattr(show, name, getattr(defaults, name))
     if not show.public_notes and defaults.public_notes:
         show.public_notes = defaults.public_notes
 

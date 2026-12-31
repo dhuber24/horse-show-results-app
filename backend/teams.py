@@ -225,7 +225,7 @@ def check_request(
             409,
             "NOT_A_TEAM_CLASS",
             f"{label} is ridden by one rider, so it has no team. The show office sets "
-            "which classes a team rides on the Class Builder.",
+            "which classes a team rides, under More on the class's row in setup.",
         )
     seats = seats_for(class_)
     if len(requested) > seats:

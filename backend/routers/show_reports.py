@@ -16,6 +16,7 @@ compliance sheet, which is the same line `show_financials.py` draws.
 """
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timezone
 from typing import Optional
 from uuid import UUID
@@ -26,6 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from backnumbers import back_numbers_for_show
+from billing import class_fee_unit
+from breed_associations import breeds_out, show_breeds
 from class_levels import show_level_answers
 from data_export import build_data_export
 from database import get_db
@@ -62,10 +65,10 @@ from models import (
     judge_associations,
 )
 from membership_cards import card_at, eligibility_name, type_label
-from membership_terms import lapsed as membership_lapsed
+from membership_terms import lapsed as membership_lapsed, numbers_members
 from division_names import division_label
 from schemas import ReportDefinitionOut, ReportOut
-from show_associations import show_associations
+from show_associations import not_held, show_associations, show_bodies
 from show_companies import DATA_EXPORT, require_show_feature
 from show_reports import RETENTION_SLUGS, build_report, list_reports
 from routers.shows import _assert_show_access
@@ -108,16 +111,25 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
     to write and would let two reports disagree about the same class, which is
     exactly what the registry exists to prevent.
     """
-    show = (await db.execute(
-        select(Show).options(selectinload(Show.breed_association)).where(Show.id == show_id)
-    )).scalar_one_or_none()
+    show = (await db.execute(select(Show).where(Show.id == show_id))).scalar_one_or_none()
     if not show:
         raise HTTPException(404, "Show not found")
 
-    # The breed association the show runs under (migration 236). An Open show
-    # has none, so a horse there has no registration to report.
-    association_id = show.breed_association_id
-    association_code = show.breed_association.code if show.breed_association else None
+    # The codes of the associations the show runs under, by id: its breed
+    # associations, whose lists give classes codes; every one that numbers its
+    # members and their horses, clubs among them; and all of them, whose memberships
+    # a rider needs. An Open show with no club has none of any.
+    bodies = await show_bodies(show, db)
+    breeds = {breed.association.id: breed.association.code for breed in show_breeds(show)}
+    numbering = {body.id: body.code for body in bodies if numbers_members(body)}
+
+    def told(numbers: dict, givers: dict) -> Optional[str]:
+        """Numbers or codes by the association that gave them: as they are at a show
+        under one, and saying whose at a show under several, "APHA 1234567"."""
+        return ", ".join(
+            f"{givers[i]} {number}" if len(givers) > 1 else str(number)
+            for i in givers if (number := numbers.get(i))
+        ) or None
 
     judges = [
         {"id": sj.id, "name": judge_name(sj.judge), "sort_order": sj.sort_order or 0}
@@ -146,17 +158,6 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
         )).all()
     )
 
-    def class_code(cls: Class) -> Optional[str]:
-        """The breed body's own identifier for this class.
-
-        The code in the show's breed association's catalog; an Open show keeps
-        none (migration 236).
-        """
-        for assoc in cls.associations:
-            if association_id is not None and assoc.breed_association_id == association_id:
-                return assoc.association_class_code
-        return None
-
     classes = [
         {
             "id": c.id,
@@ -166,9 +167,13 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             "sort_order": c.sort_order or 0,
             "score_type": c.score_type,
             "entry_fee_cents": c.entry_fee_cents or 0,
+            "entry_fee_unit": class_fee_unit(c),
             "results_published_at": c.results_published_at,
             "pattern_posted_at": c.pattern_posted_at,
-            "association_class_code": class_code(c),
+            # Its code on its own association's list.
+            "association_class_code": told(
+                {a.breed_association_id: a.association_class_code for a in c.associations}, breeds
+            ),
             "division_label": (
                 division_label(c.division.name, c.division.age_min, c.division.age_max)
                 if c.division else None
@@ -209,34 +214,34 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
         await hidden_at_show(db, show_id, role),
     )
 
-    def member(exhibitor) -> tuple[Optional[str], Optional[object], bool, bool]:
-        """This show's association membership number, its expiry, whether it is
-        a life membership (migration 232), which has none, and whether it is a
-        joint one (migration 246), whose number is the primary member's."""
-        if exhibitor is None:
-            return None, None, False, False
-        if association_id:
-            for reg in exhibitor.registrations:
-                if reg.association_id == association_id:
-                    return (
-                        reg.member_number, reg.expires_at,
-                        bool(getattr(reg, "is_life", False)), bool(getattr(reg, "is_joint", False)),
-                    )
-        return None, None, False, False
+    # Whose numbers an entry in each class prints: the class's own association's, or
+    # every one's in an open class and one whose association gives none.
+    numbers_of = {
+        c.id: {c.division_association_id} if c.division_association_id in numbering else set(numbering)
+        for c in class_rows
+    }
 
-    def registration(horse) -> Optional[str]:
-        if horse is None or not association_id:
-            return None
-        for reg in horse.registrations:
-            if reg.association_id == association_id:
-                return reg.registration_number
-        return None
+    def member(exhibitor, associations) -> dict:
+        """An exhibitor's membership number with these of the show's associations,
+        its expiry (the first to lapse of several), whether it is a life membership
+        (migration 232), which has none, and whether it is a joint one (migration
+        246), whose number is the primary member's."""
+        held = [r for r in (exhibitor.registrations if exhibitor else ()) if r.association_id in associations]
+        return {
+            "member_number": told({r.association_id: r.member_number for r in held}, numbering),
+            "member_expires_at": min((r.expires_at for r in held if r.expires_at), default=None),
+            "member_is_life": bool(held) and all(getattr(r, "is_life", False) for r in held),
+            "member_is_joint": any(getattr(r, "is_joint", False) for r in held),
+        }
+
+    def registration(horse, associations) -> Optional[str]:
+        return told({
+            r.association_id: r.registration_number
+            for r in (horse.registrations if horse else ()) if r.association_id in associations
+        }, numbering)
 
     entries = []
     for e in entry_rows:
-        member_number, member_expires, member_is_life, member_is_joint = member(
-            views.get(e.exhibitor_id) or e.exhibitor
-        )
         exhibitor_name = (e.exhibitor.full_name if e.exhibitor else None) or "(unnamed)"
         horse_name = e.horse.name if e.horse else None
         team = teammates_of(e)
@@ -264,11 +269,8 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
                 }
                 for t in team
             ],
-            "registration_number": registration(e.horse),
-            "member_number": member_number,
-            "member_expires_at": member_expires,
-            "member_is_life": member_is_life,
-            "member_is_joint": member_is_joint,
+            "registration_number": registration(e.horse, numbers_of[e.class_id]),
+            **member(views.get(e.exhibitor_id) or e.exhibitor, numbers_of[e.class_id]),
             "division_label": classes_by_id[e.class_id]["division_label"],
             "requires_relationship_to_owner": classes_by_id[e.class_id]["requires_relationship_to_owner"],
             "relationship_to_owner": e.relationship_to_owner,
@@ -339,13 +341,8 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             # horses -- sorted on by the lowest.
             "back_number": numbers.first_for_exhibitor(e["exhibitor_id"]),
             "back_numbers_label": numbers.label_for_exhibitor(e["exhibitor_id"]),
-            "member_number": e["member_number"],
-            "member_expires_at": e["member_expires_at"],
-            "member_is_life": e.get("member_is_life", False),
-            "member_is_joint": e.get("member_is_joint", False),
             "entry_count": 0,
             "horse_ids": set(),
-            "horses_without_registration": set(),
             "divisions": set(),
             "attestation_count": 0,
             "entries_needing_relationship": 0,
@@ -356,14 +353,32 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
         person["attestation_count"] += len(e["attestations"])
         if e["horse_id"]:
             person["horse_ids"].add(e["horse_id"])
-            if not e["registration_number"]:
-                person["horses_without_registration"].add(e["horse_id"])
         if e["division_label"]:
             person["divisions"].add(e["division_label"])
         # Only the divisions whose show rules ask for it -- showing every entry
         # as missing a relationship would bury the ones that matter.
         if e["requires_relationship_to_owner"] and not e["relationship_to_owner"]:
             person["entries_needing_relationship"] += 1
+
+    # Riders and horses need every association's, whichever classes they entered
+    # (`show_associations.not_held`): a member's number where it gives one, and the
+    # membership itself where it does not.
+    person_of = {e.exhibitor_id: views.get(e.exhibitor_id) or e.exhibitor for e in entry_rows}
+    papers = {
+        e.horse_id: {r.association_id for r in e.horse.registrations if r.registration_number}
+        for e in entry_rows if e.horse
+    }
+    for exhibitor_id, p in people.items():
+        person = person_of[exhibitor_id]
+        p.update(member(person, numbering))
+        held = {
+            r.association_id for r in (person.registrations if person else ())
+            if r.member_number or r.association_id not in numbering
+        }
+        p["memberships_missing"] = not_held([(body.id, body.code) for body in bodies], held)
+        p["papers_missing"] = Counter(
+            code for horse_id in p["horse_ids"] for code in not_held(numbering.items(), papers.get(horse_id, set()))
+        )
 
     exhibitors = [
         {
@@ -372,17 +387,20 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
             "back_numbers_label": p["back_numbers_label"],
             "member_number": p["member_number"],
             "member_expires_at": p["member_expires_at"],
-            "member_is_life": p.get("member_is_life", False),
-            "member_is_joint": p.get("member_is_joint", False),
+            "member_is_life": p["member_is_life"],
+            "member_is_joint": p["member_is_joint"],
+            # Whose membership they are short of, by code, and whose papers how many
+            # of their horses are.
+            "memberships_missing": p["memberships_missing"],
+            "papers_missing": dict(p["papers_missing"]),
             # Judged against the show's end date, never today — a card that
             # lapses on the Saturday of a three-day show is what needs chasing.
             # A life membership never lapses (migration 232).
             "membership_lapsed": bool(
-                membership_lapsed(p["member_expires_at"], p.get("member_is_life", False), end_date)
+                membership_lapsed(p["member_expires_at"], p["member_is_life"], end_date)
             ),
             "entry_count": p["entry_count"],
             "horse_count": len(p["horse_ids"]),
-            "horses_without_registration": len(p["horses_without_registration"]),
             "divisions": sorted(p["divisions"]),
             "attestation_count": p["attestation_count"],
             "entries_needing_relationship": p["entries_needing_relationship"],
@@ -393,8 +411,12 @@ async def _load_record(show_id: UUID, db: AsyncSession, role: str) -> dict:
     return {
         "show_id": show.id,
         "show_name": show.name,
-        # The breed association's code; None at an Open show (migration 236).
-        "association_code": association_code,
+        # The breed associations' codes, none at an Open show; every association's; and
+        # those that number their members and their horses.
+        "association_codes": list(breeds.values()),
+        "membership_codes": [body.code for body in bodies],
+        "numbering_codes": list(numbering.values()),
+        "breed_associations": breeds_out(show),
         "show_number": show.show_number,
         "start_date": show.start_date,
         "end_date": show.end_date,
@@ -442,7 +464,7 @@ async def _load_export_extras(show_id: UUID, record: dict, db: AsyncSession, rol
         )).all()
     }
 
-    # `breed_association` and `sanctioning` are both `lazy="selectin"`, so this read
+    # Its breed associations and `sanctioning` are `lazy="selectin"`, so this read
     # carries what `show_associations` needs -- the same list the registration
     # screen, the horse picker and the desk ask from.
     show = (await db.execute(select(Show).where(Show.id == show_id))).scalar_one()
@@ -712,7 +734,9 @@ async def get_retention_archive(
     return {
         "show_id": record["show_id"],
         "show_name": record["show_name"],
-        "breed_association_code": record["association_code"],
+        "breed_associations": record["breed_associations"],
+        # The first of them, for a page built before migration 256.
+        "breed_association_code": next(iter(record["association_codes"]), None),
         "show_number": record["show_number"],
         "start_date": record["start_date"],
         "end_date": record["end_date"],

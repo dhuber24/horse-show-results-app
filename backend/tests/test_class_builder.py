@@ -1,4 +1,4 @@
-"""The two rules the Class Builder's screens are only the affordance for.
+"""The two rules a show's Classes tab is only the affordance for.
 
 Both exist because the builder now offers gestures that produce them by
 accident. *Add a Grand & Reserve class* suggests the same name every time it is
@@ -12,10 +12,16 @@ The screens grey out a taken grid cell and disable the Add button, but a lock on
 a screen is an affordance and never the enforcement — the rules are on the
 endpoint, and these are the parts of them that can be read without a database.
 """
+import asyncio
 from datetime import date
 from types import SimpleNamespace
+from uuid import uuid4
 
-from routers.classes import bulk_delete_blocker, normalized_class_name
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.dialects import postgresql
+
+from routers.classes import _assert_name_free, bulk_delete_blocker, normalized_class_name
 
 
 def make_class(
@@ -51,6 +57,35 @@ def test_the_duplicate_key_is_what_sql_compares():
         "grand & reserve amateur mares"
     )
     assert normalized_class_name("AMATEUR HALTER") == normalized_class_name("amateur halter")
+
+
+class _OneAnswer:
+    """A session that answers every query with one value, and keeps what was asked."""
+
+    def __init__(self, answer):
+        self.answer = answer
+        self.asked: list[str] = []
+
+    async def execute(self, statement):
+        self.asked.append(str(statement.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True})))
+        return SimpleNamespace(scalar_one_or_none=lambda: self.answer)
+
+
+def test_a_name_the_day_has_is_refused_and_the_class_with_it_named():
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(_assert_name_free(uuid4(), date(2026, 6, 13), " Trail ", _OneAnswer("7")))
+    assert exc.value.status_code == 409
+    assert '"Trail" is already on the schedule' in exc.value.detail
+
+
+def test_a_class_renamed_is_not_in_its_own_way():
+    """Renaming one, or moving it to another day, asks about every class but itself."""
+    show_id, class_id = uuid4(), uuid4()
+    adding, renaming = _OneAnswer(None), _OneAnswer(None)
+    asyncio.run(_assert_name_free(show_id, date(2026, 6, 13), "Trail", adding))
+    asyncio.run(_assert_name_free(show_id, date(2026, 6, 13), "Trail", renaming, but=class_id))
+    assert f"!= '{class_id}'" not in adding.asked[0]
+    assert f"!= '{class_id}'" in renaming.asked[0]
 
 
 def test_two_championship_classes_in_one_cell_are_not_duplicates():

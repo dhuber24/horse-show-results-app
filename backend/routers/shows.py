@@ -49,9 +49,21 @@ from schemas import (
     ShowPlanOut,
     ShowTestingFlag,
 )
-from breed_associations import require_breed, show_type_code
+from billing import class_carries_sanction
+from breed_associations import (
+    ShowBreed,
+    breed_ids,
+    breeds_asked_for,
+    breeds_out,
+    require_breeds,
+    set_breeds,
+    show_breeds,
+    show_type_code,
+)
 from exhibitor_reach import hidden_at_show
 from show_associations import show_associations
+from show_clubs import club_ids, require_clubs, set_clubs
+from show_deletion import load_to_delete
 from registration_profile import exhibitor_views, load_copies_for_show
 from horse_rider_rules import rules_summary
 from venue_rings import adopt_venue_rings, apply_venue_change
@@ -59,15 +71,17 @@ from self_entry import ON_DATE, class_entry_open, signup_open
 from show_access import SHOW_OFFICE_TABLES, show_office_users, worked_show_ids, works_show
 from testing_visibility import sees_testing_shows, without_testing_shows
 from company_show_defaults import apply_to_new_show, load_defaults
-from company_classes import copy_classes_to_new_show
-from company_classes_on_show import has_one_day
+from plan_moves import on_pro
+from company_classes_on_show import copy_classes_to_new_show, has_one_day
 from company_show_rules import copy_lists_to_new_show
 from company_venues import keep_venue
 from show_companies import (
+    online_payments_answer,
     ALL_FEATURE_ROLES,
     ASSOCIATION_EXPORT,
     PLANS,
     companies_for_user,
+    draft_needs_pro,
     effective_label,
     plan_states,
     require_show_feature,
@@ -129,7 +143,9 @@ def _serialize(show: Show) -> dict:
         "venue": show.venue_rel.name if show.venue_rel else None,
         "venue_id": show.venue_id,
         "venue_address": _venue_address(show.venue_rel),
-        # The breed association it runs under; None for an Open show (migration 236).
+        # The breed associations it runs under; none at an Open show (migration
+        # 256), and the first of them again for pages built before that.
+        "breed_associations": breeds_out(show),
         "breed_association_id": show.breed_association_id,
         "breed_association_code": show.breed_association.code if show.breed_association else None,
         "breed_association_name": show.breed_association.name if show.breed_association else None,
@@ -187,7 +203,7 @@ def _serialize(show: Show) -> dict:
         # only one of the two.
         "showbill_source": show.showbill_source,
         # Migration 191: whether the class numbers are the bill's, kept as
-        # printed, so the Class Builder knows to leave them alone on a move.
+        # printed, so a move knows to leave them alone.
         "class_numbers_as_printed": show.class_numbers_as_printed,
         # Which health papers this show requires (migration 097). Serialized
         # here rather than left to ShowOut's defaults: this function builds the
@@ -229,11 +245,37 @@ def _serialize(show: Show) -> dict:
     }
 
 
+async def _breeds_asked_for(
+    db: AsyncSession, body: ShowCreate | ShowUpdate, show: Show | None = None
+) -> list[ShowBreed] | None:
+    """The breed associations a create or an update gives the show; None where it
+    says nothing of them.
+
+    A page built before migration 256 names one, with its number and region beside
+    it. One that names the show's first changes nothing: the others were picked on
+    a newer page.
+    """
+    current = breed_ids(show) if show is not None else []
+    if body.breed_associations is not None:
+        return await breeds_asked_for(db, body.breed_associations, current=current)
+    if "breed_association_id" not in body.model_fields_set or [body.breed_association_id] == current[:1]:
+        return None
+    wanted = [] if body.breed_association_id is None else [body.breed_association_id]
+    return [ShowBreed(a, body.show_number, body.region) for a in await require_breeds(db, wanted, current=current)]
+
+
 async def _get_show_with_type(db: AsyncSession, show_id: UUID) -> Show | None:
     result = await db.execute(
         select(Show).options(selectinload(Show.breed_association), selectinload(Show.venue_rel)).where(Show.id == show_id)
     )
     return result.scalar_one_or_none()
+
+
+async def _company_names(db: AsyncSession, company_ids: set[UUID]) -> dict[UUID, str]:
+    if not company_ids:
+        return {}
+    rows = await db.execute(select(ShowCompany.id, ShowCompany.name).where(ShowCompany.id.in_(company_ids)))
+    return dict(rows.all())
 
 
 @router.get("/")
@@ -251,11 +293,12 @@ async def list_shows(
     is_authenticated = x_api_key and x_api_key == INTERNAL_API_KEY
     is_admin = bool(is_authenticated and x_user_role == "ADMIN")
     public = scope == "public"
+    office = bool(not public and is_authenticated and x_user_role in SHOW_OFFICE_TABLES and x_user_id)
 
     if is_admin and not public:
         # Admins see all shows including DRAFTs
         query = select(Show).options(selectinload(Show.breed_association), selectinload(Show.venue_rel)).order_by(Show.start_date)
-    elif not public and is_authenticated and x_user_role in SHOW_OFFICE_TABLES and x_user_id:
+    elif office:
         # Show managers and secretaries see the shows they work, DRAFTs
         # included: their company's, and any they are assigned to by hand.
         query = (
@@ -299,10 +342,14 @@ async def list_shows(
 
     result = await db.execute(query)
     shows = result.scalars().all()
-    if not is_admin:
-        return [_serialize(s) for s in shows]
-    # The flag is a GaitDesk admin's alone to read: on nobody else's payload.
-    return [{**_serialize(s), "is_testing": bool(s.is_testing)} for s in shows]
+    if is_admin:
+        # The flag is a GaitDesk admin's alone to read: on nobody else's payload.
+        return [{**_serialize(s), "is_testing": bool(s.is_testing)} for s in shows]
+    if office:
+        # Whose show each is, for My Shows to pick by: the office's alone to read.
+        names = await _company_names(db, {s.company_id for s in shows if s.company_id})
+        return [{**_serialize(s), "company_id": s.company_id, "company_name": names.get(s.company_id)} for s in shows]
+    return [_serialize(s) for s in shows]
 
 
 @router.post("/", response_model=ShowOut, status_code=201)
@@ -324,19 +371,38 @@ async def create_show(
     # company on GaitDesk Free sets up no show (migration 169): this refuses
     # a caller with no company on Basic, Pro or Pro+.
     company_id = await show_setup_company_for(db, creator, x_user_role, body.company_id)
-    # A breed association, or none for an Open show (migration 236).
-    await require_breed(db, body.breed_association_id)
+    # As many breed associations as were picked, or none for an Open show
+    # (migration 256), and the clubs that sanction it.
+    breeds = await _breeds_asked_for(db, body)
+    clubs = await require_clubs(db, body.club_ids)
     show = Show(
-        **body.model_dump(exclude={"company_id", "back_number_per"}),
+        **body.model_dump(
+            exclude={
+                "company_id",
+                "back_number_per",
+                "breed_associations",
+                "breed_association_id",
+                "club_ids",
+                "online_payments",
+            }
+        ),
+        online_payments=online_payments_answer(body.online_payments),
         created_by_user_id=creator,
         company_id=company_id,
+        made_on_pro=await on_pro(db, company_id),
+        # None yet, said here because reading a new show's would ask the database.
+        sanctioning=[],
     )
+    if breeds:
+        set_breeds(show, breeds)
     # Migration 217: the company's defaults for a new show -- its health
     # papers, desk checks and stalling -- and the back numbers it uses unless
     # the caller chose.
     apply_to_new_show(show, await load_defaults(db, company_id), back_number_per=body.back_number_per)
     db.add(show)
     await db.flush()
+    if clubs:
+        await set_clubs(db, show, clubs)
     # Migration 204: a show at a venue starts with the venue's rings.
     if show.venue_id is not None:
         await adopt_venue_rings(show.id, show.venue_id, db)
@@ -346,7 +412,7 @@ async def create_show(
     # for them (`company_show_rules.py`).
     await copy_lists_to_new_show(db, show)
     # Migration 248: and its standard classes, which have no day of their own. A
-    # longer show is offered them in its Class Builder, to be given one each.
+    # longer show is offered them on its Classes tab, to be given one each.
     if has_one_day(show):
         await copy_classes_to_new_show(db, show)
     await db.commit()
@@ -615,12 +681,19 @@ async def update_show(
     updates = body.model_dump(exclude_unset=True)
     new_status = updates.get("status")
     effective_status = new_status or show.status
+    # Back in draft, a show made on Pro would be locked (`plan_moves.py`).
+    if new_status == "DRAFT" and show.status != "DRAFT" and x_user_role not in ALL_FEATURE_ROLES:
+        if show.made_on_pro and not show.is_testing and not await on_pro(db, show.company_id):
+            raise HTTPException(
+                409,
+                f"{show.name} was set up on GaitDesk Pro, and a draft set up on Pro can't be kept without it. "
+                "Choose GaitDesk Pro or Pro+ on My Organizations first, or leave it published.",
+            )
 
-    breed_changed = "breed_association_id" in updates
-    if breed_changed:
-        breed_association = await require_breed(
-            db, updates["breed_association_id"], current=show.breed_association_id
-        )
+    breeds = await _breeds_asked_for(db, body, show)
+    clubs = None if body.club_ids is None else await require_clubs(db, body.club_ids, current=club_ids(show))
+    for key in ("breed_associations", "breed_association_id", "club_ids"):
+        updates.pop(key, None)
 
     # The last day to sign up online, against the show's last day. Checked only
     # when one of the two moves, so a show carrying an older bad pair can still
@@ -738,11 +811,11 @@ async def update_show(
     venue_changed = "venue_id" in updates and updates["venue_id"] != show.venue_id
     for k, v in updates.items():
         setattr(show, k, v)
-    if breed_changed:
-        # The relationship too, not only its id: the show already holds the old
-        # one, and the re-read below hands back this same object without
-        # loading it again -- the reply would name the association it left.
-        show.breed_association = breed_association
+    if breeds is not None or {"show_number", "region"} & updates.keys():
+        # A number or region sent by itself is the first one's.
+        set_breeds(show, show_breeds(show) if breeds is None else breeds)
+    if clubs is not None:
+        await set_clubs(db, show, clubs)
     if renumber:
         await db.flush()
         await _hand_out_back_numbers(show_id, db)
@@ -825,20 +898,10 @@ async def delete_show(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    result = await db.execute(
-        select(Show)
-        .options(
-            selectinload(Show.classes),
-            selectinload(Show.rings),
-            selectinload(Show.divisions),
-            selectinload(Show.show_secretaries),
-            selectinload(Show.show_scribes),
-            selectinload(Show.show_entries),
-        )
-        .where(Show.id == show_id)
-    )
-    show = result.scalar_one_or_none()
+    # A frozen draft can still be deleted: that is one of the two ways out of a draft
+    # made on Pro (`plan_moves.py`).
+    await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db, allow_frozen=True)
+    show = await load_to_delete(db, show_id)
     if not show:
         raise HTTPException(404, "Show not found")
     if show.status != "DRAFT":
@@ -903,6 +966,7 @@ async def get_show_plan(
         plan=plan.key,
         plan_label=effective_label(best, lapse),
         frozen_message=await show_freeze(db, show_id),
+        draft_needs_pro=await draft_needs_pro(db, show_id) is not None,
         features=sorted(set(PLANS["pro"].features) if x_user_role in ALL_FEATURE_ROLES else features),
         company_id=own.id if own else None,
         company_name=own.name if own else None,
@@ -925,7 +989,7 @@ async def association_export(
     catalog.
 
     `association` is the body's code, one of the bodies the show runs under --
-    the breed body it is approved by or a club sanctioning it
+    a breed body it is approved by or a club sanctioning it
     (`show_associations.py`). Left out, the show's only one. Nothing here is
     any one association's: the columns are the ones results files ask for, read
     from the generic columns (migration 225).
@@ -963,6 +1027,20 @@ async def association_export(
         .order_by(Entry.exhibitor_id, Class.class_number)
     )
     entries = entries_result.scalars().all()
+
+    # A breed association's file is its own classes. A club's is its own and the ones it
+    # approves, or the whole show where the office has said neither. An open class is in
+    # no breed association's (`whose.py`).
+    breeds = {breed.association.id: breed for breed in show_breeds(show)}
+    classes = (await db.execute(select(Class).where(Class.show_id == show_id))).scalars().all()
+    its = {
+        cls.id for cls in classes
+        if cls.division_association_id == association_id
+        or (association_id not in breeds and class_carries_sanction(cls, association_id))
+    }
+    if its or association_id in breeds:
+        entries = [entry for entry in entries if entry.class_id in its]
+    show_number = breeds[association_id].show_number if association_id in breeds else show.show_number
 
     def class_code(cls) -> str:
         """The class's code in this body's catalog (migration 236: keyed on the
@@ -1005,7 +1083,7 @@ async def association_export(
     show_yr = show.start_date.year if show.start_date else ""
     for entry in entries:
         writer.writerow([
-            show.show_number or "",
+            show_number or "",
             show_yr,
             numbers.resolve(entry.exhibitor_id, entry.horse_id) or "",
             registration_number(entry.horse),

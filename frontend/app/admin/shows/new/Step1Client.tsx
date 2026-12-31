@@ -1,17 +1,26 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import type { AssociationOption } from '@/components/AssociationSelect';
 import AutomateShowCard from '@/components/AutomateShowCard';
 import VenueOptions from '@/components/VenueOptions';
 import FoldingSection from '@/components/FoldingSection';
+import OnlinePaymentsQuestion, { onlinePaymentsSummary, type OnlinePaymentsChoice } from '@/components/OnlinePaymentsQuestion';
+import OrganizationSetting from '@/components/OrganizationSetting';
 import RegistrationQuestions from '@/components/RegistrationQuestions';
+import ShowAssociationsQuestion from '@/components/ShowAssociationsQuestion';
 import { errorMessage } from '@/lib/api-error';
+import { UNANSWERED, saidNow, useDefaultsCheck } from '@/lib/association-defaults';
 import { formatDateRange } from '@/lib/my-shows';
+import { addNewStaff, isBlank, newStaffProblem, NO_NEW_STAFF, type StaffAdded } from '@/lib/new-staff';
+import { countDifferences, onlinePaymentsDifference, stepOneDifferences } from '@/lib/organization-settings';
 import type { MyFeatures } from '@/lib/show-companies';
-import { keepInAddress, type ShowOrganization } from '@/lib/show-organizations';
-import type { SelfEntryCloses } from '@/lib/registration-window';
-import { OPEN_LABEL, type BreedAssociationOption } from '@/lib/show-breed-association';
+import { keepInAddress, startingAssociations, type ShowOrganization } from '@/lib/show-organizations';
+import { prefillRegistration, type SelfEntryCloses } from '@/lib/registration-window';
+import { pickedAssociations, pickedLine } from '@/lib/show-breed-association';
+import SecretaryQuestion, { SecretaryResult, type ExistingSecretary, type ExtraSecretary } from './SecretaryQuestion';
 import { OrganizationBlocked, OrganizationQuestion } from './ShowOrganization';
 
 type Venue = {
@@ -21,14 +30,6 @@ type Venue = {
   state: string | null;
 };
 
-
-export type ExistingSecretary = {
-  id: string;
-  email: string;
-  full_name: string;
-  first_name: string | null;
-  last_name: string | null;
-};
 
 const COLORS = {
   text: 'var(--foreground)',
@@ -40,64 +41,17 @@ const COLORS = {
   warnSoft: 'var(--warning-bg)',
 } as const;
 
-type SecretaryMode = 'pick' | 'create';
-
-/** `YYYY-MM-DD` minus whole days, counted in UTC so no time zone moves it. */
-function daysBefore(day: string, days: number): string {
-  const d = new Date(`${day}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - days);
-  return d.toISOString().slice(0, 10);
-}
-
-type RegistrationAnswers = {
-  start_date: string;
-  end_date: string;
-  entry_deadline: string;
-  self_entry_closes: SelfEntryCloses | '';
-  self_entry_closes_on: string;
-};
-
-/**
- * Step 1's sign-up questions as the organization's Show Settings answer them
- * (migration 217), for whatever the office has not answered itself
- * (`touched`). One it has no setting for is blank, so another organization's
- * answer goes when the show is changed to this one. The sign-up deadline and an
- * `on_date` window are counted back from the first day, so they wait for it;
- * the window never passes the last.
- */
-export function prefillRegistration<T extends RegistrationAnswers>(
-  form: T,
-  defaults:
-    | Pick<ShowOrganization, 'entry_deadline_days_before' | 'self_entry_closes' | 'self_entry_days_before'>
-    | undefined,
-  touched: { entry_deadline: boolean; self_entry: boolean },
-): T {
-  const next = { ...form };
-  if (!touched.entry_deadline) {
-    const days = defaults?.entry_deadline_days_before;
-    next.entry_deadline = days != null && form.start_date ? daysBefore(form.start_date, days) : '';
-  }
-  if (!touched.self_entry) {
-    next.self_entry_closes = defaults?.self_entry_closes ?? '';
-    next.self_entry_closes_on = '';
-    if (defaults?.self_entry_closes === 'on_date' && form.start_date) {
-      const closes = daysBefore(form.start_date, defaults.self_entry_days_before ?? 0);
-      next.self_entry_closes_on = form.end_date && closes > form.end_date ? form.end_date : closes;
-    }
-  }
-  return next;
-}
-
 /**
  * Step 1 of a new show. Which organization it is for comes first, and the rest
  * waits for it: the show starts with that organization's settings, rules and
- * lists, and its sign-up answers and venues fill in this page.
+ * lists, and its breed associations and clubs, sign-up answers and venues fill in
+ * this page.
  */
 export default function Step1Client({
   callerRole,
   callerUserId,
   venues,
-  breedAssociations,
+  associations,
   secretaries,
   organizations,
   initialCompanyId,
@@ -106,9 +60,8 @@ export default function Step1Client({
   callerRole: string;
   callerUserId: string | null;
   venues: Venue[];
-  /** What the show may run under; none is Open, where every show starts
-   *  (migration 236). */
-  breedAssociations: BreedAssociationOption[];
+  /** The breed associations and clubs a show may be put on for. */
+  associations: AssociationOption[];
   secretaries: ExistingSecretary[];
   /** Every organization the show could be for. Empty only for an admin on a
    *  GaitDesk with none, whose show is then for nobody. */
@@ -120,20 +73,20 @@ export default function Step1Client({
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // Both sections are saved by *Create show*, so they start open; either folds
-  // from its title (`FoldingSection`), and a refusal opens the one at fault.
-  const [folded, setFolded] = useState({ details: false, secretary: false });
+  // Every section is saved by *Create show*, so they start open; each folds from its
+  // title (`FoldingSection`), and a refusal opens the one at fault.
+  const [folded, setFolded] = useState({ details: false, secretary: false, payments: false });
   const reopen = (key: 'details' | 'secretary') => setFolded((prev) => ({ ...prev, [key]: false }));
   const [companyId, setCompanyId] = useState(initialCompanyId);
   const organizationOf = (id: string) => organizations.find((o) => o.id === id);
   const organization = organizationOf(companyId);
-  const [touched, setTouched] = useState({ entry_deadline: false, self_entry: false });
+  const [touched, setTouched] = useState({ associations: false, entry_deadline: false, self_entry: false });
 
   const [form, setForm] = useState(() =>
     prefillRegistration(
       {
         name: '',
-        breed_association_id: '',
+        association_ids: startingAssociations(organization, associations),
         venue_id: '',
         start_date: '',
         end_date: '',
@@ -145,26 +98,25 @@ export default function Step1Client({
       { entry_deadline: false, self_entry: false },
     ),
   );
+  const picked = pickedAssociations(associations, form.association_ids);
   // Whatever is answered and not by the office came from the organization.
   const prefilled =
     (!touched.entry_deadline && Boolean(form.entry_deadline)) || (!touched.self_entry && Boolean(form.self_entry_closes));
 
-  const callerIsSecretary = callerRole === 'SHOW_SECRETARY';
-
-  const [secretaryMode, setSecretaryMode] = useState<SecretaryMode>(
-    callerIsSecretary || secretaries.length > 0 ? 'pick' : 'create',
-  );
-  const [secretaryUserId, setSecretaryUserId] = useState<string>(
-    callerIsSecretary ? 'SELF' : '',
-  );
-  const [newSecretary, setNewSecretary] = useState({
-    first_name: '',
-    last_name: '',
-    email: '',
-    password: '',
+  const different = organization ? stepOneDifferences(organization, form, associations) : {};
+  const defaultsCheck = useDefaultsCheck({
+    defaults: organization?.association_ids,
+    picked: form.association_ids,
+    options: associations,
   });
+  const said = saidNow(error, defaultsCheck);
 
-  function handleField<K extends keyof typeof form>(key: K, value: string) {
+  const [extra, setExtra] = useState<ExtraSecretary>({ mode: 'none', id: '', person: NO_NEW_STAFF });
+  const [payments, setPayments] = useState<OnlinePaymentsChoice>('organization');
+  // The show is made, and there is something to read about its new secretary.
+  const [result, setResult] = useState<{ showId: string; added: StaffAdded | null; error: string | null } | null>(null);
+
+  function handleField(key: Exclude<keyof typeof form, 'association_ids'>, value: string) {
     if (key === 'entry_deadline') setTouched((prev) => ({ ...prev, entry_deadline: true }));
     if (key === 'self_entry_closes_on') setTouched((prev) => ({ ...prev, self_entry: true }));
     setForm((prev) => {
@@ -175,16 +127,13 @@ export default function Step1Client({
   }
 
   function pickCompany(id: string) {
+    const its = organizationOf(id);
     setCompanyId(id);
-    setForm((prev) => prefillRegistration(prev, organizationOf(id), touched));
+    setForm((prev) => ({
+      ...prefillRegistration(prev, its, touched),
+      association_ids: touched.associations ? prev.association_ids : startingAssociations(its, associations),
+    }));
     keepInAddress(id);
-  }
-
-  function handleNewSecField<K extends keyof typeof newSecretary>(
-    key: K,
-    value: string,
-  ) {
-    setNewSecretary((prev) => ({ ...prev, [key]: value }));
   }
 
   function validateBasics(): string | null {
@@ -204,29 +153,29 @@ export default function Step1Client({
       if (form.self_entry_closes_on > form.end_date)
         return 'The last day for exhibitors’ own class changes can be no later than the show’s last day.';
     }
-    return null;
+    return defaultsCheck.unanswered && UNANSWERED;
   }
 
   function validateSecretary(): string | null {
-    if (callerIsSecretary && secretaryUserId === 'SELF') return null;
-    if (secretaryMode === 'pick') {
-      if (!secretaryUserId) return null; // skippable — but if a row is highlighted, leaving blank means skip
-      return null;
+    // Left blank is nobody, not a mistake.
+    return extra.mode === 'create' && !isBlank(extra.person) ? newStaffProblem(extra.person) : null;
+  }
+
+  /** The one more secretary asked for, on the show just made. */
+  async function addSecretary(showId: string): Promise<StaffAdded | { error: string } | null> {
+    if (extra.mode === 'create' && !isBlank(extra.person)) {
+      // An independent's own organization is themselves.
+      const join = extra.person.join && Boolean(organization) && !organization?.personal;
+      return addNewStaff(showId, 'SHOW_SECRETARY', { ...extra.person, join });
     }
-    if (secretaryMode === 'create') {
-      const partial =
-        newSecretary.first_name.trim() ||
-        newSecretary.last_name.trim() ||
-        newSecretary.email.trim() ||
-        newSecretary.password.trim();
-      if (!partial) return null; // skipped
-      if (!newSecretary.first_name.trim() || !newSecretary.last_name.trim())
-        return 'First and last name are required for the new secretary.';
-      if (!newSecretary.email.trim()) return 'Email is required for the new secretary.';
-      if (newSecretary.password.length < 8)
-        return 'Secretary password must be at least 8 characters.';
-    }
-    return null;
+    if (extra.mode !== 'pick' || !extra.id) return null;
+    const res = await fetch(`/api/shows/${showId}/admins`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user_id: extra.id }),
+    }).catch(() => null);
+    if (res?.ok || res?.status === 409) return null;
+    return { error: errorMessage(await res?.json().catch(() => null), 'Try again on Basics & Staff.') };
   }
 
   async function submit() {
@@ -251,7 +200,8 @@ export default function Step1Client({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           name: form.name.trim(),
-          breed_association_id: form.breed_association_id || null,
+          breed_associations: picked.breeds.map((a) => ({ association_id: a.id })),
+          club_ids: picked.clubs.map((a) => a.id),
           venue_id: form.venue_id || null,
           start_date: form.start_date,
           end_date: form.end_date,
@@ -259,6 +209,7 @@ export default function Step1Client({
           self_entry_closes: form.self_entry_closes,
           self_entry_closes_on: form.self_entry_closes === 'on_date' ? form.self_entry_closes_on : null,
           status: 'DRAFT',
+          online_payments: payments,
           ...(organization ? { company_id: organization.id } : {}),
         }),
       });
@@ -271,58 +222,16 @@ export default function Step1Client({
       }
       const showId: string = created.id;
 
-      let secretaryId: string | null = null;
-      if (callerIsSecretary && secretaryUserId === 'SELF') {
-        secretaryId = callerUserId;
-      } else if (secretaryMode === 'pick' && secretaryUserId) {
-        secretaryId = secretaryUserId;
-      } else if (secretaryMode === 'create') {
-        const partial =
-          newSecretary.first_name.trim() ||
-          newSecretary.last_name.trim() ||
-          newSecretary.email.trim() ||
-          newSecretary.password.trim();
-        if (partial) {
-          const userRes = await fetch('/api/users', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              first_name: newSecretary.first_name.trim(),
-              last_name: newSecretary.last_name.trim(),
-              email: newSecretary.email.trim(),
-              password: newSecretary.password,
-              role: 'SHOW_SECRETARY',
-            }),
-          });
-          const userJson = await userRes.json().catch(() => null);
-          if (!userRes.ok) {
-            setError(
-              `Show created, but secretary account could not be created: ${userJson?.detail || 'unknown error'}. You can assign one from the show page.`,
-            );
-            router.push(`/admin/shows/${showId}/setup`);
-            return;
-          }
-          secretaryId = userJson.id;
-        }
-      }
-
-      if (secretaryId) {
-        const assignRes = await fetch(`/api/shows/${showId}/admins`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ user_id: secretaryId }),
+      const secretary = await addSecretary(showId);
+      if (secretary && ('error' in secretary || (secretary.unconfirmed && !secretary.email_sent))) {
+        setResult({
+          showId,
+          added: 'error' in secretary ? null : secretary,
+          error: 'error' in secretary ? secretary.error : null,
         });
-        if (!assignRes.ok && assignRes.status !== 409) {
-          const j = await assignRes.json().catch(() => null);
-          setError(
-            `Show created, but secretary assignment failed: ${j?.detail || 'unknown error'}. You can assign one from the show page.`,
-          );
-          router.push(`/admin/shows/${showId}/setup`);
-          return;
-        }
+        return;
       }
-
-      router.push(`/admin/shows/${showId}/setup`);
+      router.push(`/admin/shows/${showId}/setup/judges`);
     } finally {
       setBusy(false);
     }
@@ -332,20 +241,23 @@ export default function Step1Client({
   const detailsSummary =
     [
       form.name.trim() || 'No name yet',
-      breedAssociations.find((a) => a.id === form.breed_association_id)?.code ?? OPEN_LABEL,
+      pickedLine(picked),
       form.start_date && form.end_date ? formatDateRange(form.start_date, form.end_date) : null,
     ]
       .filter(Boolean)
       .join(' · ');
-  const pickedSecretary = secretaries.find((x) => x.id === secretaryUserId);
+  const added =
+    extra.mode === 'pick'
+      ? secretaries.find((x) => x.id === extra.id)?.full_name
+      : extra.mode === 'create'
+        ? [extra.person.first_name, extra.person.last_name].join(' ').trim()
+        : '';
   const secretarySummary =
-    callerIsSecretary && secretaryUserId === 'SELF'
-      ? 'You'
-      : secretaryMode === 'pick'
-        ? pickedSecretary
-          ? pickedSecretary.full_name
-          : 'None yet'
-        : [newSecretary.first_name, newSecretary.last_name].join(' ').trim() || 'A new account, not filled in yet';
+    [...(organization?.secretaries ?? []).map((x) => x.full_name), added].filter(Boolean).join(', ') || 'None yet';
+  const paymentsDifferent =
+    organization?.online_payments_on === undefined || organization.online_payments_unavailable
+      ? undefined
+      : onlinePaymentsDifference(organization.online_payments_on, payments);
 
   const question = (
     <OrganizationQuestion
@@ -366,6 +278,18 @@ export default function Step1Client({
     );
   }
 
+  if (result) {
+    return (
+      <SecretaryResult
+        showName={form.name.trim()}
+        added={result.added}
+        error={result.error}
+        onContinue={() => router.push(`/admin/shows/${result.showId}/setup/judges`)}
+        onStaff={() => router.push(`/admin/shows/${result.showId}/edit`)}
+      />
+    );
+  }
+
   return (
     <div className="space-y-6">
       {question}
@@ -373,21 +297,22 @@ export default function Step1Client({
       {/* The other door: a show whose club has already laid out its bill can
           start from that instead of being keyed in step by step. A paid
           feature (migration 142): the card is the same for everybody, and
-          only the button knows whether their company is on the plan. */}
-      <AutomateShowCard mine={mine} companyId={organization?.id} />
+          only the button knows whether this organization is on the plan. */}
+      <AutomateShowCard mine={mine} organization={organization} />
 
-      {error && (
+      {said && (
         <div
           className="rounded border px-3 py-2 text-sm"
           style={{ borderColor: 'var(--error)', backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}
           role="alert"
         >
-          {error}
+          {said}
         </div>
       )}
 
       <FoldingSection
         title="Show details"
+        different={countDifferences(different)}
         summary={detailsSummary}
         open={!folded.details}
         onToggle={() => setFolded((prev) => ({ ...prev, details: !prev.details }))}
@@ -404,25 +329,6 @@ export default function Step1Client({
           />
         </Field>
 
-        <Field label="Breed association">
-          <select
-            value={form.breed_association_id}
-            onChange={(e) => handleField('breed_association_id', e.target.value)}
-            className="w-full border rounded px-3 py-2"
-            style={{ borderColor: COLORS.border }}
-          >
-            <option value="">{OPEN_LABEL} (no breed association)</option>
-            {breedAssociations.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.code} — {a.name}
-              </option>
-            ))}
-          </select>
-          <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
-            Leave it Open unless a breed association approves the show. Clubs that sanction it are added later in setup.
-          </p>
-        </Field>
-
         <Field label="Venue (optional)">
           <select
             value={form.venue_id}
@@ -435,13 +341,13 @@ export default function Step1Client({
           </select>
         </Field>
 
-        <div className="grid sm:grid-cols-2 gap-3">
+        <div className="flex flex-wrap gap-x-4 gap-y-3">
           <Field label="Start date *">
             <input
               type="date"
               value={form.start_date}
               onChange={(e) => handleField('start_date', e.target.value)}
-              className="w-full border rounded px-3 py-2"
+              className="w-44 border rounded px-3 py-2"
               style={{ borderColor: COLORS.border }}
             />
           </Field>
@@ -450,10 +356,35 @@ export default function Step1Client({
               type="date"
               value={form.end_date}
               onChange={(e) => handleField('end_date', e.target.value)}
-              className="w-full border rounded px-3 py-2"
+              className="w-44 border rounded px-3 py-2"
               style={{ borderColor: COLORS.border }}
             />
           </Field>
+        </div>
+
+        <div className="border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+          <OrganizationSetting difference={different.association_ids} saysSo>
+            <ShowAssociationsQuestion
+              options={associations}
+              picked={form.association_ids}
+              onChange={(association_ids) => {
+                setTouched((prev) => ({ ...prev, associations: true }));
+                setForm((prev) => ({ ...prev, association_ids }));
+              }}
+              hint="This decides which of your organization’s divisions, events and classes the show starts with."
+              check={defaultsCheck}
+            >
+              {/* Left out where an API from before 2026-12-29 did not say. */}
+              {organization?.association_ids && (
+                <OrganizationsAnswer
+                  organization={organization}
+                  answered={startingAssociations(organization, associations).length > 0}
+                  changed={touched.associations}
+                  canAnswer={callerRole !== 'ADMIN'}
+                />
+              )}
+            </ShowAssociationsQuestion>
+          </OrganizationSetting>
         </div>
 
         <div className="border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -469,6 +400,7 @@ export default function Step1Client({
               setForm((prev) => ({ ...prev, self_entry_closes: value }));
             }}
             unansweredNote={null}
+            different={different}
           />
           {prefilled && (
             <p className="text-xs mt-2" style={{ color: COLORS.muted }}>
@@ -481,131 +413,41 @@ export default function Step1Client({
 
       <FoldingSection
         title="Show Secretary"
-        hint="Optional now — you can add or change later."
+        hint="You can add more, and scribes and gate stewards, on Basics & Staff once the show is created."
         summary={secretarySummary}
         open={!folded.secretary}
         onToggle={() => setFolded((prev) => ({ ...prev, secretary: !prev.secretary }))}
       >
-
-        {callerIsSecretary && (
-          <label className="flex items-center gap-2 text-sm">
-            <input
-              type="radio"
-              name="sec-mode"
-              checked={secretaryUserId === 'SELF'}
-              onChange={() => {
-                setSecretaryUserId('SELF');
-                setSecretaryMode('pick');
-              }}
-            />
-            <span style={{ color: COLORS.text }}>Assign me as the secretary.</span>
-          </label>
-        )}
-
-        <div className="flex gap-2 flex-wrap">
-          <ModeButton
-            active={secretaryMode === 'pick' && secretaryUserId !== 'SELF'}
-            onClick={() => {
-              setSecretaryMode('pick');
-              if (callerIsSecretary && secretaryUserId === 'SELF') {
-                setSecretaryUserId('');
-              }
-            }}
-          >
-            Pick existing
-          </ModeButton>
-          <ModeButton
-            active={secretaryMode === 'create'}
-            onClick={() => {
-              setSecretaryMode('create');
-              if (callerIsSecretary && secretaryUserId === 'SELF') {
-                setSecretaryUserId('');
-              }
-            }}
-          >
-            Create new
-          </ModeButton>
-        </div>
-
-        {secretaryMode === 'pick' && secretaryUserId !== 'SELF' && (
-          <Field label="Existing secretary">
-            <select
-              value={secretaryUserId}
-              onChange={(e) => setSecretaryUserId(e.target.value)}
-              className="w-full border rounded px-3 py-2"
-              style={{ borderColor: COLORS.border }}
-            >
-              <option value="">— Skip for now —</option>
-              {secretaries.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.full_name} ({s.email})
-                </option>
-              ))}
-            </select>
-            {secretaries.length === 0 && (
-              <p className="text-xs mt-1" style={{ color: COLORS.muted }}>
-                There are no show secretaries to pick from. Switch to &quot;Create new&quot; to make an account for one.
-              </p>
-            )}
-          </Field>
-        )}
-
-        {secretaryMode === 'create' && (
-          <div className="space-y-3">
-            <div className="grid sm:grid-cols-2 gap-3">
-              <Field label="First name">
-                <input
-                  type="text"
-                  value={newSecretary.first_name}
-                  onChange={(e) => handleNewSecField('first_name', e.target.value)}
-                  className="w-full border rounded px-3 py-2"
-                  style={{ borderColor: COLORS.border }}
-                />
-              </Field>
-              <Field label="Last name">
-                <input
-                  type="text"
-                  value={newSecretary.last_name}
-                  onChange={(e) => handleNewSecField('last_name', e.target.value)}
-                  className="w-full border rounded px-3 py-2"
-                  style={{ borderColor: COLORS.border }}
-                />
-              </Field>
-            </div>
-            <Field label="Email">
-              <input
-                type="email"
-                value={newSecretary.email}
-                onChange={(e) => handleNewSecField('email', e.target.value)}
-                className="w-full border rounded px-3 py-2"
-                style={{ borderColor: COLORS.border }}
-                autoComplete="off"
-              />
-            </Field>
-            <Field label="Initial password (≥ 8 chars)">
-              <input
-                type="password"
-                value={newSecretary.password}
-                onChange={(e) => handleNewSecField('password', e.target.value)}
-                className="w-full border rounded px-3 py-2 font-mono"
-                style={{ borderColor: COLORS.border }}
-                autoComplete="new-password"
-                placeholder="Share this with the secretary to log in"
-              />
-            </Field>
-            <p className="text-xs" style={{ color: COLORS.muted }}>
-              Leave all four fields blank to skip creating a secretary now.
-            </p>
-          </div>
-        )}
-
-        {callerRole !== 'ADMIN' && secretaryUserId !== 'SELF' && (
-          <p className="text-xs" style={{ color: COLORS.muted }}>
-            For a show secretary from outside your organizations who already has a GaitDesk account, create the show
-            first, then invite them by email on the Basics &amp; Staff step.
-          </p>
-        )}
+        <SecretaryQuestion
+          organization={organization}
+          secretaries={secretaries}
+          callerUserId={callerUserId}
+          value={extra}
+          onChange={setExtra}
+        />
       </FoldingSection>
+
+      {/* Nobody's show takes no payments: they go to its organization's Stripe account. */}
+      {organization && (
+        <FoldingSection
+          title="Online Payments"
+          difference={paymentsDifferent}
+          hint="Whether exhibitors can pay their balance by card or bank."
+          summary={onlinePaymentsSummary(payments, organization.name)}
+          open={!folded.payments}
+          onToggle={() => setFolded((prev) => ({ ...prev, payments: !prev.payments }))}
+        >
+          <OnlinePaymentsQuestion
+            organization={{
+              id: organization.id,
+              name: organization.name,
+              canManage: callerRole !== 'ADMIN',
+            }}
+            value={payments}
+            onChange={setPayments}
+          />
+        </FoldingSection>
+      )}
 
       <div
         className="p-4 rounded-lg border flex items-center justify-end gap-3 flex-wrap"
@@ -633,6 +475,51 @@ export default function Step1Client({
   );
 }
 
+/** Under the checked breed associations and clubs: that they are the
+ *  organization's own answers, or that it has not given any. */
+function OrganizationsAnswer({
+  organization,
+  answered,
+  changed,
+  canAnswer,
+}: {
+  organization: ShowOrganization;
+  answered: boolean;
+  /** The office has checked or unchecked one for this show. */
+  changed: boolean;
+  /** My Organizations is its own managers' and secretaries' page. */
+  canAnswer: boolean;
+}) {
+  const { personal, name, id } = organization;
+  if (answered) {
+    return changed ? null : (
+      <p className="text-xs" style={{ color: COLORS.muted }}>
+        Filled in from {personal ? 'your' : `${name}’s`} answer on My Organizations — change anything for this show.
+      </p>
+    );
+  }
+  return (
+    <p className="text-xs" style={{ color: 'var(--text-deep)' }}>
+      {personal ? 'You haven’t' : `${name} hasn’t`} said on My Organizations what shows {personal ? 'you put' : 'it puts'}{' '}
+      on, so nothing is filled in here.
+      {canAnswer && (
+        <>
+          {' '}
+          <Link
+            href={`/admin/my-company?tab=details&company=${id}`}
+            target="_blank"
+            className="underline"
+            style={{ color: 'var(--accent)' }}
+          >
+            Answer it once
+          </Link>
+          , and each new show starts with it.
+        </>
+      )}
+    </p>
+  );
+}
+
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block">
@@ -641,31 +528,5 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
       </span>
       {children}
     </label>
-  );
-}
-
-function ModeButton({
-  active,
-  onClick,
-  children,
-}: {
-  active: boolean;
-  onClick: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="text-sm rounded px-3 py-1.5 border"
-      style={{
-        borderColor: active ? COLORS.warn : COLORS.border,
-        backgroundColor: active ? COLORS.warnSoft : 'var(--surface)',
-        color: active ? COLORS.warn : COLORS.text,
-        fontWeight: active ? 600 : 400,
-      }}
-    >
-      {children}
-    </button>
   );
 }

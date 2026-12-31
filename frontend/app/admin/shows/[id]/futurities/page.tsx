@@ -11,8 +11,8 @@ import FoldingSection from '@/components/FoldingSection';
 import { listSummary } from '@/lib/fold-summary';
 
 /**
- * Setup Step 6: Futurities & Side Pots. A futurity is set up while the show is,
- * so it belongs in the wizard — but it comes after the Class Builder, because a
+ * Setup: Futurities & Side Pots. A futurity is set up while the show is,
+ * so it belongs in the wizard — but it comes after the classes' step, because a
  * futurity is defined by which classes belong to it and there is nothing to
  * pick from until the schedule exists. And before Fees, which shows its pricing
  * beside the show's own class fees.
@@ -30,7 +30,7 @@ import { listSummary } from '@/lib/fold-summary';
  * The route is unchanged: the dashboard's Futurities tile links straight here,
  * and its Side Pots tile goes to `/side-pots`, where the pots are run on the day.
  * A step is a position in the flow rather than a folder — the same arrangement
- * as Step 1 (`/edit`) and Step 4 (`/classes`).
+ * as Basics & Staff (`/edit`).
  *
  * What this replaced was a single "futurity fee" box on the fees step, which could not
  * describe a futurity — the same class is priced three ways depending on how

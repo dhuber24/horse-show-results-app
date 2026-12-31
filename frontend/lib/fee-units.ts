@@ -9,6 +9,9 @@
  * these mirror.
  */
 
+import { breedCodes } from '@/lib/show-breed-association';
+import { associationsOn, type ShowWithAssociations } from '@/lib/whose';
+
 export type FeeUnit =
   | 'flat'
   | 'per_entry'
@@ -138,20 +141,29 @@ export function isAllDayUnit(unit: string): boolean {
   return (ALL_DAY_FEE_UNITS as readonly string[]).includes(unit);
 }
 
-/** The units the Class Fees box offers for a fee: every automatic unit and the
- *  All Day fees, and nothing that bills nobody. `per_class_per_horse` was
- *  withdrawn — "per class" already charges two horses in one class twice,
- *  because they are two entries. */
-export const CLASS_FEE_UNIT_OPTIONS = [
-  ...AUTOMATIC_FEE_UNITS,
-  ...ALL_DAY_FEE_UNITS,
+/** What *Other Fees* on the Show Fees step offers (the owner, 2026-12-30: "fees like AQHA,
+ *  Office Fee, etc, can be added, but no per class fees can be setup there"): a charge for
+ *  the exhibitor or the horse, and for each judge. What a class costs is in *Class Fees*
+ *  above it. */
+export const OTHER_FEE_UNITS = [
+  'per_exhibitor',
+  'per_horse',
+  'per_judge_per_exhibitor',
+  'per_judge_per_horse',
 ] as const satisfies readonly FeeUnit[];
 
-/** The rows the Class Fees box lists: what it offers, plus a row still carrying
- *  the withdrawn `per_class_per_horse`, so it can be seen and switched rather
- *  than turning up on the Boarding Fees screen. */
+/** The fees *Class Fees* lists under the classes: an All Day fee, which is charged instead
+ *  of them, and one a show bill or an older show has for each class entered. Only the first
+ *  is offered. `per_class_per_horse` was withdrawn, and a row still carrying it is listed so
+ *  it can be switched. */
+export function isClassFeeUnit(unit: string): boolean {
+  return isAllDayUnit(unit) || (PER_CLASS_FEE_UNITS as readonly string[]).includes(unit);
+}
+
+/** The rows the Show Fees step lists, in *Class Fees* or in *Other Fees*. */
 export const CLASS_FEE_EDITOR_UNITS = [
-  ...CLASS_FEE_UNIT_OPTIONS,
+  ...AUTOMATIC_FEE_UNITS,
+  ...ALL_DAY_FEE_UNITS,
   'per_class_per_horse',
 ] as const satisfies readonly FeeUnit[];
 
@@ -164,7 +176,7 @@ export function isClassFeeEditorUnit(unit: string): boolean {
  * applied automatically, so it is price-list text on the show bill and nothing
  * more. Mirrors the third family in `build_bill` (backend/billing.py).
  *
- * In the Class Fees box that is now only a row still carrying the withdrawn
+ * In the Show Fees step that is now only a row still carrying the withdrawn
  * `per_class_per_horse`, and the row says so rather than leaving it to a
  * tooltip: a class list to tick reads exactly like pricing those classes.
  */
@@ -173,7 +185,7 @@ export function chargesNobody(unit: string): boolean {
 }
 
 /**
- * The units a fee is quoted "per class" in, and so the ones the Class Fees box
+ * The units a fee is quoted "per class" in, and so the ones the Show Fees step
  * offers a class list on. Mirrors `PER_CLASS_FEE_UNITS` in backend/billing.py.
  *
  * Every unit whose label says "per class", and only those. Every class is
@@ -189,7 +201,7 @@ export const PER_CLASS_FEE_UNITS = [
   'per_class_per_horse',
 ] as const satisfies readonly FeeUnit[];
 
-/** Whether the Class Fees box offers a class list on this unit: every fee quoted
+/** Whether the Show Fees step offers a class list on this unit: every fee quoted
  *  per class, and an All Day fee, which covers the classes ticked — a show runs
  *  one for its breed classes and another for its All-Breed classes. */
 export function offersClassList(unit: string): boolean {
@@ -197,7 +209,7 @@ export function offersClassList(unit: string): boolean {
 }
 
 /** How a club's sanction fee is charged (migration 133) — `show_sanctioning.
- *  fee_unit`, offered in setup Step 5. Mirrors `billing.CLUB_SANCTION_UNITS`.
+ *  fee_unit`, offered in setup's Club Fees & Classes. Mirrors `billing.CLUB_SANCTION_UNITS`.
  *
  *  The same words as a show fee's, because they mean the same thing and the
  *  backend prices both through one `charge_multiplier`. `per_judge_per_entry`
@@ -207,7 +219,7 @@ export function offersClassList(unit: string): boolean {
  *
  *  `per_entry` leads, because it is what every club charged before the unit
  *  existed and is still the ordinary case. Note it is billed here, unlike a
- *  `per_entry` row in the Class Fees box: what a class entry costs is
+ *  `per_entry` row in the Show Fees step: what a class entry costs is
  *  `classes.entry_fee_cents`, but a club's sanction fee is a levy on top of it
  *  and has always been charged. */
 export const CLUB_SANCTION_UNITS = [
@@ -222,6 +234,32 @@ export type ClubSanctionUnit = (typeof CLUB_SANCTION_UNITS)[number];
 
 export function isClubSanctionUnit(unit: string): unit is ClubSanctionUnit {
   return (CLUB_SANCTION_UNITS as readonly string[]).includes(unit);
+}
+
+/** How a class's own price is charged (migration 259), `classes.entry_fee_unit`: the
+ *  units a club's fee has, and so much for each judge. Mirrors `billing.CLASS_PRICE_UNITS`.
+ *
+ *  The first two are what one entry pays. The others are charged once over an
+ *  association's classes at that price, however many of them somebody enters. */
+export const CLASS_PRICE_UNITS = [
+  'per_entry',
+  'per_judge_per_entry',
+  'per_exhibitor',
+  'per_horse',
+  'per_judge_per_horse',
+  'per_judge_per_exhibitor',
+] as const satisfies readonly FeeUnit[];
+
+export type ClassPriceUnit = (typeof CLASS_PRICE_UNITS)[number];
+
+/** Whether a class at this unit is priced with others, not for each entry. */
+export const isPricedOnce = (unit: string): boolean => unit !== 'per_entry' && unit !== 'per_judge_per_entry';
+
+/** A class's price where one is quoted: "$36.00", "$9.00 per judge, per class", "$50.00
+ *  per horse". Every price is per entry unless it says. */
+export function classPrice(cents: number, unit: string = 'per_entry'): string {
+  const price = (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+  return unit === 'per_entry' ? price : `${price} ${unitLabel(unit)}`;
 }
 
 /**
@@ -269,27 +307,103 @@ export function cardedJudgeCount(
   judges: PanelJudge[],
   association: { id?: string | null; code?: string | null },
 ): { count: number; code: string | null } {
-  const carded = judges.filter((judge) =>
+  const carded = cardedWith(judges, association).length;
+  if (carded === 0) return { count: judges.length, code: null };
+  return { count: carded, code: association.code ?? null };
+}
+
+function cardedWith(
+  judges: PanelJudge[],
+  association: { id?: string | null; code?: string | null },
+): PanelJudge[] {
+  return judges.filter((judge) =>
     (judge.associations ?? []).some(
       (a) =>
         (association.id != null && a.id === association.id) ||
         (association.code != null && association.code !== '' && a.code === association.code),
     ),
-  ).length;
-  if (carded === 0) return { count: judges.length, code: null };
-  return { count: carded, code: association.code ?? null };
+  );
 }
 
-/** The judge count the show's own per-judge charges multiply by: the judges
- *  carded with the breed association it runs under, or the whole panel at an
- *  Open show, which runs under none. Mirrors `billing.breed_judge_count`. */
-export function breedJudgeCount(
+/** What the class fee previews need of a class: whose it is, and what leaves it out. */
+export type ChargedClass = {
+  association_code?: string | null;
+  sanctioning_codes?: string[] | null;
+  is_futurity_class?: boolean;
+  is_free?: boolean;
+};
+
+/** Whether the show's own per-class fees reach a class. One a club sanctions is priced
+ *  by that club, a futurity's by its categories, and a free one is charged nothing at
+ *  all (migration 166). Mirrors `billing.fee_counts_class`. */
+export const chargedByShow = (cls: ChargedClass): boolean =>
+  !cls.is_futurity_class && !cls.is_free && !cls.sanctioning_codes?.length;
+
+/** Whose a class is, for its price: its association's, or that of the clubs that approve
+ *  an open one, "MNSPHC, WSCA"; empty for a class that is nobody's in particular. Mirrors
+ *  `billing._priced_for`. */
+export const pricedFor = (cls: ChargedClass): string =>
+  cls.association_code || [...(cls.sanctioning_codes ?? [])].sort().join(', ');
+
+/** The judges a class's own price multiplies by, by `pricedFor`: those who judge it.
+ *  Mirrors `billing.class_price_judges`. */
+export function classPriceJudges(
   judges: PanelJudge[],
-  show: { breed_association_id?: string | null; breed_association_code?: string | null },
-): number {
-  if (!show.breed_association_id && !show.breed_association_code) return judges.length;
-  return cardedJudgeCount(judges, { id: show.breed_association_id, code: show.breed_association_code }).count;
+  show: ShowWithAssociations,
+  classes: ChargedClass[],
+): Record<string, { count: number; code: string | null }> {
+  const onShow = new Set(associationsOn(show).map(({ code }) => code));
+  const whose = new Map(classes.map((cls) => [pricedFor(cls), cls]));
+  return Object.fromEntries(
+    [...whose].map(([name, cls]) => {
+      const codes = cls.association_code ? [cls.association_code] : (cls.sanctioning_codes ?? []);
+      if (codes.length === 0 || (cls.association_code && !onShow.has(cls.association_code))) {
+        return [name, { count: judges.length, code: null }];
+      }
+      const theirs = codes.map((code) => cardedWith(judges, { code }));
+      // A club that cards nobody is judged by the whole panel, so with it every judge counts.
+      const count = theirs.some((carded) => carded.length === 0) ? judges.length : new Set(theirs.flat()).size;
+      return [name, { count, code: codes.length === 1 && theirs[0].length > 0 ? codes[0] : null }];
+    }),
+  );
 }
+
+/** The judges a show's own per-judge charge multiplies by. `whose` is whose classes they
+ *  are counted for, by an association's code or "open", and null where it is every class;
+ *  `code` is as in `cardedJudgeCount`. */
+export type ClassJudges = { whose: string | null; count: number; code: string | null };
+
+/** The judges the show's own per-judge charges multiply by: an association's class is
+ *  judged by the panel's judges carded with it, and an open one by the whole panel. A row
+ *  for each kind of class the show has, or one row where they all have the same judges. A
+ *  show with no classes yet goes by the breed associations it runs under. Mirrors
+ *  `billing.judges_counted`. */
+export function judgesOfClasses(
+  judges: PanelJudge[],
+  show: ShowWithAssociations,
+  classes: ChargedClass[],
+): ClassJudges[] {
+  const charged = classes.filter(chargedByShow).map((cls) => cls.association_code ?? null);
+  const codes = new Set<string | null>(charged.length > 0 ? charged : breedCodes(show));
+  const theirs = associationsOn(show)
+    .filter(({ code }) => codes.has(code))
+    .map((association) => {
+      const carded = cardedWith(judges, association);
+      return { panel: carded.length > 0 ? carded : judges, row: { whose: association.code, ...cardedJudgeCount(judges, association) } };
+    });
+  const open = { panel: judges, row: { whose: 'open', count: judges.length, code: null } };
+  const rows = codes.size > theirs.length || theirs.length === 0 ? [...theirs, open] : theirs;
+  const [{ panel: first }] = rows;
+  const alike = rows.every(({ panel }) => panel.length === first.length && panel.every((judge) => first.includes(judge)));
+  return alike ? [{ whose: null, count: first.length, code: null }] : rows.map(({ row }) => row);
+}
+
+/** The rows of `judgesOfClasses` a fee for one association's classes multiplies by; none
+ *  where the show has no such class yet and its judges are not the panel's. */
+export const judgesFor = (judges: ClassJudges[], code: string | null): ClassJudges[] =>
+  code === null || judges.every(({ whose }) => whose === null)
+    ? judges
+    : judges.filter(({ whose }) => whose === code).map((row) => ({ ...row, whose: null }));
 
 /** "4 judges", or "2 WSCA judges" when the count is one association's. */
 export function judgesLabel(count: number, code: string | null): string {

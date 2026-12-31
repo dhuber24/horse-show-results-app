@@ -33,7 +33,7 @@ import UnsavedChangesDialog, { type LeaveChoice } from './UnsavedChangesDialog';
  *   press of every step link, so an unconditional PUT would rewrite a step
  *   somebody only passed through.
  *
- * The Save buttons that remain (Step 1, Lodging, Sanctioning, Paperwork) still work and still say
+ * The Save buttons that remain (Step 1, Lodging, Club Fees & Classes, Paperwork) still work and still say
  * what they did; this is a second door onto the same function, not a
  * replacement for it. The fees step's "Save & continue to Classes" is the one that
  * went — it did nothing the Next link does not now do for itself.

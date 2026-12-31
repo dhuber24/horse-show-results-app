@@ -1,8 +1,10 @@
 'use client';
 
 import FoldingSection from '@/components/FoldingSection';
+import OrganizationSetting from '@/components/OrganizationSetting';
 import type { RulesOwner } from '@/components/show-rules/parts';
 import type { ClassConflict, ConflictAppliesTo } from '@/lib/horse-rider-rules';
+import { countDifferences, type Difference, type Differences, type HorsesField } from '@/lib/organization-settings';
 
 /**
  * Two of the Horses & Riders tab's sections (migration 228), for a show's step
@@ -173,12 +175,15 @@ export function WorkloadSection({
   owner,
   workload,
   onChange,
+  different = {},
   open,
   onToggle,
 }: {
   owner: RulesOwner;
   workload: Workload;
   onChange: (next: Workload) => void;
+  /** What of a show's is different from its organization's. */
+  different?: Differences<HorsesField>;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -192,24 +197,29 @@ export function WorkloadSection({
   return (
     <FoldingSection
       title="Classes per Horse"
+      different={countDifferences(different, ['classes_per_horse_day', 'classes_per_horse_show'])}
       hint="The most classes one horse may go in, whoever rides it. Every go counts: a horse two riders share in one class goes twice. Leave a box blank for no limit."
       summary={most.length > 0 ? `At most ${most.join(' and ')}` : 'No limit'}
       open={open}
       onToggle={onToggle}
     >
       <div className="space-y-2 max-w-md">
-        <NumberInput
-          id="classes-per-horse-day"
-          label="Most classes one horse goes in on one day"
-          value={workload.day}
-          onChange={(value) => onChange({ ...workload, day: value })}
-        />
-        <NumberInput
-          id="classes-per-horse-show"
-          label={`Most classes one horse goes in at ${where}`}
-          value={workload.show}
-          onChange={(value) => onChange({ ...workload, show: value })}
-        />
+        <OrganizationSetting difference={different.classes_per_horse_day}>
+          <NumberInput
+            id="classes-per-horse-day"
+            label="Most classes one horse goes in on one day"
+            value={workload.day}
+            onChange={(value) => onChange({ ...workload, day: value })}
+          />
+        </OrganizationSetting>
+        <OrganizationSetting difference={different.classes_per_horse_show}>
+          <NumberInput
+            id="classes-per-horse-show"
+            label={`Most classes one horse goes in at ${where}`}
+            value={workload.show}
+            onChange={(value) => onChange({ ...workload, show: value })}
+          />
+        </OrganizationSetting>
       </div>
     </FoldingSection>
   );
@@ -293,12 +303,15 @@ export function ConflictsSection({
   onChange,
   divisions,
   disciplines,
+  difference,
   open,
   onToggle,
 }: {
   owner: RulesOwner;
   conflicts: ClassConflict[];
   onChange: (next: ClassConflict[]) => void;
+  /** A show's conflicts are not its organization's. */
+  difference?: Difference;
   divisions: ListItem[];
   disciplines: ListItem[];
   open: boolean;
@@ -306,11 +319,12 @@ export function ConflictsSection({
 }) {
   const set = (i: number, patch: Partial<ClassConflict>) =>
     onChange(conflicts.map((c, j) => (j === i ? { ...c, ...patch } : c)));
-  const where = owner === 'organization' ? 'Divisions & Events page' : 'Divisions & Events step';
+  const where = owner === 'organization' ? 'Divisions & Events page' : 'Divisions, Events & Classes step';
   const nothingToPick = divisions.length === 0 && disciplines.length === 0;
   return (
     <FoldingSection
       title="Classes That Conflict"
+      difference={difference}
       hint="Classes an entry in one group rules out of the other — for example walk-trot riders in no loping class. It works both ways: whichever is entered first rules out the other."
       summary={
         conflicts.length === 0

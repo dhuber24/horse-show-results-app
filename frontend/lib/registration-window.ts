@@ -111,3 +111,54 @@ export function signupClosedText(deadline: string | null | undefined): string {
     ? `Online sign-up closed after ${formatDeadline(deadline)}.`
     : 'Online sign-up has closed.';
 }
+
+/** `YYYY-MM-DD` minus whole days, counted in UTC so no time zone moves it. */
+function daysBefore(day: string, days: number): string {
+  const d = new Date(`${day}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** An organization's Show Settings for the two questions (migration 217). Null is
+ *  one it leaves to each show. */
+export type RegistrationDefaults = {
+  entry_deadline_days_before: number | null;
+  self_entry_closes: SelfEntryCloses | null;
+  self_entry_days_before: number | null;
+};
+
+type RegistrationAnswers = {
+  start_date: string;
+  end_date: string;
+  entry_deadline: string;
+  self_entry_closes: SelfEntryCloses | '';
+  self_entry_closes_on: string;
+};
+
+/**
+ * Step 1's sign-up questions as the organization's Show Settings answer them, for
+ * whatever the office has not answered itself (`touched`). One it has no setting
+ * for is blank, so another organization's answer goes when the show is changed to
+ * this one. The sign-up deadline and an `on_date` window are counted back from the
+ * first day, so they wait for it; the window never passes the last.
+ */
+export function prefillRegistration<T extends RegistrationAnswers>(
+  form: T,
+  defaults: RegistrationDefaults | undefined,
+  touched: { entry_deadline: boolean; self_entry: boolean },
+): T {
+  const next = { ...form };
+  if (!touched.entry_deadline) {
+    const days = defaults?.entry_deadline_days_before;
+    next.entry_deadline = days != null && form.start_date ? daysBefore(form.start_date, days) : '';
+  }
+  if (!touched.self_entry) {
+    next.self_entry_closes = defaults?.self_entry_closes ?? '';
+    next.self_entry_closes_on = '';
+    if (defaults?.self_entry_closes === 'on_date' && form.start_date) {
+      const closes = daysBefore(form.start_date, defaults.self_entry_days_before ?? 0);
+      next.self_entry_closes_on = form.end_date && closes > form.end_date ? form.end_date : closes;
+    }
+  }
+  return next;
+}

@@ -13,11 +13,15 @@
  *  nobody has classified is the tail of a programme, not the middle of one. */
 export const UNASSIGNED_LABEL = 'Unassigned';
 
+/** Whether a division or an event is that placeholder. A show has one for each
+ *  association's classes, "Unassigned (AQHA)" (`is_unassigned`, `backend/whose.py`). */
+export const isUnassigned = (name: string): boolean => /^Unassigned( \([^()]*\))?$/.test(name.trim());
+
 /** A show's division or event rows that the office chose, leaving out that
  *  placeholder — nobody picked it, so it answers nothing on the Divisions &
  *  Events step and does not count towards its tick. */
 export function chosenAxisRows<T extends { name: string }>(rows: T[]): T[] {
-  return rows.filter((r) => r.name.trim() !== UNASSIGNED_LABEL);
+  return rows.filter((r) => !isUnassigned(r.name));
 }
 
 /**

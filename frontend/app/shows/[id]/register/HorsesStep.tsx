@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { RELATIONSHIP_OPTION_GROUPS } from '@/lib/relationship-options';
 import { errorMessage } from '@/lib/api-error';
+import { inWords } from '@/lib/company-associations';
 import { tieText } from '@/lib/horse-relationships';
 import { healthWarnings, type PreviewHorse } from './types';
 
@@ -431,7 +432,7 @@ export default function HorsesStep({
   horses,
   otherProfileHorses = [],
   needsRelationship,
-  breedAssociationCode,
+  papersWith,
 }: {
   showId: string;
   /** The horses on this show's registration. */
@@ -439,9 +440,9 @@ export default function HorsesStep({
   /** On the profile, taken off this registration — offered back. */
   otherProfileHorses?: { id: string; name: string }[];
   needsRelationship: boolean;
-  /** Only for the wording — which breed association's papers this show is
-   *  asking about. Null at an Open show. */
-  breedAssociationCode: string | null;
+  /** The associations every horse needs papers with, by code. None where the show
+   *  asks for no papers. */
+  papersWith: string[];
 }) {
   const router = useRouter();
 
@@ -499,9 +500,9 @@ export default function HorsesStep({
 
       <div className="flex flex-wrap items-baseline justify-between gap-2 pt-1">
         <span className="text-xs" style={{ color: 'var(--muted)' }}>
-          {breedAssociationCode
-            ? `${breedAssociationCode} shows ask for papers at the desk.`
-            : 'No breed requirement at this show.'}
+          {papersWith.length > 0
+            ? `Every horse needs papers with ${inWords(papersWith)}, checked at the desk.`
+            : 'This show asks for no registration papers.'}
         </span>
         {horses.length > 0 && (
           <Link

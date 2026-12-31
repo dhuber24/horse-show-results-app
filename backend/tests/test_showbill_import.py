@@ -12,7 +12,7 @@ person reviewing that read. Four kinds of rule are pinned:
   `match_association`, `prepare_draft`). A name is not an identity: one exact
   match is suggested, two people of one name are both offered and neither is
   picked.
-* **Classes route the way the Class Builder routes them** (`resolve_discipline`),
+* **Classes route the way the show's setup routes them** (`resolve_discipline`),
   with the heading the bill printed a class under taken as the better evidence.
 * **The reviewed payload is refused whole, with every problem named**
   (`apply_problems`, `fee_problems`), because the person fixing it is looking at
@@ -618,6 +618,35 @@ def test_a_per_judge_rate_is_multiplied_out_and_a_flat_one_is_not():
     assert class_fee_cents(1000, False, 4) == 1000
 
 
+def test_a_breed_association_among_the_clubs_is_one_the_show_runs_under_too():
+    apha = assoc("APHA", "American Paint Horse Association", kind="breed")
+    aqha = assoc("AQHA", "American Quarter Horse Association", kind="breed")
+    nsba = assoc("NSBA", "National Snaffle Bit Association")
+
+    def named(breed, *clubs, **marks):
+        read = raw_read(
+            clubs=[{"code": c, "name": None, "fee_amount_cents": None, "fee_unit": None, "fee_text": None} for c in clubs],
+            classes=[a_class(club_codes=list(clubs))],
+        )
+        read["show"]["breed_association"] = breed
+        resolved = prepare_draft(normalize_showbill(read), associations=[apha, aqha, nsba], judges=[], venues=[])
+        return resolved["breed_association_id"], resolved["breed_association_ids"], resolved["classes"][0]
+
+    first, every, marked = named("APHA", "NSBA", "AQHA", "APHA")
+    assert (first, every) == (apha.id, [apha.id, aqha.id])
+    # Not a club the registry lacks, for the office to request.
+    assert (marked["club_association_ids"], marked["unknown_club_codes"]) == ([nsba.id], [])
+    assert named("OPEN", "NSBA")[:2] == (None, [])
+    assert named(None, "AQHA")[:2] == (None, [aqha.id])
+
+
+def test_the_reader_is_told_what_a_show_under_two_associations_looks_like():
+    from extraction.showbill import SYSTEM_PROMPT
+
+    assert "A show approved by more than one breed association" in SYSTEM_PROMPT
+    assert "each other one is listed in `clubs` by its code" in SYSTEM_PROMPT
+
+
 def test_prepare_draft_matches_the_breed_body_clubs_and_championships():
     apha = assoc("APHA", "American Paint Horse Association", kind="breed")
     wsca = assoc("WSCA", "Western Saddle Clubs Association")
@@ -651,7 +680,6 @@ def payload(**overrides):
     base = {
         "show": {
             "name": "Splash of Color",
-            "breed_association_id": str(uuid4()),
             "start_date": "2027-08-21",
             "end_date": "2027-08-22",
         },
@@ -711,8 +739,7 @@ def test_all_problems_are_reported_together():
 
 def test_a_reversed_show_date_range_never_reaches_the_checks():
     with pytest.raises(ValidationError):
-        payload(show={"name": "x", "breed_association_id": str(uuid4()),
-                      "start_date": "2027-08-22", "end_date": "2027-08-21"})
+        payload(show={"name": "x", "start_date": "2027-08-22", "end_date": "2027-08-21"})
 
 
 def test_the_fee_editors_rules_apply_to_every_row_by_name():
@@ -954,17 +981,30 @@ def test_division_ages_ride_the_apply_payload():
 ME, CLUB, OTHER_CLUB = uuid4(), uuid4(), uuid4()
 
 
-def _upload(monkeypatch, company_id, refused=None):
+def _works_for(monkeypatch, **plans):
+    """The person uploading works for Club and Other Club, on these plans."""
+    import show_companies
+
+    async def member_companies(db, user_id):
+        return [(CLUB, None, "Club"), (OTHER_CLUB, None, "Other Club")]
+
+    async def plan_states(db, ids, on=None):
+        return {cid: (plans["club" if cid == CLUB else "other"], None) for cid in ids}
+
+    async def owes_nothing(db, cid):
+        return None
+
+    monkeypatch.setattr(show_companies, "_member_companies", member_companies)
+    monkeypatch.setattr(show_companies, "plan_states", plan_states)
+    monkeypatch.setattr(show_companies, "settle_up_block", owes_nothing)
+
+
+def _upload(monkeypatch, company_id):
     """Post one PDF. Answers with the row written, or raises the refusal; and
     whether the file was ever looked at. No read is started."""
     from routers import show_bill_imports as router
 
     looked_at, rows = [], []
-
-    async def gate(db, user_id, role, chosen):
-        if refused:
-            raise HTTPException(403, refused)
-        return chosen
 
     async def content():
         looked_at.append(True)
@@ -974,7 +1014,6 @@ def _upload(monkeypatch, company_id, refused=None):
         rows[0].id = rows[0].id or uuid4()
 
     monkeypatch.setattr(router, "extraction_available", lambda: True)
-    monkeypatch.setattr(router, "show_setup_company_for", gate)
     monkeypatch.setattr(router, "start_read", lambda import_id: None)
     call = router.upload_show_bill.__wrapped__(
         request=None,
@@ -992,18 +1031,54 @@ def _upload(monkeypatch, company_id, refused=None):
 
 
 def test_an_upload_keeps_the_organization_it_is_for(monkeypatch):
+    _works_for(monkeypatch, club="pro", other="basic")
     out, rows, _ = _upload(monkeypatch, CLUB)
     assert rows[0].company_id == CLUB and out.company_id == CLUB
-    # A page from before the question sends none, and is still taken.
-    out, rows, _ = _upload(monkeypatch, None, refused="never asked")
+    # A page from before the question sends none, and is still taken: Create asks.
+    out, rows, _ = _upload(monkeypatch, None)
     assert rows[0].company_id is None and out.status == "pending"
 
 
-def test_an_organization_that_cannot_set_up_a_show_is_refused_before_the_read(monkeypatch):
-    """A read costs money, and Create would refuse the show in the end."""
-    refusal, rows, looked_at = _upload(monkeypatch, CLUB, refused="on GaitDesk Free")
-    assert (refusal.status_code, refusal.detail) == (403, "on GaitDesk Free")
+@pytest.mark.parametrize(
+    "plan, why",
+    [("free", "on Basic or Pro"), ("basic", "Club isn't on it yet")],
+    ids=["one that can't set up a show", "one whose plan doesn't read show bills"],
+)
+def test_an_organization_that_cannot_use_the_read_is_refused_before_it(monkeypatch, plan, why):
+    """A read costs money, and Create would refuse the show in the end. Their
+    other club being on Pro is no help to this one."""
+    _works_for(monkeypatch, club=plan, other="pro")
+    refusal, rows, looked_at = _upload(monkeypatch, CLUB)
+    assert refusal.status_code == 403 and why in refusal.detail
     assert rows == [] and looked_at == []
+
+
+@pytest.mark.parametrize("made_for, refused", [(CLUB, True), (OTHER_CLUB, False)], ids=["Basic", "Pro"])
+def test_create_asks_the_plan_of_the_organization_the_show_is_for(monkeypatch, made_for, refused):
+    """The confirm page can say another organization than the upload did, so a
+    bill read for a Pro club must not become a Basic one's show."""
+    import showbill_import
+
+    _works_for(monkeypatch, club="basic", other="pro")
+    row = SimpleNamespace(created_by_user_id=ME, status="succeeded", show_id=None)
+    asked = []
+
+    class Db:
+        async def execute(self, _statement):
+            return SimpleNamespace(one_or_none=lambda: row)
+
+    async def past_the_gate(db, company_id):
+        asked.append(company_id)
+        raise RuntimeError("past the gate")
+
+    monkeypatch.setattr(showbill_import, "load_defaults", past_the_gate)
+    body = payload()
+    body.show.company_id = made_for
+    with pytest.raises(HTTPException if refused else RuntimeError) as stopped:
+        asyncio.run(showbill_import.apply_import(uuid4(), body, user_id=ME, user_role="SHOW_MANAGER", db=Db()))
+    if refused:
+        assert stopped.value.status_code == 403 and "Club isn't on it yet" in stopped.value.detail
+    assert asked == ([] if refused else [OTHER_CLUB])
 
 
 @pytest.mark.parametrize(
@@ -1022,9 +1097,6 @@ def test_the_show_is_for_the_organization_its_bill_was_uploaded_for(monkeypatch,
         async def execute(self, _statement):
             return SimpleNamespace(one_or_none=lambda: row)
 
-    async def resolved(db, extracted):
-        return {}
-
     day = date(2027, 5, 1)
     bill = {"show": {"name": "Spring", "start_date": day, "end_date": day}}
     made = []
@@ -1033,8 +1105,11 @@ def test_the_show_is_for_the_organization_its_bill_was_uploaded_for(monkeypatch,
         made.append(body.show.company_id)
         return uuid4()
 
-    monkeypatch.setattr(showbill_import, "resolve_read", resolved)
-    monkeypatch.setattr(showbill_import, "settled_class_codes", lambda *_: [])
+    async def nobody(*_, **__):
+        return []
+
+    for name in ("_associations", "require_breeds", "require_clubs", "settle_lines"):
+        monkeypatch.setattr(showbill_import, name, nobody)
     monkeypatch.setattr(showbill_draft, "draft_from_read", lambda *_, **__: SimpleNamespace(payload=lambda **_: bill))
     monkeypatch.setattr(showbill_import, "apply_import", apply)
     start = ShowBillImportStart(name="Spring", start_date=day, end_date=day, company_id=said)

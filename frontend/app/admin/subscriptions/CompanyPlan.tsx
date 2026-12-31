@@ -53,7 +53,7 @@ export default function CompanyPlan({
   onChange: (company: ShowCompany) => void;
   onError: (message: string | null) => void;
 }) {
-  const { pending, choose } = usePlanChange(company, onChange, onError);
+  const { pending, choose, dialog } = usePlanChange(company, onChange, onError);
   const onProPlus = company.effective_plan === PRO_PLUS;
   const renews = company.renews_pro_plus === true;
   const lapsedSince = company.pro_plus_lapsed_since ?? null;
@@ -105,6 +105,7 @@ export default function CompanyPlan({
       className="p-5 rounded-lg border space-y-4"
       style={{ borderColor: 'var(--border)', backgroundColor: 'var(--surface)' }}
     >
+      {dialog}
       <div>
         <h2 className="text-base font-semibold" style={{ color: 'var(--foreground)' }}>Plan</h2>
         <p className="text-xs mt-1" style={{ color: 'var(--muted)' }}>
@@ -123,7 +124,8 @@ export default function CompanyPlan({
               : `${company.plan_label}, at ${formatRate(company.plan_rate_cents)} per exhibitor registered to each of its shows. `}
           The organization picks Basic or Pro itself on My Organizations. <TapOrClick word="Tap" /> a plan to move it here: the change reaches
           every account in it and every show it runs straight away, is logged for pricing, and emails its show
-          managers. Pro+ opens a form to start a paid year.
+          managers. Down from Pro, it waits for a show that is published or in progress, and deletes the drafts made on
+          Pro once you confirm them. Pro+ opens a form to start a paid year.
         </p>
       </div>
 

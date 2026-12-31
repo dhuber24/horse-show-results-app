@@ -4,6 +4,7 @@
  * one thing in one place and something else in the other.
  */
 import type { BackNumberPer } from './back-numbers';
+import { classPrice } from './fee-units';
 
 /**
  * `GET /my-shows/{show_id}` — where the signed-in user stands at one show.
@@ -66,6 +67,15 @@ export type BillClassLine = {
    *  Both All Day fields are optional for a payload built before them. */
   fee_cents: number;
   list_fee_cents?: number;
+  /** The price the show set and how it is charged (migration 259). With so much for
+   *  each judge, `price_judge_count` is how many. A `priced_once` class charges
+   *  nothing here: its price is on `Bill.class_price_lines`. Optional for a payload
+   *  built before them. */
+  price_unit?: string;
+  price_cents?: number;
+  price_judge_count?: number | null;
+  price_judge_association_code?: string | null;
+  priced_once?: boolean;
   all_day_fee_id?: string | null;
   all_day_label?: string | null;
   sanction_cents: number;
@@ -87,6 +97,11 @@ export type BillClassLine = {
 /** One per-class charge, as it lands on one class entry. */
 export type BillClassCharge = {
   show_fee_id: string;
+  /** Which of the fee's lines this is, as on `BillChargeLine`: a per-judge fee has
+   *  one for each breed association's judges at a show under several. Optional for a
+   *  payload built before migration 256, whose fees have one line each. */
+  judge_count?: number;
+  judge_association_code?: string | null;
   label: string;
   cents: number;
 };
@@ -131,6 +146,9 @@ export type BillChargeLine = {
    *  separate price and are not reported to (or paid for by) the breed
    *  association at all. */
   entry_count: number;
+  /** The association whose classes the fee is for, "AQHA" (migration 261); null for every
+   *  class. Optional for a payload built before it. */
+  whose?: string | null;
   /** Levied per class entry, so its money is also on the class lines
    *  (`BillClassLine.charges`) — a screen listing class fees must not list
    *  this line a second time. */
@@ -148,10 +166,16 @@ function judgesText(count: number, code: string | null | undefined): string {
 
 /**
  * The arithmetic behind one of the show's own charges — "$5.00 × 3 judges × 2
- * horses". Shared by the exhibitor's bill and the registration desk, so the
+ * horses", and for a fee that is one association's "… in AQHA classes". Shared by
+ * the exhibitor's bill and the registration desk, so the
  * person at the counter reads the same sentence the exhibitor is holding.
  */
-export function chargeArithmetic(line: BillChargeLine): string {
+export function chargeArithmetic(
+  line: Pick<
+    BillChargeLine,
+    'unit' | 'amount_cents' | 'horse_count' | 'judge_count' | 'judge_association_code' | 'entry_count' | 'whose'
+  >,
+): string {
   const parts = [formatMoney(line.amount_cents)];
   if (
     line.unit === 'per_judge_per_horse' ||
@@ -169,7 +193,44 @@ export function chargeArithmetic(line: BillChargeLine): string {
     // exhibitor's total entry count on the same bill.
     parts.push(`× ${line.entry_count} ${line.entry_count === 1 ? 'entry' : 'entries'}`);
   }
+  if (line.whose) parts.push(`in ${line.whose} classes`);
   return parts.join(' ');
+}
+
+/** One class price paid once, however many of the classes at it somebody enters
+ *  (migration 259): "$50.00 per horse" on APHA's classes. */
+export type BillClassPriceLine = {
+  /** Whose classes, "APHA"; null for open ones. */
+  whose: string | null;
+  unit: string;
+  amount_cents: number;
+  horse_count: number;
+  judge_count: number;
+  judge_association_code?: string | null;
+  class_count: number;
+  /** Which class lines this is the price of. */
+  entry_ids: string[];
+  quantity: number;
+  line_total_cents: number;
+};
+
+/** What such a line is called: "APHA class fee". */
+export const classPriceName = ({ whose }: BillClassPriceLine): string => (whose ? `${whose} class fee` : 'Class fee');
+
+/** "$50.00 × 2 horses, for 3 classes". */
+export const classPriceArithmetic = (line: BillClassPriceLine): string =>
+  `${chargeArithmetic({ ...line, whose: null, entry_count: line.class_count })}, for ${line.class_count} ${
+    line.class_count === 1 ? 'class' : 'classes'
+  }`;
+
+/** A class's own price as its line on a bill says it: "$25.00", "$36.00 ($9.00 × 4 APHA
+ *  judges)", or "$50.00 per horse, charged once". */
+export function classLinePrice(line: BillClassLine): string {
+  if (line.priced_once) return `${classPrice(line.price_cents ?? 0, line.price_unit)}, charged once`;
+  const price = formatMoney(line.list_fee_cents ?? line.fee_cents);
+  return line.price_judge_count == null
+    ? price
+    : `${price} (${formatMoney(line.price_cents ?? 0)} ${judgesText(line.price_judge_count, line.price_judge_association_code)})`;
 }
 
 /** The same for a club charging per horse or per exhibitor, counted over that
@@ -292,6 +353,10 @@ export type Bill = {
   /** Optional for a payload built before migration 186. */
   all_day_lines?: BillAllDayLine[];
   all_day_total_cents?: number;
+  /** The class prices charged once, left out of `class_fee_total_cents` as the All Day
+   *  fees are. Optional for a payload built before migration 259. */
+  class_price_lines?: BillClassPriceLine[];
+  class_price_total_cents?: number;
   reservation_lines: BillReservationLine[];
   charge_lines: BillChargeLine[];
   sanction_lines: BillSanctionLine[];

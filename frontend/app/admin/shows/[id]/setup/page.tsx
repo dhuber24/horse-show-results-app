@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { fetchShow } from '@/lib/api';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import WizardStepper, { type WizardStepKey } from '../../_wizard/WizardStepper';
-import { buildSteps, type WizardStepsInput } from '../../_wizard/steps';
+import { buildSteps, setAsideBecause, type WizardStepsInput } from '../../_wizard/steps';
 import { fetchStepCounts } from './_lib/fetchStepCounts';
 import { rulesHint } from '@/lib/horse-rider-rules';
 
@@ -69,10 +69,14 @@ export default async function SetupHubPage({
               href={step.href ?? '#'}
               className="flex items-center justify-between gap-3 px-4 py-2 rounded-lg border border-dashed text-sm transition-colors hover:bg-amber-50"
               style={{ borderColor: COLORS.border, color: COLORS.muted }}
-              title="Skipped for this show. Open it to add something, or to bring it back."
+              title={
+                step.key === 'sanctioning'
+                  ? 'Clubs are picked on Step 1, Basics & Staff.'
+                  : 'Skipped for this show. Open it to add something, or to bring it back.'
+              }
             >
               <span>
-                <span className="font-medium">{step.label}</span> — skipped, not used at this show
+                <span className="font-medium">{step.label}</span> — {setAsideBecause(step)}
               </span>
               <span className="text-xs shrink-0">Open</span>
             </Link>
@@ -128,30 +132,32 @@ function stepHint(key: WizardStepKey, counts: WizardStepsInput): string {
         : `${counts.judgeCount} judge${counts.judgeCount === 1 ? '' : 's'} added.`;
     case 'horses':
       return rulesHint(counts.horseRiderRules ?? null, counts.judging ?? null);
-    case 'sanctioning':
-      return counts.sanctioningCount === 0
-        ? 'No clubs sanction this show. Skip if none apply.'
-        : `${counts.sanctioningCount} club${counts.sanctioningCount === 1 ? '' : 's'}, what each charges and how, and which classes it approves.`;
+    case 'sanctioning': {
+      // A show with no club is not asked: the step is set aside.
+      const { clubCount, approvingClubCount } = counts;
+      const clubs = `${clubCount} club${clubCount === 1 ? '' : 's'}`;
+      const waiting = clubCount - approvingClubCount;
+      if (waiting === 0) return `${clubs}, what each charges, and which classes it approves.`;
+      return `${clubs}, ${waiting === clubCount ? '' : `${waiting} of them `}approving no classes yet.`;
+    }
     case 'lodging':
       return counts.lodgingFeeCount === 0
-        ? 'Stall, shavings, and camping fees not configured.'
+        ? counts.hasStallPeriod
+          ? 'Stall periods set. No stall, shavings or camping prices yet.'
+          : 'Stall, shavings, and camping fees not configured.'
         : `${counts.lodgingFeeCount} lodging fee${counts.lodgingFeeCount === 1 ? '' : 's'} configured.`;
     case 'fees':
       return counts.feesCount > 0
         ? 'Class fees configured — the office fee, assessments, an all-day pass.'
         : 'An office fee, an association assessment, an all-day pass, a jackpot line.';
     case 'divisions': {
-      const { divisionCount: d, eventCount: e } = counts;
-      if (d === 0 && e === 0) return 'Choose the divisions and events this show runs.';
-      const parts = `${d} division${d === 1 ? '' : 's'} and ${e} event${e === 1 ? '' : 's'}`;
-      return d === 0 || e === 0
-        ? `${parts} — the Class Builder needs at least one of each.`
-        : `${parts}.`;
+      const { divisionCount: d, eventCount: e, classCount: c } = counts;
+      if (d === 0 && e === 0 && c === 0) return 'Choose the divisions, events and classes this show runs.';
+      const has = `${d} division${d === 1 ? '' : 's'}, ${e} event${e === 1 ? '' : 's'}`;
+      return c === 0
+        ? `${has} and no classes yet.`
+        : `${has} and ${c} class${c === 1 ? '' : 'es'} on the schedule.`;
     }
-    case 'classes':
-      return counts.classCount === 0
-        ? 'No classes yet — build the schedule from your divisions and events.'
-        : `${counts.classCount} class${counts.classCount === 1 ? '' : 'es'} on the schedule.`;
     case 'futurities': {
       if (counts.futurityCount === 0 && counts.sidePotCount === 0)
         return 'No futurity or side pot on this show. Skip unless you run one.';

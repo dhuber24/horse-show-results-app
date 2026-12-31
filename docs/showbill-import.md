@@ -2,8 +2,8 @@
 
 Upload the club's own printed show bill — and, if the bill leaves things out,
 the show's other papers beside it — and let the model read them. On the
-confirm page, check the show's name, breed association and dates, find each
-judge and the venue in the directories (or add them), and look over the two
+confirm page, check the show's name and dates, its breed associations and
+clubs, find each judge and the venue in the directories (or add them), and look over the two
 notes drafted from the bill. Then press **Create draft show and start setup**.
 The show, its judges and venue, club sanctioning, the class schedule with its
 prices, the fee catalogue, and every futurity and side pot the bill runs are
@@ -35,9 +35,17 @@ what every exhibitor at the show is charged, so:
   what the bill says is used in place of what the organization's shows start
   with, and the organization's own settings, rules, divisions, events and
   classes stay as they are.
+- **The bill goes over the organization's settings, and each setup step
+  highlights what is different** (the owner, 2026-12-30). A setting the bill
+  says nothing of is the organization's own: a payload value left None
+  (`draft_from_read`) is filled in by `company_show_defaults`. What the bill
+  did say is highlighted on its step as *From the show bill*, with the
+  organization's setting under it. See
+  [design/show-setup.md](design/show-setup.md#what-differs-from-the-organizations-settings).
 - The upload creates **nothing** but a `show_bill_imports` row.
-- Create needs a person's press, with the four values a show row cannot exist
-  without — name, breed association, first and last day — confirmed on the page.
+- Create needs a person's press, with the values a show row cannot exist
+  without — name, first and last day — and its breed associations and clubs
+  confirmed on the page.
 - The show is created as a **DRAFT**, which no exhibitor sees. The office
   publishes it from setup when it is right, like any other show.
 - **Nothing shared is written from the read alone.** Judges and venues are rows
@@ -82,23 +90,32 @@ per-feature switch it started with was retired in migration 170, and a company
 gets it by moving to Pro, which it does itself on My Organizations. An `ADMIN` always
 has it.
 
-- **Every door but `/availability` is gated**, by
-  `Depends(require_feature(SHOWBILL_IMPORT))`: the upload, the list of recent
-  reads, polling a read, and the Create. Gating only the upload would let a
-  company that stopped paying go on creating shows from reads already taken.
-  Turning the feature off keeps the rows; turning it back on picks a review up
-  where it was left.
+- **The organization the show is for has to be on the plan**, whatever the
+  person's others are on. The upload and the Create both ask its own plan
+  (`show_setup_company_for` with `feature=SHOWBILL_IMPORT`) and refuse with a
+  403 that names it. Until 2026-12-29 they asked whether *any* of the person's
+  organizations had it, and the owner's Basic organization had a bill read
+  because its manager was in a Pro one too.
+- **Create asks again**: the confirm page can say another organization than the
+  upload did, and one that has left the plan since can't finish a show it has
+  stopped paying for. The read stays, and is picked up where it was left if the
+  plan comes back, or for another of the person's organizations that is on it.
+- **Every door but `/availability` also keeps out somebody none of whose
+  organizations has it** (`Depends(require_feature(SHOWBILL_IMPORT))`): the
+  list of recent reads, polling one and cancelling one ask only that.
 - **`GET /show-bill-imports/availability`** answers `available` (is a key
-  configured) and `enabled` (has the caller's company paid) separately, because
-  they are different messages: one is the server's, the other is the customer's.
+  configured) and `enabled` (has any of the caller's companies paid)
+  separately, because they are different messages: one is the server's, the
+  other is the customer's.
 - **The feature is sold where a show starts.** `AutomateShowCard` sits on
   `/admin/shows/new`, above Step 1's form, for every role that can create a show
   (not on the `/admin/shows` list, whose *+ Create New Show* button leads there;
   that list shows a read still running or waiting to be created, above the shows):
   a one-row strip with the same pitch for everybody, and on its right an
-  **Upload show bill** button for a company on the plan, or for one that is
-  not an **Upgrade** link (to the plan chooser on My Organizations) beside a lock line naming whose company it
-  is (*"You must upgrade to GaitDesk Pro to enable this feature"* is the
+  **Upload show bill** button when the organization picked above it is on the
+  plan, or when it is not an **Upgrade** link (to its plan chooser on My
+  Organizations) beside a lock line naming it (`showBillLock`;
+  *"You must upgrade to GaitDesk Pro to enable this feature"* is the
   line's hover and screen-reader text). The plan's name is `plan` on the feature in
   `show_companies.FEATURES`, reaching the page through `GET /users/me/features`
   (`catalog`), so the button, the show-bill pages and the 403 all name the same
@@ -109,9 +126,11 @@ has it.
   where the company picks Pro and is billed after each show. It replaced a
   *Request upgrade* button (migration 144) that asked GaitDesk to turn the
   feature on, from before companies chose their own plan.
-- **The screens only decide what to offer.** Both show-bill pages print the same
-  upgrade message instead of a form. The endpoint is the enforcement — a stale
-  page costs an offer, never a read.
+- **The screens only decide what to offer.** The upload page prints the same
+  upgrade message in place of its form while an organization that isn't on the
+  plan is picked; the confirm page prints it under the question, and Create
+  there says so rather than send anything. The endpoint is the enforcement — a
+  stale page costs an offer, never a read.
 
 ## More than one document
 
@@ -156,7 +175,7 @@ one of the two notes.
 
 | Read and created | Said in the notes |
 | --- | --- |
-| Show name, dates, entry deadline, breed association (none is Open), APHA/AQHA show numbers, APHA zone | Show officials (managers, secretaries, stewards) and their contacts — office notes; the app does not create logins from a bill |
+| Show name, dates, entry deadline, its breed associations (none is Open), its show number and region | Show officials (managers, secretaries, stewards) and their contacts — office notes; the app does not create logins from a bill |
 | Venue, when one on file has exactly its name; otherwise as the person finds or adds it | Awards and hi-point prizes, sponsors, refund and scratch policy, arrival and grounds rules — show notes |
 | Judges, as the person settles them on the confirm page | |
 | Club sanctioning and each club's separate fee | |
@@ -206,11 +225,11 @@ names each class's futurity by what the class name says.
 ## Flow
 
 1. `/admin/shows/new` links to `/admin/shows/new/from-showbill` when the
-   caller's show company has the feature (see above). Which organization the
+   organization picked there has the feature (see above). Which organization the
    show is for comes with the link (`?company=`), or is asked there before the
    upload.
 2. The upload (`POST /show-bill-imports/`, with that `company_id`, refused
-   before the read if it can't set up a show) checks the file the way
+   before the read if it can't set up a show or isn't on the plan) checks the file the way
    `show_documents` does — magic bytes, 10 MB — and each supporting document
    (`supporting`, see *More than one document*) the same way, writes a
    `pending` row and answers **202** at once.
@@ -221,10 +240,13 @@ names each class's futurity by what the class name says.
    succeeded the response carries `extracted` (what the bill said), `resolved`
    (what the app matched it to) and `drafted` (the two notes). The page asks
    which organization the show is for, starting from the upload's; for the
-   name, breed association and dates; for each judge, a directory
+   name and dates; for its breed associations and clubs; for each judge, a directory
    search (the bill's same-surname candidates first), *add them*, or *leave
    them off*; for the venue, a search or *add it*; and shows both notes to edit,
-   clear or download.
+   clear or download. Its *Classes* section says whose each class is
+   (`POST /show-bill-imports/{id}/classes`, asked again as an association is
+   checked or unchecked), to change there or later:
+   [Whose each class is](#whose-each-class-is).
 5. `POST /show-bill-imports/{id}/create-show` (`ShowBillImportStart`) refuses a
    judge left unsettled, and — from a manager or admin, who may add one — a
    venue the bill names left blank (`showbill_import.start_problems`). It builds
@@ -323,11 +345,12 @@ overrule, and the screen says what each was matched on.
 
 | Thing on the bill | Matched to | Rule |
 | --- | --- | --- |
-| Breed association | `associations` (breed rows) | By code; none matched, or none named, is an Open show (migration 236) |
+| Breed associations | `associations` (breed rows) | By code: the one the bill is under, then any other listed among its clubs, as an APHA and AQHA show's second is. The show number the bill prints is the first one's |
 | Venue | `venues` | Normalised name; where two venues share a name, the city too |
 | Judge | `judges` | First and last name, normalised. **One** exact match is suggested; several people of one name are all offered and none picked; a same-surname judge is a candidate, never a suggestion |
 | Judge's cards | `associations` | By code; used only for a judge being **created** |
-| Club | `associations` (club rows) | Code, then name. The breed association listed among the clubs is flagged and left out — it is the show's breed association named twice |
+| Club | `associations` (club rows) | Code, then name. A breed association listed among the clubs is one the show runs under, not a club |
+| Class | the association whose it is, and its code there | See [Whose each class is](#whose-each-class-is) |
 | Class discipline | the classifier (`rules/disciplines.py`) | See below |
 
 **A registry judge's cards are not edited from here.** The registry is shared
@@ -350,6 +373,60 @@ Two pieces of evidence, each right where the other is wrong:
 A heading the app has never heard of is kept as a discipline of its own rather
 than dumped in "Unassigned". Against the hand transcription of the MNSPHC bill
 this agrees on all 172 classes.
+
+### Whose each class is
+
+**Each class on the bill is one association's, with its code there, or an open
+class, which has none** (the owner, 2026-12-30: "no events are shared, all
+classes either have the association code or none (for open classes)";
+`backend/showbill_classes.py`; what that means on a show is in
+[design/associations.md](design/associations.md#whose-a-class-is)). A bill
+prints everybody's on one schedule: AQHA's *80. Amateur Trail*, NSBA's *80N*
+beside it, and an open *84. All Breed Trail*. `settle` goes by what the bill
+says of each, the surest first:
+
+1. **The office's word**, from the confirm page.
+2. **A breed association it is marked for**: in its name, its heading or beside
+   it, or by a printed code that is on that one's list.
+3. **A club's own class**: one printed beside another of the same name (*80N*),
+   or at the club's price. One a club only approves stays whose it is.
+4. **"All breed"**, or a mark for an association the show does not run under:
+   open.
+5. **Its price**, where the bill names whose it is: *AQHA classes $15 a judge*,
+   *All Breed classes $10 a judge*.
+6. **The associations' lists**: the breed association whose list has it.
+7. **None of that**: the breed association the bill is under, with no code. A
+   futurity's class is open, and so is one at no price where the bill prices
+   that association's classes.
+
+- **A class marked for two, or on both lists at a show whose bill marks none, is
+  a class for each**: *Amateur Trail (APHA)* and *Amateur Trail (AQHA)*. The
+  first keeps the bill's number and the other's is blank, because no two classes
+  share one.
+- **A club GaitDesk has no class list of has open classes that it approves**,
+  WSCA's and MNSPHC's today, as an organization's lists have them.
+- **The code comes off the association's list, or is the one the bill prints.** A
+  printed one is kept. Otherwise it is looked up, where exactly one row says the
+  same words, read with its division or alone, with abbreviations spelled out
+  ("Am", "Y", "NA", "Jr", "W/T") (`class_catalog_match.py`). Anything less
+  certain has no code, since a wrong one goes out on the association's results.
+- **What goes without saying on a bill is read as said.** *Two Year Old Mares*,
+  under no division, is the open class. *Horsemanship* is western, *Equitation*
+  is hunt seat, and a stallions', mares' or geldings' class is at halter.
+- **Where several classes say the same words, it is the one that says them in the
+  same order**: AQHA has a *Get of Sire* and a *Sire and Get*.
+- **The bill's names stay** (2026-12-23, the owner: "match codes, keep the
+  bill"), whatever the list calls the class.
+- **The confirm page's *Classes* section counts them, folded, and lists them,
+  open**: each with whose it is, its code, and what on the bill says so
+  (`BillClasses.tsx`). Any can be changed there, as on the Classes tab after.
+  A code typed is refused unless it is on the list or on the bill (400).
+- **Create is sent only what the office changed** (`classes` in
+  `ShowBillImportStart`: the class's place on the bill, and whose). The rest is
+  worked out again on the server.
+- **The reader says whose a class is only where the bill does** (`club_codes`),
+  and is told to keep the words *All Breed* in a class's name. The instructions
+  have not been tried on a real bill of two breed associations yet.
 
 ## The notes
 
@@ -484,7 +561,7 @@ schedule with it, day for day.
   `POST /venues` (manager or admin) and `POST /judges` (name + email identity)
   keep.
 - **Classes** go through `routers/classes._create_classes_auto_routed` — the
-  Class Builder's own importer — a day at a time in program order.
+  importer the Classes tab adds listed classes with — a day at a time in program order.
 - **The bill's printed class numbers are kept, verbatim** (migration 191). The
   read takes each number as printed ("12", "5N", "2-3"), the draft carries it as
   `class_number`, and a bill that printed any number makes the show
@@ -492,30 +569,22 @@ schedule with it, day for day.
   the bill printed none — a Grand & Reserve class, a "Ship Challenge" — and
   nothing renumbers the show afterwards. A bill that numbers nothing is numbered
   down the running order instead, as a show built by hand is. Either way it is
-  only where the show starts: the office can switch on the Class Builder's
+  only where the show starts: the office can switch on the Classes tab's
   *Class numbers* choice. See
   `backend/class_numbers.py` and [design/show-setup.md](design/show-setup.md).
-- A class code is kept only at a breed show. An Open show has no catalogue to
-  hold one against.
-- **The bill's classes and names are kept; a missing code is matched from the
-  breed association's list** (2026-12-23, the owner: "match codes, keep the
-  bill"). `resolve_read` adds `class_codes`: for each breed association whose
-  list gives codes, the list row each bill class is, or none
-  (`catalog_matches`, `class_catalog_match.py`). Every such list is matched,
-  not only the one the bill names, because the confirm page may change the
-  show's breed association. A printed code is the bill's and is looked up by
-  code, never replaced. A class without one matches only when exactly one row
-  says the same words, read with its division or alone, abbreviations spelled
-  out ("Am", "Y", "NA", "Jr", "W/T") and "All Ages" and "at Halter" left out;
-  anything less certain is left unmatched, since a wrong code goes out on the
-  body's results.
-- **The office settles the codes on the confirm page** (*Class codes*): each
-  class with its code, where the code came from (printed on the bill, matched,
-  chosen, no code) and the list row it names. `class_codes` in the create body
-  is the office's list, one per class; `settled_class_codes` takes it over the
-  printed code and the match, and refuses a code that is neither the printed
-  one nor on the list (400).
-- **One class of a name per show day**, the Class Builder's rule.
+- **The confirm page starts with the breed associations and clubs the bill
+  names** (`associationsOnBill`, `lib/showbill-import.ts`; the owner's request,
+  2026-12-29), says which those are, and asks the same question as New Show. A
+  bill that names none starts with the organization's own answers instead, and
+  says that; one that says it is an Open show (`breed_association` read as
+  `OPEN`) starts with no breed association. A club checked there that the bill
+  does not name has no fee and no class until the office sets them on *Club Fees
+  & Classes*, and one unchecked takes the bill's fee and classes for it with it.
+- **Each class is made for whoever's it is**, in that association's division and
+  event, or as an open one ([Whose each class is](#whose-each-class-is)). A
+  per-judge price counts the judges carded with the class's own association
+  where the price names nobody, and the whole panel for an open class.
+- **One class of a name per show day**, the Classes tab's rule.
   `apply_problems` refuses a payload that breaks it; `draft_from_read` never
   sends one.
 - **Fees** are validated with the fee editors' own guards (early-rate pair,
@@ -605,14 +674,15 @@ would be one global bucket and a single busy user would lock out everyone else.
   draft creates it as "Amateur Performance Stallions (NSBA)", number "5N",
   rather than dropping it to the one-name-per-day rule, and one office-notes
   line lists them ("#5N with #5") and says to start each at the gate with *Run
-  with*. Nothing links the pair: the gate's concurrent start is how they run
+  with*. It is NSBA's class, in NSBA's own division and event of those names.
+  Nothing links the pair: the gate's concurrent start is how they run
   together. A repeat with **no** club code is still a duplicate — the first is
   created and an item to confirm says so. A line about a class names its printed number
   ("bill #5N") so it can be found on paper.
 - **Club classes a registry club does not exist for cannot be designated.** A
   club is added to the registry by an admin, or requested by a manager through
-  `sanctioned_association_requests` from the Sanctioning step; an item to
-  confirm there says so and names the classes the bill marked for it.
+  `sanctioned_association_requests` from Step 1 or the confirm page, which says
+  the bill names it and GaitDesk does not list it.
 - **A secretary cannot add a venue** (`POST /venues` is manager or admin), so a
   secretary whose venue is not in the directory leaves it blank and an item to
   confirm on Basics & Staff says so.

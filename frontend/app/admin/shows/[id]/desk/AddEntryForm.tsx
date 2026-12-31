@@ -22,6 +22,7 @@ import {
 import type { Desk, DeskClass, DeskExhibitor, DeskFuturity, DeskSidePot, ProfileHorse } from './types';
 import { warningLines, type SavedEntry } from '@/lib/association-warnings';
 import { ageMismatch } from '@/lib/division-ages';
+import { classPrice } from '@/lib/fee-units';
 import { formatMoney } from '@/lib/financials';
 import { horseRiderRefusal, ridesSeveralHorses } from '@/lib/horse-rider-rules';
 import { STATEMENT_KIND } from '@/lib/relationship-options';
@@ -838,7 +839,7 @@ export default function AddEntryForm({
                     : c.is_free
                       ? 'Free'
                       : c.entry_fee_cents > 0
-                        ? formatMoney(c.entry_fee_cents)
+                        ? classPrice(c.entry_fee_cents, c.entry_fee_unit)
                         : null;
                   return (
                     <label

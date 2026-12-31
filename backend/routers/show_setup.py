@@ -22,12 +22,12 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
-from sqlalchemy import select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from database import get_db
 from dependencies import require_admin_or_show_admin, safe_uuid
-from models import ShowSetupSkip
+from models import Show, ShowFee, ShowSetupSkip, ShowStallPeriod
 from routers.shows import _assert_show_access
 
 router = APIRouter(
@@ -42,16 +42,34 @@ router = APIRouter(
 # declined on its own there, since each has its own dashboard tile. Mirrors
 # `SkipKey` in `frontend/app/admin/shows/_wizard/steps.ts`. Basics, the Class
 # Builder, Paperwork and the Show Bill have none: a show cannot do without them.
+# Nor has Club Fees & Classes: Step 1 says which clubs a show has (2026-12-29).
 SKIPPABLE_STEPS = frozenset({
     "judges",
     "lodging",
-    "sanctioning",
     "futurities",
     "sidepots",
     "fees",
     "judgecards",
     "highpoint",
 })
+
+
+async def _no_boarding(db: AsyncSession, show_id: UUID) -> None:
+    """Skipping Lodging says that the show offers no boarding, so the *Full show* stall
+    period every show starts with goes, and the day its stalls open with it (the owner,
+    2026-12-30). A show that sells a stall, or anything in a period, keeps them: the skip
+    does not count while the step has a price on it."""
+    sells = await db.execute(
+        select(ShowFee.id)
+        .where(ShowFee.show_id == show_id, or_(ShowFee.stall_period_id.is_not(None), ShowFee.unit == "per_stall"))
+        .limit(1)
+    )
+    if sells.first() is not None:
+        return
+    await db.execute(delete(ShowStallPeriod).where(ShowStallPeriod.show_id == show_id))
+    show = await db.get(Show, show_id)
+    if show is not None:
+        show.stalls_open_date = show.stalls_open_time = None
 
 
 def _checked_step(step: str) -> str:
@@ -90,6 +108,8 @@ async def skip_setup_step(
     """Record that this step does not apply. Idempotent: skipping twice is one skip."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     _checked_step(step)
+    if step == "lodging":
+        await _no_boarding(db, show_id)
     if await db.get(ShowSetupSkip, (show_id, step)) is None:
         db.add(ShowSetupSkip(
             show_id=show_id,
@@ -97,7 +117,7 @@ async def skip_setup_step(
             skipped_by_user_id=safe_uuid(x_user_id),
             skipped_at=datetime.now(timezone.utc),
         ))
-        await db.commit()
+    await db.commit()
     return Response(status_code=204)
 
 

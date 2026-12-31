@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from '@jest/globals';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
-import { ListsEditor, type ListStore } from '@/app/admin/shows/[id]/setup/divisions-events/DivisionsEventsClient';
+import ListsEditor, { type ListStore } from '@/components/show-rules/ListsEditor';
 import type { CompanyClass } from '@/lib/company-classes';
 import { csvTemplate } from '@/lib/list-csv';
 import type { CompanyShowRules, ListTab } from '@/lib/show-rules';
@@ -33,12 +33,12 @@ const own = (id: string, name: string, more: Partial<CompanyClass> = {}): Compan
 const PAGE = {
   divisions: [
     { id: 'd-open', name: 'Open', age_min: null, age_max: null },
-    { id: 'd-am', name: 'Amateur', age_min: 19, age_max: null },
+    { id: 'd-am', name: 'Amateur', association_code: 'APHA', age_min: 19, age_max: null },
     { id: 'd-jr', name: 'Jr.', age_min: 11, age_max: 13 },
   ],
   disciplines: [
     { id: 'e-trail', name: 'Trail', default_score_type: 'pattern' },
-    { id: 'e-ranch', name: 'Ranch Pleasure', default_score_type: 'pattern' },
+    { id: 'e-ranch', name: 'Ranch Pleasure', association_code: 'APHA', default_score_type: 'pattern' },
   ],
   classes: [
     own('c-1', 'Am Ranch Pleasure All Ages', {
@@ -103,27 +103,27 @@ describe('exporting a list', () => {
     expect(saved.mock.lastCall![1].rows.map((row) => row[2])).toEqual(['Trail Jr.']);
   });
 
-  it('saves the divisions with the ages on screen, under the headings an upload reads', async () => {
+  it('saves the divisions, each with its association and the ages on screen, under the headings an upload reads', async () => {
     const user = userEvent.setup();
     draw('divisions');
     expect(exportButton()).toBeNull();
     await user.type(screen.getByLabelText('Rider age to, Amateur'), '49');
     await user.click(screen.getByLabelText('Select every division'));
     await press(user, 'Export 3 divisions to Excel');
-    const headings = csvTemplate('division').split('\r\n')[0].split(',');
+    const headings = ['Association', ...csvTemplate('division').split('\r\n')[0].split(',')];
     expect(saved).toHaveBeenLastCalledWith('river-city-s-c-divisions.xlsx', {
       name: 'Divisions',
       headings,
       rows: [
-        ['Amateur', 19, 49],
-        ['Jr.', 11, 13],
-        ['Open', null, null],
+        ['APHA', 'Amateur', 19, 49],
+        [null, 'Jr.', 11, 13],
+        [null, 'Open', null, null],
       ],
     });
 
     await user.click(screen.getByLabelText('Select Jr.'));
     await press(user, 'Export 2 divisions to Excel');
-    expect(saved.mock.lastCall![1].rows.map((row) => row[0])).toEqual(['Amateur', 'Open']);
+    expect(saved.mock.lastCall![1].rows.map((row) => row[1])).toEqual(['Amateur', 'Open']);
   });
 
   it('saves the ticked events', async () => {
@@ -132,25 +132,44 @@ describe('exporting a list', () => {
     expect(exportButton()).toBeNull();
     await user.click(screen.getByLabelText('Select Trail'));
     await press(user, 'Export 1 event to Excel');
-    const sheet = { name: 'Events', headings: [csvTemplate('event').split('\r\n')[0]], rows: [['Trail']] };
+    const headings = ['Association', csvTemplate('event').split('\r\n')[0]];
+    const sheet = { name: 'Events', headings, rows: [[null, 'Trail']] };
     expect(saved).toHaveBeenLastCalledWith('river-city-s-c-events.xlsx', sheet);
 
     await user.click(screen.getByLabelText('Select every event'));
     await press(user, 'Export 2 events to Excel');
-    expect(saved.mock.lastCall![1].rows).toEqual([['Ranch Pleasure'], ['Trail']]);
+    expect(saved.mock.lastCall![1].rows).toEqual([
+      ['APHA', 'Ranch Pleasure'],
+      [null, 'Trail'],
+    ]);
   });
 
-  it('is not on a show’s own step', () => {
+  it('saves a show’s under their own names, whose each is having a column of its own', async () => {
+    const user = userEvent.setup();
     render(
       <ListsEditor
         owner="show"
         store={{} as ListStore}
-        initialDivisions={PAGE.divisions}
-        initialEvents={PAGE.disciplines}
-        startOpen
+        initialDivisions={[]}
+        initialEvents={[
+          { id: 'e-1', name: 'Trail (APHA)', association_code: 'APHA' },
+          { id: 'e-2', name: 'Trail', association_code: null },
+        ]}
+        whoseCanBe={['APHA']}
+        associations={[]}
+        exportFor="Spring Show"
+        axis="event"
       />,
     );
-    expect(screen.getByRole('button', { name: 'Remove Trail' })).toBeTruthy();
-    expect(screen.queryByRole('checkbox')).toBeNull();
+    await user.click(screen.getByLabelText('Select every event'));
+    await press(user, 'Export 2 events to Excel');
+    expect(saved).toHaveBeenLastCalledWith('spring-show-events.xlsx', {
+      name: 'Events',
+      headings: ['Association', 'Event'],
+      rows: [
+        [null, 'Trail'],
+        ['APHA', 'Trail'],
+      ],
+    });
   });
 });

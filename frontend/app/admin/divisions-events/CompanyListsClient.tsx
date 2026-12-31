@@ -1,26 +1,23 @@
 'use client';
 
 import { useMemo, useRef, useState } from 'react';
-import {
-  ListsEditor,
-  type DivisionRow,
-  type EventRow,
-  type ListStore,
-} from '@/app/admin/shows/[id]/setup/divisions-events/DivisionsEventsClient';
+import ListsEditor, { type DivisionRow, type EventRow, type ListStore } from '@/components/show-rules/ListsEditor';
 import RulesTabs from '@/components/show-rules/RulesTabs';
 import { errorMessage } from '@/lib/api-error';
 import { offeredAssociations } from '@/lib/company-associations';
 import { alsoDone, type ClassItem } from '@/lib/company-classes';
-import { LIST_TABS, LIST_TAB_LABELS, type CompanyShowRules, type ListTab } from '@/lib/show-rules';
+import { LIST_TABS, LIST_TAB_LABELS, type AgeBasis, type CompanyShowRules, type ListTab } from '@/lib/show-rules';
 import CompanyClassesEditor, { type SaveClasses } from './CompanyClassesEditor';
 
-/** A row with no `id` is new to its list; `association` is whose list it came off. */
+/** A row with no `id` is new to its list; `association` is whose it is, left out for one
+ *  of the organization's own, and `age_as_of` how that one counts its ages. */
 type ListsBody = {
   divisions: {
     id?: string;
     name: string;
     age_min: number | null;
     age_max: number | null;
+    age_as_of?: AgeBasis | null;
     association?: string;
   }[];
   disciplines: { id?: string; name: string; default_score_type?: string; association?: string }[];
@@ -82,6 +79,7 @@ const divisionRows = (page: CompanyShowRules): DivisionRow[] =>
   page.divisions.map((d) => ({
     id: d.id,
     name: d.name,
+    association_code: d.association_code,
     // Removing one asks first when classes would go with it.
     class_count: page.classes.filter((c) => c.division_id === d.id).length,
     age_min: d.age_min,
@@ -91,6 +89,7 @@ const eventRows = (page: CompanyShowRules): EventRow[] =>
   page.disciplines.map((d) => ({
     id: d.id,
     name: d.name,
+    association_code: d.association_code,
     class_count: page.classes.filter((c) => c.discipline_id === d.id).length,
   }));
 
@@ -119,25 +118,16 @@ export function companyListStore(latest: { current: CompanyShowRules }, save: Sa
   };
   return {
     load: async (axis) => (axis === 'division' ? divisionRows(latest.current) : eventRows(latest.current)),
-    add: (axis, names) =>
-      change((lists) =>
-        axis === 'division'
+    add: (axis, names, association) =>
+      change((lists) => {
+        const added = names.map((name) => ({ name, ...(association && { association }) }));
+        return axis === 'division'
           ? {
               ...lists,
-              divisions: [
-                ...lists.divisions,
-                ...names.map((name) => ({
-                  name,
-                  age_min: null,
-                  age_max: null,
-                })),
-              ],
+              divisions: [...lists.divisions, ...added.map((d) => ({ ...d, age_min: null, age_max: null }))],
             }
-          : {
-              ...lists,
-              disciplines: [...lists.disciplines, ...names.map((name) => ({ name }))],
-            },
-      ),
+          : { ...lists, disciplines: [...lists.disciplines, ...added] };
+      }),
     addRows: (axis, rows) =>
       change((lists) =>
         axis === 'division'
@@ -149,6 +139,7 @@ export function companyListStore(latest: { current: CompanyShowRules }, save: Sa
                   name: r.name,
                   age_min: r.age_min,
                   age_max: r.age_max,
+                  age_as_of: r.age_as_of,
                   association: r.association,
                 })),
               ],
@@ -198,12 +189,18 @@ export function companyListStore(latest: { current: CompanyShowRules }, save: Sa
 }
 
 /**
- * An organization's own divisions and events (migration 225): typed in, or
- * uploaded from a CSV file per list, with a template for each, or added from the
- * own lists of the associations whose shows it puts on (*Add APHA divisions*, *Add
- * APHA events*, 2026-12-27; `lib/company-associations.ts`). Every new show starts
- * with these, and the organization's rules per division and per event (Show Rules)
- * point at them. The third tab, *Classes* (migration 248), is the classes in them.
+ * An organization's divisions and events (migration 225): its own, typed in or
+ * uploaded from a CSV file per list, with a template for each, and those added from
+ * the lists of the associations whose shows it puts on (*Add APHA divisions*, *Add
+ * APHA events*, 2026-12-27; `lib/company-associations.ts`). The organization's rules
+ * per division and per event (Show Rules) point at them. The third tab, *Classes*
+ * (migration 248), is the classes in them.
+ *
+ * **Each association's is a row of its own**, with the association in a column
+ * beside it (the owner, 2026-12-29): an *Amateur* of APHA's and one of AQHA's. A new
+ * show starts with those of the associations it runs under and the organization's own,
+ * so an Open show starts with no breed association's (`lib/company-lists.ts`). One
+ * typed is whose the box beside it says, of those whose shows the organization puts on.
  *
  * **A class added brings its division and event, and a division or an event added
  * creates no class** (the owner, 2026-12-28). The save does it, and a line on the
@@ -265,10 +262,10 @@ export default function CompanyListsClient({
           store={store}
           initialDivisions={divisionRows(start)}
           initialEvents={eventRows(start)}
-          startOpen
+          whoseCanBe={(start.associations ?? []).map((a) => a.code)}
           associations={offeredAssociations(start).map((a) => a.code)}
           exportFor={companyName}
-          only={tab === 'divisions' ? 'division' : 'event'}
+          axis={tab === 'divisions' ? 'division' : 'event'}
         />
       )}
     </RulesTabs>

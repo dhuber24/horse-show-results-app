@@ -1,8 +1,10 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { classPrice, isPricedOnce } from '@/lib/fee-units';
 import { isTeamClass, teamSizeLabel } from '@/lib/teams';
 import { ridesSeveralHorses } from '@/lib/horse-rider-rules';
+import { marksIn } from '@/lib/class-whose';
 import Link from 'next/link';
 import { STATEMENT_KIND } from '@/lib/relationship-options';
 import { warningLines } from '@/lib/association-warnings';
@@ -82,18 +84,26 @@ function formatDay(dateStr: string): string {
 
 /** What one entry in this class adds to the bill: its entry fee, a club's
  *  per-class fee, and the show's per-class fees — the figure the class then
- *  shows on the bill. Side pot buy-ins are quoted apart. A free class is
- *  nothing, whatever else is configured. */
+ *  shows on the bill. Side pot buy-ins are quoted apart, and so is a price
+ *  charged once (`oncePrice`). A free class is nothing, whatever else is
+ *  configured. */
 function classCostCents(cls: PreviewClass): number {
   if (cls.is_free) return 0;
   const perClass = (cls.per_class_charges ?? []).reduce((sum, charge) => sum + charge.cents, 0);
-  return cls.entry_fee_cents + cls.sanction_cents + perClass;
+  return (cls.entry_cents ?? cls.entry_fee_cents) + cls.sanction_cents + perClass;
+}
+
+/** "$50.00 per horse", for a class whose price is charged once however many of the
+ *  classes at it are entered (migration 259), or null. */
+function oncePrice(cls: PreviewClass): string | null {
+  const unit = cls.entry_fee_unit ?? 'per_entry';
+  return !cls.is_free && cls.entry_fee_cents > 0 && isPricedOnce(unit) ? classPrice(cls.entry_fee_cents, unit) : null;
 }
 
 function priceLabel(cls: PreviewClass): string | null {
   if (cls.is_free) return 'Free';
   const cents = classCostCents(cls);
-  return cents > 0 ? formatMoney(cents) : null;
+  return [oncePrice(cls), cents > 0 ? formatMoney(cents) : null].filter(Boolean).join(' + ') || null;
 }
 
 function plural(n: number, one: string, many = `${one}es`): string {
@@ -231,6 +241,7 @@ export default function AddClassEntry({
   // ago should not be left wondering whether the show pulled it.
   const enteredCount = activeHorseId ? openClasses.length - offered.length : 0;
 
+  const marks = useMemo(() => marksIn(classes), [classes]);
   const needle = filter.trim().toLowerCase();
   const shown = useMemo(
     () =>
@@ -239,10 +250,11 @@ export default function AddClassEntry({
             (c) =>
               c.class_number.toLowerCase().startsWith(needle) ||
               c.class_name.toLowerCase().includes(needle) ||
+              marks(c).some((code) => code.toLowerCase().startsWith(needle)) ||
               ticked.includes(c.id),
           )
         : offered,
-    [offered, needle, ticked],
+    [offered, needle, ticked, marks],
   );
 
   // Grouped by day — an exhibitor is reading a schedule and picking a Saturday.
@@ -297,6 +309,8 @@ export default function AddClassEntry({
     .filter((pot) => !pot.joined && potIds.includes(pot.id))
     .reduce((sum, pot) => sum + pot.entry_fee_cents, 0);
   const classTotalCents = tickedClasses.reduce((sum, c) => sum + classCostCents(c), 0);
+  // Said, not added: whether it is charged again depends on what they entered before.
+  const oncePrices = [...new Set(tickedClasses.map(oncePrice))].filter((price) => price !== null);
 
   // Levels (migration 240): what the ticked classes ask that nothing on file
   // answers. A horse's question must be answered — by its owner on the horse's
@@ -489,7 +503,7 @@ export default function AddClassEntry({
                     // A team class (migration 192): entered by one rider, who
                     // names the rest of the team once it is in.
                     isTeamClass(c.team_size) ? `${teamSizeLabel(c.team_size)} — you name your team after entering` : null,
-                    c.sanctioning_codes.length > 0 ? c.sanctioning_codes.join(', ') : null,
+                    marks(c).join(', ') || null,
                     (c.side_pots ?? []).length > 0 ? 'side pot' : null,
                     ridingAlready ? 'another horse' : null,
                   ].filter(Boolean);
@@ -746,7 +760,12 @@ export default function AddClassEntry({
                 {/* Everything these entries add, per-class fees included. The pot
                     buy-in is named apart: it is a different thing being bought,
                     it covers more than these classes, and it settles separately. */}
-                {classTotalCents > 0 ? `${formatMoney(classTotalCents)} added to your bill` : 'No entry fee'}
+                {[
+                  classTotalCents > 0 ? `${formatMoney(classTotalCents)} added to your bill` : '',
+                  ...oncePrices.map((price) => `${price}, charged once`),
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || 'No entry fee'}
                 {potTotalCents > 0 ? ` · ${formatMoney(potTotalCents)} side pot buy-in` : ''}
               </span>
             )}

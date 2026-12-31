@@ -4,8 +4,7 @@ import { API_URL } from '@/lib/backend-fetch';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import { SHOWBILL_IMPORT, fetchMyFeatures, hasFeature } from '@/lib/show-companies';
 import type { ShowBillImport } from '@/lib/showbill-import';
-import ShowList from './ShowList';
-import ShowbillReads from './ShowbillReads';
+import ShowsByOrganization from './ShowsByOrganization';
 
 async function fetchShowsForUser(headers: Record<string, string>) {
   const res = await fetch(`${API_URL}/shows/`, { headers, cache: 'no-store' });
@@ -44,6 +43,14 @@ export default async function AdminShowsPage({
   const showbillReads = hasFeature(myFeatures, SHOWBILL_IMPORT) ? await fetchShowbillReads(headers) : [];
   // Named only when they are in it, so the address can't put words on the page.
   const joinedCompany = joined ? myFeatures.companies.find((c) => c.id === joined) : undefined;
+  // In the order the organization pages have them, the person's own last. A
+  // GaitDesk admin works for none, and sees every organization's shows.
+  const companies =
+    role === 'ADMIN'
+      ? []
+      : [...myFeatures.companies].sort(
+          (a, b) => Number(!!a.personal) - Number(!!b.personal) || a.name.localeCompare(b.name),
+        );
 
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
@@ -86,9 +93,7 @@ export default async function AdminShowsPage({
         </p>
       )}
 
-      <ShowbillReads initial={showbillReads} />
-
-      <ShowList initialShows={shows} role={role ?? ''} />
+      <ShowsByOrganization shows={shows} reads={showbillReads} companies={companies} role={role ?? ''} />
     </main>
   );
 }

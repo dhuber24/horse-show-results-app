@@ -11,6 +11,9 @@ Pinned here:
 * **The payload is always creatable.** A value the create would refuse -- a
   class twice on a day, a class off the show's dates, a deadline after the
   show starts, a late fee with no deadline -- is left off or moved.
+* **Every class is one association's, or open** (2026-12-30). Whose each is comes
+  settled (`test_showbill_classes.py`); what a class is called, priced and marked
+  as then is here.
 
 The SQL is not tested here, for the reason `tests/factories.py` gives.
 """
@@ -23,6 +26,7 @@ from pydantic import ValidationError
 
 from extraction.showbill import normalize_showbill
 from schemas import ShowBillImportApply, ShowBillImportStart
+from showbill_classes import ClassIs, settle
 from showbill_draft import (
     default_judge_choices,
     draft_from_read,
@@ -34,6 +38,7 @@ from showbill_import import apply_problems, fee_codes, fee_problems, prepare_dra
 from tests.test_showbill_import import a_class, assoc, raw_read
 
 APHA = assoc("APHA", "American Paint Horse Association", kind="breed")
+AQHA = assoc("AQHA", "American Quarter Horse Association", kind="breed")
 WSCA = assoc("WSCA", "Western Saddle Clubs Association")
 
 
@@ -71,11 +76,16 @@ def side_pot(name, **kw):
     return base
 
 
-def build(read, *, judges=(), venues=(), start="2027-08-21", end="2027-08-22", choices=None, venue=None):
+def build(
+    read, *, judges=(), venues=(), start="2027-08-21", end="2027-08-22", choices=None, venue=None,
+    breeds=None, clubs=None, chosen=None,
+):
     """Normalise a raw read, match it, and draft the show from it -- with every
-    judge kept as the registry match or a new judge, unless `choices` says."""
+    judge kept as the registry match or a new judge, unless `choices` says, under
+    APHA unless `breeds` says, with the bill's own clubs unless `clubs` does, and each
+    class whose the bill has it as, with no lists to go by, unless `chosen` says."""
     extracted = normalize_showbill(read)
-    associations = [APHA, WSCA]
+    associations = [APHA, AQHA, WSCA]
     resolved = prepare_draft(
         extracted, associations=associations, judges=list(judges), venues=list(venues)
     )
@@ -84,11 +94,17 @@ def build(read, *, judges=(), venues=(), start="2027-08-21", end="2027-08-22", c
             c or {"new": {"first_name": j["first_name"], "last_name": j["last_name"], "email": "j@example.com"}}
             for c, j in zip(default_judge_choices(resolved, len(extracted["judges"])), extracted["judges"])
         ]
+    breeds = [APHA] if breeds is None else breeds
+    if clubs is None:
+        on_bill = {club["association_id"] for club in resolved["clubs"]}
+        clubs = [a for a in associations if a.id in on_bill]
     draft = draft_from_read(
         extracted,
         resolved,
         name="Splash of Color",
-        breed_association_id=APHA.id,
+        breeds=breeds,
+        clubs=clubs,
+        lines=settle(extracted, associations, breeds, clubs, chosen=chosen or {}),
         start_date=date.fromisoformat(start),
         end_date=date.fromisoformat(end),
         judge_choices=choices,
@@ -135,7 +151,7 @@ def test_a_venue_is_created_as_settled_or_left_blank():
 
 
 def test_a_new_judge_needs_an_email_or_a_phone():
-    base = {"name": "S", "breed_association_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
+    base = {"name": "S", "start_date": "2027-08-21", "end_date": "2027-08-22"}
     with pytest.raises(ValidationError, match="email or a phone"):
         ShowBillImportStart.model_validate({**base, "judges": [{"new": {"first_name": "Bob", "last_name": "Lee"}}]})
     ok = ShowBillImportStart.model_validate(
@@ -145,21 +161,21 @@ def test_a_new_judge_needs_an_email_or_a_phone():
 
 
 def test_a_new_venue_needs_its_full_address():
-    base = {"name": "S", "breed_association_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
+    base = {"name": "S", "start_date": "2027-08-21", "end_date": "2027-08-22"}
     partial = {"name": "Arena", "address": "1 Rd", "city": "Hinckley", "state": "MN", "zip": "  "}
     with pytest.raises(ValidationError):
         ShowBillImportStart.model_validate({**base, "venue": {"new": partial}})
 
 
 def test_each_judge_choice_is_exactly_one_thing():
-    base = {"name": "S", "breed_association_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
+    base = {"name": "S", "start_date": "2027-08-21", "end_date": "2027-08-22"}
     for bad in ({}, {"judge_id": str(uuid4()), "leave_off": True}):
         with pytest.raises(ValidationError, match="Pick each judge"):
             ShowBillImportStart.model_validate({**base, "judges": [bad]})
 
 
 def _start(**kw):
-    base = {"name": "S", "breed_association_id": str(uuid4()), "start_date": "2027-08-21", "end_date": "2027-08-22"}
+    base = {"name": "S", "start_date": "2027-08-21", "end_date": "2027-08-22"}
     return ShowBillImportStart.model_validate({**base, **kw})
 
 
@@ -207,6 +223,10 @@ def test_per_judge_count_falls_back_to_the_whole_panel():
     assert per_judge_count(rate("x", 100, True, code="NSBA"), panel) == 2
     assert per_judge_count(rate("x", 100, True), panel) == 2
     assert per_judge_count(rate("x", 100, True, code="apha"), panel) == 1
+    # A price that names nobody is for the class's own association's judges, as the
+    # show bills it afterwards (`billing.judges_counted`).
+    assert per_judge_count(rate("x", 100, True), panel, "APHA") == 1
+    assert per_judge_count(rate("x", 100, True), panel, "AQHA") == 2
 
 
 def test_unpriced_classes_are_free():
@@ -370,6 +390,137 @@ def test_an_entry_deadline_is_kept_through_the_shows_last_day(printed, kept):
 
 # ── The notes ─────────────────────────────────────────────────────────────────
 
+# ── Its breed associations and clubs, as the confirm page settled them ────────
+
+
+def _named(*codes):
+    return [{"code": c, "name": None, "fee_amount_cents": None, "fee_unit": None, "fee_text": None} for c in codes]
+
+
+def test_the_bills_number_is_its_own_associations_whichever_order_they_are_picked_in():
+    read = raw_read(clubs=_named("AQHA"))
+    read["show"].update(show_number="P-114", region="Zone 5")
+    show = payload(build(read, breeds=[AQHA, APHA])[0]).show
+    assert [(b.association_id, b.show_number, b.region) for b in show.breed_associations] == [
+        (AQHA.id, None, None), (APHA.id, "P-114", "Zone 5"),
+    ]
+    # Under another one only, that is whose it has to be; an Open show has it itself.
+    show = payload(build(read, breeds=[AQHA])[0]).show
+    assert [(b.association_id, b.show_number) for b in show.breed_associations] == [(AQHA.id, "P-114")]
+    show = payload(build(read, breeds=[])[0]).show
+    assert (show.breed_associations, show.show_number, show.region) == ([], "P-114", "Zone 5")
+
+
+def test_a_club_picked_there_is_on_the_show_and_one_taken_off_marks_no_class():
+    read = raw_read(clubs=_named("WSCA"), classes=[a_class(name="Trail", club_codes=["WSCA"])])
+    nsba = assoc("NSBA", "National Snaffle Bit Association")
+    kept = payload(build(read, clubs=[nsba, WSCA])[0])
+    assert [(c.association_id, c.fee_amount_cents, c.fee_unit) for c in kept.clubs] == [
+        (nsba.id, 0, "per_entry"), (WSCA.id, 0, "per_entry"),
+    ]
+    assert kept.classes[0].club_association_ids == [WSCA.id]
+    dropped = payload(build(read, clubs=[nsba])[0])
+    assert dropped.classes[0].club_association_ids == []
+
+
+def test_a_club_the_bill_lists_twice_is_on_the_show_once():
+    draft, _x = build(raw_read(clubs=_named("WSCA", "WSCA")))
+    assert [c["association_id"] for c in draft.clubs] == [WSCA.id]
+
+
+# ── Whose each class is (2026-12-30) ──────────────────────────────────────────
+
+
+def _whose(draft):
+    codes = {APHA.id: "APHA", AQHA.id: "AQHA", WSCA.id: "WSCA", None: "open"}
+    return [(c.class_name, codes[c.association_id], c.class_code) for c in payload(draft).classes]
+
+
+def test_each_class_is_one_associations_with_its_code_there_or_open():
+    read = raw_read(classes=[a_class(name="Trail"), a_class(name="Reining"), a_class(name="Lead Line")])
+    chosen = {0: [ClassIs(APHA.id, "TR1")], 1: [ClassIs(AQHA.id, "140000")], 2: [ClassIs(None)]}
+    draft, _x = build(read, breeds=[APHA, AQHA], chosen=chosen)
+    assert _whose(draft) == [("Trail", "APHA", "TR1"), ("Reining", "AQHA", "140000"), ("Lead Line", "open", None)]
+
+
+def test_a_line_for_two_is_a_class_for_each_and_the_first_has_the_number():
+    """No two of a show's classes share a number."""
+    read = raw_read(
+        judges=[bill_judge("A", "One", ["APHA"]), bill_judge("B", "Two", ["APHA", "AQHA"])],
+        class_rates=[rate("open", 900, per_judge=True)],
+        classes=[
+            a_class(name="Trail", number="7", club_codes=["APHA", "AQHA"], rate_key="open", side_pots=["Pot"]),
+            a_class(name="Lead Line", number="8", side_pots=["Pot"]),
+            a_class(name="Yearlings", number="9", club_codes=["APHA", "AQHA"], futurity="Fut"),
+        ],
+    )
+    read["futurities"], read["side_pots"] = [futurity("Fut")], [side_pot("Pot")]
+    draft, _x = build(read, breeds=[APHA, AQHA])
+    assert [whose[:2] for whose in _whose(draft)] == [
+        ("Trail (APHA)", "APHA"), ("Trail (AQHA)", "AQHA"), ("Lead Line", "APHA"),
+        ("Yearlings (APHA)", "APHA"), ("Yearlings (AQHA)", "AQHA"),
+    ]
+    assert [c["class_number"] for c in draft.classes] == ["7", "", "8", "9", ""]
+    # Each at its own association's judges, and both in whatever the line is in.
+    assert [c["entry_fee_cents"] for c in draft.classes] == [1800, 900, 0, 0, 0]
+    assert draft.side_pots[0]["class_indexes"] == [0, 1, 2] and draft.futurities[0]["class_indexes"] == [3, 4]
+    assert apply_problems(payload(draft)) == []
+
+
+def test_two_associations_classes_of_one_name_that_day_are_told_apart():
+    """*80. Trail / 80W. WSCA*, and the open one: three classes, each with its own fee,
+    judges' cards and placings. The first keeps the name the bill prints."""
+    read = raw_read(
+        clubs=_named("WSCA"),
+        classes=[
+            a_class(name="Trail", number="80"), a_class(name="Trail", number="80W", club_codes=["WSCA"]),
+            a_class(name="Trail", number="84"), a_class(name="Trail", number="99", date="2027-08-22"),
+        ],
+    )
+    chosen = {1: [ClassIs(WSCA.id)], 2: [ClassIs(None)]}
+    draft, _x = build(read, chosen=chosen)
+    assert [whose[:2] for whose in _whose(draft)] == [
+        ("Trail", "APHA"), ("Trail (WSCA)", "WSCA"), ("Trail (Open)", "open"), ("Trail", "APHA"),
+    ]
+    assert [c["class_number"] for c in draft.classes] == ["80", "80W", "84", "99"]
+    # A club approves its own classes.
+    assert [c["club_association_ids"] for c in draft.classes] == [[], [WSCA.id], [], []]
+
+
+# ── What the bill says, and what it leaves to the organization ────────────────
+
+
+def test_what_the_bill_does_not_say_is_left_unsaid():
+    """A bill that says nothing about a Coggins is not saying "no": the show takes its
+    organization's own answer there (`apply_import`), and the bill's everywhere else."""
+    said = build(_show(requires_vaccination=False, health_certificate_valid_days=14))[0].show
+    assert (said["shavings_ban_outside"], said["requires_coggins"], said["requires_vaccination"]) == (True, True, False)
+    assert (said["requires_health_certificate"], said["vaccination_notes"]) == (None, None)
+    assert said["health_certificate_valid_days"] == 14
+    silent = payload(build(_show(shavings_ban_outside=None, requires_coggins=None))[0]).show
+    assert {silent.shavings_ban_outside, silent.requires_coggins, silent.requires_vaccination} == {None}
+
+
+def test_the_page_sends_whose_a_class_is_only_where_the_office_changed_it():
+    apha = str(uuid4())
+    start = _start(classes={"3": [{"association_id": apha, "code": "TR1"}], "4": [{}]})
+    assert [(str(c.association_id), c.code) for c in start.classes[3]] == [(apha, "TR1")]
+    assert (start.classes[4][0].association_id, start.classes[4][0].code) == (None, None)
+    assert _start().classes == {}
+
+
+def test_a_page_from_before_sends_one_association_and_codes_for_it():
+    apha = str(uuid4())
+    start = _start(breed_association_id=apha, class_codes=["TR1", None])
+    assert ([str(i) for i in start.breed_association_ids], start.club_ids) == ([apha], None)
+    assert {str(i): codes for i, codes in start.class_codes.items()} == {apha: ["TR1", None]}
+    opened = _start(breed_association_id=None, class_codes=["TR1", None])
+    assert (opened.breed_association_ids, opened.class_codes) == ([], {})
+    # What this one sends is taken as it is.
+    both = _start(breed_association_ids=[apha, str(uuid4())], class_codes={apha: ["TR1"]}, club_ids=[])
+    assert (len(both.breed_association_ids), len(both.class_codes), both.club_ids) == (2, 1, [])
+
+
 def test_the_office_notes_are_only_what_the_bill_tells_the_office():
     """Officials, contacts, how the office runs -- never a list of things to
     check."""
@@ -394,7 +545,7 @@ def test_an_older_read_keeps_its_officials_as_notes_and_drops_its_doubts():
     extracted["not_imported"] = [{"topic": "side_pot", "text": "Novice jackpot"}, "Refunds by request only"]
     resolved = prepare_draft(extracted, associations=[], judges=[], venues=[])
     draft = draft_from_read(
-        extracted, resolved, name="S", breed_association_id=None, start_date=date(2027, 8, 21), end_date=date(2027, 8, 22),
+        extracted, resolved, name="S", breeds=[], clubs=[], lines=[], start_date=date(2027, 8, 21), end_date=date(2027, 8, 22),
         judge_choices=[{"leave_off": True}], venue_choice=None,
     )
     text = office_notes_text(extracted)

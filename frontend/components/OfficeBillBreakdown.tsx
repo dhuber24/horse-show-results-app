@@ -2,8 +2,17 @@
 
 import { useState, type ReactNode } from 'react';
 import { formatMoney } from '@/lib/financials';
-import { unitLabel } from '@/lib/fee-units';
-import type { Bill, BillAdjustmentLine, BillClassLine, BillFuturityLine } from '@/lib/my-shows';
+import { judgesLabel, unitLabel } from '@/lib/fee-units';
+import {
+  classPriceArithmetic,
+  classPriceName,
+  type Bill,
+  type BillAdjustmentLine,
+  type BillChargeLine,
+  type BillClassCharge,
+  type BillClassLine,
+  type BillFuturityLine,
+} from '@/lib/my-shows';
 import DotLeader from './DotLeader';
 
 /**
@@ -100,14 +109,24 @@ function futurityClassItems(line: BillFuturityLine, classLines: BillClassLine[])
   ];
 }
 
+/** Whether a class's charge is on this line of its fee, by the judges it counted. */
+function onLine(charge: BillClassCharge, line: BillChargeLine): boolean {
+  if (charge.judge_count === undefined) return true;
+  return (
+    charge.judge_count === line.judge_count &&
+    (charge.judge_association_code ?? null) === (line.judge_association_code ?? null)
+  );
+}
+
 export function officeBillRows(bill: Bill): OfficeBillRow[] {
   const classLines = [...bill.class_lines].sort(byDayThenNumber);
   // The classes priced one by one, at the class itself. Not those an All Day
-  // fee covered, nor a futurity's: their `fee_cents` is 0 and their money is
-  // on that line instead, where they are itemised. A futurity class that does
-  // somehow carry a fee of its own stays, so the list still foots.
+  // fee covered or a price charged once covers, nor a futurity's: their
+  // `fee_cents` is 0 and their money is on that line instead, where they are
+  // itemised. A futurity class that does somehow carry a fee of its own stays,
+  // so the list still foots.
   const charged = classLines.filter(
-    (line) => line.all_day_fee_id == null && !(line.is_futurity && line.fee_cents === 0),
+    (line) => line.all_day_fee_id == null && !line.priced_once && !(line.is_futurity && line.fee_cents === 0),
   );
 
   const rows: OfficeBillRow[] = [
@@ -139,6 +158,16 @@ export function officeBillRows(bill: Bill): OfficeBillRow[] {
       itemsNote: `The classes it covered, at their own prices — ${formatMoney(
         line.class_fee_cents,
       )} together, charged ${formatMoney(line.line_total_cents)} instead.`,
+    })),
+    // A class price paid once for all the classes at it (migration 259).
+    ...(bill.class_price_lines ?? []).map((line, i) => ({
+      key: `class-price-${i}`,
+      label: `${classPriceName(line)} — ${classPriceArithmetic(line)}`,
+      cents: line.line_total_cents,
+      items: classLines
+        .filter((c) => line.entry_ids.includes(c.entry_id))
+        .map((c) => classItem(c, 0, 'Included')),
+      itemsNote: 'The classes this price is for. It is charged once, not for each of them.',
     })),
     // The per-class clubs only: their money is spread across the class lines
     // and has no line of its own. A club charging per horse or per exhibitor
@@ -173,16 +202,22 @@ export function officeBillRows(bill: Bill): OfficeBillRow[] {
     // nobody booked, so the office needs to be able to answer "why is this
     // $30?" without opening the fee editor. One levied per class entry opens
     // to the classes it was counted on (`class_lines[].charges`).
-    ...(bill.charge_lines ?? []).map((line, i) => ({
+    // A per-judge fee has a line for each breed association's judges at a show
+    // under several, so each says whose it is and opens to its own classes.
+    ...(bill.charge_lines ?? []).map((line, i, lines) => ({
       key: `charge-${i}`,
       label: `${line.label} — ${formatMoney(line.amount_cents)} ${unitLabel(line.unit)}${
         line.quantity > 1 ? ` × ${line.quantity}` : ''
-      }`,
+      }${
+        lines.filter((other) => other.show_fee_id === line.show_fee_id).length > 1
+          ? ` (${judgesLabel(line.judge_count, line.judge_association_code ?? null)})`
+          : ''
+      }${line.whose ? ` in ${line.whose} classes` : ''}`,
       cents: line.line_total_cents,
       items: line.per_class
         ? classLines.flatMap((c) =>
             (c.charges ?? [])
-              .filter((charge) => charge.show_fee_id === line.show_fee_id)
+              .filter((charge) => charge.show_fee_id === line.show_fee_id && onLine(charge, line))
               .map((charge) => classItem(c, charge.cents)),
           )
         : undefined,

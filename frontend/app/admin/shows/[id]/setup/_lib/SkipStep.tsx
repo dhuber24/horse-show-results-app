@@ -17,7 +17,7 @@ async function setSkipped(showId: string, keys: string[], skipped: boolean): Pro
 }
 
 /**
- * *Skip — no club sanctioning →*. Records the answer and then goes where Next
+ * *Skip — no show fees →*. Records the answer and then goes where Next
  * goes. Recording it is the whole difference from the old skip, which was a
  * link: the wizard folds the step away afterwards, and a step with a dashboard
  * tile greys that tile out, instead of both asking again every time somebody
@@ -34,7 +34,8 @@ export function SkipStepOffer({
   keys: string[];
   nextHref: string;
   label: string;
-  note: string;
+  /** What skipping costs. */
+  note?: string;
 }) {
   const [error, setError] = useState<string | null>(null);
   return (
@@ -59,9 +60,11 @@ export function SkipStepOffer({
         >
           {label} →
         </AutosaveNavLink>
-        <span className="text-sm" style={{ color: 'var(--muted)' }}>
-          {note} Skipping folds this step away in the list.
-        </span>
+        {note && (
+          <span className="text-sm" style={{ color: 'var(--muted)' }}>
+            {note} Skipping folds this step away in the list.
+          </span>
+        )}
       </div>
       {error && <p className="text-sm" style={{ color: 'var(--error)' }}>{error}</p>}
     </div>

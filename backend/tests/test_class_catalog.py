@@ -1,24 +1,20 @@
 """A body's class list, offered to a show (2026-12-23).
 
-Three things the owner decided, each tested here:
+Two things the owner decided, each tested here:
 
 * a class picked from a list is called on the schedule what the list calls it,
   with its division in front only where the list's name alone is ambiguous;
-* a show read off its bill keeps the bill's classes and names, and is offered a
-  code for each from the breed association's list -- only where exactly one
-  class on the list says the same thing;
-* the office settles those codes on the confirm page, and a code it sends must
-  be on the list, or be the one the bill printed.
+* a class off a bill, or typed, is a class on an association's list only where
+  exactly one there says the same thing.
+
+Whose each class on a bill is, and its code, is `test_showbill_classes.py`'s.
 """
 from types import SimpleNamespace
 from uuid import uuid4
 
-import pytest
-from fastapi import HTTPException
-
-from class_catalog_match import ListIndex, match, match_codes, words
-from showbill_import import settled_class_codes
-from standard_classes import gives_codes, show_class_names
+from class_catalog_match import ListIndex, match, words
+from standard_classes import gives_codes, names_on_schedule, show_class_names
+from tests.factories import make_association, show_under
 
 
 def row(code, name, division):
@@ -57,11 +53,33 @@ def test_a_name_printed_under_two_divisions_takes_its_division_in_front():
 
 
 def test_only_the_breed_association_the_show_runs_under_gives_codes():
-    apha, nrha = uuid4(), uuid4()
-    show = SimpleNamespace(breed_association_id=apha)
-    assert gives_codes(show, apha)
-    assert not gives_codes(show, nrha)
-    assert not gives_codes(SimpleNamespace(breed_association_id=None), apha)
+    apha, aqha, nrha = make_association("APHA"), make_association("AQHA"), make_association("NRHA", "club")
+    both = show_under(apha, aqha, clubs=[nrha])
+    assert gives_codes(both, apha.id) and gives_codes(both, aqha.id)
+    assert not gives_codes(both, nrha.id)
+    assert not gives_codes(show_under(aqha), apha.id)
+    assert not gives_codes(show_under(), apha.id)
+
+
+def test_a_name_on_both_lists_says_whose_it_is_at_a_show_under_both():
+    apha, aqha = make_association("APHA"), make_association("AQHA")
+    lists = [
+        (apha, [row("BM1", "Broodmares", "Open"), row("TR1", "Trail", "Open")]),
+        (aqha, [row("170000", "BROODMARES", "Open"), row("160000", "TRAIL", "Amateur"), row("460000", "TRAIL", "Youth")]),
+    ]
+
+    def names(show, scheduled=(), lists=lists):
+        named = names_on_schedule(show, lists, scheduled)
+        return [[named[r.id] for r in rows] for _body, rows in lists]
+
+    quarter = ["Amateur TRAIL", "Youth TRAIL"]
+    both = show_under(apha, aqha)
+    assert names(both) == [["Broodmares (APHA)", "Trail"], ["BROODMARES (AQHA)", *quarter]]
+    # One on the schedule already keeps its name.
+    ran = [SimpleNamespace(name="Broodmares", association_id=apha.id)]
+    assert names(both, ran) == [["Broodmares", "Trail"], ["BROODMARES (AQHA)", *quarter]]
+    # Under AQHA alone there is only AQHA's list to take them from.
+    assert names(show_under(aqha), lists=lists[1:]) == [["BROODMARES", *quarter]]
 
 
 # ── Matching a bill's class to the list ──────────────────────────────────────
@@ -103,6 +121,59 @@ def test_all_ages_and_at_halter_say_nothing_a_bill_must_repeat():
     assert match("Showmanship", None, listed) is None
 
 
+def test_classes_that_say_the_same_words_are_told_apart_by_their_order():
+    # Each pair is AQHA's, in one division.
+    listed = [
+        row("109000", "GET OF SIRE", "Open"),
+        row("109100", "SIRE AND GET", "Open"),
+        row("205506", "TWO-YEAR-OLD MARES - Level 3", "Amateur"),
+        row("205603", "THREE-YEAR-OLD MARES - Level 2", "Amateur"),
+    ]
+    assert match("Get of Sire", "Open", listed).code == "109000"
+    assert match("Sire & Get", "Open", listed).code == "109100"
+    assert match("2-Year-Old Mares, Level 3", "Amateur", listed).code == "205506"
+    # As a schedule has it, with its division in front.
+    assert match("Amateur Three-Year-Old Mares - Level 2", "Amateur", listed).code == "205603"
+    # In neither's order, it could be either.
+    assert match("Level 2 Three-Year-Old Mares", "Amateur", listed) is None
+
+
+def test_a_class_that_names_no_division_is_the_open_one():
+    # A bill's *Two Year Old Mares* is between its Amateur ones and its Youth ones.
+    listed = [
+        row("105500", "TWO-YEAR-OLD MARES", "Open"),
+        row("205500", "TWO-YEAR-OLD MARES", "Amateur"),
+        row("405500", "TWO-YEAR-OLD MARES", "Youth"),
+        row("212000", "SHOWMANSHIP AT HALTER", "Amateur"),
+        row("412000", "SHOWMANSHIP AT HALTER", "Youth"),
+    ]
+    # The reader has the horse's age as its division, where the bill gives no rider's.
+    assert match("Two Year Old Mares", "Two Year Old", listed).code == "105500"
+    assert match("Amateur Two Year Old Mares", None, listed).code == "205500"
+    # Nobody runs an open Showmanship, so that one is not known.
+    assert match("Showmanship", None, listed) is None
+
+
+def test_a_bill_leaves_out_what_goes_without_saying():
+    listed = [
+        row("240000", "WESTERN HORSEMANSHIP", "Amateur"),
+        row("252000", "HUNT SEAT EQUITATION", "Amateur"),
+        row("253000", "EQUITATION OVER FENCES", "Amateur"),
+        row("277000", "PERFORMANCE HALTER GELDINGS", "Amateur"),
+        row("AMH7", "A Halter, Geldings All Ages", "Amateur"),
+        row("WT15", "Y Walk-Trot Hunter Under Saddle 11-18", "Youth Walk-Trot"),
+        row("26000", "AM - Ranch Horsemanship", "Amateur"),
+    ]
+    assert match("Amateur Horsemanship", None, listed).code == "240000"
+    assert match("Amateur Equitation", None, listed).code == "252000"
+    assert match("Amateur Hunt Seat Equitation Over Fences", None, listed).code == "253000"
+    assert match("Amateur Performance Geldings", None, listed).code == "277000"
+    assert match("Amateur Geldings", None, listed).code == "AMH7"
+    assert match("Youth WT Hunter Under Saddle Ages 11-18", "Youth Walk-Trot 11-18", listed).code == "WT15"
+    # Said to be something else, it is not that one.
+    assert match("Amateur Bareback Horsemanship", None, listed) is None
+
+
 def test_an_ambiguous_class_is_left_for_the_office():
     # Amateur and Youth both run a WESTERN PLEASURE: the bill must say which.
     assert match("Western Pleasure", None, AQHA) is None
@@ -110,57 +181,6 @@ def test_an_ambiguous_class_is_left_for_the_office():
     assert match("Halter Mares", None, APHA) is None
 
 
-def test_a_code_the_bill_printed_stands_and_is_matched_by_code():
-    found = match_codes(
-        [
-            {"name": "Whatever the bill calls it", "association_class_code": "wp3"},
-            {"name": "Amateur Western Pleasure", "association_class_code": None},
-            {"name": "Something else", "association_class_code": "NOPE"},
-        ],
-        APHA,
-    )
-    assert [f.code if f else None for f in found] == ["WP3", "AWP1", None]
-
-
-def test_a_list_without_codes_offers_nothing_to_match():
-    uncoded = [row(None, "Western Pleasure", "Open")]
-    assert match_codes([{"name": "Western Pleasure"}], uncoded) == [None]
-    assert ListIndex(uncoded).match("Western Pleasure", None).code is None
-
-
-# ── Settling the codes on the confirm page ───────────────────────────────────
-
-BREED = uuid4()
-EXTRACTED = {
-    "classes": [
-        {"name": "Amateur Western Pleasure", "association_class_code": None},
-        {"name": "Sr Western Pleasure", "association_class_code": "WP3"},
-        {"name": "Ranch Riding", "association_class_code": None},
-    ]
-}
-RESOLVED = {
-    "class_codes": {
-        str(BREED): [{"code": "AWP1"}, {"code": "WP3"}, None],
-    }
-}
-
-
-def test_left_alone_the_bills_codes_and_the_matches_stand():
-    assert settled_class_codes(EXTRACTED, RESOLVED, BREED, None, set()) == ["AWP1", "WP3", None]
-
-
-def test_an_open_show_keeps_no_code():
-    assert settled_class_codes(EXTRACTED, RESOLVED, None, None, set()) is None
-
-
-def test_the_offices_choice_wins_including_no_code():
-    chosen = [None, "WP3", "RR1"]
-    assert settled_class_codes(EXTRACTED, RESOLVED, BREED, chosen, {"RR1"}) == [None, "WP3", "RR1"]
-
-
-def test_a_code_the_office_sends_must_be_on_the_list_or_the_bills():
-    with pytest.raises(HTTPException) as err:
-        settled_class_codes(EXTRACTED, RESOLVED, BREED, [None, None, "MADE-UP"], {"RR1"})
-    assert err.value.status_code == 400
-    # The bill's own code is allowed even where the list lacks it.
-    assert settled_class_codes(EXTRACTED, RESOLVED, BREED, [None, "WP3", None], set())[1] == "WP3"
+def test_a_list_without_codes_still_says_a_class_is_on_it():
+    uncoded = ListIndex([row(None, "Western Pleasure", "Open")])
+    assert uncoded.match("Western Pleasure", None).code is None and uncoded.by_code == {}

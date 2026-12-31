@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import ToggleSwitch from '@/components/ToggleSwitch';
 
-interface Show {
+export interface Show {
   id: string;
   name: string;
   venue: string | null;
@@ -13,6 +13,9 @@ interface Show {
   status: string;
   /** Testing-only (migration 221): on a GaitDesk admin's list only. */
   is_testing?: boolean;
+  /** The organization that runs it, or null for none: on the office's list only. */
+  company_id?: string | null;
+  company_name?: string | null;
 }
 
 const STATUS_TABS = ['ALL', 'DRAFT', 'PUBLISHED', 'ACTIVE', 'COMPLETED'] as const;
@@ -28,7 +31,19 @@ const statusStyle = (status: string) => {
   }
 };
 
-export default function ShowList({ initialShows, role }: { initialShows: Show[]; role: string }) {
+export default function ShowList({
+  initialShows,
+  role,
+  company = null,
+  nameOrganizations = false,
+}: {
+  initialShows: Show[];
+  role: string;
+  /** Lists only this organization's shows; null lists every one. */
+  company?: { id: string; name: string } | null;
+  /** Says whose each show is, on a list of several organizations'. */
+  nameOrganizations?: boolean;
+}) {
   const [shows, setShows] = useState<Show[]>(initialShows);
   const [statusTab, setStatusTab] = useState<StatusTab>('ALL');
   const [search, setSearch] = useState('');
@@ -40,15 +55,20 @@ export default function ShowList({ initialShows, role }: { initialShows: Show[];
   const [testingError, setTestingError] = useState<{ id: string; message: string } | null>(null);
   const isAdmin = role === 'ADMIN';
 
+  const listed = useMemo(
+    () => (company ? shows.filter((s) => s.company_id === company.id) : shows),
+    [shows, company],
+  );
+
   const counts = useMemo(() => {
-    const c: Record<string, number> = { ALL: shows.length };
-    for (const s of shows) c[s.status] = (c[s.status] ?? 0) + 1;
+    const c: Record<string, number> = { ALL: listed.length };
+    for (const s of listed) c[s.status] = (c[s.status] ?? 0) + 1;
     return c;
-  }, [shows]);
+  }, [listed]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return shows.filter((s) => {
+    return listed.filter((s) => {
       if (statusTab !== 'ALL' && s.status !== statusTab) return false;
       if (q) {
         const haystack = [s.name, s.venue].filter(Boolean).join(' ').toLowerCase();
@@ -56,7 +76,7 @@ export default function ShowList({ initialShows, role }: { initialShows: Show[];
       }
       return true;
     });
-  }, [shows, statusTab, search]);
+  }, [listed, statusTab, search]);
 
   const handleDelete = async (show: Show) => {
     setDeleting(true);
@@ -106,7 +126,11 @@ export default function ShowList({ initialShows, role }: { initialShows: Show[];
     }
   };
 
-  const emptyLabel = role === 'SHOW_SECRETARY' ? 'No shows assigned to you yet.' : 'No shows yet.';
+  const emptyLabel = company
+    ? `${company.name} has no shows yet.`
+    : role === 'SHOW_SECRETARY'
+      ? 'No shows assigned to you yet.'
+      : 'No shows yet.';
 
   return (
     <section className="space-y-4">
@@ -145,7 +169,7 @@ export default function ShowList({ initialShows, role }: { initialShows: Show[];
       />
 
       {/* List */}
-      {shows.length === 0 ? (
+      {listed.length === 0 ? (
         <p style={{ color: 'var(--muted)' }}>{emptyLabel}</p>
       ) : filtered.length === 0 ? (
         <p className="text-sm" style={{ color: 'var(--muted)' }}>No shows match your filters.</p>
@@ -175,6 +199,7 @@ export default function ShowList({ initialShows, role }: { initialShows: Show[];
                 </div>
                 <div className="text-sm mt-0.5" style={{ color: 'var(--muted)' }}>
                   {show.venue ? `${show.venue} · ` : ''}{show.start_date} – {show.end_date}
+                  {nameOrganizations && ` · ${show.company_name ?? 'No organization'}`}
                 </div>
                 {deleteError?.id === show.id && (
                   <p className="text-xs text-red-600 mt-1">{deleteError.message}</p>

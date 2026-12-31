@@ -22,17 +22,26 @@ first time.
 """
 from sqlalchemy import inspect
 
-from models import Show
+from models import Show, ShowBreedAssociation
 
 
 # ── The eager relationships ───────────────────────────────────────────────────
 
 
-def test_the_breed_association_is_eagerly_loaded():
-    """The desk reads `show.breed_association` after `_load_financials` has
-    refreshed the row. `selectin` rides along on that refresh; `select` does
-    not."""
-    assert inspect(Show).relationships["breed_association"].lazy == "selectin"
+def test_the_breed_associations_are_eagerly_loaded():
+    """The desk reads them (`breed_associations.show_breeds`) after
+    `_load_financials` has refreshed the row. `selectin` rides along on that
+    refresh; `select` does not. So does the association behind each row."""
+    for name in ("breed_association", "breed_associations"):
+        assert inspect(Show).relationships[name].lazy == "selectin", name
+    assert inspect(ShowBreedAssociation).relationships["association"].lazy == "selectin"
+
+
+def test_a_club_or_an_association_taken_off_a_show_is_deleted_with_its_row():
+    """`set_clubs` and `set_breeds` hand the show a new list. Without
+    delete-orphan the row left out is kept with no show, which its key refuses."""
+    for name in ("breed_associations", "sanctioning"):
+        assert inspect(Show).relationships[name].cascade.delete_orphan, name
 
 
 def test_the_show_payload_relationships_are_eagerly_loaded():
@@ -40,5 +49,5 @@ def test_the_show_payload_relationships_are_eagerly_loaded():
     the show list, so a lazy one here is N+1 IO at best and a MissingGreenlet
     inside an async request at worst."""
     relationships = inspect(Show).relationships
-    for name in ("breed_association", "sanctioning"):
+    for name in ("breed_association", "breed_associations", "sanctioning"):
         assert relationships[name].lazy == "selectin", name

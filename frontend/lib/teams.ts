@@ -31,7 +31,7 @@ export interface TeamSeat {
 /** The backend's `NAME_JOINER`, so a team reads the same on every screen. */
 export const NAME_JOINER = ' / ';
 
-/** The sizes the Class Builder offers. A class may store up to 12
+/** The sizes a show's Classes tab offers. A class may store up to 12
  *  (`ck_classes_team_size`); these are the ones shows actually run. */
 export const TEAM_SIZE_CHOICES = [2, 3, 4, 5, 6, 8] as const;
 
@@ -67,7 +67,7 @@ export function teamShortLabel(short: number): string {
   return `${short} rider${short === 1 ? '' : 's'} still to name`;
 }
 
-/** "Team of 2" — the Class Builder's and the pickers' word for a team class. */
+/** "Team of 2" — the schedule's and the pickers' word for a team class. */
 export function teamSizeLabel(size: number): string {
   return `Team of ${size}`;
 }

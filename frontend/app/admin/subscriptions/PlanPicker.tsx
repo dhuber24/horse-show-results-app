@@ -1,7 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { PlanMoveConfirm, PlanMoveHeld } from '@/components/PlanMoveShows';
 import { errorMessage } from '@/lib/api-error';
+import { deleting, readPlanMove, type PlanMove } from '@/lib/plan-move';
 import { PRO_PLUS, type ColumnPlanKey, type PlanKey, type ShowCompany } from '@/lib/show-companies';
 import { planChoiceIsNoChange, planChoiceTitle, planOnToday } from '@/lib/subscriptions';
 
@@ -17,9 +19,10 @@ const CHOICES: { key: PlanKey; label: string }[] = [
  * admin does it, from a row's buttons and the plan cards under it alike, so
  * both behave the same.
  *
- * **Immediate both ways**: moving a company to Basic keeps all its work, which
- * comes back with Pro, so a confirmation would only slow a fix. Moving it to Pro answers its upgrade requests, server-side.
- * `pending` is the plan just pressed, so the choice shows on the press and
+ * **Immediate, unless it is down from Pro and there are shows made on it** (the owner,
+ * 2026-12-30): the move waits for one that is published or in progress, and deletes the
+ * drafts, so `dialog` names them first. Moving it to Pro answers its upgrade requests,
+ * server-side. `pending` is the plan just pressed, so the choice shows on the press and
  * settles on the company the endpoint returns.
  */
 export function usePlanChange(
@@ -28,6 +31,9 @@ export function usePlanChange(
   onError: (message: string | null) => void,
 ) {
   const [pending, setPending] = useState<ColumnPlanKey | null>(null);
+  const [asking, setAsking] = useState<{ plan: ColumnPlanKey; move: PlanMove } | null>(null);
+  const url = `/api/show-companies/${company.id}`;
+  const labelOf = (plan: ColumnPlanKey) => `GaitDesk ${CHOICES.find((c) => c.key === plan)?.label ?? plan}`;
 
   async function choose(plan: ColumnPlanKey) {
     // While Pro+ renews, the plan the company already holds is still a choice:
@@ -35,21 +41,55 @@ export function usePlanChange(
     if ((plan === company.plan && !company.renews_pro_plus) || pending) return;
     setPending(plan);
     onError(null);
-    const res = await fetch(`/api/show-companies/${company.id}`, {
+    if (plan !== 'pro') {
+      const move = await readPlanMove(url, plan);
+      if (!move || move.held_by.length > 0 || move.deletes.length > 0) {
+        setPending(null);
+        if (move) setAsking({ plan, move });
+        else onError(`${company.name}'s shows could not be checked, so its plan was not changed. Try again in a moment.`);
+        return;
+      }
+    }
+    await save(plan, null);
+  }
+
+  async function save(plan: ColumnPlanKey, move: PlanMove | null) {
+    setPending(plan);
+    const res = await fetch(url, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ plan }),
+      body: JSON.stringify({ plan, ...deleting(move) }),
     }).catch(() => null);
     const body = res ? await res.json().catch(() => null) : null;
     if (res?.ok) onChange(body as ShowCompany);
-    else {
-      const label = CHOICES.find((c) => c.key === plan)?.label ?? plan;
-      onError(errorMessage(body, `${company.name} could not be moved to GaitDesk ${label}.`));
-    }
+    else onError(errorMessage(body, `${company.name} could not be moved to ${labelOf(plan)}.`));
     setPending(null);
+    setAsking(null);
   }
 
-  return { pending, choose };
+  let dialog: ReactNode = null;
+  if (asking && asking.move.held_by.length > 0)
+    dialog = (
+      <PlanMoveHeld
+        organization={company.name}
+        planLabel={labelOf(asking.plan)}
+        heldBy={asking.move.held_by}
+        onClose={() => setAsking(null)}
+      />
+    );
+  else if (asking)
+    dialog = (
+      <PlanMoveConfirm
+        organization={company.name}
+        planLabel={labelOf(asking.plan)}
+        move={asking.move}
+        busy={pending !== null}
+        onConfirm={() => void save(asking.plan, asking.move)}
+        onCancel={() => setAsking(null)}
+      />
+    );
+
+  return { pending, choose, dialog };
 }
 
 /**
@@ -74,45 +114,48 @@ export default function PlanPicker({
   onError: (message: string | null) => void;
   onProPlus: () => void;
 }) {
-  const { pending, choose } = usePlanChange(company, onChange, onError);
+  const { pending, choose, dialog } = usePlanChange(company, onChange, onError);
   const current = pending ?? planOnToday(company);
   const lapsed = Boolean(company.pro_plus_lapsed_since);
 
   return (
-    <div
-      role="radiogroup"
-      aria-label={`GaitDesk plan for ${company.name}`}
-      className="inline-flex rounded-lg border p-0.5"
-      style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-subtle)' }}
-    >
-      {CHOICES.map((choice) => {
-        const on = current === choice.key;
-        const isProPlus = choice.key === PRO_PLUS;
-        const accented = choice.key === 'pro' || isProPlus;
-        return (
-          <button
-            key={choice.key}
-            type="button"
-            role="radio"
-            aria-checked={on}
-            onClick={() => (isProPlus ? onProPlus() : choose(choice.key as ColumnPlanKey))}
-            disabled={pending !== null || planChoiceIsNoChange(company, choice.key)}
-            title={pending !== null ? 'Saving…' : planChoiceTitle(company, choice.key, choice.label)}
-            className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${
-              pending !== null ? 'disabled:cursor-wait' : 'disabled:cursor-default'
-            }`}
-            style={
-              on && isProPlus && lapsed
-                ? { backgroundColor: 'var(--warning-bg)', color: 'var(--warning-strong)' }
-                : on
-                  ? { backgroundColor: accented ? 'var(--accent)' : 'var(--surface)', color: accented ? 'var(--accent-foreground)' : 'var(--foreground)' }
-                  : { color: 'var(--muted)' }
-            }
-          >
-            {choice.label}
-          </button>
-        );
-      })}
-    </div>
+    <>
+      {dialog}
+      <div
+        role="radiogroup"
+        aria-label={`GaitDesk plan for ${company.name}`}
+        className="inline-flex rounded-lg border p-0.5"
+        style={{ borderColor: 'var(--border-strong)', backgroundColor: 'var(--bg-subtle)' }}
+      >
+        {CHOICES.map((choice) => {
+          const on = current === choice.key;
+          const isProPlus = choice.key === PRO_PLUS;
+          const accented = choice.key === 'pro' || isProPlus;
+          return (
+            <button
+              key={choice.key}
+              type="button"
+              role="radio"
+              aria-checked={on}
+              onClick={() => (isProPlus ? onProPlus() : choose(choice.key as ColumnPlanKey))}
+              disabled={pending !== null || planChoiceIsNoChange(company, choice.key)}
+              title={pending !== null ? 'Saving…' : planChoiceTitle(company, choice.key, choice.label)}
+              className={`px-3 py-1 rounded-md text-sm font-medium transition-colors ${
+                pending !== null ? 'disabled:cursor-wait' : 'disabled:cursor-default'
+              }`}
+              style={
+                on && isProPlus && lapsed
+                  ? { backgroundColor: 'var(--warning-bg)', color: 'var(--warning-strong)' }
+                  : on
+                    ? { backgroundColor: accented ? 'var(--accent)' : 'var(--surface)', color: accented ? 'var(--accent-foreground)' : 'var(--foreground)' }
+                    : { color: 'var(--muted)' }
+              }
+            >
+              {choice.label}
+            </button>
+          );
+        })}
+      </div>
+    </>
   );
 }

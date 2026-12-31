@@ -52,6 +52,18 @@ it('says which division and event a class brought, and counts them past three', 
   expect(alsoDone(before, before)).toBeNull();
 });
 
+it('says whose a division is when a class brings one the lists had from another association', () => {
+  const amateur = (association_code: string) => ({ id: association_code, name: 'Amateur', association_code });
+  const lists = (...divisions: object[]) => ({ ...page([], ['Trail']), divisions }) as unknown as Page;
+  expect(alsoDone(lists(amateur('APHA')), lists(amateur('APHA'), amateur('AQHA')))).toBe(
+    'Also added Amateur (AQHA) to your divisions.',
+  );
+  const own = { id: 'own', name: 'Amateur', association_code: null };
+  expect(alsoDone(lists(amateur('APHA')), lists(amateur('APHA'), own))).toBe(
+    'Also added Amateur (your own) to your divisions.',
+  );
+});
+
 it('narrows to your own divisions and events, the ones not added, or one by name, and searches name and code', () => {
   const rows = [
     offered('TRL1', 'Open', 'Trail'),
@@ -70,10 +82,17 @@ it('narrows to your own divisions and events, the ones not added, or one by name
   expect(codes(ALL, ALL, 'y1')).toEqual(['Y1R']);
 });
 
-it('takes a class off the association’s list once its code or its name is held', () => {
+it('narrows to one of two divisions of the same name by its id', () => {
+  const rows = ['APHA', 'AQHA'].map((whose) => ({ ...offered(whose, 'Amateur', 'Trail'), division_id: `am-${whose}` }));
+  expect(filterClasses(rows, { division: 'am-AQHA', event: ALL, query: '' }).map((r) => r.code)).toEqual(['AQHA']);
+});
+
+it('takes a class off the association’s list once it is held, by its code or its name', () => {
   const rows = [offered('TRL1', 'Open', 'Trail'), offered('WP1', 'Open', 'Western Pleasure')];
   const code = held('Trail, renamed', { association_code: 'APHA', class_code: 'TRL1' });
-  expect(stillOffered(rows, [code, held('open  western pleasure')], 'APHA')).toEqual([]);
-  // Another association's code of the same letters is another class.
-  expect(stillOffered(rows, [{ ...code, association_code: 'AQHA' }], 'APHA')).toHaveLength(2);
+  const name = held('open  western pleasure', { association_code: 'APHA' });
+  expect(stillOffered(rows, [code, name], 'APHA')).toEqual([]);
+  // Another association's of the same code, and one of your own of the same name, are other classes.
+  const others = [{ ...code, association_code: 'AQHA' }, held('Open Western Pleasure')];
+  expect(stillOffered(rows, others, 'APHA')).toHaveLength(2);
 });

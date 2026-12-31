@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthHeaders, API_URL, safeFetchBackend } from '@/lib/backend-fetch';
 
-/** The class lists the Class Builder offers this show: its breed association's,
+/** The class lists a show's Classes tab offers it: its breed association's,
  *  then each sanctioning club's that keeps one (2026-12-23). */
 export async function GET(
   _request: NextRequest,

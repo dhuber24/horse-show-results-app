@@ -1,7 +1,7 @@
 import { auth } from '@/auth';
 import { fetchClasses, fetchHighPointClasses, fetchPointSystems, fetchShow } from '@/lib/api';
 import { API_URL, getAuthHeaders, readJsonBody } from '@/lib/backend-fetch';
-import { OPEN_CODE } from '@/lib/show-breed-association';
+import { breedCodes, OPEN_CODE } from '@/lib/show-breed-association';
 import type { PointSystem } from '@/lib/high-point';
 import StepLayout from '../../setup/_lib/StepLayout';
 import { fetchStepCounts } from '../../setup/_lib/fetchStepCounts';
@@ -13,10 +13,11 @@ import ShowPointChart from '../../high-point/ShowPointChart';
 import ClassScoringClient, { type ScoringClass, type SheetOption } from './ClassScoringClient';
 import FoldingSection from '@/components/FoldingSection';
 
-/** The sheets a show is offered: its breed association's, plus the generic
- *  ones. An Open show (`association` OPEN) is offered only the generic ones. */
-async function fetchJudgingSystems(association: string, headers: HeadersInit): Promise<SheetOption[]> {
-  const res = await fetch(`${API_URL}/judging-systems/?association=${encodeURIComponent(association)}`, {
+/** The sheets a show is offered: its breed associations', plus the generic
+ *  ones. An Open show, which runs under none, is offered only the generic ones. */
+async function fetchJudgingSystems(breeds: string[], headers: HeadersInit): Promise<SheetOption[]> {
+  const query = new URLSearchParams((breeds.length > 0 ? breeds : [OPEN_CODE]).map((code) => ['association', code]));
+  const res = await fetch(`${API_URL}/judging-systems/?${query}`, {
     headers,
     cache: 'no-store',
   });
@@ -40,7 +41,7 @@ async function fetchShowPointSystem(showId: string, headers: HeadersInit): Promi
  * the scribe fills in, if any. Set in bulk — see `ClassScoringClient`. It was
  * *Judge Cards* and listed only pattern and timed classes, but a rail class is
  * placed by a card too, so every class is here. A step rather than a notice at
- * the top of the Class Builder: it is a per-class designation made *once the
+ * the top of the class list: it is a per-class designation made *once the
  * schedule exists*, like club sanctioning and like a futurity's class list.
  *
  * **High Point** — the chart the show's leaderboard scores posted placings by
@@ -55,8 +56,8 @@ async function fetchShowPointSystem(showId: string, headers: HeadersInit): Promi
  * the ordinary case, and plenty of shows run no high point. Declining the high
  * point greys out its dashboard tile; skipping the whole step declines both.
  *
- * The route is unchanged, the same way Step 1 stays on `/edit` and Step 4 on
- * `/classes`: a step is a position in the flow, not a folder.
+ * It keeps the address it had, the same way Basics & Staff stays on `/edit`: a step is
+ * a position in the flow, not a folder.
  */
 export default async function ScoringStepPage({
   params,
@@ -76,7 +77,7 @@ export default async function ScoringStepPage({
     fetchHighPointClasses(id, headers),
   ]);
   const pointClasses = highPoint.classes;
-  const sheets = await fetchJudgingSystems(show.breed_association_code ?? OPEN_CODE, headers);
+  const sheets = await fetchJudgingSystems(breedCodes(show), headers);
 
   const counts = { ...stepsInput, highPointChosen: current != null };
   const stepSkipped = buildSteps(counts).find((s) => s.key === 'judgecards')?.skipped ?? false;

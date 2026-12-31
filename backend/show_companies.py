@@ -6,9 +6,9 @@ thing in this app a customer pays for, starting a show from its printed show
 bill, is sold to that business: not to one of its staff, who come and go, and
 not to one show, which does not exist yet at the moment the feature is used.
 
-**A feature is switched on for a company and reaches every account in it.** A
-caller has a feature when any company they belong to has it, so a freelance
-secretary working for two clubs gets whatever either of them has paid for. An
+**A feature belongs to a company and reaches every account in it, for that
+company's shows.** A freelance secretary working for two clubs has at each
+club's shows what that club has paid for, never what the other has. An
 ADMIN has every feature, because GaitDesk staff support every customer and
 cannot do that from behind a paywall.
 
@@ -34,8 +34,8 @@ a club's name must not buy its subscription. See `plan_placement`.
 carries no CHECK (see the migration), so a feature key nobody registered is
 inert -- `features_for` drops it -- rather than an error, and a key that is
 registered but gates nothing is a switch that does nothing. Gate an endpoint
-with `Depends(require_feature(KEY))` and a page by reading `GET
-/users/me/features`; the endpoint is the enforcement and the page only decides
+with `Depends(require_show_feature(KEY))` and a page by reading `GET
+/shows/{id}/plan`; the endpoint is the enforcement and the page only decides
 what to offer, the same split as every screen lock in this app.
 
 **A company is on a plan, and the plan carries the features** (migration 168).
@@ -46,12 +46,15 @@ its plan and no other way** (migration 170): the per-feature switches of
 migrations 142 and 168 are retired, since every paid feature is in Pro and
 Pro+, and a company moves itself to Pro from My Organizations.
 
-**A feature is read off the caller or off the show** -- whichever the screen
-belongs to. The show bill import is used before the show exists, so it asks
-the caller's companies (`require_feature`). Everything else Pro sells is used
-*at* a show and billed *for* that show, so it asks the show's own company
-(`require_show_feature`, `show_features`): a freelance secretary whose other
-club is on Pro does not bring Pro reports to a Basic club's show.
+**Whether a feature may be used is asked of the show's own company**, since the
+show is what is billed (`require_show_feature`, `show_features`): a freelance
+secretary whose other club is on Pro does not bring Pro reports to a Basic
+club's show. The show bill import is used before there is a show, so it asks
+the company the show is *for*, at the upload and again at Create
+(`show_setup_company_for`'s `feature`). It asked only whether any of the
+caller's companies had it until 2026-12-29, so somebody in a Pro club could set
+up a Basic club's show from its bill. `require_feature` still asks that, to
+keep out somebody none of whose companies has it.
 
 **A locked door asks for the upgrade itself** (migration 144). The button
 beside it writes a `show_company_upgrade_requests` row for the company, which
@@ -361,6 +364,11 @@ def plan_features(plan: str | None) -> frozenset[str]:
     return entry.features if entry else frozenset()
 
 
+def includes_pro(plan: str | None) -> bool:
+    """Whether this plan is GaitDesk Pro or above it."""
+    return plan in PLANS and PLANS[plan].rank >= PLANS[PRO].rank
+
+
 def plan_label(plan: str | None) -> str:
     entry = PLANS.get(plan or "")
     return entry.label if entry else PLANS[FREE].label
@@ -449,6 +457,21 @@ def effective_plan(
     if grant is not None and upgrade_lifts(base, grant):
         return grant.plan
     return base
+
+
+def pro_ends_on(company, today: date) -> date | None:
+    """The last day of the organization's Pro where it ends on its own: a trial, an
+    upgrade, a Pro+ year followed by Basic. None where it is not on Pro, chose Pro, or
+    renews Pro+, whose unpaid renewal freezes it instead (`pro_plus_lapse`).
+    `company.subscriptions` and `company.grants` must be loaded."""
+
+    def on_pro(day: date) -> bool:
+        return includes_pro(effective_plan(company.plan, company.subscriptions, day, grants=company.grants))
+
+    if company.renews_pro_plus or not on_pro(today):
+        return None
+    ends = {row.ends_on for row in (*company.subscriptions, *company.grants) if row.ends_on and row.ends_on >= today}
+    return next((day for day in sorted(ends) if not on_pro(day + timedelta(days=1))), None)
 
 
 def sets_up_shows(plan: str | None) -> bool:
@@ -547,7 +570,7 @@ ALL_FEATURE_ROLES = frozenset({"ADMIN"})
 SHOW_OFFICE_ROLES = frozenset({"SHOW_MANAGER", "SHOW_SECRETARY"})
 
 FEATURE_NOT_ENABLED = (
-    "{label} needs the {plan} subscription, and your show management organization isn't on it yet. "
+    "{label} needs the {plan} subscription, and {whose} isn't on it yet. "
     "Choose GaitDesk Pro on My Organizations -- nothing is charged until after the show."
 )
 
@@ -1143,6 +1166,45 @@ def online_payments_on(show: Show, company: ShowCompany) -> bool:
     return bool(company.accepts_online_payments)
 
 
+def online_payments_answer(choice: str) -> bool | None:
+    """`shows.online_payments` for what Basics & Staff and New Show ask: follow the
+    organization, or take no cards at this show (the owner, 2026-12-30)."""
+    return False if choice == "off" else None
+
+
+def show_cannot_take_payments(company, features) -> str | None:
+    """Why a show can take nothing online whatever its setup answers, in words
+    for its office, or None. The exhibitor's side is `routers.payments.unavailable_reason`."""
+    # Imported here: only this asks it.
+    from stripe_gateway import configured
+
+    if not configured():
+        return "Online payment isn't available on GaitDesk yet."
+    if company is None:
+        return "Choose the organization that runs this show first. Payments go to its Stripe account."
+    if ONLINE_PAYMENTS not in features:
+        return f"Taking exhibitors' payments online is part of GaitDesk Pro, which {company.name} is not on."
+    if not company.stripe_account_id or not company.stripe_charges_enabled:
+        return f"{company.name} has not finished connecting a Stripe account."
+    return None
+
+
+async def secretaries_of(db: AsyncSession, company_ids: list[UUID]) -> dict[UUID, list[User]]:
+    """The show secretaries on several companies' staff, by company id: they work every
+    show it runs (migration 156), and New Show lists them."""
+    people: dict[UUID, list[User]] = {}
+    if company_ids:
+        rows = await db.execute(
+            select(ShowCompanyMember.company_id, User)
+            .join(User, User.id == ShowCompanyMember.user_id)
+            .where(ShowCompanyMember.company_id.in_(company_ids), User.role == "SHOW_SECRETARY")
+            .order_by(User.last_name, User.first_name)
+        )
+        for company_id, user in rows:
+            people.setdefault(company_id, []).append(user)
+    return people
+
+
 async def show_company_ids(db: AsyncSession, show_id: UUID) -> list[UUID]:
     """The companies whose plan a show is on.
 
@@ -1385,13 +1447,17 @@ async def email_admins(
     return results
 
 
-def feature_not_enabled_message(feature: str) -> str:
+def feature_not_enabled_message(feature: str, whose: str = "your show management organization") -> str:
     entry = FEATURES[feature]
-    return FEATURE_NOT_ENABLED.format(label=entry.label, plan=entry.plan)
+    return FEATURE_NOT_ENABLED.format(label=entry.label, plan=entry.plan, whose=whose)
 
 
 def require_feature(feature: str):
-    """A dependency refusing a caller whose companies have not paid for `feature`.
+    """A dependency refusing a caller none of whose companies has paid for `feature`.
+
+    Not enough by itself where it is known which company the feature is used
+    for: one of the caller's others having it is no answer there. Ask that
+    company (`show_setup_company_for`'s `feature`, `require_show_feature`).
 
     Raises at import time on an unregistered key, so a typo in a gate is a
     failed startup rather than an endpoint nobody can ever reach.
@@ -1450,16 +1516,46 @@ def require_show_feature(feature: str):
 
 FROZEN_SHOW = (
     "{name}'s GaitDesk Pro+ year ended on {ended}, so this show is frozen until the organization renews "
-    "Pro+ or chooses GaitDesk Basic or Pro on My Organizations. Nothing is lost -- its entries and results "
+    "Pro+ or chooses GaitDesk Pro on My Organizations. Nothing is lost -- its entries and results "
     "are kept, and exhibitors can still sign up."
 )
+
+
+# What a draft made on Pro is, at an organization that isn't on Pro any more (the owner,
+# 2026-12-30: "They have to either renew at Pro (or Pro+) or lose the show").
+DRAFT_NEEDS_PRO = (
+    "{show} was set up on GaitDesk Pro, and {name} is on {plan} now. A draft set up on Pro can't be kept "
+    "without it. Choose GaitDesk Pro or Pro+ on My Organizations to go on with it, or delete it."
+)
+
+
+def drafts_made_on_pro():
+    """The shows an organization that isn't on Pro can't keep: drafts made while it was.
+    One that has been published or run stays. A testing-only show is GaitDesk's."""
+    return select(Show).where(Show.status == "DRAFT", Show.made_on_pro, ~Show.is_testing)
+
+
+async def draft_needs_pro(db: AsyncSession, show_id: UUID) -> str | None:
+    """Why this draft is locked until its organization is on Pro again, or None. It is
+    deleted by its office, or by the organization choosing Basic (`plan_moves.py`), and
+    never by a date passing."""
+    show = (await db.execute(drafts_made_on_pro().where(Show.id == show_id))).scalar_one_or_none()
+    if show is None or show.company_id is None:
+        return None
+    plan, lapse = (await plan_states(db, [show.company_id]))[show.company_id]
+    # With its Pro+ renewal unpaid the organization hasn't moved to another plan.
+    if includes_pro(plan) or lapse is not None:
+        return None
+    name = (await db.execute(select(ShowCompany.name).where(ShowCompany.id == show.company_id))).scalar_one()
+    return DRAFT_NEEDS_PRO.format(show=show.name, name=name, plan=plan_label(plan))
 
 
 async def show_freeze(db: AsyncSession, show_id: UUID) -> str | None:
     """Why the office, the gate and the scribes can't work this show, or None.
 
     Frozen while its company's Pro+ renewal is unpaid, if the show had not
-    finished when the year ran out (`frozen_since`). Only a show's own
+    finished when the year ran out (`frozen_since`), and while it is a draft made
+    on Pro at a company that isn't on it (`draft_needs_pro`). Only a show's own
     company counts: a show from before migration 156 with none is never
     frozen. The caller exempts an ADMIN."""
     row = (
@@ -1469,8 +1565,10 @@ async def show_freeze(db: AsyncSession, show_id: UUID) -> str | None:
             .where(Show.id == show_id)
         )
     ).first()
-    if row is None or not row.renews_pro_plus:
+    if row is None:
         return None
+    if not row.renews_pro_plus:
+        return await draft_needs_pro(db, show_id)
     terms = (
         await db.execute(
             select(ShowCompanySubscription.starts_on, ShowCompanySubscription.ends_on).where(
@@ -1487,7 +1585,7 @@ async def show_freeze(db: AsyncSession, show_id: UUID) -> str | None:
     ).all()
     since = frozen_since(True, terms, row.end_date, utc_today(), grants)
     if since is None:
-        return None
+        return await draft_needs_pro(db, show_id)
     return FROZEN_SHOW.format(name=row.name, ended=_day(since - timedelta(days=1)))
 
 
@@ -1604,6 +1702,24 @@ def end_grant(company: ShowCompany, grant: ShowCompanyGrant, today: date) -> Non
         grant.ends_on = today - timedelta(days=1)
 
 
+def _drafts_not_kept(follows: str | None, drafts: Sequence[str] = ()) -> str:
+    """What the end of Pro does to the shows made on it, where Pro isn't what follows:
+    `draft_needs_pro`. `drafts` are the ones there are, by name. Nothing on Pro."""
+    if includes_pro(follows):
+        return ""
+    said = (
+        f"\n\nA show set up on GaitDesk Pro and still in draft then can't be kept on {plan_label(follows)}. Choose "
+        "GaitDesk Pro or Pro+ on My Organizations to keep it. Until you do it is locked, and you can delete it."
+    )
+    return said + "".join([" In draft now:"] * bool(drafts) + [f"\n  - {name}" for name in drafts])
+
+
+def _nothing_lost(follows: str | None) -> str:
+    if includes_pro(follows):
+        return "Nothing is lost -- your shows, entries and results stay as they are."
+    return "Your other shows, and every entry and result, stay as they are."
+
+
 def _after_grant(company_name: str, ends_on: date, follows: str, prices: PriceBook) -> str:
     """What happens the day after a grant ends: the company is on the plan it
     chose. A show set up during it and starting later is still billed, and on
@@ -1665,7 +1781,7 @@ def _upgrade_email(company_name: str, grant, follows: str, prices: PriceBook) ->
             f"{plan_label(BASIC)} while it runs, you keep {label}'s features at {basic}."
         )
     if grant.ends_on and follows == BASIC:
-        lines += ["", _after_upgrade(company_name, grant, prices)]
+        lines += ["", _after_upgrade(company_name, grant, prices) + _drafts_not_kept(follows)]
     lines += ["", "What it includes:"] + [f"  - {line}" for line in PLANS[grant.plan].includes]
     lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription"]
     return f"{company_name} is upgraded to {label} at no extra charge", "\n".join(lines) + "\n"
@@ -1685,15 +1801,19 @@ def grant_email(company_name: str, grant: ShowCompanyGrant, follows: str, *, pri
         "while it runs.",
     ]
     if grant.ends_on:
-        lines += ["", _after_grant(company_name, grant.ends_on, follows, prices)]
+        kept = _drafts_not_kept(follows) if includes_pro(grant.plan) else ""
+        lines += ["", _after_grant(company_name, grant.ends_on, follows, prices) + kept]
     lines += ["", "What it includes:"] + [f"  - {line}" for line in PLANS[grant.plan].includes]
     lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription"]
     return f"{company_name} has {label} as a {what}", "\n".join(lines) + "\n"
 
 
-def grant_reminder_email(company_name: str, grant, follows: str, *, prices: PriceBook) -> tuple[str, str]:
+def grant_reminder_email(
+    company_name: str, grant, follows: str, *, prices: PriceBook, drafts: Sequence[str] = ()
+) -> tuple[str, str]:
     """The one reminder a week before a comp, trial or upgrade ends. An upgrade's
-    is only sent while it lifts the company's plan (`send_grant_reminders`)."""
+    is only sent while it lifts the company's plan (`send_grant_reminders`).
+    `drafts` are the shows in draft that were made on Pro, by name."""
     label = plan_label(grant.plan)
     what = f"{GRANT_KINDS[grant.kind]} {'to' if grant.kind == UPGRADE else 'of'} {label}"
     after = (
@@ -1701,10 +1821,11 @@ def grant_reminder_email(company_name: str, grant, follows: str, *, prices: Pric
         if grant.kind == UPGRADE
         else _after_grant(company_name, grant.ends_on, follows, prices)
     )
+    ends_pro = includes_pro(grant.plan)
     body = (
         f"{company_name}'s {what} ends on {_day(grant.ends_on)}.\n\n"
-        f"{after}\n\n"
-        "Nothing is lost -- your shows, entries and results stay as they are.\n\n"
+        f"{after}{_drafts_not_kept(follows, drafts) if ends_pro else ''}\n\n"
+        f"{_nothing_lost(follows if ends_pro else PRO)}\n\n"
         f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription\n"
     )
     return f"{company_name}'s {what} ends {_day(grant.ends_on)}", body
@@ -1864,7 +1985,7 @@ def show_setup_choice(
 
 
 async def show_setup_company_for(
-    db: AsyncSession, user_id: UUID, role: str, chosen: UUID | None = None
+    db: AsyncSession, user_id: UUID, role: str, chosen: UUID | None = None, *, feature: str | None = None
 ) -> UUID | None:
     """`show_setup_choice` for the account creating a show: the gate on every
     path that makes one (a new show, a show bill's Create). Also refuses
@@ -1873,7 +1994,10 @@ async def show_setup_company_for(
 
     `chosen` is the company New Show asked for (`show_organizations`). It is
     held to the same rules as the default: one they work for, on a plan that
-    sets up shows. An ADMIN may name any company."""
+    sets up shows. An ADMIN may name any company.
+
+    `feature` is a paid one the show is set up with -- the show bill import --
+    and this company's own plan must include it (`_refuse_without`)."""
     if chosen is None:
         company_id = await _show_setup_company(db, user_id, role)
     elif role in ALL_FEATURE_ROLES:
@@ -1892,7 +2016,22 @@ async def show_setup_company_for(
     block = await settle_up_block(db, company_id)
     if block:
         raise HTTPException(403, block)
+    if feature is not None and role not in ALL_FEATURE_ROLES:
+        await _refuse_without(db, user_id, company_id, feature)
     return company_id
+
+
+async def _refuse_without(db: AsyncSession, user_id: UUID, company_id: UUID | None, feature: str) -> None:
+    """Refuse to set up a company's show with a paid feature its own plan
+    doesn't include, whatever the caller's other companies are on. With no
+    company to ask, the caller has to say which it is."""
+    if company_id is None:
+        raise HTTPException(422, "Say which organization this show is for.")
+    if feature in plan_features((await effective_plans(db, [company_id])).get(company_id)):
+        return
+    # An independent's own company is named after them.
+    names = {cid: "your account" if owner else name for cid, owner, name in await _member_companies(db, user_id)}
+    raise HTTPException(403, feature_not_enabled_message(feature, names[company_id]))
 
 
 @dataclass(frozen=True)
@@ -1904,6 +2043,8 @@ class ShowOrganization:
     # "free", "pro_plus_lapsed" or "settle_up", and the words for it. None when it can.
     blocked_by: str | None = None
     blocked_message: str | None = None
+    # The paid features its own plan includes today; every one for an ADMIN.
+    features: tuple[str, ...] = ()
 
 
 async def show_organizations(
@@ -1930,7 +2071,8 @@ async def show_organizations(
         return [], None
     rows = sorted(rows, key=lambda c: (c[1] is not None, c[2].lower()))
     if role in ALL_FEATURE_ROLES:
-        everybodys = [ShowOrganization(cid, name, owner is not None) for cid, owner, name in rows]
+        every = tuple(sorted(FEATURES))
+        everybodys = [ShowOrganization(cid, name, owner is not None, features=every) for cid, owner, name in rows]
         return everybodys, everybodys[0].id if len(everybodys) == 1 else None
 
     states = await plan_states(db, [cid for cid, _owner, _name in rows])
@@ -1946,7 +2088,9 @@ async def show_organizations(
         else:
             # An independent's own company is named after them.
             why, message = "free", SHOW_SETUP_NEEDS_PLAN.format(name="Your account" if owner else name)
-        organizations.append(ShowOrganization(cid, name, owner is not None, why, message))
+        organizations.append(
+            ShowOrganization(cid, name, owner is not None, why, message, tuple(sorted(plan_features(plan))))
+        )
     default = default_show_company([(cid, owner) for cid, owner, _name in rows])
     if len(rows) > 1 and any(o.id == default and o.blocked_by for o in organizations):
         default = None
@@ -2044,13 +2188,18 @@ def plan_confirmation_email(
     term: tuple[date, date] | None = None,
     returns_to: str | None = None,
     renews: bool = False,
+    deleted: Sequence[str] = (),
 ) -> tuple[str, str]:
     """What the company's show managers are sent once it is on a plan. For a
     Pro+ year, what follows it: Pro+ again when it `renews` (and the freeze
-    while that is unpaid), else the plan it `returns_to`."""
+    while that is unpaid), else the plan it `returns_to`. `deleted` are the
+    draft shows the move took with it (`plan_moves.py`)."""
     entry = PLANS[plan]
     rate = prices.rate(plan, utc_today())
     lines = [f"{company_name} is now on {entry.label}.", ""]
+    if deleted:
+        lines += ["These draft shows were set up on GaitDesk Pro, and were deleted by the move:"]
+        lines += [f"  - {name}" for name in deleted] + [""]
     if plan == PRO_PLUS and term is not None:
         starts, ends = term
         lines += [
@@ -2081,6 +2230,14 @@ def plan_confirmation_email(
         ]
     else:
         lines += ["Choose GaitDesk Basic or Pro on My Organizations when you're ready to set up a show."]
+    if plan == PRO_PLUS and not renews and _drafts_not_kept(returns_to):
+        lines += ["", _drafts_not_kept(returns_to).strip()]
+    elif includes_pro(plan):
+        lines += [
+            "",
+            "A show set up on GaitDesk Pro can't be kept on GaitDesk Basic: moving down deletes the ones still in "
+            "draft, and has to wait while a show is published or in progress.",
+        ]
     lines += ["", "What it includes:"] + [f"  - {line}" for line in entry.includes]
     lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription"]
     return f"{company_name} is on {entry.label}", "\n".join(lines) + "\n"
@@ -2108,11 +2265,18 @@ def price_notice_email(
 
 
 def renewal_reminder_email(
-    company_name: str, ends_on: date, returns_to: str, renews: bool = False, *, prices: PriceBook
+    company_name: str,
+    ends_on: date,
+    returns_to: str,
+    renews: bool = False,
+    *,
+    prices: PriceBook,
+    drafts: Sequence[str] = (),
 ) -> tuple[str, str]:
     """The one reminder a month before a Pro+ year ends: what happens without
     the renewal -- the freeze when the company renews Pro+ (migration 175),
-    else the plan it chose to follow it."""
+    else the plan it chose to follow it. `drafts` are the shows in draft that
+    were made on Pro, by name."""
     pro_plus = PLANS[PRO_PLUS]
     after = PLANS.get(returns_to) or PLANS[PRO]
     next_day = ends_on + timedelta(days=1)
@@ -2136,15 +2300,22 @@ def renewal_reminder_email(
             "nobody in its office, at its gate or scribing can work them -- until you renew, or choose "
             "GaitDesk Basic or Pro on My Organizations. Exhibitors can still sign up."
         )
+    # A renewing one is frozen, not moved to another plan.
+    kept = _drafts_not_kept(PRO if renews else after.key, drafts)
+    lost = f"{kept}\n\n{_nothing_lost(after.key)}" if kept else f" {_nothing_lost(PRO)}"
     body = (
         f"{company_name}'s {pro_plus.label} year ends on {ends_on:%B %-d, %Y}.\n\n"
         f"Renew for another year of unlimited shows and exhibitors for {_dollars(prices.annual(next_day))}: "
         "reply to this email or contact GaitDesk, and the new year starts the day after this one ends.\n\n"
-        f"If it isn't renewed by {ends_on:%B %-d, %Y}: {consequence} Nothing is lost -- your shows, "
-        "entries and results stay as they are.\n\n"
+        f"If it isn't renewed by {ends_on:%B %-d, %Y}: {consequence}{lost}\n\n"
         f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription\n"
     )
     return f"{company_name}'s {pro_plus.label} year ends {ends_on:%B %-d}", body
+
+
+async def _pro_draft_names(db: AsyncSession, company_id: UUID) -> list[str]:
+    drafts = drafts_made_on_pro().where(Show.company_id == company_id).order_by(Show.start_date, Show.name)
+    return [show.name for show in (await db.execute(drafts)).scalars()]
 
 
 async def send_renewal_reminders(db: AsyncSession, today: date | None = None) -> int:
@@ -2199,7 +2370,12 @@ async def send_renewal_reminders(db: AsyncSession, today: date | None = None) ->
         if company is None or not recipients:
             continue
         subject, body = renewal_reminder_email(
-            company.name, term.ends_on, company.plan, company.renews_pro_plus, prices=prices
+            company.name,
+            term.ends_on,
+            company.plan,
+            company.renews_pro_plus,
+            prices=prices,
+            drafts=await _pro_draft_names(db, company.id),
         )
         await email_admins(recipients, subject, body)
         sent += 1
@@ -2247,7 +2423,9 @@ async def send_grant_reminders(db: AsyncSession, today: date | None = None) -> i
         # An upgrade on Free or on Pro gives nothing, so its end changes nothing.
         if grant.kind == UPGRADE and not upgrade_lifts(company.plan, grant):
             continue
-        subject, body = grant_reminder_email(company.name, grant, company.plan, prices=prices)
+        subject, body = grant_reminder_email(
+            company.name, grant, company.plan, prices=prices, drafts=await _pro_draft_names(db, company.id)
+        )
         await email_admins(recipients, subject, body)
         sent += 1
     trainers = (

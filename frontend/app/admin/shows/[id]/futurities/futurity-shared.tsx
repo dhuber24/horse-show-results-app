@@ -310,7 +310,7 @@ export function PricedClassWarning({
         <span key={c.class_id}>
           {i > 0 && ', '}
           <Link
-            href={`/admin/shows/${showId}/classes`}
+            href={`/admin/shows/${showId}/setup/divisions-events?tab=classes`}
             className="underline"
             style={{ color: 'var(--error-strong)' }}
           >

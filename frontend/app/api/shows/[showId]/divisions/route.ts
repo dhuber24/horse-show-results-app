@@ -14,7 +14,8 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!headers) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const { showId } = await params;
   const body = await request.json();
-  const isBulk = Array.isArray(body?.names);
+  // Names off the organization’s list or typed, or rows off an association’s.
+  const isBulk = Array.isArray(body?.names) || Array.isArray(body?.rows);
   const url = isBulk
     ? `${API_URL}/shows/${showId}/divisions/bulk`
     : `${API_URL}/shows/${showId}/divisions/`;

@@ -2,10 +2,12 @@
 
 import { useRef, useState } from 'react';
 import FoldingSection from '@/components/FoldingSection';
+import OrganizationSetting from '@/components/OrganizationSetting';
 import { errorMessage } from '@/lib/api-error';
 import { listSummary } from '@/lib/fold-summary';
 import { DEFAULT_TIME, timeForDay } from '@/lib/default-time';
 import { unitLabel } from '@/lib/fee-units';
+import { countDifferences, type Differences, type LodgingField } from '@/lib/organization-settings';
 import {
   defaultMoveIn,
   defaultPassMoveIn,
@@ -67,10 +69,12 @@ import { TapOrClick } from '@/components/LayoutMode';
  * the backend makes it the first period's move-in when they are saved, and
  * clears it with the last one (`stabling.stalls_open_from`).
  *
- * A show without periods that still carries something from before them — a
- * *Stalls open* day, or a stall line or whole-show pass nobody has booked (the
- * show bill import makes both) — opens on a *Full show* period made from it,
- * so nothing exhibitors are told goes unseen here. The only lines and pass
+ * **A show without periods opens on a *Full show* one**, saved with the step (the
+ * owner, 2026-12-30: "automatically add a default Full Show stall period"), and only
+ * skipping the step leaves it with none. One that still carries something from before
+ * periods — a *Stalls open* day, or a stall line or whole-show pass nobody has booked
+ * (the show bill import makes both) — has it made from that, so nothing exhibitors are
+ * told goes unseen here. The only lines and pass
  * left outside a period are ones exhibitors booked for the whole show before
  * it had periods, which keep what was bought, and add-ons the office sells for
  * the whole show — both under *Other stall fees*.
@@ -146,9 +150,9 @@ type PeriodDraft = {
   earlyDeadline: string;
   earlyDeadlineTime: string;
   /** Made on opening, and not saved yet: from the show's *Stalls open* day,
-   *  or to hold the stall types and pass it sold for the whole show when it had
-   *  no such day. */
-  carried?: 'stalls-open' | 'stalls';
+   *  to hold the stall types and pass it sold for the whole show when it had
+   *  no such day, or for a show with neither, which starts with one. */
+  carried?: 'stalls-open' | 'stalls' | 'default';
 };
 
 type LineDraft = {
@@ -351,6 +355,7 @@ export function useStallsEditor({
   showId,
   fees,
   periods,
+  startsWithFullShow = false,
   stallPerHorse,
   inspectionRequired,
   inspectionFeeCents,
@@ -366,6 +371,8 @@ export function useStallsEditor({
   /** The step's fees; this keeps the stall lines and the passes. */
   fees: StallFeeRow[];
   periods: StallPeriod[];
+  /** A show with none opens on a *Full show* one, whatever else it carries. */
+  startsWithFullShow?: boolean;
   stallPerHorse: boolean;
   /** A stall inspection before checkout, and the fee the desk's checkout box
    *  charges for it — null for none (migration 209). Saved on the show by
@@ -418,7 +425,8 @@ export function useStallsEditor({
   // something from before them — a *Stalls open* day, or a stall type or pass
   // sold for the whole show that nobody has booked — opens on a *Full show*
   // period made from it, which the step's save writes like any other change.
-  // A show with none of those opens on none, and the office adds the first.
+  // So does one with none of those, unless it prices something else here or
+  // has skipped the step.
   //
   // Each period prices its box, tie and tack stalls: the first line of each
   // type sold for it, or an empty one, which saves nothing until it is priced.
@@ -431,7 +439,11 @@ export function useStallsEditor({
       const movable = (fee: StallFeeRow) =>
         !fee.stall_period_id && !fee.reserved_count && fee.stall_kind !== 'add_on';
       const carries = Boolean(stallsOpenDateOnFile) || stallFees.some(movable) || passFees.some(movable);
-      if (carries) start = [{ ...firstPeriod(CARRIED), carried: stallsOpenDateOnFile ? 'stalls-open' : 'stalls' }];
+      if (carries || startsWithFullShow) {
+        start = [
+          { ...firstPeriod(CARRIED), carried: stallsOpenDateOnFile ? 'stalls-open' : carries ? 'stalls' : 'default' },
+        ];
+      }
     }
     const keys = new Set(start.map((period) => period.key));
     const first = start[0];
@@ -716,15 +728,18 @@ export function useStallsEditor({
   })();
   const groupsCloseInvalid = Boolean(groupsClose && showEndDate && groupsClose > showEndDate);
 
-  const dirty =
+  const restDirty =
     perHorse !== stallPerHorse ||
     inspectionPatch !== null ||
     groupsPatch !== null ||
-    periodsDirty ||
     removed.length > 0 ||
     removedPasses.length > 0 ||
     lines.some(lineDirty) ||
     passKeys.some(passDirty);
+  const dirty = restDirty || periodsDirty;
+  /** The *Full show* period a show starts with, as it was filled in: saved on the way
+   *  out of the step, and nothing anybody would lose. */
+  const untouchedDefault = periodDrafts === opening.periods && periodDrafts[0]?.carried === 'default';
 
   // ── Editing ──────────────────────────────────────────────────────────────
 
@@ -1121,6 +1136,7 @@ export function useStallsEditor({
     inspectionFee,
     setInspectionFee,
     inspectionPatch,
+    inspectionFeeCents: inspectionFeeOf(),
     inspectionFeeInvalid: inspectionFeeOf() === undefined,
     groups,
     setGroups,
@@ -1135,6 +1151,8 @@ export function useStallsEditor({
     /** Folds every period: the step's save does, once it has written them. */
     collapseAll: () => setCollapsed(new Set(periodDrafts.map((p) => p.key))),
     dirty,
+    /** Dirty with something the office did. */
+    typed: restDirty || (periodsDirty && !untouchedDefault),
     save,
     setLine,
     removeLine,
@@ -1727,10 +1745,13 @@ function StallTypeFields({ editor, line }: { editor: StallsEditor; line: LineDra
 /** `open` / `onToggle`: the step folds it (`FoldingSection`) once it saves. */
 export function StallsCard({
   editor,
+  different = {},
   open,
   onToggle,
 }: {
   editor: StallsEditor;
+  /** What is different from the show's organization's settings, highlighted. */
+  different?: Differences<LodgingField>;
   open: boolean;
   onToggle: () => void;
 }) {
@@ -1781,6 +1802,11 @@ export function StallsCard({
   return (
     <FoldingSection
       title="Stalls & move-in"
+      different={countDifferences(different, [
+        'stall_per_horse_required',
+        'stall_inspection_required',
+        'stall_groups_enabled',
+      ])}
       hint="Setup Stall configuration and dates below"
       summary={listSummary(
         periods.map((p) => p.name),
@@ -1789,109 +1815,114 @@ export function StallsCard({
       open={open}
       onToggle={onToggle}
     >
-
-      <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
-        <input
-          type="checkbox"
-          checked={editor.perHorse}
-          onChange={(e) => editor.setPerHorse(e.target.checked)}
-          className="mt-0.5"
-        />
-        <span>
-          <strong>Every horse entered needs its own stall.</strong>{' '}
-          <span style={{ color: COLORS.muted }}>
-            GaitDesk will alert you if an exhibitor has more horses than stalls reserved.
+      <OrganizationSetting difference={different.stall_per_horse_required}>
+        <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
+          <input
+            type="checkbox"
+            checked={editor.perHorse}
+            onChange={(e) => editor.setPerHorse(e.target.checked)}
+            className="mt-0.5"
+          />
+          <span>
+            <strong>Every horse entered needs its own stall.</strong>{' '}
+            <span style={{ color: COLORS.muted }}>
+              GaitDesk will alert you if an exhibitor has more horses than stalls reserved.
+            </span>
           </span>
-        </span>
-      </label>
+        </label>
+      </OrganizationSetting>
 
       {/* Migration 209. A reminder and an optional charge at the desk's
           checkout, never a gate: checking out still refuses nothing. */}
-      <div className="space-y-2">
-        <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
-          <input
-            type="checkbox"
-            checked={editor.inspection}
-            onChange={(e) => editor.setInspection(e.target.checked)}
-            className="mt-0.5"
-          />
-          <span>
-            <strong>Require stall inspections before checkout.</strong>{' '}
-            <span style={{ color: COLORS.muted }}>
-              The desk is reminded to look each exhibitor&apos;s stalls over when they check out.
-            </span>
-          </span>
-        </label>
-        {editor.inspection && (
-          <div className="ml-6 space-y-1">
-            <label className="block w-40">
-              <span className={LABEL} style={{ color: COLORS.muted }}>
-                Inspection fee ($)
+      <OrganizationSetting difference={different.stall_inspection_required}>
+        <div className="space-y-2">
+          <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
+            <input
+              type="checkbox"
+              checked={editor.inspection}
+              onChange={(e) => editor.setInspection(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              <strong>Require stall inspections before checkout.</strong>{' '}
+              <span style={{ color: COLORS.muted }}>
+                The desk is reminded to look each exhibitor&apos;s stalls over when they check out.
               </span>
-              <input
-                type="text"
-                inputMode="decimal"
-                value={editor.inspectionFee}
-                onChange={(e) => editor.setInspectionFee(e.target.value)}
-                className={INPUT}
-                style={{ borderColor: editor.inspectionFeeInvalid ? 'var(--error)' : COLORS.border }}
-                aria-invalid={editor.inspectionFeeInvalid}
-                placeholder="e.g. 25.00"
-                aria-label="Stall inspection fee"
-              />
-            </label>
-            <p className="text-xs" style={{ color: COLORS.muted }}>
-              This fee will only be charged to the exhibitor at the Show&apos;s discretion, in the
-              Exhibitor Registration check-out section
-            </p>
-          </div>
-        )}
-      </div>
+            </span>
+          </label>
+          {editor.inspection && (
+            <div className="ml-6 space-y-1">
+              <label className="block w-40">
+                <span className={LABEL} style={{ color: COLORS.muted }}>
+                  Inspection fee ($)
+                </span>
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  value={editor.inspectionFee}
+                  onChange={(e) => editor.setInspectionFee(e.target.value)}
+                  className={INPUT}
+                  style={{ borderColor: editor.inspectionFeeInvalid ? 'var(--error)' : COLORS.border }}
+                  aria-invalid={editor.inspectionFeeInvalid}
+                  placeholder="e.g. 25.00"
+                  aria-label="Stall inspection fee"
+                />
+              </label>
+              <p className="text-xs" style={{ color: COLORS.muted }}>
+                This fee will only be charged to the exhibitor at the Show&apos;s discretion, in the
+                Exhibitor Registration check-out section
+              </p>
+            </div>
+          )}
+        </div>
+      </OrganizationSetting>
 
       {/* Migration 216. Off by default; turned off, groups are kept and
           ignored. The leader of each group picks who pays, not the office. */}
-      <div className="space-y-2">
-        <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
-          <input
-            type="checkbox"
-            checked={editor.groups}
-            onChange={(e) => editor.setGroups(e.target.checked)}
-            className="mt-0.5"
-          />
-          <span>
-            <strong>Exhibitors can form stalling groups.</strong>{' '}
-            <span style={{ color: COLORS.muted }}>
-              A leader starts a group and invites the others by email. The group&apos;s stalls count
-              together toward each tack stall&apos;s horses, and the leader can book and pay for
-              everyone&apos;s stalls.
-            </span>
-          </span>
-        </label>
-        {editor.groups && (
-          <div className="ml-6 space-y-1">
-            <label className="block w-56">
-              <span className={LABEL} style={{ color: COLORS.muted }}>
-                Exhibitors can change groups until
+      <OrganizationSetting difference={different.stall_groups_enabled}>
+        <div className="space-y-2">
+          <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
+            <input
+              type="checkbox"
+              checked={editor.groups}
+              onChange={(e) => editor.setGroups(e.target.checked)}
+              className="mt-0.5"
+            />
+            <span>
+              <strong>Exhibitors can form stalling groups.</strong>{' '}
+              <span style={{ color: COLORS.muted }}>
+                A leader starts a group and invites the others by email. The group&apos;s stalls count
+                together toward each tack stall&apos;s horses, and the leader can book and pay for
+                everyone&apos;s stalls.
               </span>
-              <input
-                type="date"
-                value={editor.groupsClose}
-                max={editor.groupsCloseMax || undefined}
-                onChange={(e) => editor.setGroupsClose(e.target.value)}
-                className={INPUT}
-                style={{ borderColor: editor.groupsCloseInvalid ? 'var(--error)' : COLORS.border }}
-                aria-invalid={editor.groupsCloseInvalid}
-                aria-label="Last day exhibitors can change stalling groups"
-              />
-            </label>
-            <p className="text-xs" style={{ color: editor.groupsCloseInvalid ? 'var(--error)' : COLORS.muted }}>
-              {editor.groupsCloseInvalid
-                ? 'This can be no later than the show’s last day.'
-                : 'Optional. Leave it blank to let exhibitors change groups until the show starts. After this day only the show office can change them.'}
-            </p>
-          </div>
-        )}
-      </div>
+            </span>
+          </label>
+          {editor.groups && (
+            <div className="ml-6 space-y-1">
+              <label className="block w-56">
+                <span className={LABEL} style={{ color: COLORS.muted }}>
+                  Exhibitors can change groups until
+                </span>
+                <input
+                  type="date"
+                  value={editor.groupsClose}
+                  max={editor.groupsCloseMax || undefined}
+                  onChange={(e) => editor.setGroupsClose(e.target.value)}
+                  className={INPUT}
+                  style={{ borderColor: editor.groupsCloseInvalid ? 'var(--error)' : COLORS.border }}
+                  aria-invalid={editor.groupsCloseInvalid}
+                  aria-label="Last day exhibitors can change stalling groups"
+                />
+              </label>
+              <p className="text-xs" style={{ color: editor.groupsCloseInvalid ? 'var(--error)' : COLORS.muted }}>
+                {editor.groupsCloseInvalid
+                  ? 'This can be no later than the show’s last day.'
+                  : 'Optional. Leave it blank to let exhibitors change groups until the show starts. After this day only the show office can change them.'}
+              </p>
+            </div>
+          )}
+        </div>
+      </OrganizationSetting>
 
       {/* Everything is set by period: its move-in and move-out, the stall
           types it sells and its early move-in. */}
@@ -1962,7 +1993,9 @@ export function StallsCard({
                     <p className="text-xs" style={{ color: COLORS.muted }}>
                       {p.carried === 'stalls-open'
                         ? 'Filled in from when this show said its stalls open.'
-                        : 'Added to hold the stalls this show already sells, moving in the day before the show.'}{' '}
+                        : p.carried === 'stalls'
+                          ? 'Added to hold the stalls this show already sells, moving in the day before the show.'
+                          : 'Every show starts with a Full show period, moving in the day before the show.'}{' '}
                       Check the days — it saves with the rest of this step.
                     </p>
                   )}

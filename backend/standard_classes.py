@@ -10,9 +10,9 @@ hand (`class_code_corrections.py`), is the only thing that writes the versions
 table.
 
 **A show is offered the lists of the bodies it runs under** (`lists_for_show`,
-2026-12-23, the owner's request): its breed association's, and the list of any
-club that sanctions it and keeps one (NRHA). The Class Builder creates a picked
-class under the show's own division and event, and **only the breed
+2026-12-23, the owner's request): its breed associations', and the list of any
+club that sanctions it and keeps one (NRHA). The show's Classes tab puts a picked
+class under the show's own division and event, and **only a breed
 association's code goes onto the class** (`class_associations`, the owner's
 call): a club's code, where one ever exists, is not written. A body with no
 list leaves the show as it was -- classes typed in, or read off the bill.
@@ -20,13 +20,16 @@ list leaves the show as it was -- classes typed in, or read off the bill.
 from __future__ import annotations
 
 from collections import defaultdict
+from typing import Iterable
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from breed_associations import breed_ids
 from division_names import division_key
 from models import Association, AssociationStandardClass
+from whose import NamesOnShow
 
 
 async def breed_association_id_for(db: AsyncSession, code: str) -> UUID | None:
@@ -106,8 +109,8 @@ async def lookup_many(
 
 
 async def lists_for_show(db: AsyncSession, show) -> list[tuple[Association, list[AssociationStandardClass]]]:
-    """Every list the show is offered, the breed association's first: one per
-    body it runs under that keeps one. `show` needs `breed_association` and
+    """Every list the show is offered, its breed associations' first: one per
+    body it runs under that keeps one. `show` needs its breed associations and
     `sanctioning` loaded, as `show_associations` does."""
     from show_associations import show_bodies
 
@@ -120,9 +123,9 @@ async def lists_for_show(db: AsyncSession, show) -> list[tuple[Association, list
 
 
 def gives_codes(show, association_id: UUID) -> bool:
-    """Whether a class picked from this body's list carries its code: only the
-    breed association the show runs under (the owner's call, 2026-12-23)."""
-    return show.breed_association_id is not None and show.breed_association_id == association_id
+    """Whether a class picked from this body's list carries its code: only a breed
+    association the show runs under (the owner's call, 2026-12-23)."""
+    return association_id in breed_ids(show)
 
 
 def show_class_names(rows: list[AssociationStandardClass]) -> dict[UUID, str]:
@@ -145,6 +148,17 @@ def show_class_names(rows: list[AssociationStandardClass]) -> dict[UUID, str]:
             name = f"{row.division.strip()} {name}"
         names[row.id] = name
     return names
+
+
+def names_on_schedule(show, lists: list[tuple], scheduled: Iterable = ()) -> dict[UUID, str]:
+    """`show_class_names` for every list a show is offered, by catalog row. A name
+    that two of its associations have is told apart by the association, as its
+    divisions are: "Broodmares (AQHA)". `scheduled` is the show's own classes
+    (`company_classes_on_show.scheduled`), which keep their names."""
+    names = {body.id: show_class_names(rows) for body, rows in lists}
+    coming = [(i, name) for i, by_row in names.items() for name in by_row.values()]
+    called = NamesOnShow(show, scheduled, coming, _name_key)
+    return {row_id: called(i, name) for i, by_row in names.items() for row_id, name in by_row.items()}
 
 
 def _name_key(name: str) -> str:

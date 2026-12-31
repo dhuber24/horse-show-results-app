@@ -164,6 +164,48 @@ describe('CompanyShowRulesClient', () => {
     expect(calls[0].body).not.toHaveProperty('horse_more_than_once_classes');
   });
 
+  it('says whose a division and an event are where two associations have the name, and sets each its own rules', async () => {
+    const user = userEvent.setup();
+    const from = <T extends object>(association_code: string, row: T) => ({ ...row, association_code });
+    const trail = (id: string) => ({ id, name: 'Trail', default_score_type: 'pattern' });
+    const page: CompanyShowRules = {
+      ...EMPTY,
+      divisions: [
+        from('APHA', { ...division('d-apha', 'Amateur'), age_min: 19 }),
+        from('AQHA', division('d-aqha', 'Amateur')),
+        division('d-fry', 'Small Fry'),
+      ],
+      disciplines: [
+        from('APHA', trail('e-apha')),
+        from('AQHA', trail('e-aqha')),
+        { id: 'e-costume', name: 'Costume', default_score_type: 'placing' },
+      ],
+    };
+    const calls = mockBackend(page);
+    draw(page, 'horses');
+    await user.click(screen.getByLabelText(/^Number of Horses per Rider per Division per Event/));
+    await user.click(screen.getByLabelText('Max number of horses is different for each division and event.'));
+    // An association's division goes with its own events, and the organization's with its own:
+    // no class is in one's division and another's event.
+    await user.click(screen.getByRole('button', { name: /Numbers for 3 division and discipline pairs/ }));
+    expect(screen.getAllByLabelText(/^Horses per rider in /).map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Horses per rider in Trail (APHA), Amateur (APHA, 19 & Over)',
+      'Horses per rider in Trail (AQHA), Amateur (AQHA)',
+      'Horses per rider in Costume, Small Fry',
+    ]);
+    await user.type(screen.getByLabelText('Horses per rider in Trail (AQHA), Amateur (AQHA)'), '2');
+    await user.click(screen.getByRole('button', { name: SAVE }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body.limits).toEqual([
+      { rule: 'horses_per_rider', division_id: 'd-aqha', discipline_id: 'e-aqha', max_count: 2 },
+    ]);
+
+    await user.click(screen.getByRole('tab', { name: 'Entry Requirements' }));
+    for (const label of ['Amateur (APHA, 19 & Over)', 'Amateur (AQHA)', 'Small Fry']) {
+      expect(screen.getByLabelText(`${label}: exhibitors sign a statement`)).toBeTruthy();
+    }
+  });
+
   it('leaves the classes a horse may go more than once in to each show', async () => {
     const user = userEvent.setup();
     mockBackend(WITH_LISTS);

@@ -1,7 +1,7 @@
 """What number a class carries, and how a class is named in a sentence.
 
 Two ways a show's classes get their numbers (`shows.class_numbers_as_printed`,
-migration 191). The office picks one on the Class Builder -- "Assign class
+migration 191). The office picks one on the show's Classes tab -- "Assign class
 numbers manually" or "System-generated class numbers" -- and can switch at any
 time (`PUT /shows/{id}/classes/numbering`):
 

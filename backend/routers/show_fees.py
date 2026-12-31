@@ -13,6 +13,7 @@ from billing import (
     PER_CLASS_FEE_UNITS,
     RESERVABLE_FEE_UNITS,
 )
+from breed_associations import show_breeds
 from reservations import REQUIRABLE_FEE_UNITS
 from database import get_db
 from dependencies import require_admin_or_show_admin
@@ -190,6 +191,25 @@ async def _resolve_scope_classes(
             "only be limited to classes in its own schedule.",
         )
     return wanted
+
+
+def _check_association(show: Show, *, unit: str, association_id: UUID | None, current: UUID | None = None) -> None:
+    """Whose classes a fee counts (migration 261), checked against the row as it will be
+    stored.
+
+    Only a charge that counts classes can count one association's. It is a breed
+    association's: a club's classes have the club's own fee, and none of these reaches
+    them (`fee_counts_class`). One the show has since stopped running under may stay.
+    """
+    if association_id is None:
+        return
+    if unit not in AUTOMATIC_FEE_UNITS:
+        raise HTTPException(
+            422,
+            "Only a fee charged for each exhibitor, horse, judge or class can be for one association's classes.",
+        )
+    if association_id != current and association_id not in {breed.association.id for breed in show_breeds(show)}:
+        raise HTTPException(422, "A fee can only be for a breed association this show runs under. Reload the page.")
 
 
 STALL_FIELDS = ("stall_kind", "stall_period_id", "horses_per_tack_stall")
@@ -382,7 +402,8 @@ async def create_show_fee(
     db: AsyncSession = Depends(get_db),
 ):
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    await _get_show_or_404(show_id, db)
+    show = await _get_show_or_404(show_id, db)
+    _check_association(show, unit=body.unit, association_id=body.association_id)
     _assert_early_rate_valid(
         unit=body.unit,
         amount_cents=body.amount_cents,
@@ -529,6 +550,13 @@ async def update_show_fee(
                 "current period. Moving it would change what they bought. Add a "
                 "new stall type for the other period instead.",
             )
+    # A fee that stops being charged by what is entered stops being for one
+    # association's classes (migration 261).
+    if new_unit not in AUTOMATIC_FEE_UNITS:
+        updates.setdefault("association_id", None)
+    if "association_id" in updates:
+        show = await _get_show_or_404(show_id, db)
+        _check_association(show, unit=new_unit, association_id=updates["association_id"], current=fee.association_id)
     # The stall facts follow the line (migration 194). A line that stops being
     # priced per stall drops all three, and one that stops selling a tack stall
     # drops its tack minimum -- unless the request itself sent them, which is a

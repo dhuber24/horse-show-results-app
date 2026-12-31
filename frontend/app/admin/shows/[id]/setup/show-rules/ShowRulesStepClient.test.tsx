@@ -6,6 +6,8 @@ import { AppRouterContext, type AppRouterInstance } from 'next/dist/shared/lib/a
 import type { ReactElement } from 'react';
 
 import { LayoutModeProvider } from '@/components/LayoutMode';
+import type { OrganizationSettings } from '@/lib/organization-settings';
+import { organization } from '@/lib/organization-settings.sample';
 import type { EntryRequirements } from '@/lib/show-rules';
 import type { HorseRiderRules } from './HorseRiderRulesClient';
 import ShowRulesStepClient from './ShowRulesStepClient';
@@ -73,7 +75,7 @@ function mockFetch(): Call[] {
   return calls;
 }
 
-const draw = (tab: 'horses' | 'entry' | 'judging') =>
+const draw = (tab: 'horses' | 'entry' | 'judging', its?: OrganizationSettings) =>
   render(
     <ShowRulesStepClient
       showId="s1"
@@ -82,6 +84,7 @@ const draw = (tab: 'horses' | 'entry' | 'judging') =>
       backNumberPer="exhibitor"
       entry={ENTRY}
       judging={{ places_required: 7, ties_must_be_broken: true }}
+      organization={its}
     />,
   );
 
@@ -105,6 +108,27 @@ describe('ShowRulesStepClient', () => {
     await user.click(screen.getByRole('tab', { name: 'Entry Requirements' }));
     expect(screen.getByRole('heading', { name: 'What Each Division Asks For' })).toBeTruthy();
     expect(window.location.search).toBe('?tab=entry');
+  });
+
+  it('says on each tab how many of its rules are not the organization’s, as saved', async () => {
+    const user = userEvent.setup();
+    // The show places seven and breaks ties, and its organization does neither.
+    draw('horses', organization({ requires_membership_card_check: false, back_number_per: 'horse' }));
+    const tabs = () => screen.getAllByRole('tab').map((t) => t.textContent);
+    expect(tabs()).toEqual([
+      'Horses & Riders 1 different',
+      'Entry Requirements 1 different',
+      'Judging & Results 2 different',
+    ]);
+    await user.click(screen.getByRole('tab', { name: /^Entry Requirements/ }));
+    expect(screen.getByText('Different from your organization’s default settings: not checked at the desk.')).toBeTruthy();
+
+    await user.click(screen.getByRole('tab', { name: /^Judging/ }));
+    expect(screen.getByText(/^2 settings here are different from Paint & Quarter Club’s/)).toBeTruthy();
+    await user.click(screen.getByRole('radio', { name: /^Off — a tie may stand/ }));
+    expect(screen.getByText(/^1 setting here is different/)).toBeTruthy();
+    // The tab counts what is saved.
+    expect(tabs()[2]).toBe('Judging & Results 2 different');
   });
 
   it("saves the show's own Judging & Results on the show", async () => {

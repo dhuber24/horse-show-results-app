@@ -533,7 +533,8 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         id: 'show-setup',
         q: 'How do I set up a show?',
         a: [
-          'Create the show and the setup wizard walks you through it, one step at a time: Basics & Staff, Judges, Lodging, Divisions & Events, Class Builder, Horses & Riders, Sanctioning, Futurities & Side Pots, Fees, Scoring, Paperwork and Show Bill. Choose the divisions and events your show runs before the Class Builder — its grid is made of them. A step that doesn\'t apply to your show can be skipped.',
+          'Create the show and the setup wizard walks you through it, one step at a time: Basics & Staff, Judges, Lodging, Divisions, Events & Classes, Show Rules, Club Fees & Classes, Futurities & Side Pots, Fees, Scoring, Paperwork and Show Bill. Basics & Staff asks which breed associations and clubs the show is for: check as many as you need, and a new show starts with the ones your organization chose on My Organizations. Your organization\'s divisions, events and classes are there to start from, and every other class of your associations is there to add, or you can type your own. A step that doesn\'t apply to your show can be skipped.',
+          'Nothing is shared between the associations at a show. Each division, event and class is one association\'s, or open: an open class belongs to no association and has no class code. If your show runs under two associations and both have a Trail, it has two, Trail (APHA) and Trail (AQHA).',
         ],
       },
       {
@@ -552,6 +553,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Can GaitDesk set up a show from our printed show bill?',
         a: [
           'Yes, as a paid feature. Upload your show bill and GaitDesk reads it into a draft — details, judges, classes and fees — for you to check and correct. Nothing it reads is saved until you create the show.',
+          'What the show bill says goes over your organization\'s usual settings, for that show only. Before you create the show, look down its classes to see which association each one belongs to, and change any that are wrong.',
           'If your organization doesn\'t have it yet, the Request upgrade button on your show list asks a GaitDesk administrator.',
         ],
       },
@@ -623,7 +625,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
           'GaitDesk builds each exhibitor\'s bill from your fees and records the payments your office collects. Financials shows what has been billed, collected and is still owing, and its reports print or export to CSV.',
           'With GaitDesk Pro, exhibitors can also pay their balance online, by card or bank, from What I Owe. Choose Set up Stripe payments on the Payment Settings tab of My Organizations. The money goes straight to your organization\'s own Stripe account, never through GaitDesk, and Stripe charges you its processing fee. You can pass a credit card fee on to exhibitors where surcharges are allowed: you set it there, as a percentage of the balance plus a dollar amount, and exhibitors see it before they pay. Payments made online show on each exhibitor\'s account alongside the ones you record.',
           'Setting up makes a new Stripe account just for your organization, and each organization you run gets its own. It doesn\'t connect a Stripe account you already have. If you already use Stripe, sign in with that login on Stripe\'s page and Stripe may offer to reuse your business and bank details; your existing account carries on as it is, with its own payouts and reports.',
-          'Once Stripe is connected, Accept online payments on the same tab turns online payments on or off for all your shows. To set one show differently, use Online payments on the Fees step of its setup.',
+          'Once Stripe is connected, Accept online payments on the same tab turns online payments on or off for all your shows. To take no cards at one show, choose that under Online payments on the Basics & Staff step of its setup.',
         ],
       },
       {
@@ -631,7 +633,7 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         q: 'Can every new show start with our usual settings?',
         a: [
           'Yes. On the Show Settings tab of My Organizations, set what each new show starts with: the sign-up deadline and class-change window as days before the show, back numbers, which health papers you require, what the desk checks, your stalling rules and your standing notes for exhibitors. Step 1 of a new show fills these in for you, and you can change any of them for that show.',
-          'They are copied when a show is created, so changing them later does not touch a show you have already set up. A show set up from its show bill keeps what the bill says. Your cancellation cut-off and your Payment Settings are different: they apply to every show you run, straight away, though a show can turn online payments on or off for itself on its Fees step.',
+          'They are copied when a show is created, so changing them later does not touch a show you have already set up. A show set up from its show bill keeps what the bill says. Each step of a show\'s setup highlights anything that is different from your organization\'s settings, with your own setting under it. Your cancellation cut-off and your Payment Settings are different: they apply to every show you run, straight away, though a show can turn online payments on or off for itself on its Fees step.',
         ],
       },
       {
@@ -640,6 +642,15 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         a: [
           'Yes. On the Details tab of My Organizations, change the organization name and press Save details. Your shows and anybody asking to join your staff see the new name straight away; invoices GaitDesk has already sent keep the old one. It can\'t be a name another club or organization on GaitDesk already goes by, because people type it to ask to join.',
           'If the organization is just you, it follows the name on your profile until you rename it here. After that it keeps the name you gave it.',
+        ],
+      },
+      {
+        id: 'move-to-basic',
+        q: 'Can we move from GaitDesk Pro to Basic?',
+        a: [
+          'Yes, while none of your shows is published or in progress. Pick Basic on the Subscription tab of My Organizations. A draft show that was set up on Pro can\'t be kept on Basic: moving deletes it, and you set it up again. GaitDesk names each one and asks before it deletes anything.',
+          'Draft shows set up on Basic stay, and so do your finished shows, with their results and bills.',
+          'If Pro ends on its own — a trial, a free upgrade, or a Pro+ year followed by Basic — a draft set up on Pro is locked from the next day. Choose Pro or Pro+ to go on with it, or delete it. The Subscription tab lists those drafts before Pro ends and after. A show you had already published keeps running.',
         ],
       },
       {

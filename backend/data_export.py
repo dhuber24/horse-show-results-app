@@ -382,8 +382,8 @@ def _entry_cells(record: dict, entry: dict, bodies: list[dict]) -> dict:
         "show_name": record["show_name"],
         "show_start_date": record["start_date"],
         "show_end_date": record["end_date"],
-        # Migration 236: the breed association the show runs under, or Open.
-        "breed_association": record["association_code"] or "Open",
+        # The breed associations the show runs under, or Open.
+        "breed_association": _joined(record["association_codes"]) or "Open",
         "show_company": show.get("company"),
         "venue": show.get("venue"),
         "venue_location": show.get("venue_location"),

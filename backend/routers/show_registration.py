@@ -62,6 +62,7 @@ exhibitor out of it. A DRAFT or COMPLETED show answers 403 to everything here.
 """
 import uuid
 from datetime import date
+from types import SimpleNamespace
 from uuid import UUID
 from typing import Optional
 
@@ -114,9 +115,11 @@ from stabling import (
 from stall_groups import group_for, group_mates_booking, leader_pays_refusal, pooled_booking
 from show_associations import membership_associations, registration_associations, show_associations
 from billing import (
-    breed_judge_count,
+    judges_counted,
     build_bill,
-    charge_lines,
+    class_fee_cents,
+    class_fee_unit,
+    class_price_lines,
     early_rate_is_open,
     fee_rate_cents,
     class_sanction_cents,
@@ -125,6 +128,7 @@ from billing import (
     reservable_fees,
     sanction_charge_lines,
     sanction_rates,
+    show_charge_lines,
 )
 from database import get_db
 from class_numbers import class_label
@@ -248,7 +252,7 @@ from schemas import (
     TeamReplace,
 )
 from club_points import save_team_clubs, seat_clubs_for
-from breed_associations import breed_code
+from breed_associations import breed_code, breed_codes
 from teams import (
     TeammateRequest,
     already_riding,
@@ -262,6 +266,7 @@ from teams import (
     team_out,
     teammates_of,
 )
+from whose import codes_of
 
 router = APIRouter(prefix="/shows/{show_id}/register", tags=["Show Registration"])
 
@@ -1869,6 +1874,8 @@ async def preview_registration(
         .order_by(Class.class_date, Class.sort_order.nullslast(), Class.class_number)
     )
     classes = classes_result.scalars().all()
+    # Whose each class is (`whose.py`), which the picker marks it with.
+    owner_codes = await codes_of(db, (c.division_association_id for c in classes))
     # Which classes take several horses from one exhibitor, and the show's
     # ceiling where one does (migration 210) -- read from the same
     # `horse_rider_rules` answers the POST holds the exhibitor to.
@@ -1997,10 +2004,6 @@ async def preview_registration(
     joined_pot_ids_for_exhibitor = side_pot_joined_ids(
         preview_pots, show_entry.id if show_entry else None
     )
-    # What a per-judge, per-class fee multiplies by -- the same count the bill
-    # uses (`build_bill` via `breed_judge_count`).
-    breed_judges, _breed_code = breed_judge_count(show)
-
     # Levels (migration 240): what each leveled class asks, and what this
     # show's copy and the profiles already answer for the show's year, so the
     # screen asks only the rest.
@@ -2062,8 +2065,13 @@ async def preview_registration(
             "status": show.status,
             "start_date": show.start_date,
             "end_date": show.end_date,
-            # The breed association's code; None at an Open show (migration 236).
+            # The codes of the breed associations it runs under; none at an Open
+            # show (migration 256), and the first alone for older pages.
+            "breed_association_codes": breed_codes(show),
             "breed_association_code": breed_code(show),
+            # Whose papers every horse is flagged without: each of the show's
+            # associations that gives horses a number.
+            "papers_association_codes": [code for _, code in association_pairs],
             # Whether there is a stalls, shavings & camping step at all. A show
             # that sells none of them (its Lodging step skipped or left empty)
             # registers without one: finishing the horses step is the sign-up.
@@ -2094,7 +2102,12 @@ async def preview_registration(
                 # exhibitor to every rule.
                 "several_horses": rides_several_horses(c, preview_disciplines.get(c.discipline_id)),
                 **picker_limits(preview_rules, preview_facts[c.id]),
+                # The price the show set, how it is charged (migration 259), and
+                # what that makes one entry here: nothing where the price is
+                # charged once over several classes.
                 "entry_fee_cents": c.entry_fee_cents,
+                "entry_fee_unit": class_fee_unit(c),
+                "entry_cents": class_fee_cents(show, c),
                 # The office made it free (migration 166), so the picker says
                 # "Free" rather than leaving the price blank.
                 "is_free": c.is_free,
@@ -2132,6 +2145,8 @@ async def preview_registration(
                 # conflicts (migration 228) -- those that follow the rider; one
                 # that follows a horse waits for the horse, at the POST.
                 "conflict_refusal": conflict_reason(c),
+                # Whose class it is, by code, and None for an open one.
+                "association_code": owner_codes.get(c.division_association_id),
                 # Which clubs sanction this class, and what that adds to the
                 # entry — not every class at a sanctioned show carries a
                 # sanction fee (migration 113).
@@ -2148,7 +2163,7 @@ async def preview_registration(
                 # saying "No entry fee" over a class that costs $5.
                 "per_class_charges": [
                     {"label": charge["label"], "cents": charge["cents"]}
-                    for charge in per_class_charges(show.fees or [], c, breed_judges)
+                    for charge in per_class_charges(show.fees or [], c, judges_counted(show, [c])[0])
                 ],
                 # The open side pots this class is bundled into, and what each
                 # costs. Entering the class means buying into one of them, so
@@ -2567,6 +2582,7 @@ async def register_for_show(
         )
 
     created: list[Entry] = []
+    billed: list[SimpleNamespace] = []
     fee_breakdown: list[FeeBreakdownItem] = []
     subtotal = 0
     sanction_total = 0
@@ -2653,6 +2669,9 @@ async def register_for_show(
 
         db.add(entry)
         created.append(entry)
+        # The entry as billing reads one. An entry not yet flushed has no class
+        # of its own to read, only the id of one.
+        billed.append(SimpleNamespace(id=None, class_=cls, horse_id=item.horse_id, horse=horse))
         horse_rules.add(new_entry)
         sanction_cents = _class_sanction_cents(show, cls)
         fee_breakdown.append(
@@ -2660,23 +2679,24 @@ async def register_for_show(
                 class_id=cls.id,
                 class_number=cls.class_number,
                 class_name=cls.class_name,
-                fee_cents=cls.entry_fee_cents,
+                fee_cents=class_fee_cents(show, cls),
                 sanction_cents=sanction_cents,
             )
         )
-        subtotal += cls.entry_fee_cents
+        subtotal += class_fee_cents(show, cls)
         sanction_total += sanction_cents
 
     # Scoped to the entries just created, which is the same scope the office
     # charge's own distinct-horse count used before it became a fee row.
-    judge_count, judge_code = breed_judge_count(show)
-    _, charge_total = charge_lines(show.fees or [], created, judge_count, judge_code)
+    _, charge_total = show_charge_lines(show, billed)
     # The clubs that charge per horse or per exhibitor rather than per class
     # (migration 133). Scoped to this batch for the same reason the charges
     # above are: this is a receipt for what was just entered, not the whole
     # show bill — which `build_bill` gives them on the sign-up screen.
-    _, club_charge_total = sanction_charge_lines(show, created)
+    _, club_charge_total = sanction_charge_lines(show, billed)
     sanction_total += club_charge_total
+    # And the class prices charged once (migration 259), which are class fees.
+    subtotal += class_price_lines(show, billed)[1]
     total_fee = subtotal + sanction_total + charge_total
 
     try:

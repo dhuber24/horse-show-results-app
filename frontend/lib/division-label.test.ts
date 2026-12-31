@@ -23,4 +23,10 @@ describe('divisionLabel', () => {
     expect(divisionLabel('Youth Walk-Trot 11-18', 11, 18)).toBe('Youth Walk-Trot 11-18');
     expect(divisionLabel('2 Yr Old', 8, 12)).toBe('2 Yr Old (8-12)');
   });
+
+  it('says whose it is before its ages', () => {
+    expect(divisionLabel('Youth', null, 18, 'APHA')).toBe('Youth (APHA, 18 & Under)');
+    expect(divisionLabel('Amateur', null, null, 'AQHA')).toBe('Amateur (AQHA)');
+    expect(divisionLabel('Youth 13 & Under', null, 13, 'AQHA')).toBe('Youth 13 & Under (AQHA)');
+  });
 });

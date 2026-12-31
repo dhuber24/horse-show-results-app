@@ -18,18 +18,20 @@ export function ageText(ageMin: number | null | undefined, ageMax: number | null
 }
 
 /** The division as it reads on its own. The name alone where it states no
- *  ages, or already says them ("Jr. 17 & Under"). */
+ *  ages, or already says them ("Jr. 17 & Under"). `whose` is the association to
+ *  say too, on an organization's list that has the name twice
+ *  (`lib/company-lists.ts`): "Youth (APHA, 18 & Under)". */
 export function divisionLabel(
   name: string,
   ageMin: number | null | undefined,
   ageMax: number | null | undefined,
+  whose: string | null = null,
 ): string {
-  const text = ageText(ageMin, ageMax);
-  if (text == null) return name;
   const stated = new Set(name.match(/\d+/g) ?? []);
   const ages = [ageMin, ageMax].filter((n): n is number => n != null).map(String);
-  if (ages.every((n) => stated.has(n))) return name;
-  return `${name} (${text})`;
+  const text = ages.every((n) => stated.has(n)) ? null : ageText(ageMin, ageMax);
+  const beside = [whose, text].filter(Boolean).join(', ');
+  return beside ? `${name} (${beside})` : name;
 }
 
 /**

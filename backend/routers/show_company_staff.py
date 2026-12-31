@@ -47,6 +47,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from dependencies import require_admin_or_show_admin, safe_uuid
 from models import Show, ShowCompany, ShowCompanyMember, User
+from account_setup import ask_to_confirm, awaiting_confirmation, confirming_invite, discard_unconfirmed, send_confirmation
+from plan_moves import on_pro
 from routers.my_company import StaffAdd, StaffMemberOut, StaffRequestOut, _commit, _out
 from routers.show_companies import _load
 from routers.shows import _assert_show_access
@@ -298,6 +300,13 @@ async def set_show_company(
             f"{target.name} is on GaitDesk Free, which doesn't run shows. Choose GaitDesk Basic or Pro "
             "for it on My Organizations first -- nothing is charged until after the show.",
         )
+    # Nor can one made on Pro be kept on Basic by handing it over (`plan_moves.py`).
+    if x_user_role != "ADMIN" and show.made_on_pro and not await on_pro(db, target.id):
+        raise HTTPException(
+            403,
+            f"{show.name} was set up on GaitDesk Pro, and {target.name} isn't on Pro. "
+            "Choose GaitDesk Pro for it on My Organizations first, or set the show up again there.",
+        )
     # Moving a show onto a company that owes for a finished one would be the
     # way round the settle-up rule (migration 173).
     if x_user_role != "ADMIN":
@@ -346,7 +355,13 @@ async def add_company_staff(
             "show manager or secretary first, then add them here.",
         )
     await add_company_member(company, user, caller, db)
+    # Somebody whose account another office made, not confirmed yet: their link is sent
+    # again, and the one that office saw opens nothing here (`account_setup.py`).
+    unconfirmed = awaiting_confirmation(user) and await confirming_invite(db, user.id) is not None
+    invite = await ask_to_confirm(db, user, show_id=show_id, asked_by=caller) if unconfirmed else None
     await _commit(db, f"{user.full_name} is already in {company.name}.")
+    if invite is not None:
+        await send_confirmation(db, invite)
     response.status_code = 201
     return await _staff_out(db, show_id, x_user_role, caller)
 
@@ -374,6 +389,7 @@ async def remove_company_staff(
     await remove_company_member(
         company, user_id, db, caller_user_id=None if x_user_role == "ADMIN" else caller
     )
+    await discard_unconfirmed(db, user_id)
     await db.commit()
     return await _staff_out(db, show_id, x_user_role, caller)
 

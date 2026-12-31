@@ -27,8 +27,7 @@ export default function SetupStepsNav({
 }: {
   steps: StepDef[];
   pathname: string;
-  /** The step the page belongs to — itself, or a page under it such as one
-   *  class in the Class Builder. */
+  /** The step the page belongs to — itself, or a page under it. */
   activeHref: string | null;
 }) {
   const [showSkipped, setShowSkipped] = useState(false);
@@ -65,7 +64,8 @@ export default function SetupStepsNav({
             <span aria-hidden className={BADGE} style={badgeStyle}>
               {stepBadge(step, idx)}
             </span>
-            <span className="truncate collapsed:sr-only">{stepName(step.label)}</span>
+            {/* A long name takes a second line rather than losing its last word. */}
+            <span className="min-w-0 leading-tight collapsed:sr-only">{stepName(step.label)}</span>
           </>
         );
 

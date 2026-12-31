@@ -9,14 +9,14 @@
  * material change to Show Management Organizations and Pro Trainers.
  */
 
-export const TERMS_EFFECTIVE = 'December 14, 2026';
+export const TERMS_EFFECTIVE = 'December 30, 2026';
 
 export const TERMS_MARKDOWN = `
 # Part A: Terms of Use (everyone)
 
 ## 1. About these terms
 
-These Terms of Service (the "Terms") are an agreement between you and Daniel J Huber ("GaitDesk", "we", "us"). They govern your use of gaitdesk.com, the GaitDesk web app and related services (together, the "Service"). They take effect on 12/14/2026.
+These Terms of Service (the "Terms") are an agreement between you and Daniel J Huber ("GaitDesk", "we", "us"). They govern your use of gaitdesk.com, the GaitDesk web app and related services (together, the "Service"). They take effect on 12/30/2026.
 
 **Who's who.** In these Terms:
 
@@ -113,7 +113,11 @@ Prices are in US dollars and exclude any applicable taxes.
 
 **Choosing a plan.** A show manager or secretary of the Show Management Organization chooses Basic or Pro on the My Organization page. Choosing a plan is agreeing to its price and to these Terms. Nothing is charged at that moment; each show is invoiced after it ends.
 
-**Changing plans.** A Show Management Organization may move between Basic and Pro at any time, and the change takes effect at once. A show is billed at the highest plan its Show Management Organization held on any day from the show's first day to its last day. A show run while the organization was on Free is billed as Basic. To move back to Free, ask us at danjhuber@hotmail.com.
+**Changing plans.** A Show Management Organization may move up from Basic to Pro at any time, and the change takes effect at once. It may move down from Pro to Basic only as the next paragraph says. A show is billed at the highest plan its Show Management Organization held on any day from the show's first day to its last day. A show run while the organization was on Free is billed as Basic. To move back to Free, ask us at danjhuber@hotmail.com.
+
+**A show created on Pro cannot be kept on Basic.** A Show Management Organization cannot move down from Pro while any of its shows is published or in progress; it can once those shows are over. When it moves down, every draft show it created on Pro is deleted with everything on it, and has to be set up again on Basic. My Organization names those shows and asks for confirmation first, and a deleted show cannot be brought back. Draft shows created on Basic, and finished shows and their results, are kept. A show created on Pro cannot be moved to an organization that is not on Pro. In this paragraph, Pro includes Pro+, and moving down includes moving to Free. An organization that chooses Basic to follow a Pro+ year or a trial of Pro is moving down for the shows that start after that year or trial ends.
+
+**When Pro ends on its own, the drafts created on it are locked.** A trial of Pro, a free upgrade to Pro, or a Pro+ year followed by another plan ends on its own date. From the next day, a draft show created on Pro is locked if the Show Management Organization is not on Pro or Pro+: its Show Staff cannot work on it or publish it. To keep it, the organization chooses Pro or Pro+. Otherwise the organization deletes it, or chooses Basic, which deletes it as the paragraph above says. We do not delete a draft because a date has passed. A show published before Pro ended is not locked.
 
 **A show uses its own organization's plan.** The features available at a show are the plan of the Show Management Organization that runs it, not the plan of any staff member's other organization.
 
@@ -131,13 +135,13 @@ Prices are in US dollars and exclude any applicable taxes.
 
 **Pro+ renews as Pro+.** Unless the Show Management Organization chooses Basic or Pro on My Organization before its year ends, its plan stays Pro+ and the next year is due when the current year ends. We email the organization's show managers a reminder about 30 days before the end, and My Organization shows a notice for the last 30 days. Renewal is not charged automatically; the organization pays it on My Organization. A renewal can be paid during the last 30 days of a year, and the new year starts the day after the current one ends.
 
-**An unpaid Pro+ renewal freezes the organization's shows.** If a Pro+ year ends without its renewal paid, then from the next day until the organization pays the renewal or chooses Basic or Pro:
+**An unpaid Pro+ renewal freezes the organization's shows.** If a Pro+ year ends without its renewal paid, then from the next day until the organization pays the renewal or moves to Pro or Basic, as section 6 allows:
 
 - the Show Management Organization cannot set up new shows and has no paid features;
 - every show of the organization that had not finished by that day is frozen, including a show already in progress, and its Show Staff, gate and scribes cannot work it;
 - Exhibitors can still sign up for its shows, and public show pages and published results stay up.
 
-There is no grace period. When the organization pays the renewal, the new year is dated from the day after the old year ended, so every frozen show is covered. If a whole year has passed unpaid, a new year starts on the day of payment. If the organization chooses Basic or Pro instead, its shows unfreeze at once; a show that started inside the paid year stays covered, and a show starting after the year ended is billed at the chosen plan.
+There is no grace period. When the organization pays the renewal, the new year is dated from the day after the old year ended, so every frozen show is covered. If a whole year has passed unpaid, a new year starts on the day of payment. If the organization moves to Pro or Basic instead, as section 6 allows, its shows unfreeze at once; a show that started inside the paid year stays covered, and a show starting after the year ended is billed at the chosen plan.
 
 **Taxes.** Prices exclude taxes. The Show Management Organization pays any sales, use or similar taxes on its fees, other than taxes on GaitDesk's income.
 

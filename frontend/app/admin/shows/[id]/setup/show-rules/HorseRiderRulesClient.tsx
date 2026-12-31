@@ -5,13 +5,25 @@ import { useRouter } from 'next/navigation';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '../_lib/StepAutosave';
 import BackNumberQuestion, { backNumberLabel, type BackNumberPer } from '@/components/BackNumberQuestion';
 import FoldingSection from '@/components/FoldingSection';
+import OrganizationSetting, { OrganizationNote } from '@/components/OrganizationSetting';
 import type { RulesOwner } from '@/components/show-rules/parts';
 import { errorMessage } from '@/lib/api-error';
 import type { ClassConflict, RuleMode, RuleName } from '@/lib/horse-rider-rules';
 import {
+  countDifferences,
+  horsesDifferences,
+  limitKey,
+  type Difference,
+  type Differences,
+  type HorsesField,
+  type LimitKey,
+  type OrganizationSettings,
+} from '@/lib/organization-settings';
+import {
   ConflictsSection,
   WorkloadSection,
   conflictBody,
+  conflictLine,
   conflictsProblem,
   workloadRequest,
   type Workload,
@@ -120,7 +132,7 @@ export type HorseRiderRules = {
 
 type Draft = {
   modes: Record<RuleName, RuleMode>;
-  /** Every number typed, for every choice, keyed by `keyOf`. */
+  /** Every number typed, for every choice, keyed by `limitKey`. */
   numbers: Record<string, string>;
   /** A different number for each division or event, rather than one for all. */
   each: Record<RuleName, boolean>;
@@ -147,9 +159,6 @@ const BACK_CARD = 'back_numbers';
 const WORKLOAD_CARD = 'workload';
 const CONFLICTS_CARD = 'conflicts';
 
-const keyOf = (rule: RuleName, divisionId: string | null, disciplineId: string | null) =>
-  `${rule}|${divisionId ?? ''}|${disciplineId ?? ''}`;
-
 const labelOf = (d: Division) => d.label ?? d.name;
 
 function draftOf(rules: HorseRiderRules): Draft {
@@ -159,7 +168,7 @@ function draftOf(rules: HorseRiderRules): Draft {
       riders_per_horse: rules.riders_per_horse,
     },
     numbers: Object.fromEntries(
-      rules.limits.map((l) => [keyOf(l.rule, l.division_id, l.discipline_id), String(l.max_count)]),
+      rules.limits.map((l) => [limitKey(l.rule, l.division_id, l.discipline_id), String(l.max_count)]),
     ),
     each: {
       horses_per_rider: rules.horses_per_rider_each,
@@ -205,11 +214,11 @@ const shapeOf = (divisionId: string, disciplineId: string): RuleMode =>
 const COUNT_KEY = (rule: RuleName) => `${rule}|count`;
 
 /** The boxes a choice's list for a number each holds. */
-function listKeysOf(rule: RuleName, mode: Exclude<RuleMode, 'none'>, rules: HorseRiderRules): string[] {
+function listKeysOf(rule: RuleName, mode: Exclude<RuleMode, 'none'>, rules: HorseRiderRules): LimitKey[] {
   if (mode === 'show') return [];
-  if (mode === 'division') return rules.divisions.map((d) => keyOf(rule, d.id, null));
-  if (mode === 'discipline') return rules.disciplines.map((d) => keyOf(rule, null, d.id));
-  return rules.pairs.map((p) => keyOf(rule, p.division_id, p.discipline_id));
+  if (mode === 'division') return rules.divisions.map((d) => limitKey(rule, d.id, null));
+  if (mode === 'discipline') return rules.disciplines.map((d) => limitKey(rule, null, d.id));
+  return rules.pairs.map((p) => limitKey(rule, p.division_id, p.discipline_id));
 }
 
 /** What a save sends — every number typed, whichever choice it was typed
@@ -289,6 +298,45 @@ function requestOf(
       conflicts: draft.conflicts.map(conflictBody),
     },
   };
+}
+
+/** What a show's answers have different from its organization's, by field: as they are
+ *  typed, or as they are saved where no `draft` is given. */
+export function horseRiderDifferences(
+  organization: OrganizationSettings | null | undefined,
+  rules: HorseRiderRules,
+  backNumber: BackNumberPer,
+  draft: Draft = draftOf(rules),
+): Differences<HorsesField> {
+  if (!organization) return {};
+  const now = {
+    back_number_per: backNumber,
+    horses_per_rider: draft.modes.horses_per_rider,
+    riders_per_horse: draft.modes.riders_per_horse,
+    horses_per_rider_each: draft.each.horses_per_rider,
+    horses_per_rider_count: count(draft.counts.horses_per_rider),
+    riders_per_horse_each: draft.each.riders_per_horse,
+    riders_per_horse_count: count(draft.counts.riders_per_horse),
+    horse_more_than_once: draft.horseAgain,
+    classes_per_horse_day: count(draft.workload.day),
+    classes_per_horse_show: count(draft.workload.show),
+    conflicts: draft.conflicts.map(conflictBody),
+    limits: Object.entries(draft.numbers).flatMap(([key, value]) => {
+      const n = count(value);
+      const [rule, division, discipline] = key.split('|') as [RuleName, string, string];
+      return n == null
+        ? []
+        : [{ rule, division_id: division || null, discipline_id: discipline || null, max_count: n }];
+    }),
+  };
+  const divisions = rules.all_divisions ?? rules.divisions;
+  const disciplines = rules.all_disciplines ?? rules.disciplines;
+  return horsesDifferences(
+    organization,
+    now,
+    (conflict) => conflictLine(conflict, divisions, disciplines),
+    (rule, mode) => listKeysOf(rule, mode, rules),
+  );
 }
 
 /** A list a choice opens, folded to a line that says where it stands. */
@@ -396,6 +444,7 @@ function NumberRow({
   onChange,
   aria,
   flagBlank,
+  difference,
 }: {
   id: string;
   label: string;
@@ -404,19 +453,23 @@ function NumberRow({
   onChange: (value: string) => void;
   aria: string;
   flagBlank: boolean;
+  /** The organization has another number for it. */
+  difference?: Difference;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 text-sm py-0.5 -mx-2 px-2 rounded">
-      <label htmlFor={id} style={{ color: COLORS.text }}>
-        {label}
-        {hint && (
-          <span className="text-xs ml-2" style={{ color: COLORS.muted }}>
-            {hint}
-          </span>
-        )}
-      </label>
-      <NumberBox id={id} value={value} onChange={onChange} aria={aria} flagBlank={flagBlank} />
-    </div>
+    <OrganizationSetting difference={difference}>
+      <div className="flex items-center justify-between gap-3 text-sm py-0.5 -mx-2 px-2 rounded">
+        <label htmlFor={id} style={{ color: COLORS.text }}>
+          {label}
+          {hint && (
+            <span className="text-xs ml-2" style={{ color: COLORS.muted }}>
+              {hint}
+            </span>
+          )}
+        </label>
+        <NumberBox id={id} value={value} onChange={onChange} aria={aria} flagBlank={flagBlank} />
+      </div>
+    </OrganizationSetting>
   );
 }
 
@@ -468,6 +521,7 @@ function OneHorseSection({
   owner,
   rules,
   draft,
+  difference,
   cardOpen,
   onToggleCard,
   open,
@@ -478,6 +532,7 @@ function OneHorseSection({
   owner: RulesOwner;
   rules: HorseRiderRules;
   draft: Draft;
+  difference?: Difference;
   cardOpen: boolean;
   onToggleCard: () => void;
   open: boolean;
@@ -490,6 +545,7 @@ function OneHorseSection({
   return (
     <FoldingSection
       title="One Horse per Class Rule"
+      difference={difference}
       hint="The rule of one horse per class is a GaitDesk default. Check the box below to make exceptions."
       summary={
         !draft.horseAgain
@@ -521,7 +577,7 @@ function OneHorseSection({
         <div className="ml-6">
           {rules.classes.length === 0 ? (
             <p className="text-sm" style={{ color: COLORS.muted }}>
-              This show has no classes yet. Add them in the Class Builder, then tick them here.
+              This show has no classes yet. Add them on the Divisions, Events &amp; Classes step, then tick them here.
             </p>
           ) : (
             <Collapsible
@@ -566,6 +622,7 @@ function RuleSection({
   rule,
   rules,
   draft,
+  different,
   cardOpen,
   onToggleCard,
   open,
@@ -580,6 +637,7 @@ function RuleSection({
   rule: RuleName;
   rules: HorseRiderRules;
   draft: Draft;
+  different: Differences<HorsesField>;
   cardOpen: boolean;
   onToggleCard: () => void;
   open: Record<string, boolean>;
@@ -599,7 +657,7 @@ function RuleSection({
   const divisionById = new Map(rules.divisions.map((d) => [d.id, d]));
   const setInList = (keys: string[]) => keys.filter((k) => count(draft.numbers[k]) != null).length;
   /** The boxes each choice's list for a number each holds. */
-  const listKeys: Record<Exclude<RuleMode, 'none'>, string[]> = {
+  const listKeys: Record<Exclude<RuleMode, 'none'>, LimitKey[]> = {
     division: listKeysOf(rule, 'division', rules),
     discipline: listKeysOf(rule, 'discipline', rules),
     division_discipline: listKeysOf(rule, 'division_discipline', rules),
@@ -609,7 +667,7 @@ function RuleSection({
   // An organization's pairs are every division under every event: a blank one
   // has no limit, so it is never marked.
   const blankPairs = owner === 'organization';
-  const where = owner === 'organization' ? 'Divisions & Events page' : 'Divisions & Events step';
+  const where = owner === 'organization' ? 'Divisions & Events page' : 'Divisions, Events & Classes step';
   const noDivisions = rules.divisions.length === 0 ? `No divisions yet. Add them on the ${where}.` : undefined;
   const noEvents = rules.disciplines.length === 0 ? `No events yet. Add them on the ${where}.` : undefined;
   const noPairs =
@@ -617,7 +675,7 @@ function RuleSection({
       ? undefined
       : owner === 'organization'
         ? `Add divisions and events on the ${where} first.`
-        : 'No class runs a division in an event yet. Build them in the Class Builder.';
+        : 'No class runs a division in an event yet. Add them on its Classes tab.';
 
   const divisionList = (
     <Collapsible
@@ -634,10 +692,11 @@ function RuleSection({
           id={`${rule}-div-${d.id}`}
           label={labelOf(d)}
           hint={classHint(d.class_count)}
-          value={draft.numbers[keyOf(rule, d.id, null)] ?? ''}
-          onChange={(v) => setNumber(keyOf(rule, d.id, null), v)}
+          value={draft.numbers[limitKey(rule, d.id, null)] ?? ''}
+          onChange={(v) => setNumber(limitKey(rule, d.id, null), v)}
           aria={`${aria} in ${labelOf(d)}`}
           flagBlank={flagBlank}
+          difference={different[limitKey(rule, d.id, null)]}
         />
       ))}
     </Collapsible>
@@ -658,10 +717,11 @@ function RuleSection({
           id={`${rule}-dis-${d.id}`}
           label={d.name}
           hint={classHint(d.class_count)}
-          value={draft.numbers[keyOf(rule, null, d.id)] ?? ''}
-          onChange={(v) => setNumber(keyOf(rule, null, d.id), v)}
+          value={draft.numbers[limitKey(rule, null, d.id)] ?? ''}
+          onChange={(v) => setNumber(limitKey(rule, null, d.id), v)}
           aria={`${aria} in ${d.name}`}
           flagBlank={flagBlank}
+          difference={different[limitKey(rule, null, d.id)]}
         />
       ))}
     </Collapsible>
@@ -699,10 +759,11 @@ function RuleSection({
                   id={`${rule}-pair-${p.discipline_id}-${p.division_id}`}
                   label={name}
                   hint={classHint(p.class_count)}
-                  value={draft.numbers[keyOf(rule, p.division_id, p.discipline_id)] ?? ''}
-                  onChange={(v) => setNumber(keyOf(rule, p.division_id, p.discipline_id), v)}
+                  value={draft.numbers[limitKey(rule, p.division_id, p.discipline_id)] ?? ''}
+                  onChange={(v) => setNumber(limitKey(rule, p.division_id, p.discipline_id), v)}
                   aria={`${aria} in ${disciplineName.get(group.disciplineId)}, ${name}`}
                   flagBlank={flagBlank && !blankPairs}
+                  difference={different[limitKey(rule, p.division_id, p.discipline_id)]}
                 />
               );
             })}
@@ -819,6 +880,8 @@ function RuleSection({
   return (
     <FoldingSection
       title={`${noun} Rules`}
+      difference={different[rule]}
+      different={mode === 'none' ? 0 : countDifferences(different, listKeys[mode])}
       summary={summary}
       open={cardOpen}
       onToggle={onToggleCard}
@@ -941,6 +1004,7 @@ export function HorseRiderRulesEditor({
   backNumberPer,
   showStatus,
   persist,
+  organization = null,
 }: {
   owner: RulesOwner;
   initial: HorseRiderRules;
@@ -949,6 +1013,8 @@ export function HorseRiderRulesEditor({
   /** A show's, for the question's warning about switching once it is running. */
   showStatus?: string;
   persist: HorseRiderPersist;
+  /** A show's: its organization's settings, to highlight what is different. */
+  organization?: OrganizationSettings | null;
 }) {
   const [rules, setRules] = useState(initial);
   const [backNumber, setBackNumber] = useState(backNumberPer);
@@ -1090,10 +1156,14 @@ export function HorseRiderRulesEditor({
     setError(null);
   };
 
+  const different = horseRiderDifferences(organization, rules, backNumber, draft);
+
   return (
     <div className="space-y-4">
+      <OrganizationNote organization={organization?.organization} count={countDifferences(different)} />
       <FoldingSection
         title="Back Numbers"
+        difference={different.back_number_per}
         hint={`Who a back number belongs to ${owner === 'organization' ? 'at every new show' : 'at this show'}: the exhibitor, the horse, or each exhibitor on each horse.`}
         summary={`${backNumberLabel(backNumber)}${backChanged ? ' (not saved yet)' : ''}`}
         open={!folded[BACK_CARD]}
@@ -1132,6 +1202,7 @@ export function HorseRiderRulesEditor({
         owner={owner}
         rules={rules}
         draft={draft}
+        difference={different.horse_more_than_once}
         cardOpen={!folded[AGAIN_LIST]}
         onToggleCard={toggleCard(AGAIN_LIST)}
         open={Boolean(open[AGAIN_LIST])}
@@ -1147,6 +1218,7 @@ export function HorseRiderRulesEditor({
           rule={rule}
           rules={rules}
           draft={draft}
+          different={different}
           cardOpen={!folded[rule]}
           onToggleCard={toggleCard(rule)}
           open={open}
@@ -1163,6 +1235,7 @@ export function HorseRiderRulesEditor({
         owner={owner}
         workload={draft.workload}
         onChange={setWorkload}
+        different={different}
         open={!folded[WORKLOAD_CARD]}
         onToggle={toggleCard(WORKLOAD_CARD)}
       />
@@ -1173,6 +1246,7 @@ export function HorseRiderRulesEditor({
         onChange={setConflicts}
         divisions={rules.all_divisions ?? rules.divisions}
         disciplines={rules.all_disciplines ?? rules.disciplines}
+        difference={different.conflicts}
         open={!folded[CONFLICTS_CARD]}
         onToggle={toggleCard(CONFLICTS_CARD)}
       />
@@ -1200,7 +1274,7 @@ export function HorseRiderRulesEditor({
       )}
       <p className="text-xs" style={{ color: COLORS.muted }}>
         {owner === 'organization'
-          ? 'Every new show starts with these, its numbers set for each division and event named the same as one of yours. Changing them changes no show that exists. '
+          ? 'Every new show starts with these, its numbers set for the divisions and events it takes from your lists. Changing them changes no show that exists. '
           : ''}
         Exhibitors entering online are held to these rules. At the registration desk the office is told and can enter
         anyway. Entries already made stay as they are.

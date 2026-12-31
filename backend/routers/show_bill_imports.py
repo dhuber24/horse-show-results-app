@@ -4,20 +4,24 @@ Upload the bill, wait while the model reads it, confirm the show's name, type
 and dates, settle who its judges are and where it is held, look over the notes
 drafted from it, press Create: the show is made as a DRAFT, filled in as far as
 the bill allows. The reading lives in `extraction/showbill.py`, the matching
-and the creating in `showbill_import.py`, the draft and its notes in
-`showbill_draft.py`; this router is the doors onto them.
+and the creating in `showbill_import.py`, whose each class is in
+`showbill_classes.py`, the draft and its notes in `showbill_draft.py`; this
+router is the doors onto them.
 
 Show-office tier only (ADMIN, SHOW_MANAGER, SHOW_SECRETARY) -- the roles that
 can create a show at `/admin/shows/new` today. An import belongs to whoever
 uploaded it: it holds a file they chose to share with this screen and nobody
 else, and the review is theirs to finish.
 
-**And a paid feature** (migration 142): every door but `/availability` also
-requires `showbill_import` to be switched on for a show company the caller
-works for -- an ADMIN always has it. The review and the Create are gated as
-well as the upload, so a company whose subscription is turned off mid-review
-cannot finish a show it has stopped paying for; the rows stay, and a review
-picks up where it was left if the feature comes back on.
+**And a paid feature** (migration 142), of the show company **the show is for**:
+the upload and Create both refuse one whose own plan doesn't include
+`showbill_import`, whatever the caller's other companies are on
+(`show_setup_company_for`'s `feature`). Asked again at Create, because the
+confirm page can say another company than the upload did, and because one that
+has left the plan since can't finish a show it has stopped paying for; the row
+stays, and picks up where it was left if the feature comes back. Every door but
+`/availability` also keeps out a caller none of whose companies has it. An
+ADMIN always has it.
 """
 
 from datetime import datetime, timezone
@@ -30,12 +34,14 @@ from slowapi.util import get_remote_address
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from breed_associations import require_breeds
 from database import get_db
 from dependencies import require_admin_or_show_admin, safe_uuid
 from extraction import extraction_available, supports_extraction
 from models import ShowBillImport, ShowBillImportDocument
 from routers.show_documents import MAX_SHOWBILL_BYTES, _detect_mime
-from schemas import ShowBillImportOut, ShowBillImportStart
+from schemas import ShowBillClassIs, ShowBillImportOut, ShowBillImportStart, ShowBillLineOut, ShowBillLinesIn
+from show_clubs import require_clubs
 from show_companies import SHOWBILL_IMPORT, enabled_features, require_feature, show_setup_company_for
 from showbill_import import (
     INTERRUPTED_MESSAGE,
@@ -48,6 +54,7 @@ from showbill_import import (
     drafted_notes,
     effective_status,
     resolve_read,
+    settle_lines,
     start_read,
     supporting_filenames,
 )
@@ -70,7 +77,8 @@ def _rate_key(request: Request) -> str:
 _limiter = Limiter(key_func=_rate_key)
 
 # Every door onto an import except `/availability`, which is what a screen asks
-# before it knows whether to offer the feature at all.
+# before it knows whether to offer the feature at all. It asks for any of the
+# caller's companies: the upload and Create ask the one the show is for.
 _PAID = [Depends(require_feature(SHOWBILL_IMPORT))]
 
 # Columns every read of the row needs, without the file itself.
@@ -100,9 +108,9 @@ async def import_availability(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """Whether the server can read a bill at all (`available`), and whether the
-    caller's show company has paid for it (`enabled`), so the screen can say
-    which up front rather than after somebody has chosen a file."""
+    """Whether the server can read a bill at all (`available`), and whether any
+    of the caller's show companies has paid for it (`enabled`), so the screen
+    can say which up front rather than after somebody has chosen a file."""
     features = await enabled_features(db, safe_uuid(x_user_id), x_user_role)
     return {"available": extraction_available(), "enabled": SHOWBILL_IMPORT in features}
 
@@ -159,7 +167,8 @@ async def upload_show_bill(
     start reading them together. Answers at once with a `pending` row.
 
     `company_id` is the company the show is for (migration 253). One that can't
-    set up a show is refused here, before the read rather than at Create.
+    set up a show, or whose own plan doesn't read show bills, is refused here,
+    before the read rather than at Create.
 
     Rate limited because every read spends model tokens on a document tens of
     pages long. Ten an hour is far more than one show needs and far less than
@@ -169,7 +178,9 @@ async def upload_show_bill(
     if not extraction_available():
         raise HTTPException(503, "Reading show bills is not configured on this server. Set the show up by hand.")
     if company_id is not None:
-        company_id = await show_setup_company_for(db, safe_uuid(x_user_id), x_user_role, company_id)
+        company_id = await show_setup_company_for(
+            db, safe_uuid(x_user_id), x_user_role, company_id, feature=SHOWBILL_IMPORT
+        )
     if len(supporting) > MAX_SUPPORTING_DOCUMENTS:
         raise HTTPException(
             400, f"Add at most {MAX_SUPPORTING_DOCUMENTS} supporting documents beside the show bill."
@@ -274,6 +285,37 @@ async def get_import(
     out.resolved = await resolve_read(db, row.extracted)
     out.drafted = drafted_notes(row.extracted)
     return out
+
+
+@router.post("/{import_id}/classes", response_model=list[ShowBillLineOut], dependencies=_PAID)
+async def whose_classes(
+    import_id: UUID,
+    body: ShowBillLinesIn,
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Whose each class on the bill would be at a show under these breed associations and
+    clubs, and its code there, in the bill's order: what Create makes of it unless the
+    office says otherwise. The confirm page asks again as one is checked or unchecked.
+    Saves nothing."""
+    row = (
+        await db.execute(
+            select(ShowBillImport.created_by_user_id, ShowBillImport.extracted).where(ShowBillImport.id == import_id)
+        )
+    ).one_or_none()
+    if row is None or (x_user_role != "ADMIN" and row.created_by_user_id != safe_uuid(x_user_id)):
+        raise HTTPException(404, "Show bill import not found")
+    breeds = await require_breeds(db, body.breed_association_ids)
+    clubs = await require_clubs(db, body.club_ids)
+    lines = await settle_lines(db, row.extracted or {}, breeds, clubs)
+    return [
+        ShowBillLineOut(
+            classes=[ShowBillClassIs(association_id=its.association_id, code=its.code) for its in line.classes],
+            why=line.why,
+        )
+        for line in lines
+    ]
 
 
 @router.delete("/{import_id}", status_code=204, dependencies=_PAID)

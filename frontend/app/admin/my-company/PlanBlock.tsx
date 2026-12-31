@@ -5,7 +5,8 @@ import ChoosePlanPanel from '@/components/ChoosePlanPanel';
 import BuyProPlus from '@/components/payments/BuyProPlus';
 import { errorMessage } from '@/lib/api-error';
 import { PRO_PLUS, formatDay, formatRate, type PlanInfo } from '@/lib/show-companies';
-import type { MyCompany } from './types';
+import ProDrafts from './ProDrafts';
+import { hasLockedDrafts, type MyCompany } from './types';
 
 /**
  * Where the company stands: its plan, a Pro+ year and its end, and the way to
@@ -15,7 +16,8 @@ import type { MyCompany } from './types';
  * choose Basic or Pro to follow it instead, and go back to renewing Pro+.
  * Once a renewing year has ended unpaid the company is frozen -- no show set
  * up, its unfinished shows locked -- and the chooser opens with both ways
- * out: renew (backdated to the day after the year ended), or Basic or Pro.
+ * out: renew (backdated to the day after the year ended), or Basic or Pro. Basic waits
+ * for the shows that were published on Pro+, as any move down does (`lib/plan-move.ts`).
  */
 export default function PlanBlock({
   company,
@@ -30,8 +32,11 @@ export default function PlanBlock({
 }) {
   const plan = company.plan;
   const lapsed = Boolean(plan?.pro_plus_ended_on);
-  // A company on Free or frozen has nothing else to do here first, so the chooser is open.
-  const [choosing, setChoosing] = useState((plan?.plan === 'free' && !plan?.pro_plus) || lapsed);
+  // A company on Free, frozen or with drafts locked has nothing else to do here first, so
+  // the chooser is open.
+  const [choosing, setChoosing] = useState(
+    (plan?.plan === 'free' && !plan?.pro_plus) || lapsed || hasLockedDrafts(plan),
+  );
   const [renewing, setRenewing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!plan) return null;
@@ -143,11 +148,23 @@ export default function PlanBlock({
           className="text-sm rounded border p-3"
           style={{ borderColor: 'var(--warning-border)', backgroundColor: 'var(--warning-bg)', color: 'var(--text-deep)' }}
         >
-          <span className="font-semibold">Your shows are frozen.</span> Until you renew Pro+ or choose Basic or Pro,{' '}
+          <span className="font-semibold">Your shows are frozen.</span> Until you renew Pro+ or choose another plan,{' '}
           {company.name} can&apos;t set up a show, and nobody can work a show of yours that was still running or still
           to come when the year ended. Nothing is lost, and exhibitors can still sign up. A renewal picks up the day
           after your year ended, so those shows are covered by it.
         </p>
+      )}
+
+      {plan.pro_drafts && (
+        <ProDrafts
+          drafts={plan.pro_drafts}
+          planLabel={plan.plan_label}
+          onDeleted={(id) => {
+            const shows = plan.pro_drafts!.shows.filter((show) => show.id !== id);
+            const pro_drafts = shows.length > 0 ? { ...plan.pro_drafts!, shows } : null;
+            onChange({ ...company, plan: { ...plan, pro_drafts } });
+          }}
+        />
       )}
 
       {priceNotice?.upcoming_cents != null && (
@@ -177,8 +194,8 @@ export default function PlanBlock({
           next year starts the day after this one ends.{' '}
           {renews ? (
             <>
-              Otherwise {company.name}&apos;s shows are frozen from the day after, until you renew or choose Basic or
-              Pro.
+              Otherwise {company.name}&apos;s shows are frozen from the day after, until you renew or choose another
+              plan.
             </>
           ) : (
             <>

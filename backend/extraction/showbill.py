@@ -673,6 +673,15 @@ Clubs
 - The breed association (APHA, AQHA ...) is `show.breed_association`, not a club. \
 Clubs are the other sanctioning bodies whose classes run at the show (NSBA, \
 WSCA, a regional club's All Breed classes ...).
+- A show approved by more than one breed association (an APHA and AQHA show): \
+`show.breed_association` is the one the bill names first, and each other one is \
+listed in `clubs` by its code. On each class the bill says whose it is, \
+`club_codes` names every breed association it is for, the first one included: \
+one for a class that is one association's, and all of them for a class the bill \
+runs for all of them. Name none only where the bill does not say. A class each \
+association runs with its own number is an entry for each, as a club's class is.
+- A class open to every breed ("All Breed Trail", "Open to all breeds") keeps \
+those words in its `name`.
 - `club_codes` on a class says which clubs sanction THAT class. Most classes at \
 a breed show carry none.
 - A club's `fee_amount_cents` is only for a separate sanction or club fee the \

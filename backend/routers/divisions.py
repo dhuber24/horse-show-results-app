@@ -3,16 +3,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, delete, insert
 from sqlalchemy.orm import selectinload
 from uuid import UUID
-from typing import Optional
+from typing import Optional, Sequence
 
 from database import get_db
 from models import Division, Show, Class, Discipline, discipline_divisions
-from schemas import DivisionCreate, DivisionUpdate, DivisionOut, DivisionBulkCreate
+from schemas import DivisionBulkCreate, DivisionCreate, DivisionOut, DivisionRowIn, DivisionUpdate
 from routers.shows import _assert_show_access
 from routers.classes import _renumber_classes
-from division_names import division_key, division_label
+from division_names import division_label
 from grid_names import axis_delete_blocker, rename_grid_classes
-from company_show_rules import adopt_for_show_id
+from company_show_rules import adopt_company_rules
+from whose import asked_for, codes_of, names_on
 
 router = APIRouter(prefix="/shows/{show_id}/divisions", tags=["Divisions"])
 
@@ -38,21 +39,47 @@ async def _validate_discipline_ids(show_id: UUID, discipline_ids: list[UUID], db
         raise HTTPException(422, f"Disciplines not in this show: {', '.join(missing)}")
 
 
-async def _serialize(division: Division, class_count: int, db: AsyncSession) -> DivisionOut:
-    disc_res = await db.execute(
-        select(discipline_divisions.c.discipline_id).where(discipline_divisions.c.division_id == division.id)
+async def _out(divisions: Sequence[Division], db: AsyncSession) -> list[DivisionOut]:
+    """These divisions, each with its classes counted, its events and the code of
+    whose it is."""
+    if not divisions:
+        return []
+    ids = [d.id for d in divisions]
+    counts = await db.execute(
+        select(Class.division_id, func.count()).where(Class.division_id.in_(ids)).group_by(Class.division_id)
     )
-    return DivisionOut(
-        id=division.id,
-        show_id=division.show_id,
-        name=division.name,
-        sort_order=division.sort_order,
-        class_count=class_count,
-        discipline_ids=[row[0] for row in disc_res.all()],
-        age_min=division.age_min,
-        age_max=division.age_max,
-        label=division_label(division.name, division.age_min, division.age_max),
+    counted = dict(counts.all())
+    pairs = await db.execute(
+        select(discipline_divisions.c.division_id, discipline_divisions.c.discipline_id)
+        .where(discipline_divisions.c.division_id.in_(ids))
     )
+    events: dict[UUID, list[UUID]] = {i: [] for i in ids}
+    for division_id, discipline_id in pairs.all():
+        events[division_id].append(discipline_id)
+    codes = await codes_of(db, {d.association_id for d in divisions})
+    return [
+        DivisionOut(
+            id=d.id,
+            show_id=d.show_id,
+            name=d.name,
+            sort_order=d.sort_order,
+            class_count=counted.get(d.id, 0),
+            discipline_ids=events[d.id],
+            # The riders' ages (migration 212). Left out, they read back as
+            # None, so a list that fed a form showed every age blank after a
+            # save -- and posting that form back would have cleared them.
+            age_min=d.age_min,
+            age_max=d.age_max,
+            label=division_label(d.name, d.age_min, d.age_max),
+            association_id=d.association_id,
+            association_code=codes.get(d.association_id),
+        )
+        for d in divisions
+    ]
+
+
+async def _show_divisions(show_id: UUID, db: AsyncSession) -> Sequence[Division]:
+    return (await db.execute(select(Division).where(Division.show_id == show_id))).scalars().all()
 
 
 async def _next_sort_order(show_id: UUID, db: AsyncSession) -> int:
@@ -89,41 +116,7 @@ async def list_divisions(
         stmt = stmt.join(
             discipline_divisions, discipline_divisions.c.division_id == Division.id
         ).where(discipline_divisions.c.discipline_id == discipline_id)
-    divs_res = await db.execute(stmt)
-    divs = divs_res.scalars().all()
-    if not divs:
-        return []
-    div_ids = [d.id for d in divs]
-    counts_res = await db.execute(
-        select(Class.division_id, func.count())
-        .where(Class.show_id == show_id, Class.division_id.in_(div_ids))
-        .group_by(Class.division_id)
-    )
-    counts = {row[0]: row[1] for row in counts_res.all()}
-    disc_res = await db.execute(
-        select(discipline_divisions.c.division_id, discipline_divisions.c.discipline_id)
-        .where(discipline_divisions.c.division_id.in_(div_ids))
-    )
-    by_division: dict[UUID, list[UUID]] = {did: [] for did in div_ids}
-    for did, disc_id in disc_res.all():
-        by_division[did].append(disc_id)
-    return [
-        DivisionOut(
-            id=d.id,
-            show_id=d.show_id,
-            name=d.name,
-            sort_order=d.sort_order,
-            class_count=counts.get(d.id, 0),
-            discipline_ids=by_division.get(d.id, []),
-            # The riders' ages (migration 212). Left out, they read back as
-            # None, so a list that fed a form showed every age blank after a
-            # save -- and posting that form back would have cleared them.
-            age_min=d.age_min,
-            age_max=d.age_max,
-            label=division_label(d.name, d.age_min, d.age_max),
-        )
-        for d in divs
-    ]
+    return await _out((await db.execute(stmt)).scalars().all(), db)
 
 
 @router.post("/", response_model=DivisionOut, status_code=201)
@@ -136,20 +129,25 @@ async def create_division(
     db: AsyncSession = Depends(get_db),
 ):
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    await _get_show_or_404(show_id, db)
+    show = await _get_show_or_404(show_id, db)
     await _validate_discipline_ids(show_id, body.discipline_ids, db)
+    association_id = asked_for(show, body)
+    names = await names_on(db, show, await _show_divisions(show_id, db))
+    held = names.row(association_id, body.name)
+    if held is not None:
+        raise HTTPException(409, f"“{held.name}” is already on this show.")
     sort_order = body.sort_order if body.sort_order is not None else await _next_sort_order(show_id, db)
     division = Division(
-        show_id=show_id, name=body.name, sort_order=sort_order, age_min=body.age_min, age_max=body.age_max
+        show_id=show_id, name=names(association_id, body.name.strip()), association_id=association_id,
+        sort_order=sort_order, age_min=body.age_min, age_max=body.age_max,
     )
     db.add(division)
     await db.flush()
     await _set_memberships(division.id, body.discipline_ids, db)
-    # The company's Show Rules for a division of this name (migration 225).
-    await adopt_for_show_id(db, show_id, division_ids=[division.id])
+    # The company's Show Rules for that association's division of this name (migration 225).
+    await adopt_company_rules(db, show, division_ids=[division.id])
     await db.commit()
-    await db.refresh(division)
-    return await _serialize(division, 0, db)
+    return (await _out([division], db))[0]
 
 
 @router.post("/bulk", response_model=list[DivisionOut], status_code=201)
@@ -161,33 +159,39 @@ async def bulk_create_divisions(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
+    """Add these divisions, each told apart from another association's of its name
+    (`whose.py`). One that association has already is left as it is: "Jr." and "Jr" are
+    one division (`division_key`).
+
+    `names` are typed, or off the organization's list, whose ages and rules each picks
+    up. `rows` are picked off an association's own list and bring its ages, with the
+    organization's rules for one of the name on its list too."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    await _get_show_or_404(show_id, db)
+    show = await _get_show_or_404(show_id, db)
     await _validate_discipline_ids(show_id, body.discipline_ids, db)
-    existing_res = await db.execute(select(Division.name).where(Division.show_id == show_id))
-    # "Jr." and "Jr" are one division (see `division_key`).
-    existing = {division_key(row[0]) for row in existing_res.all()}
+    association_id = asked_for(show, body)
+    names = await names_on(db, show, await _show_divisions(show_id, db))
     sort_order = await _next_sort_order(show_id, db)
     created: list[Division] = []
-    for raw in body.names:
-        name = raw.strip()
-        if not name or division_key(name) in existing:
+    typed = [DivisionRowIn(name=name) for raw in body.names if (name := raw.strip())]
+    for row in [*typed, *body.rows]:
+        name = row.name.strip()
+        if not name or names.row(association_id, name) is not None:
             continue
-        existing.add(division_key(name))
-        division = Division(show_id=show_id, name=name, sort_order=sort_order)
+        division = Division(
+            show_id=show_id, name=names(association_id, name), association_id=association_id, sort_order=sort_order,
+            age_min=row.age_min, age_max=row.age_max, age_as_of=row.age_as_of or "date",
+        )
         sort_order += 10
         db.add(division)
+        names.add(division)
         created.append(division)
     await db.flush()
     for d in created:
         await _set_memberships(d.id, body.discipline_ids, db)
-    await adopt_for_show_id(db, show_id, division_ids=[d.id for d in created])
+    await adopt_company_rules(db, show, division_ids=[d.id for d in created])
     await db.commit()
-    out: list[DivisionOut] = []
-    for d in created:
-        await db.refresh(d)
-        out.append(await _serialize(d, 0, db))
-    return out
+    return await _out(created, db)
 
 
 @router.patch("/{division_id}", response_model=DivisionOut)
@@ -209,12 +213,9 @@ async def update_division(
         if not name:
             raise HTTPException(422, "A division needs a name.")
         # One division per spelling, as the bulk create keeps it: "Jr" is "Jr.".
-        others = await db.execute(
-            select(Division.name).where(Division.show_id == show_id, Division.id != division_id)
-        )
-        held = next((n for (n,) in others.all() if division_key(n) == division_key(name)), None)
-        if held is not None:
-            raise HTTPException(409, f"“{held}” is already on this show.")
+        show = await _get_show_or_404(show_id, db)
+        others = [d for d in await _show_divisions(show_id, db) if d.id != division_id]
+        name = (await names_on(db, show, others)).typed(division.association_id, name)
         await rename_grid_classes(db, show_id, old_name=division.name, new_name=name, division_id=division_id)
         division.name = name
     if body.sort_order is not None:
@@ -245,11 +246,7 @@ async def update_division(
             )
         await _set_memberships(division_id, body.discipline_ids, db)
     await db.commit()
-    await db.refresh(division)
-    count_res = await db.execute(
-        select(func.count()).select_from(Class).where(Class.division_id == division_id)
-    )
-    return await _serialize(division, count_res.scalar_one(), db)
+    return (await _out([division], db))[0]
 
 
 @router.delete("/{division_id}", status_code=204)

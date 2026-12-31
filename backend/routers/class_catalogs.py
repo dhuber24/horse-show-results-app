@@ -1,7 +1,7 @@
 """One association's class list, read whole: what the show bill import's
 confirm page picks a class's code from (2026-12-23).
 
-A show's own Class Builder reads the lists through
+A show's own Classes tab reads the lists through
 `GET /shows/{id}/classes/catalog`, which knows which bodies the show runs
 under. The confirm page has no show yet, and the breed association it will run
 under is one of its own choices, so it reads the list by association. Office
@@ -69,10 +69,14 @@ class NameWithAgesOut(BaseModel):
     name: str
     age_min: Optional[int] = None
     age_max: Optional[int] = None
+    # How a rider's age is counted, where not on January 1.
+    age_as_of: Optional[str] = None
 
 
 class DivisionChoiceOut(NameWithAgesOut):
     splits: list[NameWithAgesOut] = []
+    # Its splits by name, for each way its ages divide it, where there are several.
+    ways: list[list[str]] = []
 
 
 class EventChoiceOut(BaseModel):

@@ -1,6 +1,8 @@
 'use client';
 
 import Dialog from '@/components/Dialog';
+import { DeletedShows, deletesLabel } from '@/components/PlanMoveShows';
+import type { PlanMove } from '@/lib/plan-move';
 import { formatDay, formatRate, type PlanInfo } from '@/lib/show-companies';
 
 /**
@@ -9,11 +11,15 @@ import { formatDay, formatRate, type PlanInfo } from '@/lib/show-companies';
  * (migration 169), so nothing is saved until *I accept*, and the backend refuses
  * a choice that comes without it.
  *
+ * Moving down from Pro deletes the draft shows made on it (the owner, 2026-12-30), so they
+ * are named here and the button says so. Choosing Pro says that beforehand.
+ *
  * Cancel, Escape and a press outside all leave the plan as it was.
  */
 export default function PlanAgreementDialog({
   plan,
   organization,
+  move = null,
   busy,
   error,
   onAccept,
@@ -22,11 +28,14 @@ export default function PlanAgreementDialog({
   plan: PlanInfo;
   /** Whose plan it is; null for somebody's own organization, which is named after them. */
   organization: string | null;
+  /** What the plan does to the shows there are, moving down. */
+  move?: PlanMove | null;
   busy: boolean;
   error: string | null;
   onAccept: () => void;
   onCancel: () => void;
 }) {
+  const deletes = move?.deletes ?? [];
   return (
     <Dialog labelledBy="plan-agreement-title" describedBy="plan-agreement-body" busy={busy} onCancel={onCancel}>
       <h2 id="plan-agreement-title" className="text-lg font-semibold" style={{ color: 'var(--foreground)' }}>
@@ -44,6 +53,13 @@ export default function PlanAgreementDialog({
           I agree that GaitDesk bills my organization, after each show, for every exhibitor registered to it at the
           plan&apos;s price, and that each show is paid for before my organization sets up its next one.
         </p>
+        {plan.key === 'pro' && (
+          <p>
+            A show set up on Pro can&apos;t be kept on Basic. Moving down later deletes the ones still in draft, and has
+            to wait while a show is published or in progress.
+          </p>
+        )}
+        {deletes.length > 0 && <DeletedShows deletes={deletes} planLabel={plan.label} />}
       </div>
       {error && (
         <p role="alert" className="text-sm" style={{ color: 'var(--error)' }}>
@@ -67,9 +83,13 @@ export default function PlanAgreementDialog({
           disabled={busy}
           title={busy ? 'Saving…' : undefined}
           className="text-sm font-semibold rounded px-4 py-2 disabled:opacity-50"
-          style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
+          style={
+            deletes.length > 0
+              ? { backgroundColor: 'var(--error)', color: 'var(--surface)' }
+              : { backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }
+          }
         >
-          {busy ? 'Saving…' : 'I accept'}
+          {busy ? 'Saving…' : move && deletes.length > 0 ? `I accept. ${deletesLabel(move, plan.label)}` : 'I accept'}
         </button>
       </div>
     </Dialog>

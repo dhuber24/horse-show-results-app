@@ -13,8 +13,8 @@ const PATH = '/admin/divisions-events';
  * its own in the staff sidebar beneath Venues (2026-12-15).
  *
  * The divisions and events the organization's shows run, typed in or uploaded
- * from a CSV file per list, or added from an association's own list. Every new
- * show starts with these (`company_show_rules.copy_lists_to_new_show`), and the
+ * from a CSV file per list, or added from an association's own list. A new show
+ * starts with the ones that are for it (`company_list_sources.py`), and the
  * organization's per-division and per-event rules on Show Rules point at them.
  *
  * Its third tab, *Classes* (migration 248), is the classes standard at every
@@ -45,8 +45,7 @@ export default async function DivisionsEventsPage({
         </h1>
         {company && (
           <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-            The divisions, events and classes your shows run. Every new show starts with these, and the rules you set
-            per division and per event on{' '}
+            The divisions, events and classes your new shows start with. The rules you set per division and per event on{' '}
             <Link
               href={`/admin/show-rules?company=${company.id}`}
               className="underline"

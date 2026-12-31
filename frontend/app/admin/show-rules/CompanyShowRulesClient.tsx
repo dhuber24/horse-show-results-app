@@ -10,6 +10,8 @@ import EntryRequirementsEditor from '@/components/show-rules/EntryRequirementsEd
 import JudgingEditor from '@/components/show-rules/JudgingEditor';
 import RulesTabs from '@/components/show-rules/RulesTabs';
 import { errorMessage } from '@/lib/api-error';
+import { pairsOf, toldApartBy, withWhose } from '@/lib/company-lists';
+import { divisionLabel } from '@/lib/division-label';
 import {
   RULE_TABS,
   RULE_TAB_LABELS,
@@ -36,10 +38,26 @@ async function put(companyId: string, part: string, body: unknown): Promise<Comp
   return json as CompanyShowRules;
 }
 
+/** The page's lists as its rules name them: a name there more than once is said with
+ *  whose it is, "Amateur (APHA)", as each has rules of its own. */
+function listsToldApart(page: CompanyShowRules): Pick<CompanyShowRules, 'divisions' | 'disciplines'> {
+  const [division, event] = [toldApartBy(page.divisions), toldApartBy(page.disciplines)];
+  return {
+    divisions: page.divisions.map((d) => {
+      const whose = division(d);
+      return whose
+        ? { ...d, name: withWhose(d.name, whose), label: divisionLabel(d.name, d.age_min, d.age_max, whose) }
+        : d;
+    }),
+    disciplines: page.disciplines.map((e) => ({ ...e, name: withWhose(e.name, event(e)) })),
+  };
+}
+
 /** The Horses & Riders tab's rules in the show step's shape: the organization's
- *  lists, every division under every event, and no classes. */
+ *  lists, each division under every event a show has it with, and no classes. */
 function horseRiderRulesOf(page: CompanyShowRules): HorseRiderRules {
   const hr = page.horses_riders;
+  const { divisions, disciplines } = listsToldApart(page);
   return {
     answered: hr.answered,
     horses_per_rider: hr.horses_per_rider,
@@ -53,9 +71,9 @@ function horseRiderRulesOf(page: CompanyShowRules): HorseRiderRules {
     classes_per_horse_show: hr.classes_per_horse_show ?? null,
     conflicts: hr.conflicts ?? [],
     limits: hr.limits,
-    divisions: page.divisions.map((d) => ({ id: d.id, name: d.name, label: d.label })),
-    disciplines: page.disciplines.map((d) => ({ id: d.id, name: d.name })),
-    pairs: page.disciplines.flatMap((e) => page.divisions.map((d) => ({ division_id: d.id, discipline_id: e.id }))),
+    divisions: divisions.map((d) => ({ id: d.id, name: d.name, label: d.label })),
+    disciplines: disciplines.map((d) => ({ id: d.id, name: d.name })),
+    pairs: pairsOf(page.divisions, page.disciplines),
     classes: [],
   };
 }
@@ -63,7 +81,7 @@ function horseRiderRulesOf(page: CompanyShowRules): HorseRiderRules {
 function entryRequirementsOf(page: CompanyShowRules): EntryRequirements {
   return {
     ...page.entry_requirements,
-    divisions: page.divisions.map((d) => ({
+    divisions: listsToldApart(page).divisions.map((d) => ({
       id: d.id,
       name: d.name,
       label: d.label,

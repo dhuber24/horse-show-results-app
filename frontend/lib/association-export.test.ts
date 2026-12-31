@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { exportBodies } from './association-export';
+import { classesInNoFile, exportBodies } from './association-export';
 
 describe('exportBodies', () => {
   it('offers the breed association and every sanctioning club', () => {
@@ -8,6 +8,17 @@ describe('exportBodies', () => {
       'NSBA',
       'WSCA',
     ]);
+  });
+
+  it('offers every breed association of a show under several, before the clubs', () => {
+    const breed = (code: string) => ({ association_id: code, code, name: null, show_number: null, region: null });
+    expect(
+      exportBodies({
+        breed_associations: [breed('APHA'), breed('AQHA')],
+        breed_association_code: 'APHA',
+        sanctioning: [{ code: 'NSBA' }],
+      }),
+    ).toEqual(['APHA', 'AQHA', 'NSBA']);
   });
 
   it('offers nothing for an Open show with no clubs', () => {
@@ -21,5 +32,19 @@ describe('exportBodies', () => {
 
   it('names a body once', () => {
     expect(exportBodies({ breed_association_code: 'AQHA', sanctioning: [{ code: 'aqha' }, { code: '' }] })).toEqual(['AQHA']);
+  });
+});
+
+describe('classesInNoFile', () => {
+  const [aqha, nsba, open] = [{ association_code: 'AQHA' }, { association_code: 'NSBA' }, { association_code: null }];
+  const show = { breed_association_code: 'AQHA', sanctioning: [{ code: 'NSBA' }] };
+
+  it('counts the open classes no club approves', () => {
+    expect(classesInNoFile(show, [aqha, nsba, open, open, { association_code: null, sanctioning_codes: ['NSBA'] }])).toBe(2);
+    expect(classesInNoFile({ breed_association_code: 'AQHA' }, [aqha, open])).toBe(1);
+  });
+
+  it('counts none where a club is sent the whole show', () => {
+    expect(classesInNoFile(show, [aqha, open])).toBe(0);
   });
 });

@@ -34,7 +34,7 @@ interface Props {
 }
 
 // No "per class" units. A fee quoted per class carries a class list, edited in
-// the Class Fees box — offering the unit here as well would be a second screen
+// the Show Fees step — offering the unit here as well would be a second screen
 // showing the row without the list it may be narrowed by.
 const BOARDING_UNIT_OPTIONS: Unit[] = [
   'flat',

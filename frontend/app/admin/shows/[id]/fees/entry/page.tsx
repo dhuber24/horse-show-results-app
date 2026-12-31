@@ -1,64 +1,11 @@
-import { fetchShow, fetchClasses } from '@/lib/api';
-import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
-import Breadcrumbs from '@/components/Breadcrumbs';
-import { breedJudgeCount, isClassFeeEditorUnit, type PanelJudge } from '@/lib/fee-units';
-import type { ShowCharge } from '@/components/ShowChargesEditor';
-import EntryFeesEditor from './EntryFeesEditor';
+import { redirect } from 'next/navigation';
 
-async function fetchShowFees(showId: string, headers: HeadersInit) {
-  const res = await fetch(`${API_URL}/shows/${showId}/fees/`, { headers, cache: 'no-store' });
-  if (!res.ok) return [];
-  return res.json();
-}
-
-async function fetchJudges(showId: string, headers: HeadersInit): Promise<PanelJudge[]> {
-  const res = await fetch(`${API_URL}/shows/${showId}/judges/`, { headers, cache: 'no-store' });
-  if (!res.ok) return [];
-  return res.json();
-}
-
+/**
+ * The Entry Fees page is gone: class prices and the show's own fees are set on the Show
+ * Fees step, and nowhere else (the owner, 2026-12-30). This is kept only so that old
+ * links and bookmarks still land there.
+ */
 export default async function EntryFeesPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const headers = await getAuthHeaders();
-  const [show, classes, fees, judges] = await Promise.all([
-    fetchShow(id),
-    fetchClasses(id),
-    fetchShowFees(id, headers || {}),
-    fetchJudges(id, headers || {}),
-  ]);
-
-  // Picked out by unit, not by a list of codes: the whole point of these rows is
-  // that the show manager names their own. A row still carrying the withdrawn
-  // `per_class_per_horse` rides along too, so it can be switched.
-  const charges: ShowCharge[] = fees.filter((f: { unit: string }) => isClassFeeEditorUnit(f.unit));
-
-  return (
-    <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
-      <div>
-        <Breadcrumbs crumbs={[
-          { label: 'Admin', href: '/admin' },
-          { label: 'Shows', href: '/admin/shows' },
-          { label: show.name, href: `/admin/shows/${id}` },
-          { label: 'Setup', href: `/admin/shows/${id}/setup` },
-          { label: 'Show Fees', href: `/admin/shows/${id}/setup/fees` },
-          { label: 'Entry Fees' },
-        ]} />
-        <div className="flex items-center gap-2 mt-2">
-          <span className="text-2xl" aria-hidden>🎟️</span>
-          <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>Entry Fees</h1>
-        </div>
-        <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-          The office charge, any fee the show adds per exhibitor, horse or judge,
-          and what each class costs to enter.
-        </p>
-      </div>
-
-      <EntryFeesEditor
-        showId={id}
-        initialCharges={charges}
-        initialClasses={classes}
-        judgeCount={breedJudgeCount(judges, show)}
-      />
-    </main>
-  );
+  redirect(`/admin/shows/${id}/setup/fees`);
 }

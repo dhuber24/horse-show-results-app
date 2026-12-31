@@ -56,6 +56,7 @@ UNIT_LABEL = {
     "per_day": "per day",
     "per_show": "per show",
     "per_entry": "per entry",
+    "per_judge_per_entry": "per judge, per entry",
     "per_class_per_horse": "per class, per horse",
     "percent_of_entry": "% of entry",
     "flat": "flat",
@@ -114,7 +115,9 @@ def _revenue_summary(fin: dict) -> dict:
             "share": f"{(cents / billed * 100):.1f}%" if billed else "—",
         })
 
-    add("Class entry fees", totals["class_fee_total_cents"])
+    # With the class prices an exhibitor pays once for several classes (migration
+    # 259), which are class entry fees like the rest.
+    add("Class entry fees", totals["class_fee_total_cents"] + totals.get("class_price_total_cents", 0))
     # Class entry fees an All Day fee replaced (migration 186) are not in the
     # row above; this is what was charged for them instead.
     add(

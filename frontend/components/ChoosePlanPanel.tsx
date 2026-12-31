@@ -3,8 +3,10 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import PlanAgreementDialog from '@/components/PlanAgreementDialog';
+import { PlanMoveHeld } from '@/components/PlanMoveShows';
 import BuyProPlus from '@/components/payments/BuyProPlus';
 import { errorMessage } from '@/lib/api-error';
+import { deleting, readPlanMove, type PlanMove } from '@/lib/plan-move';
 import { PRO_PLUS, formatDay, formatRate, type CompanyRef, type PlanInfo, type PlanKey } from '@/lib/show-companies';
 
 /**
@@ -15,6 +17,9 @@ import { PRO_PLUS, formatDay, formatRate, type CompanyRef, type PlanInfo, type P
  * so a pop-up asks them to accept it first (`PlanAgreementDialog`); nothing is
  * charged now, and each show is invoiced after it runs. The plans and their prices come from the backend
  * (`show_companies.PLANS`); nothing here spells one.
+ *
+ * **Basic asks first what it does to the shows there are** (`lib/plan-move.ts`): one made
+ * on Pro can't be kept on it (the owner, 2026-12-30).
  *
  * Pro+ is paid for up front (migration 173): with online payment set up the
  * company buys the year here, by bank or card, and it starts when the payment
@@ -49,6 +54,8 @@ export default function ChoosePlanPanel({
   const [companyId, setCompanyId] = useState(() => companies.find((c) => !c.personal)?.id ?? companies[0]?.id ?? '');
   // The plan waiting on the agreement pop-up.
   const [choosing, setChoosing] = useState<PlanKey | null>(null);
+  // What it does to the organization's shows, where it is a lower one.
+  const [move, setMove] = useState<PlanMove | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [asked, setAsked] = useState(proPlusRequested);
@@ -57,6 +64,7 @@ export default function ChoosePlanPanel({
   const proPlus = plans.find((p) => p.key === PRO_PLUS);
   const agreeingTo = choosable.find((p) => p.key === choosing);
   const company = companies.find((c) => c.id === companyId);
+  const held = move && move.held_by.length > 0 ? move.held_by : null;
 
   if (companies.length === 0) {
     return (
@@ -66,6 +74,29 @@ export default function ChoosePlanPanel({
     );
   }
 
+  /** Opens the pop-up. Basic is a move down for an organization on Pro, and only the
+   *  backend knows what that does. */
+  async function ask(plan: PlanKey) {
+    setError(null);
+    setMove(null);
+    if (plan === 'basic') {
+      setBusy(plan);
+      const does = await readPlanMove(`/api/my-company/${companyId}`, plan);
+      setBusy(null);
+      if (!does) {
+        setError('Your shows could not be checked, so the plan was not changed. Try again in a moment.');
+        return;
+      }
+      setMove(does);
+    }
+    setChoosing(plan);
+  }
+
+  function close() {
+    setChoosing(null);
+    setError(null);
+  }
+
   async function choose(plan: PlanKey) {
     setBusy(plan);
     setError(null);
@@ -73,7 +104,7 @@ export default function ChoosePlanPanel({
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       // Sent only from the pop-up's *I accept*.
-      body: JSON.stringify({ plan, agree: true }),
+      body: JSON.stringify({ plan, agree: true, ...deleting(move) }),
     }).catch(() => null);
     const body = res ? await res.json().catch(() => null) : null;
     setBusy(null);
@@ -166,16 +197,13 @@ export default function ChoosePlanPanel({
               </ul>
               <button
                 type="button"
-                onClick={() => {
-                  setError(null);
-                  setChoosing(plan.key);
-                }}
+                onClick={() => void ask(plan.key)}
                 disabled={on || busy !== null}
-                title={on ? `You're on ${plan.label}` : busy !== null ? 'Saving…' : `Move to ${plan.label}`}
+                title={on ? `You're on ${plan.label}` : busy !== null ? 'One moment…' : `Move to ${plan.label}`}
                 className="w-full rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50"
                 style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
               >
-                {on ? 'Your plan' : busy === plan.key ? 'Saving…' : `Choose ${plan.label.replace('GaitDesk ', '')}`}
+                {on ? 'Your plan' : busy === plan.key ? 'One moment…' : `Choose ${plan.label.replace('GaitDesk ', '')}`}
               </button>
             </div>
           );
@@ -228,17 +256,24 @@ export default function ChoosePlanPanel({
         </p>
       )}
 
-      {agreeingTo && (
+      {agreeingTo && held && (
+        <PlanMoveHeld
+          organization={company && !company.personal ? company.name : 'Your account'}
+          planLabel={agreeingTo.label}
+          heldBy={held}
+          onClose={close}
+        />
+      )}
+
+      {agreeingTo && !held && (
         <PlanAgreementDialog
           plan={agreeingTo}
+          move={move}
           organization={company && !company.personal ? company.name : null}
           busy={busy !== null}
           error={error}
           onAccept={() => choose(agreeingTo.key)}
-          onCancel={() => {
-            setChoosing(null);
-            setError(null);
-          }}
+          onCancel={close}
         />
       )}
     </section>

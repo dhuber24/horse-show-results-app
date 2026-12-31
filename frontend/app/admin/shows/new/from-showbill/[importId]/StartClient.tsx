@@ -1,17 +1,23 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { errorMessage } from '@/lib/api-error';
-import FoldingSection from '@/components/FoldingSection';
+import type { AssociationOption } from '@/components/AssociationSelect';
+import OrganizationSetting from '@/components/OrganizationSetting';
+import ShowAssociationsQuestion from '@/components/ShowAssociationsQuestion';
 import { useRegisterUnsavedChanges } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
+import { UNANSWERED, saidNow, useDefaultsCheck } from '@/lib/association-defaults';
+import { associationsDifference } from '@/lib/organization-settings';
+import { pickedAssociations } from '@/lib/show-breed-association';
 import {
   OFFICE_NOTES_MAX,
   PUBLIC_NOTES_MAX,
+  associationsOnBill,
+  billNames,
   billNamesVenue,
-  classCodeSummary,
-  defaultClassCodes,
+  clubLines,
   newJudgeFromBill,
   newVenueFromBill,
   notesFile,
@@ -30,12 +36,12 @@ import {
   type StartForm,
   type VenueChoice,
 } from '@/lib/showbill-import';
-import type { MyFeatures } from '@/lib/show-companies';
-import { opensOn, type ShowOrganizations } from '@/lib/show-organizations';
+import { SHOWBILL_IMPORT, upgradeText, type MyFeatures } from '@/lib/show-companies';
+import { opensOn, showBillLock, startingAssociations, type ShowOrganizations } from '@/lib/show-organizations';
 import { OrganizationBlocked, OrganizationQuestion } from '../../ShowOrganization';
+import BillClasses from './BillClasses';
 import CancelUploadButton from '../CancelUploadButton';
-
-type Association = { id: string; code: string; name: string };
+import PaidFeatureNotice from '../PaidFeatureNotice';
 
 const POLL_MS = 4000;
 
@@ -52,18 +58,16 @@ const unsettledStyle = { borderColor: 'var(--warning-border)', backgroundColor: 
  * Between a show bill's read and the show made from it.
  *
  * It waits for the read, then asks for what a read cannot settle on its own:
- * which organization the show is for (as answered at the upload), its name,
- * dates and breed association (prefilled from the bill), who each judge the
- * bill names is and which venue it is held at — found in
- * the directory, or added with an email or phone (a judge) or a full address
- * (a venue) — and the two notes drafted from the bill: the show notes
- * exhibitors read and the office notes that list what to look over. Create
- * makes the show as a DRAFT, filled in as far as the bill allows, and opens
- * Step 1. Nothing afterwards waits on an Accept.
+ * which organization the show is for (as answered at the upload), its name, dates,
+ * breed associations and clubs (prefilled from the bill), who each judge the bill
+ * names is and which venue it is held at — found in the directory, or added with
+ * an email or phone (a judge) or a full address (a venue) — and the two notes
+ * drafted from the bill: the show notes exhibitors read and the office notes that
+ * list what to look over. Create makes the show as a DRAFT, filled in as far as
+ * the bill allows, and opens Step 1. Nothing afterwards waits on an Accept.
  */
 export default function StartClient({
   importId,
-  breedAssociations,
   judgeDirectory,
   venueDirectory,
   associations,
@@ -72,11 +76,10 @@ export default function StartClient({
   mine,
 }: {
   importId: string;
-  /** The active breed associations; the show may also run under none (Open). */
-  breedAssociations: Association[];
   judgeDirectory: DirectoryJudge[];
   venueDirectory: DirectoryVenue[];
-  associations: Association[];
+  /** Every one in use, saddle clubs too, which a judge may be carded with. */
+  associations: AssociationOption[];
   canAddVenue: boolean;
   choice: ShowOrganizations;
   mine: MyFeatures;
@@ -95,8 +98,22 @@ export default function StartClient({
   const [picked, setPicked] = useState<string | null>(null);
   const companyId = picked ?? opensOn(choice, imp?.company_id);
   const organization = choice.organizations.find((o) => o.id === companyId);
+  // The one picked here, not the one the bill was uploaded for.
+  const lock = showBillLock(organization, mine);
   const forOrganization = organization ? `?company=${organization.id}` : '';
   const uploadsHref = `/admin/shows/new/from-showbill${forOrganization}`;
+  const options = associations.filter((a) => a.association_type === 'breed' || a.association_type === 'club');
+  // What the bill says until the office changes one, or, where it does not say, the
+  // organization's own answers, as on New Show.
+  const onBill = imp ? associationsOnBill(imp) : null;
+  const checked = form?.association_ids ?? onBill ?? startingAssociations(organization, options);
+  const defaultsCheck = useDefaultsCheck({
+    defaults: organization?.association_ids,
+    picked: checked,
+    options,
+    onBill: onBill ?? [],
+  });
+  const said = problems.flatMap((p) => saidNow(p, defaultsCheck) ?? []);
 
   // Anything settled here and not yet created is lost by leaving; ask first.
   useRegisterUnsavedChanges(
@@ -202,7 +219,8 @@ export default function StartClient({
   if (!form) return null;
 
   const summary = readSummary(imp);
-  const breed = imp.extracted?.show.breed_association;
+  const fromOrganization = form.association_ids === null && onBill === null && checked.length > 0;
+  const { breeds, clubs } = pickedAssociations(options, checked);
   const set = (patch: Partial<StartForm>) => setForm({ ...form, ...patch });
   const setJudge = (i: number, choice: JudgeChoice) =>
     setForm({ ...form, judges: form.judges.map((c, n) => (n === i ? choice : c)) });
@@ -222,7 +240,8 @@ export default function StartClient({
     if (!form || !imp) return;
     setConflictShowId(null);
     const unsaid = choice.organizations.length > 0 && !organization ? 'Say which organization this show is for.' : null;
-    const found = [unsaid ?? organization?.blocked_message ?? '', ...startProblems(form, imp, canAddVenue)].filter(Boolean);
+    const heldBack = unsaid ?? organization?.blocked_message ?? (lock ? upgradeText(lock, SHOWBILL_IMPORT).detail : '');
+    const found = [heldBack, defaultsCheck.unanswered ? UNANSWERED : '', ...startProblems(form, imp, canAddVenue)].filter(Boolean);
     setProblems(found);
     if (found.length) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -233,7 +252,10 @@ export default function StartClient({
       const res = await fetch(`/api/show-bill-imports/${importId}/create-show`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...startBody(form), ...(organization ? { company_id: organization.id } : {}) }),
+        body: JSON.stringify({
+          ...startBody(form, { breeds, clubs }),
+          ...(organization ? { company_id: organization.id } : {}),
+        }),
       });
       const body = await res.json().catch(() => null);
       if (res.ok && body?.show_id) {
@@ -259,11 +281,11 @@ export default function StartClient({
 
   return (
     <div className="space-y-5">
-      {problems.length > 0 && (
+      {said.length > 0 && (
         <Alert tone="error">
           <p className="font-medium">Before the show can be created:</p>
           <ul className="list-disc pl-5 mt-1 space-y-0.5">
-            {problems.map((p) => (
+            {said.map((p) => (
               <li key={p}>{p}</li>
             ))}
           </ul>
@@ -277,6 +299,7 @@ export default function StartClient({
 
       <OrganizationQuestion organizations={choice.organizations} value={companyId} onChange={setPicked} />
       {organization?.blocked_by && <OrganizationBlocked organization={organization} mine={mine} />}
+      {lock && <PaidFeatureNotice mine={lock} />}
 
       {summary && (
         <section className="p-4 rounded-lg border text-sm space-y-2" style={box}>
@@ -285,15 +308,13 @@ export default function StartClient({
           </h2>
           <ul className="list-disc pl-5 space-y-0.5" style={text}>
             <li>
-              {summary.classes} class{summary.classes === 1 ? '' : 'es'}
-              {summary.days > 1 ? ` over ${summary.days} days` : ''}, with their prices
+              The {summary.classes === 1 ? '1 class' : `${summary.classes} classes`} on the bill
+              {summary.days > 1 ? ` over ${summary.days} days` : ''}, with{' '}
+              {summary.classes === 1 ? 'its price' : 'their prices'}
             </li>
-            {summary.clubs > 0 && (
-              <li>
-                {summary.clubs} sanctioning club{summary.clubs === 1 ? '' : 's'}
-                {summary.clubsUnknown > 0 ? `, ${summary.clubsUnknown} not in the registry yet` : ''}
-              </li>
-            )}
+            {clubLines(imp, clubs).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
             <li>
               {summary.fees} other fee{summary.fees === 1 ? '' : 's'}: stalls, shavings, camping and the
               show&apos;s own charges
@@ -337,27 +358,11 @@ export default function StartClient({
             The show
           </h2>
           <p className="text-xs mt-0.5" style={muted}>
-            A show can&apos;t be created without these four. Check them against the bill.
+            A show can&apos;t be created without its name and dates. Check them against the bill.
           </p>
         </div>
         <Field label="Show name *">
           <input className={input} style={inputStyle} value={form.name} onChange={(e) => set({ name: e.target.value })} />
-        </Field>
-        <Field label={`Breed association${breed ? ` (the bill says ${breed})` : ' (the bill names none)'}`}>
-          <select
-            className={input}
-            style={inputStyle}
-            value={form.breed_association_id}
-            // The codes are the association's: another one starts from its own.
-            onChange={(e) => set({ breed_association_id: e.target.value, class_codes: null })}
-          >
-            <option value="">Open (no breed association)</option>
-            {breedAssociations.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.code} — {a.name}
-              </option>
-            ))}
-          </select>
         </Field>
         <div className="grid sm:grid-cols-2 gap-3">
           <Field label="First day *">
@@ -382,6 +387,28 @@ export default function StartClient({
         <p className="text-xs" style={muted}>
           Moving the first day moves the class schedule with it, day for day.
         </p>
+        <div className="border-t border-b py-3" style={{ borderColor: 'var(--border-subtle)' }}>
+          <OrganizationSetting
+            difference={associationsDifference(startingAssociations(organization, options), checked, options, onBill)}
+            saysSo
+          >
+            <ShowAssociationsQuestion
+              options={options}
+              picked={checked}
+              onChange={(association_ids) => set({ association_ids })}
+              hint="This decides which of your organization’s divisions, events and classes the setup steps offer."
+              check={defaultsCheck}
+            >
+              <p className="text-xs" style={{ color: 'var(--text-deep)' }}>
+                {billNames(imp, options)}
+                {fromOrganization &&
+                  ` What is checked is ${
+                    !organization || organization.personal ? 'your' : `${organization.name}’s`
+                  } answer on My Organizations — change anything for this show.`}
+              </p>
+            </ShowAssociationsQuestion>
+          </OrganizationSetting>
+        </div>
         <label className="flex items-start gap-2 text-sm" style={text}>
           <input
             type="checkbox"
@@ -396,12 +423,12 @@ export default function StartClient({
         </label>
       </section>
 
-      <ClassCodesBox
+      <BillClasses
         imp={imp}
-        breedAssociationId={form.breed_association_id}
-        associationCode={breedAssociations.find((a) => a.id === form.breed_association_id)?.code ?? ''}
-        chosen={form.class_codes}
-        onChange={(codes) => set({ class_codes: codes })}
+        breeds={breeds}
+        clubs={clubs}
+        chosen={form.classes}
+        onChange={(classes) => set({ classes })}
       />
 
       {billJudges.length > 0 && (
@@ -539,7 +566,7 @@ function JudgeRow({
   directory: DirectoryJudge[];
   candidateIds: string[];
   fromBill: () => Omit<Extract<JudgeChoice, { kind: 'new' }>, 'kind'>;
-  associations: Association[];
+  associations: AssociationOption[];
   onSaved: (judge: DirectoryJudge) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -651,7 +678,7 @@ function NewJudgeForm({
 }: {
   value: Extract<JudgeChoice, { kind: 'new' }>;
   onChange: (c: JudgeChoice) => void;
-  associations: Association[];
+  associations: AssociationOption[];
   onSaved: (judge: DirectoryJudge) => void;
 }) {
   const [saving, setSaving] = useState(false);
@@ -970,140 +997,6 @@ function NotesField({
         {value.length.toLocaleString()} / {max.toLocaleString()}
       </p>
     </div>
-  );
-}
-
-type CatalogRow = { code: string | null; name: string; division: string };
-
-/**
- * The code each class is created with (2026-12-23, "match codes, keep the
- * bill"). Shown only where the show runs under a breed association whose list
- * gives codes: the classes keep the bill's names, and each is matched to the
- * list — the code the bill printed, else the one row of the list that says the
- * same thing. Folded to how many classes carry a code; open, every class with
- * its code, which the office may change to another on the list or clear. A
- * class nothing matched carries no code unless the office gives it one.
- */
-function ClassCodesBox({
-  imp,
-  breedAssociationId,
-  associationCode,
-  chosen,
-  onChange,
-}: {
-  imp: ShowBillImport;
-  breedAssociationId: string;
-  associationCode: string;
-  chosen: (string | null)[] | null;
-  onChange: (codes: (string | null)[]) => void;
-}) {
-  const listId = useId();
-  const [rows, setRows] = useState<CatalogRow[] | null>(null);
-  const defaults = defaultClassCodes(imp, breedAssociationId);
-
-  useEffect(() => {
-    setRows(null);
-    if (!breedAssociationId || !defaults) return;
-    let live = true;
-    fetch(`/api/class-catalogs/${breedAssociationId}`, { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((json) => live && setRows(json?.classes ?? []))
-      .catch(() => live && setRows([]));
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [breedAssociationId]);
-
-  if (!defaults) return null;
-  const classes = imp.extracted?.classes ?? [];
-  const codes = chosen ?? defaults;
-  const matches = imp.resolved?.class_codes?.[breedAssociationId] ?? [];
-  const byCode = new Map((rows ?? []).filter((r) => r.code).map((r) => [r.code!.toUpperCase(), r]));
-
-  const setCode = (i: number, value: string | null) =>
-    onChange(codes.map((c, n) => (n === i ? value : c)));
-
-  return (
-    <FoldingSection
-      title="Class codes"
-      hint={`Each class keeps the name on the bill. Its ${associationCode} code is the one the bill printed, or the one class on ${associationCode}'s list that says the same thing. Change or clear any of them; a class with no code is created without one.`}
-      summary={classCodeSummary(imp, codes, associationCode)}
-    >
-      <datalist id={listId}>
-        {(rows ?? [])
-          .filter((r) => r.code)
-          .map((r) => (
-            <option key={r.code!} value={r.code!}>
-              {r.name} ({r.division})
-            </option>
-          ))}
-      </datalist>
-      <div className="max-h-96 overflow-y-auto">
-        <table className="w-full text-sm">
-          <thead className="sticky top-0" style={{ backgroundColor: 'var(--surface)' }}>
-            <tr className="text-left text-xs" style={muted}>
-              <th className="py-1 pr-2">#</th>
-              <th className="py-1 pr-2">Class on the bill</th>
-              <th className="py-1 pr-2 w-32">{associationCode} code</th>
-              <th className="py-1">On {associationCode}&rsquo;s list</th>
-            </tr>
-          </thead>
-          <tbody>
-            {classes.map((cls, i) => {
-              const code = codes[i] ?? '';
-              const printed = cls.association_class_code?.trim() || '';
-              const listed = code ? byCode.get(code.toUpperCase()) : undefined;
-              const unknown = Boolean(code) && rows !== null && !listed && code !== printed;
-              const how = !code
-                ? 'No code'
-                : code === printed
-                  ? 'Printed on the bill'
-                  : chosen === null && matches[i]?.code === code
-                    ? 'Matched'
-                    : 'Chosen';
-              return (
-                <tr key={i} className="border-t align-top" style={{ borderColor: 'var(--bg-subtle)' }}>
-                  <td className="py-1 pr-2 font-mono text-xs" style={muted}>{cls.number ?? ''}</td>
-                  <td className="py-1 pr-2" style={text}>
-                    {cls.name}
-                    {cls.bracket ? <span className="text-xs" style={muted}> · {cls.bracket}</span> : null}
-                  </td>
-                  <td className="py-1 pr-2">
-                    <input
-                      list={listId}
-                      value={code}
-                      onChange={(e) => setCode(i, e.target.value.trim() || null)}
-                      aria-label={`${associationCode} code for ${cls.name}`}
-                      className="w-full border rounded px-2 py-0.5 font-mono text-xs"
-                      style={unknown ? { ...inputStyle, borderColor: 'var(--error)' } : inputStyle}
-                    />
-                  </td>
-                  <td className="py-1 text-xs" style={unknown ? { color: 'var(--error-strong)' } : muted}>
-                    {unknown
-                      ? `Not a code on ${associationCode}'s list`
-                      : listed
-                        ? `${listed.name} (${listed.division}) · ${how}`
-                        : how}
-                    {code && (
-                      <button
-                        type="button"
-                        className="ml-2 underline"
-                        style={muted}
-                        onClick={() => setCode(i, null)}
-                        aria-label={`Clear the code for ${cls.name}`}
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </FoldingSection>
   );
 }
 

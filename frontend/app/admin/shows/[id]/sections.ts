@@ -47,7 +47,7 @@ export const showSections = (showId: string): ShowSection[] => [
     href: `/admin/shows/${showId}/setup`,
     title: 'Setup',
     description:
-      'Basics and staff, judges, lodging, classes, sanctioning, futurities, side pots, fees and paperwork — the setup wizard.',
+      'Basics and staff, judges, lodging, classes, club fees, futurities, side pots, fees and paperwork — the setup wizard.',
     icon: '🎪',
   },
   // Entries, back numbers, and paperwork check-in were three tiles and three

@@ -103,8 +103,10 @@ from models import (
     User,
     UserInvite,
 )
+from account_setup import awaiting_confirmation, discard_unconfirmed
 from company_invites import INVITE_TTL_DAYS, invite_email, is_staff_invite
 from mailer import send_email
+from plan_moves import PlanMoveOut, ProDraftsOut, move_down, plan_move_out, pro_drafts
 from routers.show_companies import _assert_name_free, _load, _require_name, close_company
 from subscription_prices import PriceBook, load_prices
 from show_companies import (
@@ -147,6 +149,8 @@ class StaffMemberOut(BaseModel):
     email: str
     role: str
     added_at: Optional[datetime] = None
+    # An account the office made that nobody has confirmed (migration 258).
+    unconfirmed: bool = False
     is_me: bool = False
     # The independent whose own company this is; they cannot be removed from it.
     is_owner: bool = False
@@ -181,6 +185,8 @@ class CrewMemberOut(BaseModel):
     email: str
     role: str
     added_at: Optional[datetime] = None
+    # As on `StaffMemberOut`.
+    unconfirmed: bool = False
 
 
 class CompanyInviteOut(BaseModel):
@@ -226,6 +232,9 @@ class MyPlanOut(BaseModel):
     # day its last year ended (its unfinished shows frozen since the next).
     renews_pro_plus: bool = False
     pro_plus_ended_on: Optional[date] = None
+    # The drafts made on Pro that it can't keep without it, where its Pro ends on its own
+    # or has (`plan_moves.pro_drafts`).
+    pro_drafts: Optional[ProDraftsOut] = None
 
 
 class MyCompanyOut(BaseModel):
@@ -498,6 +507,8 @@ class PlanChoice(BaseModel):
     # The office agrees to be billed per exhibitor after each show. Required
     # for Basic and Pro: choosing a plan is agreeing to its price.
     agree: bool = False
+    # The draft shows moving to Basic deletes, as it named them (`plan_moves.py`).
+    delete_shows: list[UUID] = Field(default_factory=list, max_length=500)
 
 
 class CompanyInviteCreate(BaseModel):
@@ -512,7 +523,7 @@ class CompanySettingsUpdate(BaseModel):
 
 
 
-def _plan_out(company: ShowCompany, prices: PriceBook) -> MyPlanOut:
+def _plan_out(company: ShowCompany, prices: PriceBook, drafts: Optional[ProDraftsOut]) -> MyPlanOut:
     today = utc_today()
     effective = loaded_effective_plan(company, today)
     lapse = loaded_pro_plus_lapse(company, today)
@@ -543,6 +554,7 @@ def _plan_out(company: ShowCompany, prices: PriceBook) -> MyPlanOut:
         pro_plus_requested_at=ask.created_at if ask else None,
         renews_pro_plus=bool(company.renews_pro_plus),
         pro_plus_ended_on=lapse - timedelta(days=1) if lapse else None,
+        pro_drafts=drafts,
     )
 
 
@@ -578,6 +590,7 @@ def _out(
     prices: PriceBook,
     invites: Sequence[UserInvite] = (),
     associations: Sequence[Association] = (),
+    drafts: Optional[ProDraftsOut] = None,
 ) -> MyCompanyOut:
     members = sorted(
         (m for m in company.members if m.user is not None),
@@ -602,6 +615,7 @@ def _out(
                 email=m.user.email,
                 role=m.user.role,
                 added_at=m.created_at,
+                unconfirmed=awaiting_confirmation(m.user),
                 is_me=m.user.id == caller,
                 is_owner=company.owner_user_id == m.user.id,
             )
@@ -627,7 +641,7 @@ def _out(
             if f.key in switched_on
         ],
         self_cancel_days_before=company.self_cancel_days_before or 0,
-        plan=_plan_out(company, prices),
+        plan=_plan_out(company, prices, drafts),
         crew=sorted(
             (
                 CrewMemberOut(
@@ -636,6 +650,7 @@ def _out(
                     email=c.user.email,
                     role=c.user.role,
                     added_at=c.created_at,
+                    unconfirmed=awaiting_confirmation(c.user),
                 )
                 for c in company.crew
                 if c.user is not None
@@ -676,12 +691,14 @@ async def _pending_invites(db: AsyncSession, company_id: UUID) -> list[UserInvit
 
 async def _full_out(db: AsyncSession, company_id: UUID, caller: UUID) -> MyCompanyOut:
     """The company as this screen shows it, re-read after a write."""
+    company = await _load(db, company_id)
     return _out(
-        await _load(db, company_id),
+        company,
         caller,
         await load_prices(db),
         await _pending_invites(db, company_id),
         await associations_of(db, company_id),
+        await pro_drafts(db, company),
     )
 
 
@@ -728,7 +745,10 @@ async def list_my_companies(
     companies.sort(key=lambda c: (c.owner_user_id == caller, c.name.lower()))
     prices = await load_prices(db)
     return [
-        _out(c, caller, prices, await _pending_invites(db, c.id), await associations_of(db, c.id)) for c in companies
+        _out(
+            c, caller, prices, await _pending_invites(db, c.id), await associations_of(db, c.id), await pro_drafts(db, c)
+        )
+        for c in companies
     ]
 
 
@@ -1205,6 +1225,7 @@ async def remove_staff(
     caller = _caller(x_user_id, x_user_role)
     company = await _my_company(company_id, caller, db)
     await remove_company_member(company, user_id, db, caller_user_id=caller)
+    await discard_unconfirmed(db, user_id)
     await db.commit()
     return await list_my_companies(x_user_id=x_user_id, x_user_role=x_user_role, db=db)
 
@@ -1249,6 +1270,20 @@ async def decline_request(
 # ── The plan (migration 169) ───────────────────────────────────────────────────
 
 
+@router.get("/{company_id}/plan-move", response_model=PlanMoveOut)
+async def get_plan_move(
+    company_id: UUID,
+    plan: Literal["basic", "pro"],
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """What choosing this plan would do to the organization's shows: the ones it has to
+    wait for, and the drafts it deletes. Asked before *I accept* is offered."""
+    company = await _my_company(company_id, _caller(x_user_id, x_user_role), db)
+    return await plan_move_out(db, company, plan)
+
+
 @router.put("/{company_id}/plan", response_model=MyCompanyOut)
 async def choose_plan(
     company_id: UUID,
@@ -1266,14 +1301,19 @@ async def choose_plan(
 
     **During a Pro+ year this is what follows it** (migration 175): Basic or
     Pro stops Pro+ renewing, and Pro+ puts the renewal back. With an unpaid
-    renewal, Basic or Pro is the way out of the freeze without paying it."""
+    renewal, Basic or Pro is the way out of the freeze without paying it.
+
+    **Moving down from Pro** waits for every show that is published or in
+    progress, and deletes the drafts made on Pro (`plan_moves.py`)."""
     caller = _caller(x_user_id, x_user_role)
     company = await _my_company(company_id, caller, db)
+    deleted: list[str] = []
     if body.plan == PRO_PLUS:
         changed = keep_pro_plus(company, caller, db)
     else:
         if not body.agree:
             raise HTTPException(422, "Agree to be billed per exhibitor after each show to choose a plan.")
+        deleted = await move_down(db, company, body.plan, body.delete_shows)
         changed = set_company_plan(company, body.plan, caller, db)
     await db.commit()
     company = await _load(db, company_id)
@@ -1288,15 +1328,10 @@ async def choose_plan(
                 term=(year.starts_on, year.ends_on) if year is not None else None,
                 returns_to=company.plan,
                 renews=bool(company.renews_pro_plus),
+                deleted=deleted,
             )
             background.add_task(email_admins, recipients, subject, mail)
-    return _out(
-        company,
-        caller,
-        await load_prices(db),
-        await _pending_invites(db, company_id),
-        await associations_of(db, company_id),
-    )
+    return await _full_out(db, company_id, caller)
 
 
 # ── The crew: scribes and gate stewards (migration 169) ────────────────────────
@@ -1322,6 +1357,7 @@ async def remove_crew(
     open_shows = select(Show.id).where(Show.company_id == company_id, Show.status != "COMPLETED")
     for table in (ShowScribe, ShowGateSteward):
         await db.execute(delete(table).where(table.user_id == user_id, table.show_id.in_(open_shows)))
+    await discard_unconfirmed(db, user_id)
     await db.commit()
     return await _full_out(db, company_id, caller)
 

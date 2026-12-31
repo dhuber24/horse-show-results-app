@@ -26,11 +26,14 @@ export default function AcceptInviteClient({
   email,
   askName = false,
   next,
+  confirms = false,
 }: {
   token: string;
   email?: string;
   askName?: boolean;
   next?: string;
+  /** The account is made already: a password confirms it. */
+  confirms?: boolean;
 }) {
   const router = useRouter();
   const [firstName, setFirstName] = useState('');
@@ -100,7 +103,11 @@ export default function AcceptInviteClient({
         className="rounded border px-3 py-3 text-sm"
         style={{ borderColor: 'var(--success-border)', backgroundColor: 'var(--success-bg)', color: 'var(--success-strong)' }}
       >
-        {next ? 'Account created. Signing you in…' : 'Account created. Redirecting you to sign in…'}
+        {confirms
+          ? 'Account confirmed. Redirecting you to sign in…'
+          : next
+            ? 'Account created. Signing you in…'
+            : 'Account created. Redirecting you to sign in…'}
       </div>
     );
   }
@@ -183,7 +190,13 @@ export default function AcceptInviteClient({
         className="text-sm rounded px-4 py-2 disabled:opacity-50"
         style={{ backgroundColor: COLORS.warn, color: 'var(--surface)' }}
       >
-        {busy ? 'Creating account…' : 'Accept invite & create account'}
+        {confirms
+          ? busy
+            ? 'Confirming…'
+            : 'Confirm my account'
+          : busy
+            ? 'Creating account…'
+            : 'Accept invite & create account'}
       </button>
     </form>
   );

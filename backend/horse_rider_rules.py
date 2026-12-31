@@ -66,6 +66,7 @@ from class_numbers import class_label
 from division_names import division_label
 from models import Class, ClassConflictRule, Discipline, Division, Entry, Exhibitor, Horse
 from teams import is_team_class
+from whose import is_unassigned
 
 #: The two rules.
 HORSES_PER_RIDER = "horses_per_rider"
@@ -91,10 +92,6 @@ APPLIES_TO = ("rider", "horse", "pair")
 MIN_COUNT, MAX_COUNT = 1, 99
 
 REFUSAL_CODE = "HORSE_RIDER_RULE"
-
-#: The importer's placeholder for a class whose bill named no division or
-#: discipline. Neither is a thing to count by.
-UNASSIGNED = "Unassigned"
 
 #: Scope = (division_id, discipline_id), None on the side the mode ignores --
 #: both for the whole show.
@@ -552,10 +549,10 @@ async def class_facts(db: AsyncSession, classes: Iterable) -> dict[UUID, ClassFa
             id=c.id,
             label=class_label(c),
             team=is_team_class(c),
-            division_id=c.division_id if division and division[0] != UNASSIGNED else None,
+            division_id=c.division_id if division and not is_unassigned(division[0]) else None,
             division_label=division_label(*division) if division else None,
-            discipline_id=c.discipline_id if discipline and discipline != UNASSIGNED else None,
-            discipline_name=discipline if discipline != UNASSIGNED else None,
+            discipline_id=c.discipline_id if discipline and not is_unassigned(discipline) else None,
+            discipline_name=None if is_unassigned(discipline) else discipline,
             horse_more_than_once=bool(getattr(c, "horse_more_than_once", False)),
             class_date=getattr(c, "class_date", None),
         )

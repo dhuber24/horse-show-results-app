@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthHeaders, API_URL, safeFetchBackend } from '@/lib/backend-fetch';
 
-/** Price a group of classes at one amount — the Show Fees step's class prices. */
+/** Price a group of classes at one amount — the Fees step's Class Fees. */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ showId: string }> }) {
   const { showId } = await params;
   const headers = await getAuthHeaders();

@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from '@jest/globals';
 
-import { runsOf } from './class-order';
+import { chosenAxisRows, runsOf } from './class-order';
 
 describe('grouping a schedule into headings', () => {
   it('describes the order it is given and never reorders it', () => {
@@ -40,5 +40,15 @@ describe('grouping a schedule into headings', () => {
 
   it('returns nothing for an empty schedule rather than an empty heading', () => {
     expect(runsOf([], () => 'x')).toEqual([]);
+  });
+});
+
+describe('the divisions and events the office chose', () => {
+  it('leave out the ones classes wait in, whoever’s classes they are', () => {
+    const rows = ['Unassigned', 'Trail (AQHA)', 'Unassigned (AQHA)', 'Unassigned (Open)', 'Unassigned Youth'];
+    expect(chosenAxisRows(rows.map((name) => ({ name }))).map((r) => r.name)).toEqual([
+      'Trail (AQHA)',
+      'Unassigned Youth',
+    ]);
   });
 });

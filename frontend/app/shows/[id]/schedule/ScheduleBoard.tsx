@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { classProgress, type ClassProgress } from '@/lib/class-progress';
+import { ownerIn, printedDivision } from '@/lib/class-whose';
 import { patternFileHref } from '@/lib/patterns';
 import { useTapOrClick } from '@/components/LayoutMode';
 
@@ -21,6 +22,10 @@ export type ScheduleClass = {
   ring_name: string | null;
   ring_sort_order: number | null;
   discipline_name: string | null;
+  /** The event without what tells it apart from another association's (migration
+   *  257), and whose class it is, by code: none for an open one. */
+  event_name?: string | null;
+  association_code?: string | null;
   division_name: string | null;
   /** The division with its riders' ages, "Jr. (11-13)" (migration 212). */
   division_label?: string | null;
@@ -167,6 +172,7 @@ export default function ScheduleBoard({
   }, [isLive, router]);
 
   const progress = useMemo(() => classProgress(classes), [classes]);
+  const owner = useMemo(() => ownerIn(classes), [classes]);
 
   // One lowercase haystack per class covering the class itself and everyone
   // entered in it, so a spectator can search by horse, exhibitor, owner or
@@ -177,7 +183,7 @@ export default function ScheduleBoard({
       const parts = [
         c.class_number, c.class_name, c.ring_name ?? '',
         c.discipline_name ?? '', c.division_name ?? '',
-        c.pattern_name ?? '',
+        c.association_code ?? '', c.pattern_name ?? '',
         formatDayLong(c.class_date),
       ];
       for (const e of programIndex[c.id] ?? []) parts.push(entryText(e));
@@ -420,8 +426,8 @@ export default function ScheduleBoard({
                 const entries = programIndex[cls.id] ?? [];
                 const hits = matchingEntries(cls.id);
                 const meta = [
-                  cls.discipline_name,
-                  cls.division_label ?? cls.division_name,
+                  cls.event_name ?? cls.discipline_name,
+                  printedDivision(cls),
                   !showRingHeaders && cls.ring_name ? cls.ring_name : null,
                 ].filter(Boolean).join(' · ');
 
@@ -442,6 +448,16 @@ export default function ScheduleBoard({
                           <div className="min-w-0">
                             <div className="font-semibold" style={{ color: 'var(--foreground)' }}>
                               {cls.class_number} — {cls.class_name}
+                              {/* Whose class it is, where the show runs more than
+                                  one association's or an open one among them. */}
+                              {owner(cls) && (
+                                <span
+                                  className="ml-2 align-middle text-xs font-normal px-1.5 py-0.5 rounded"
+                                  style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent)' }}
+                                >
+                                  {owner(cls)}
+                                </span>
+                              )}
                               {/* Marked on the programme, not just missing from
                                   the entry form. Somebody reading the schedule
                                   beside their entry screen would otherwise see a

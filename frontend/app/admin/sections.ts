@@ -43,7 +43,7 @@ const POINT_SYSTEMS_TILE: AdminSection = {
 const DIVISIONS_EVENTS_TILE: AdminSection = {
   href: '/admin/divisions-events',
   title: 'Divisions & Events',
-  description: 'The divisions, events and classes your shows run. Every new show starts with them.',
+  description: 'The divisions, events and classes your new shows start with.',
   icon: 'D',
 };
 

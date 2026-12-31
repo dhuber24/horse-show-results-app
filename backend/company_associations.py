@@ -44,6 +44,21 @@ async def associations_of(db: AsyncSession, company_id: UUID) -> list[Associatio
     return list(rows.scalars().all())
 
 
+async def association_ids_of(db: AsyncSession, company_ids: Iterable[UUID]) -> dict[UUID, list[UUID]]:
+    """What each of these organizations' new shows start with on Step 1: every one it
+    has picked that is still listed."""
+    rows = await db.execute(
+        select(ShowCompanyAssociation.company_id, ShowCompanyAssociation.association_id)
+        .join(Association, Association.id == ShowCompanyAssociation.association_id)
+        .where(ShowCompanyAssociation.company_id.in_(list(company_ids)), Association.is_active.is_(True))
+        .order_by(Association.association_type, Association.name)
+    )
+    out: dict[UUID, list[UUID]] = {}
+    for company_id, association_id in rows.all():
+        out.setdefault(company_id, []).append(association_id)
+    return out
+
+
 async def set_associations(db: AsyncSession, company_id: UUID, wanted: Iterable[UUID]) -> None:
     """Make these the organization's, and no others. Refuses one the question
     does not list; a retired one it has already may stay. The caller commits."""
@@ -74,4 +89,4 @@ async def set_associations(db: AsyncSession, company_id: UUID, wanted: Iterable[
         )
 
 
-__all__ = ["ASKED", "associations_of", "set_associations"]
+__all__ = ["ASKED", "association_ids_of", "associations_of", "set_associations"]

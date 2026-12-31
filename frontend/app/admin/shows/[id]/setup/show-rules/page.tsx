@@ -1,5 +1,6 @@
 import { fetchShow } from '@/lib/api';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
+import type { OrganizationSettings } from '@/lib/organization-settings';
 import { RULE_TABS, pickTab, type EntryRequirements } from '@/lib/show-rules';
 import StepLayout from '../_lib/StepLayout';
 import { fetchStepCounts } from '../_lib/fetchStepCounts';
@@ -29,7 +30,7 @@ async function fetchAuthed<T>(path: string): Promise<T | null> {
  * - **Judging & Results**: places required before a class is posted, and
  *   whether ties must be broken.
  *
- * Straight after the Class Builder: the rules are about the classes on the
+ * Straight after Divisions, Events & Classes: the rules are about the classes on the
  * schedule and the divisions and events they run in. A rule left off is
  * managed outside GaitDesk, by the show office.
  */
@@ -42,10 +43,11 @@ export default async function SetupShowRulesPage({
 }) {
   const { id } = await params;
   const { tab } = await searchParams;
-  const [show, rules, entry, stepsInput] = await Promise.all([
+  const [show, rules, entry, organization, stepsInput] = await Promise.all([
     fetchShow(id),
     fetchAuthed<HorseRiderRules>(`/shows/${id}/horse-rider-rules`),
     fetchAuthed<EntryRequirements>(`/shows/${id}/entry-requirements`),
+    fetchAuthed<OrganizationSettings>(`/shows/${id}/organization-settings`),
     fetchStepCounts(id),
   ]);
 
@@ -71,6 +73,7 @@ export default async function SetupShowRulesPage({
             places_required: show.places_required ?? null,
             ties_must_be_broken: Boolean(show.ties_must_be_broken),
           }}
+          organization={organization}
         />
       ) : (
         <p className="text-sm" role="alert" style={{ color: 'var(--error)' }}>

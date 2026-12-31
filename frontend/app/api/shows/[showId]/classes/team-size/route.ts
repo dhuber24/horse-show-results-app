@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAuthHeaders, API_URL, safeFetchBackend } from '@/lib/backend-fetch';
 
-/** Ride every ticked class with one number of riders — the Class Builder's bulk bar. */
+/** Ride every ticked class with one number of riders — from the Classes tab. */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ showId: string }> }) {
   const { showId } = await params;
   const headers = await getAuthHeaders();

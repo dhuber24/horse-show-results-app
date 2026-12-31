@@ -2,6 +2,8 @@
 
 import { createContext, useContext, useState, type ReactNode } from 'react';
 import { useTapOrClick } from '@/components/LayoutMode';
+import { DifferenceLine, DifferentBadge, differentStyle } from '@/components/OrganizationSetting';
+import type { Difference } from '@/lib/organization-settings';
 
 const COLORS = {
   text: 'var(--foreground)',
@@ -44,12 +46,19 @@ export function useFoldSection(): () => void {
  *   that has to show something folded inside it (an error from leaving the
  *   step) controls it instead.
  *
+ * **One with a setting that is different from the show's organization's says so open or
+ * folded** (2026-12-30). A section that is one setting takes its `difference`, and is
+ * highlighted whole; one with several, each highlighted inside it (`OrganizationSetting`),
+ * takes how many are `different`, for beside its title.
+ *
  * `framed={false}` is for a section whose contents are cards of their own:
  * open, its title row sits above them without a box around boxes. Folded it is
  * boxed like every other, so a folded page is one column of alike lines.
  */
 export default function FoldingSection({
   title,
+  difference,
+  different = 0,
   hint,
   summary,
   open,
@@ -59,6 +68,10 @@ export default function FoldingSection({
   children,
 }: {
   title: ReactNode;
+  /** The section is one setting, and not what the organization has. */
+  difference?: Difference;
+  /** How many settings inside it are not. */
+  different?: number;
   /** Shown under the title while open. */
   hint?: ReactNode;
   /** Where the section stands in one line, shown under the title while folded. */
@@ -84,8 +97,14 @@ export default function FoldingSection({
 
   return (
     <section
-      className={boxed ? 'rounded-lg border p-4 space-y-3' : 'space-y-3'}
-      style={boxed ? { borderColor: COLORS.border, backgroundColor: COLORS.surface } : undefined}
+      className={`space-y-3 ${boxed ? 'rounded-lg border p-4' : ''} ${difference ? 'border-l-4' : ''}`}
+      style={
+        difference
+          ? differentStyle
+          : boxed
+            ? { borderColor: COLORS.border, backgroundColor: COLORS.surface }
+            : undefined
+      }
     >
       <div>
         <h2 className="text-sm font-bold uppercase tracking-wide" style={{ color: COLORS.accent }}>
@@ -95,7 +114,10 @@ export default function FoldingSection({
             onClick={toggle}
             className="w-full flex items-center justify-between gap-3 text-left font-bold uppercase tracking-wide"
           >
-            <span>{title}</span>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>{title}</span>
+              <DifferentBadge count={different} />
+            </span>
             <span aria-hidden="true" className="text-xs font-normal normal-case tracking-normal shrink-0">
               {`${tapOrClick('tap')} to ${isOpen ? 'hide' : 'show'}`}
             </span>
@@ -112,6 +134,11 @@ export default function FoldingSection({
                 {summary}
               </div>
             )}
+        {difference && (
+          <div className="mt-1">
+            <DifferenceLine difference={difference} />
+          </div>
+        )}
       </div>
       {isOpen && <FoldContext.Provider value={fold}>{children}</FoldContext.Provider>}
     </section>

@@ -1,6 +1,8 @@
 'use client';
 
+import OrganizationSetting from '@/components/OrganizationSetting';
 import SelfEntryQuestion from '@/components/SelfEntryQuestion';
+import type { Differences, StepOneField } from '@/lib/organization-settings';
 import { formatDeadline, type SelfEntryCloses } from '@/lib/registration-window';
 
 /**
@@ -24,6 +26,7 @@ export default function RegistrationQuestions({
   onEntryDeadline,
   onSelfEntryCloses,
   onSelfEntryClosesOn,
+  different = {},
   unansweredNote = 'A registration date AND Class registration type must be selected before a show can be published',
 }: {
   /** `YYYY-MM-DD`, or '' while unanswered. */
@@ -36,6 +39,8 @@ export default function RegistrationQuestions({
   onEntryDeadline: (value: string) => void;
   onSelfEntryCloses: (value: SelfEntryCloses) => void;
   onSelfEntryClosesOn: (value: string) => void;
+  /** Which answers are not the organization's, highlighted. */
+  different?: Differences<StepOneField>;
   /** Said under the questions while either is blank; null says nothing (the
    *  new-show form, which refuses to create the show without them). */
   unansweredNote?: string | null;
@@ -58,51 +63,55 @@ export default function RegistrationQuestions({
         Exhibitor registration
       </h3>
 
-      <label className="block">
-        <span className="block text-sm mb-1" style={{ color: 'var(--foreground)' }}>
-          What is the last day exhibitors can sign up for the show online? *
-        </span>
-        <input
-          type="date"
-          value={entryDeadline}
-          max={endDate || undefined}
-          onChange={(e) => onEntryDeadline(e.target.value)}
-          aria-invalid={signupAfterEnd || undefined}
-          className="w-full sm:w-56 border rounded px-3 py-2"
-          style={{ borderColor: signupAfterEnd ? 'var(--error)' : 'var(--border)' }}
-        />
-        <span className="block text-xs mt-1" style={{ color: signupAfterEnd ? 'var(--error)' : 'var(--muted)' }}>
-          {signupAfterEnd
-            ? 'This can be no later than the show’s last day.'
-            : 'Any day up to the show’s last. Exhibitors can sign up through the end of it, even while the show is In Progress. Marking the show Completed closes sign-up.'}
-        </span>
-      </label>
-
-      <SelfEntryQuestion value={selfEntryCloses} onChange={onSelfEntryCloses} required>
-        <input
-          type="date"
-          value={selfEntryClosesOn}
-          max={endDate || undefined}
-          onChange={(e) => onSelfEntryClosesOn(e.target.value)}
-          aria-label="Last day exhibitors can enter and scratch their own classes"
-          aria-invalid={closesAfterEnd || !selfEntryClosesOn || undefined}
-          className="w-full sm:w-56 border rounded px-3 py-2"
-          style={{ borderColor: closesAfterEnd ? 'var(--error)' : 'var(--border)' }}
-        />
-        <span className="block text-xs mt-1" style={{ color: closesAfterEnd ? 'var(--error)' : 'var(--muted)' }}>
-          {closesAfterEnd
-            ? 'This can be no later than the show’s last day.'
-            : !selfEntryClosesOn
-              ? 'Pick the last day.'
-              : 'Exhibitors can make class changes through the end of this day.'}
-        </span>
-        {classesCloseFirst && !closesAfterEnd && (
-          <span className="block text-xs mt-1" style={{ color: 'var(--warning)' }}>
-            Sign-up stays open through {formatDeadline(entryDeadline)}. Anybody who signs up after this day needs your
-            office to enter their classes.
+      <OrganizationSetting difference={different.entry_deadline}>
+        <label className="block">
+          <span className="block text-sm mb-1" style={{ color: 'var(--foreground)' }}>
+            What is the last day exhibitors can sign up for the show online? *
           </span>
-        )}
-      </SelfEntryQuestion>
+          <input
+            type="date"
+            value={entryDeadline}
+            max={endDate || undefined}
+            onChange={(e) => onEntryDeadline(e.target.value)}
+            aria-invalid={signupAfterEnd || undefined}
+            className="w-44 border rounded px-3 py-2"
+            style={{ borderColor: signupAfterEnd ? 'var(--error)' : 'var(--border)' }}
+          />
+          <span className="block text-xs mt-1" style={{ color: signupAfterEnd ? 'var(--error)' : 'var(--muted)' }}>
+            {signupAfterEnd
+              ? 'This can be no later than the show’s last day.'
+              : 'Any day up to the show’s last. Exhibitors can sign up through the end of it, even while the show is In Progress. Marking the show Completed closes sign-up.'}
+          </span>
+        </label>
+      </OrganizationSetting>
+
+      <OrganizationSetting difference={different.self_entry_closes}>
+        <SelfEntryQuestion value={selfEntryCloses} onChange={onSelfEntryCloses} required>
+          <input
+            type="date"
+            value={selfEntryClosesOn}
+            max={endDate || undefined}
+            onChange={(e) => onSelfEntryClosesOn(e.target.value)}
+            aria-label="Last day exhibitors can enter and scratch their own classes"
+            aria-invalid={closesAfterEnd || !selfEntryClosesOn || undefined}
+            className="w-44 border rounded px-3 py-2"
+            style={{ borderColor: closesAfterEnd ? 'var(--error)' : 'var(--border)' }}
+          />
+          <span className="block text-xs mt-1" style={{ color: closesAfterEnd ? 'var(--error)' : 'var(--muted)' }}>
+            {closesAfterEnd
+              ? 'This can be no later than the show’s last day.'
+              : !selfEntryClosesOn
+                ? 'Pick the last day.'
+                : 'Exhibitors can make class changes through the end of this day.'}
+          </span>
+          {classesCloseFirst && !closesAfterEnd && (
+            <span className="block text-xs mt-1" style={{ color: 'var(--warning)' }}>
+              Sign-up stays open through {formatDeadline(entryDeadline)}. Anybody who signs up after this day needs your
+              office to enter their classes.
+            </span>
+          )}
+        </SelfEntryQuestion>
+      </OrganizationSetting>
 
       {unanswered && unansweredNote && (
         <p className="text-xs" style={{ color: 'var(--warning)' }}>

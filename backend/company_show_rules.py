@@ -19,6 +19,9 @@ that exists. Three ways they reach a show:
 
 Names match as `division_names.division_key` folds them -- case, periods and
 runs of spaces -- the same folding the importer uses, so "Jr." and "jr" are one.
+Each of the three takes only the records that are for the show, and matches each to
+the same association's division or event there: AQHA's *Trail* is the show's *Trail
+(AQHA)*, never NSBA's or the open one (`company_list_sources.py`).
 
 Only rows just made are touched: an option the office cleared on an existing
 division is never put back by adding another.
@@ -31,7 +34,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from division_names import division_key
+from company_list_sources import on_the_show, taken, whose_on_show
 from models import (
     ClassConflictMember,
     ClassConflictRule,
@@ -95,27 +98,29 @@ async def company_lists(db: AsyncSession, company_id: UUID):
 
 async def copy_lists_to_new_show(db: AsyncSession, show) -> None:
     """Put the organization's divisions and events on a show just made on
-    Step 1, and every rule that points at them. A no-op for a show with no
-    company, or a company with no lists. `show` must be flushed (it needs an id).
+    Step 1, each as whose it is, and every rule that points at them. A no-op for a
+    show with no company, or a company with none for it. `show` must be flushed (it
+    needs an id).
     """
     if show.company_id is None:
         return
     divisions, disciplines = await company_lists(db, show.company_id)
-    made_divisions: list[Division] = []
-    made_disciplines: list[Discipline] = []
-    for order, d in enumerate(divisions, start=1):
-        row = Division(show_id=show.id, name=d.name, sort_order=order * 10)
-        db.add(row)
-        made_divisions.append(row)
-    for order, d in enumerate(disciplines, start=1):
-        row = Discipline(
+    whose = whose_on_show(show, divisions, disciplines)
+    made_divisions = [
+        Division(show_id=show.id, name=name, association_id=association_id, sort_order=order * 10)
+        for order, (_, association_id, name) in enumerate(taken(show, divisions, whose), start=1)
+    ]
+    made_disciplines = [
+        Discipline(
             show_id=show.id,
-            name=d.name,
+            name=name,
+            association_id=association_id,
             sort_order=order * 10,
             default_score_type=d.default_score_type or "placement",
         )
-        db.add(row)
-        made_disciplines.append(row)
+        for order, (d, association_id, name) in enumerate(taken(show, disciplines, whose), start=1)
+    ]
+    db.add_all([*made_divisions, *made_disciplines])
     await db.flush()
     await adopt_company_rules(
         db,
@@ -134,8 +139,8 @@ async def adopt_company_rules(
     rules_too: bool = False,
 ) -> None:
     """Attach the organization's rules to the show's divisions and events
-    named in `division_ids` / `discipline_ids` -- rows just made -- wherever a
-    name matches one on the organization's lists.
+    named in `division_ids` / `discipline_ids` -- rows just made -- wherever one
+    is the same association's and has the same name as one on the organization's lists.
 
     * The division's ages (where the show's has none), how it counts a
       rider's age, and its entry requirements.
@@ -185,14 +190,14 @@ async def adopt_company_rules(
         )
     ).scalars().all() if rules_too and not show_has_rules else []
 
+    whose = whose_on_show(show, company_divisions, company_disciplines)
     db.add_all(apply_company_rules(
         show_id=show.id,
         company_divisions=company_divisions,
-        company_disciplines=company_disciplines,
+        division_map=on_the_show(show, company_divisions, show_divisions, whose),
+        discipline_map=on_the_show(show, company_disciplines, show_disciplines, whose),
         company_rules=company_rules,
         company_limits=company_limits,
-        show_divisions=show_divisions,
-        show_disciplines=show_disciplines,
         show_has_rules=show_has_rules,
         existing_limits=existing_limits,
         new_division_ids=new_divisions,
@@ -207,11 +212,10 @@ def apply_company_rules(
     *,
     show_id,
     company_divisions,
-    company_disciplines,
+    division_map,
+    discipline_map,
     company_rules,
     company_limits,
-    show_divisions,
-    show_disciplines,
     show_has_rules: bool,
     existing_limits,
     new_division_ids,
@@ -222,22 +226,12 @@ def apply_company_rules(
     """`adopt_company_rules` without the database: sets the new divisions' ages
     and requirements in place, and answers the rows to add -- the show's
     Horses & Riders answers (with `rules_too`, where it has none) and every
-    number keyed on a division, event or pair just made."""
+    number keyed on a division, event or pair just made. `division_map` and
+    `discipline_map` are the show's division and event that each of the
+    organization's is, by its id (`company_list_sources.on_the_show`): a rule for any
+    other row is left."""
     new_division_ids = set(new_division_ids)
     new_discipline_ids = set(new_discipline_ids)
-    division_by_key = {division_key(d.name): d for d in show_divisions}
-    discipline_by_key = {division_key(d.name): d for d in show_disciplines}
-    # company row id -> the show's row of the same name
-    division_map = {
-        c.id: division_by_key[division_key(c.name)]
-        for c in company_divisions
-        if division_key(c.name) in division_by_key
-    }
-    discipline_map = {
-        c.id: discipline_by_key[division_key(c.name)]
-        for c in company_disciplines
-        if division_key(c.name) in discipline_by_key
-    }
 
     # The division's ages and what an entry in it needs.
     for c in company_divisions:
@@ -293,6 +287,8 @@ def apply_company_rules(
             discipline = discipline_map.get(limit.company_discipline_id)
             if discipline is None:
                 continue
+        if division and discipline and division.association_id != discipline.association_id:
+            continue  # No class is in one association's division and another's event.
         touches_new = (division is not None and division.id in new_division_ids) or (
             discipline is not None and discipline.id in new_discipline_ids
         )
@@ -310,20 +306,6 @@ def apply_company_rules(
             max_count=limit.max_count,
         ))
     return added
-
-
-async def adopt_for_show_id(
-    db: AsyncSession,
-    show_id: UUID,
-    division_ids: Iterable[UUID] = (),
-    discipline_ids: Iterable[UUID] = (),
-) -> None:
-    """`adopt_company_rules` for a caller holding only the show's id."""
-    from models import Show
-
-    show = await db.get(Show, show_id)
-    if show is not None:
-        await adopt_company_rules(db, show, division_ids, discipline_ids)
 
 
 def blank_to_none(value: Optional[str]) -> Optional[str]:

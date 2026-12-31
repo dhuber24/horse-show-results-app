@@ -4,10 +4,12 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRegisterStepAutosave } from '../_lib/StepAutosave';
 import FoldingSection from '@/components/FoldingSection';
+import OrganizationSetting, { OrganizationNote } from '@/components/OrganizationSetting';
 import { noteSummary } from '@/lib/fold-summary';
 import { canHaveEarlyRate } from '@/lib/fee-units';
 import { errorMessage } from '@/lib/api-error';
 import { timeForDay } from '@/lib/default-time';
+import { countDifferences, lodgingDifferences, type OrganizationSettings } from '@/lib/organization-settings';
 import type { StallKind, StallPeriod } from '@/lib/stall-periods';
 import {
   COLORS,
@@ -216,17 +218,21 @@ export default function LodgingClient({
   showEndDate,
   maps,
   initialStallPeriods,
+  startsWithFullShow = false,
   initialStallPerHorse,
   initialStallInspectionRequired,
   initialStallInspectionFeeCents,
   initialStallGroupsEnabled = false,
   initialStallGroupsCloseOn = '',
   allFeeCodes,
+  organization = null,
 }: {
   showId: string;
   initialFees: FeeRow[];
   /** The windows stall lines are sold for (migration 194). */
   initialStallPeriods: StallPeriod[];
+  /** A show with no stall period opens on a *Full show* one, saved with the step. */
+  startsWithFullShow?: boolean;
   /** Every horse entered needs its own stall (migration 194). */
   initialStallPerHorse: boolean;
   /** A stall inspection before checkout, and its optional fee (migration 209). */
@@ -238,6 +244,8 @@ export default function LodgingClient({
   initialStallGroupsCloseOn?: string;
   /** Every fee code on the show, so a new stall line's code is unique. */
   allFeeCodes: string[];
+  /** Its organization's settings, to highlight what is different; null for a show of none. */
+  organization?: OrganizationSettings | null;
   initialShavingsBanOutside: boolean;
   /** `shows.stalling_notes` as saved (migration 207), or '': the stall rules
    *  every exhibitor who stalls must know, whatever period they book. */
@@ -309,6 +317,7 @@ export default function LodgingClient({
     showId,
     fees: initialFees,
     periods: initialStallPeriods,
+    startsWithFullShow,
     stallPerHorse: initialStallPerHorse,
     inspectionRequired: initialStallInspectionRequired,
     inspectionFeeCents: initialStallInspectionFeeCents,
@@ -334,7 +343,7 @@ export default function LodgingClient({
    *  against the rows this screen loaded rather than tracked as a flag: a
    *  manager who types a 5 and deletes it again has changed nothing, and the
    *  autosave firing on every step link must not rewrite the step for them. */
-  const dirty = SLOTS.some((s) => {
+  const restDirty = SLOTS.some((s) => {
     const slot = slots[s.code];
     const fee = findFee(s);
     const onFile = fee ? centsToDollars(fee.amount_cents) : '';
@@ -351,9 +360,9 @@ export default function LodgingClient({
   }) ||
     banOutsideShavings !== initialShavingsBanOutside ||
     stallingNotes.trim() !== initialStallingNotes.trim() ||
-    stalls.dirty ||
     camping.dirty ||
     permits.dirty;
+  const dirty = restDirty || stalls.dirty;
 
   /** Returns whether everything was written. The step's autosave stops the
    *  navigation on a false — the row that failed has said why on screen, and
@@ -526,11 +535,24 @@ export default function LodgingClient({
       if (!dirty) return;
       if (!(await saveAndFold())) throw new Error('Lodging & boarding could not be saved.');
     },
-    () => dirty,
+    // Not asked about on the way off the page by another route: a stall period filled
+    // in and left as it was.
+    () => restDirty || stalls.typed,
   );
+
+  const different = organization
+    ? lodgingDifferences(organization, {
+        shavings_ban_outside: banOutsideShavings,
+        stall_per_horse_required: stalls.perHorse,
+        stall_inspection_required: stalls.inspection,
+        stall_inspection_fee_cents: stalls.inspectionFeeCents,
+        stall_groups_enabled: stalls.groups,
+      })
+    : {};
 
   return (
     <div className="space-y-6">
+      <OrganizationNote organization={organization?.organization} count={countDifferences(different)} />
       {error && (
         <div
           className="rounded border px-3 py-2 text-sm"
@@ -597,7 +619,7 @@ export default function LodgingClient({
         </label>
       </FoldingSection>
 
-      <StallsCard editor={stalls} {...fold('stalls')} />
+      <StallsCard editor={stalls} different={different} {...fold('stalls')} />
 
       {maps}
 
@@ -624,6 +646,7 @@ export default function LodgingClient({
           <FoldingSection
             key={s.code}
             title={s.title}
+            different={s.code === 'shavings' ? countDifferences(different, ['shavings_ban_outside']) : 0}
             summary={s.code === 'shavings' && banOutsideShavings ? `${price} · Outside shavings banned` : price}
             {...fold(s.code)}
             hint={
@@ -849,24 +872,26 @@ export default function LodgingClient({
             </div>
 
             {s.code === 'shavings' && (
-              <label
-                className="flex items-start gap-2 text-sm ml-1"
-                style={{ color: COLORS.text }}
-              >
-                <input
-                  type="checkbox"
-                  checked={banOutsideShavings}
-                  onChange={(e) => setBanOutsideShavings(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>
-                  <strong>Ban outside shavings.</strong>{' '}
-                  <span style={{ color: COLORS.muted }}>
-                    Exhibitors must buy shavings from the show. This shows on the
-                    exhibitor&apos;s registration screen.
+              <OrganizationSetting difference={different.shavings_ban_outside}>
+                <label
+                  className="flex items-start gap-2 text-sm ml-1"
+                  style={{ color: COLORS.text }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={banOutsideShavings}
+                    onChange={(e) => setBanOutsideShavings(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <strong>Ban outside shavings.</strong>{' '}
+                    <span style={{ color: COLORS.muted }}>
+                      Exhibitors must buy shavings from the show. This shows on the
+                      exhibitor&apos;s registration screen.
+                    </span>
                   </span>
-                </span>
-              </label>
+                </label>
+              </OrganizationSetting>
             )}
           </FoldingSection>
         );

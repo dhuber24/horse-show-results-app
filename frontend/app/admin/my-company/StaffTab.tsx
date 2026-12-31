@@ -2,6 +2,7 @@
 
 import { useId, useState, type ReactNode } from 'react';
 import FoldingSection from '@/components/FoldingSection';
+import { NotConfirmed } from '@/components/NewStaff';
 import { errorMessage } from '@/lib/api-error';
 import { listSummary } from '@/lib/fold-summary';
 import { ROLE_GUIDE } from '@/lib/role-guide';
@@ -19,6 +20,8 @@ type Person = {
   full_name: string;
   email: string;
   role: string;
+  /** Their account is waiting for them to confirm it. */
+  unconfirmed: boolean;
   is_me: boolean;
   /** Why they can't be removed, if they can't. */
   blocked: string | null;
@@ -318,6 +321,7 @@ export default function StaffTab({
       full_name: m.full_name,
       email: m.email,
       role: m.role,
+      unconfirmed: m.unconfirmed ?? false,
       is_me: m.is_me,
       blocked: m.is_owner
         ? 'This is their own organization, named after them — they cannot be removed from it.'
@@ -331,6 +335,7 @@ export default function StaffTab({
       full_name: c.full_name,
       email: c.email,
       role: c.role,
+      unconfirmed: c.unconfirmed ?? false,
       is_me: false,
       blocked: null,
     })),
@@ -394,6 +399,7 @@ export default function StaffTab({
                   <div className="text-xs break-all" style={{ color: 'var(--muted)' }}>
                     {person.email} · {ROLE_LABELS[person.role] ?? person.role}
                   </div>
+                  {person.unconfirmed && <NotConfirmed userId={person.user_id} />}
                 </div>
                 <div className="flex items-center gap-3 text-sm">
                   {confirmRemove === key ? (
@@ -426,11 +432,12 @@ export default function StaffTab({
         </ul>
         {confirming && (
           <p className="text-xs" style={{ color: 'var(--muted)' }}>
+            {confirming.unconfirmed && 'They have not confirmed their account, so it is deleted if they are on no other show. '}
             {confirming.kind === 'crew'
               ? 'They come off every show of yours that hasn’t finished. Finished shows keep the record of who worked them.'
               : confirming.is_me
                 ? 'You will stop working the shows this organization runs.'
-                : 'They stop working the shows this organization runs. Their account is not affected.'}
+                : `They stop working the shows this organization runs.${confirming.unconfirmed ? '' : ' Their account is not affected.'}`}
           </p>
         )}
         <InviteBox company={company} busy={busy} onInvite={invite} />

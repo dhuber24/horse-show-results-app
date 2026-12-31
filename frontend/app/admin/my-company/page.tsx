@@ -1,14 +1,13 @@
 import { redirect } from 'next/navigation';
 import { auth } from '@/auth';
-import type { AssociationOption } from '@/components/AssociationSelect';
 import Breadcrumbs from '@/components/Breadcrumbs';
-import { fetchAssociations } from '@/lib/api';
+import { fetchBreedsAndClubs } from '@/lib/api';
 import { API_URL, getAuthHeaders, readJsonBody } from '@/lib/backend-fetch';
 import type { GaitDeskInvoice, SettleUp } from '@/lib/payments';
 import { fetchMyFeatures } from '@/lib/show-companies';
 import type { OnlinePayments } from './CompanyBilling';
 import MyCompanyTabs, { type CompanyExtras } from './MyCompanyTabs';
-import { MY_COMPANY_TABS, type MyCompany, type MyCompanyTab, type ShowDefaults } from './types';
+import { MY_COMPANY_TABS, hasLockedDrafts, type MyCompany, type MyCompanyTab, type ShowDefaults } from './types';
 
 /**
  * My Organizations — the caller's show company, run by its own managers and
@@ -43,28 +42,12 @@ export default async function MyCompanyPage({
   const headers = await getAuthHeaders();
   let companies: MyCompany[] = [];
   let loadFailed = false;
-  // The breed associations, then the clubs; null where either could not be read.
-  const readAssociations = async (): Promise<AssociationOption[] | null> => {
-    if (!headers) return null;
-    const lists = await Promise.all([fetchAssociations(headers, 'breed'), fetchAssociations(headers, 'club')]).catch(
-      () => null,
-    );
-    return (
-      lists &&
-      (lists.flat() as AssociationOption[]).map(({ id, code, name, association_type }) => ({
-        id,
-        code,
-        name,
-        association_type,
-      }))
-    );
-  };
   // The plans and their prices ride on the caller's features -- the one place
   // the frontend reads them from.
   const [res, mine, associations] = await Promise.all([
     headers ? fetch(`${API_URL}/my-company`, { headers, cache: 'no-store' }).catch(() => null) : null,
     fetchMyFeatures(headers),
-    readAssociations(),
+    fetchBreedsAndClubs(headers),
   ]);
   if (headers) {
     if (res?.ok) companies = (await readJsonBody(res)) ?? [];
@@ -109,6 +92,7 @@ export default async function MyCompanyPage({
     !!company &&
     ((company.plan?.plan === 'free' && !company.plan?.pro_plus && !company.plan?.grant_kind) ||
       Boolean(company.plan?.pro_plus_ended_on) ||
+      hasLockedDrafts(company.plan) ||
       Boolean(extra?.settleUp?.blocked));
   const initialTab: MyCompanyTab = MY_COMPANY_TABS.includes(tabParam as MyCompanyTab)
     ? (tabParam as MyCompanyTab)

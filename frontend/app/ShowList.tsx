@@ -4,9 +4,9 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { signUpLink } from '@/lib/show-signup';
 import VenueMapLink from '@/components/VenueMapLink';
-import { breedCode, OPEN_LABEL } from '@/lib/show-breed-association';
+import { breedCode, OPEN_LABEL, showBreeds, type ShowBreedFields } from '@/lib/show-breed-association';
 
-interface Show {
+interface Show extends ShowBreedFields {
   id: string;
   name: string;
   venue: string;
@@ -16,10 +16,6 @@ interface Show {
   status: string;
   /** Online sign-up still open today (`self_entry.signup_open`). */
   signup_open?: boolean;
-  /** The breed association it runs under; null for an Open show (migration 236). */
-  breed_association_id?: string | null;
-  breed_association_code?: string | null;
-  breed_association_name?: string | null;
 }
 
 /** The filter's value for an Open show, which has no association id. */
@@ -29,21 +25,23 @@ const OPEN_FILTER = 'OPEN';
  *  Open if any runs under none: a choice that matches nothing is left off. */
 function breedOptions(shows: Show[]): { value: string; label: string }[] {
   const byId = new Map<string, string>();
-  let anyOpen = false;
   for (const show of shows) {
-    if (show.breed_association_id) {
-      const code = show.breed_association_code ?? '';
-      const name = show.breed_association_name;
-      byId.set(show.breed_association_id, name ? `${code} — ${name}` : code);
-    } else {
-      anyOpen = true;
+    for (const { association_id, code, name } of showBreeds(show)) {
+      byId.set(association_id, name ? `${code} — ${name}` : code);
     }
   }
   const options = [...byId.entries()]
     .map(([value, label]) => ({ value, label }))
     .sort((a, b) => a.label.localeCompare(b.label));
-  if (anyOpen) options.push({ value: OPEN_FILTER, label: OPEN_LABEL });
+  if (shows.some((show) => runsUnder(show, OPEN_FILTER))) options.push({ value: OPEN_FILTER, label: OPEN_LABEL });
   return options;
+}
+
+/** Whether a filter option takes a show: a show under two breed associations is
+ *  found by either. */
+function runsUnder(show: Show, option: string): boolean {
+  const breeds = showBreeds(show);
+  return option === OPEN_FILTER ? breeds.length === 0 : breeds.some((b) => b.association_id === option);
 }
 
 const STATUS_BADGE: Record<string, { label: string; bg: string; text: string }> = {
@@ -83,10 +81,7 @@ export default function ShowList({ shows }: { shows: Show[] }) {
     }
     if (activeFilters.fromDate && show.end_date < activeFilters.fromDate) return false;
     if (activeFilters.toDate && show.start_date > activeFilters.toDate) return false;
-    if (activeFilters.breed) {
-      const value = show.breed_association_id ?? OPEN_FILTER;
-      if (value !== activeFilters.breed) return false;
-    }
+    if (activeFilters.breed && !runsUnder(show, activeFilters.breed)) return false;
     return true;
   });
 

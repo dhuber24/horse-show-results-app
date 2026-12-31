@@ -2,8 +2,10 @@
 
 import { Fragment, useRef, useState } from 'react';
 import FoldingSection from '@/components/FoldingSection';
+import OrganizationSetting, { OrganizationNote } from '@/components/OrganizationSetting';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
 import { ageText } from '@/lib/division-label';
+import { askKey, countDifferences, entryDifferences, type OrganizationSettings } from '@/lib/organization-settings';
 import {
   AGE_BASES,
   AGE_BASIS_LABELS,
@@ -184,11 +186,14 @@ export default function EntryRequirementsEditor({
   initial,
   onSave,
   owner,
+  organization = null,
 }: {
   initial: EntryRequirements;
   /** Saves and resolves to what was saved; throws an Error with the reason. */
   onSave: (body: EntryRequirementsBody) => Promise<EntryRequirements>;
   owner: RulesOwner;
+  /** A show's: its organization's settings, to highlight what is different. */
+  organization?: OrganizationSettings | null;
 }) {
   const [req, setReq] = useState(initial);
   const [draft, setDraft] = useState<Draft>(() => draftOf(initial));
@@ -272,59 +277,87 @@ export default function EntryRequirementsEditor({
         : `${asking.map((d) => d.label).join(', ')} — ${asking.length} of ${req.divisions.length} division${req.divisions.length === 1 ? '' : 's'} ask for something`;
 
   const aged = req.divisions.filter(hasAges);
-  const where = owner === 'organization' ? 'the Divisions & Events page' : 'the Divisions & Events step';
+  const where = owner === 'organization' ? 'the Divisions & Events page' : 'the Divisions, Events & Classes step';
   const year = yearOf(req);
+  const different = organization
+    ? entryDifferences(organization, {
+        requires_membership_card_check: draft.membership,
+        requires_registration_papers_check: draft.papers,
+        divisions: req.divisions.map((d) => {
+          const dd = draft.divisions[d.id] ?? EMPTY;
+          return {
+            ...d,
+            ...ruleOf(d, dd, year),
+            requires_relationship_to_owner: dd.relationship,
+            attestation_text: dd.statementOn ? dd.statement : null,
+          };
+        }),
+      })
+    : {};
 
   const cell = 'px-2 py-1.5 align-top';
   return (
     <div className="space-y-4">
+      <OrganizationNote organization={organization?.organization} count={countDifferences(different)} />
       <FoldingSection
         title="Checked at the Registration Desk"
+        different={countDifferences(different, [
+          'requires_membership_card_check',
+          'requires_registration_papers_check',
+        ])}
         hint="For the whole show. Turned on, the office checks these in person, and GaitDesk flags an exhibitor's missing membership or a horse's missing registration number for the associations the show runs under. Nobody is turned away."
         summary={deskParts.length > 0 ? deskParts.join(' and ') : OFF}
         open={!folded[DESK]}
         onToggle={toggle(DESK)}
       >
         <div className="space-y-3">
-          <label className="flex items-start gap-2 text-sm" style={{ color: 'var(--foreground)' }}>
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={draft.membership}
-              onChange={(e) => {
-                setDraft((prev) => ({ ...prev, membership: e.target.checked }));
-                touch();
-              }}
-            />
-            <span>
-              Membership cards
-              <span className="block text-xs" style={{ color: 'var(--muted)' }}>
-                The exhibitor&apos;s card for each association or club the show runs under.
+          <OrganizationSetting difference={different.requires_membership_card_check}>
+            <label className="flex items-start gap-2 text-sm" style={{ color: 'var(--foreground)' }}>
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={draft.membership}
+                onChange={(e) => {
+                  setDraft((prev) => ({ ...prev, membership: e.target.checked }));
+                  touch();
+                }}
+              />
+              <span>
+                Membership cards
+                <span className="block text-xs" style={{ color: 'var(--muted)' }}>
+                  The exhibitor&apos;s card for every association and club the show runs under.
+                </span>
               </span>
-            </span>
-          </label>
-          <label className="flex items-start gap-2 text-sm" style={{ color: 'var(--foreground)' }}>
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={draft.papers}
-              onChange={(e) => {
-                setDraft((prev) => ({ ...prev, papers: e.target.checked }));
-                touch();
-              }}
-            />
-            <span>
-              Horse registration papers
-              <span className="block text-xs" style={{ color: 'var(--muted)' }}>
-                Each horse&apos;s registration certificate, for the associations the show runs under.
+            </label>
+          </OrganizationSetting>
+          <OrganizationSetting difference={different.requires_registration_papers_check}>
+            <label className="flex items-start gap-2 text-sm" style={{ color: 'var(--foreground)' }}>
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={draft.papers}
+                onChange={(e) => {
+                  setDraft((prev) => ({ ...prev, papers: e.target.checked }));
+                  touch();
+                }}
+              />
+              <span>
+                Horse registration papers
+                <span className="block text-xs" style={{ color: 'var(--muted)' }}>
+                  Each horse&apos;s registration certificate from every association the show runs under.
+                </span>
               </span>
-            </span>
-          </label>
+            </label>
+          </OrganizationSetting>
         </div>
       </FoldingSection>
 
       <FoldingSection
         title="Rider Ages"
+        different={countDifferences(
+          different,
+          aged.map((d) => askKey(d.id, 'counted')),
+        )}
         hint={`A division's rider ages, typed beside its name on ${where}, are a requirement. An exhibitor outside them cannot enter its classes online, and the desk is stopped unless the office enters them anyway. So is a rider with no date of birth on file. Choose how each division counts a rider's age.`}
         summary={agesSummary(req.divisions.map((d) => ({ ...d, ...ruleOf(d, draft.divisions[d.id] ?? EMPTY, year) })))}
         open={!folded[AGES]}
@@ -359,48 +392,50 @@ export default function EntryRequirementsEditor({
                         {ageText(d.age_min, d.age_max)}
                       </td>
                       <td className={cell}>
-                        <select
-                          value={dd.ageAsOf}
-                          onChange={(e) => setDivision(d.id, { ageAsOf: e.target.value as AgeBasis })}
-                          aria-label={`${d.label}: how a rider's age is counted`}
-                          className="border rounded px-2 py-1 text-sm cursor-pointer"
-                          style={{
-                            borderColor: 'var(--border)',
-                            color: 'var(--foreground)',
-                            backgroundColor: 'var(--surface)',
-                          }}
-                        >
-                          {AGE_BASES.map((basis) => (
-                            <option key={basis} value={basis}>
-                              {AGE_BASIS_LABELS[basis]}
-                            </option>
-                          ))}
-                        </select>
-                        {dd.ageAsOf === 'date' && (
-                          <label className="block mt-2 text-xs max-w-sm" style={{ color: 'var(--muted)' }}>
-                            {AGE_DATE_PROMPT}.
-                            <input
-                              type="date"
-                              value={dd.ageDate}
-                              min={`${year - 1}-01-01`}
-                              max={`${year}-12-31`}
-                              onChange={(e) => setDivision(d.id, { ageDate: e.target.value })}
-                              aria-label={`${d.label}: ${AGE_DATE_PROMPT}`}
-                              aria-invalid={badId === d.id && !picked}
-                              className="block mt-1 border rounded px-2 py-1 text-sm cursor-pointer"
-                              style={{
-                                borderColor: badId === d.id && !picked ? 'var(--error)' : 'var(--border)',
-                                color: 'var(--foreground)',
-                                backgroundColor: 'var(--surface)',
-                              }}
-                            />
-                            <span className="block mt-1">
-                              {picked
-                                ? `${owner === 'organization' ? `For a show in ${year}, a` : 'A'} rider's age on ${longDate(dd.ageDate)} is their age for all of ${year}.`
-                                : `Choose a day in ${year - 1} or ${year}.`}
-                            </span>
-                          </label>
-                        )}
+                        <OrganizationSetting difference={different[askKey(d.id, 'counted')]}>
+                          <select
+                            value={dd.ageAsOf}
+                            onChange={(e) => setDivision(d.id, { ageAsOf: e.target.value as AgeBasis })}
+                            aria-label={`${d.label}: how a rider's age is counted`}
+                            className="border rounded px-2 py-1 text-sm cursor-pointer"
+                            style={{
+                              borderColor: 'var(--border)',
+                              color: 'var(--foreground)',
+                              backgroundColor: 'var(--surface)',
+                            }}
+                          >
+                            {AGE_BASES.map((basis) => (
+                              <option key={basis} value={basis}>
+                                {AGE_BASIS_LABELS[basis]}
+                              </option>
+                            ))}
+                          </select>
+                          {dd.ageAsOf === 'date' && (
+                            <label className="block mt-2 text-xs max-w-sm" style={{ color: 'var(--muted)' }}>
+                              {AGE_DATE_PROMPT}.
+                              <input
+                                type="date"
+                                value={dd.ageDate}
+                                min={`${year - 1}-01-01`}
+                                max={`${year}-12-31`}
+                                onChange={(e) => setDivision(d.id, { ageDate: e.target.value })}
+                                aria-label={`${d.label}: ${AGE_DATE_PROMPT}`}
+                                aria-invalid={badId === d.id && !picked}
+                                className="block mt-1 border rounded px-2 py-1 text-sm cursor-pointer"
+                                style={{
+                                  borderColor: badId === d.id && !picked ? 'var(--error)' : 'var(--border)',
+                                  color: 'var(--foreground)',
+                                  backgroundColor: 'var(--surface)',
+                                }}
+                              />
+                              <span className="block mt-1">
+                                {picked
+                                  ? `${owner === 'organization' ? `For a show in ${year}, a` : 'A'} rider's age on ${longDate(dd.ageDate)} is their age for all of ${year}.`
+                                  : `Choose a day in ${year - 1} or ${year}.`}
+                              </span>
+                            </label>
+                          )}
+                        </OrganizationSetting>
                       </td>
                     </tr>
                   );
@@ -418,6 +453,10 @@ export default function EntryRequirementsEditor({
 
       <FoldingSection
         title="What Each Division Asks For"
+        different={countDifferences(
+          different,
+          req.divisions.flatMap((d) => [askKey(d.id, 'relationship'), askKey(d.id, 'statement')]),
+        )}
         hint="When an exhibitor enters a class in a division, GaitDesk asks for what is ticked here and flags an entry without it. The office decides what to do; nobody is turned away."
         summary={divisionsSummary}
         open={!folded[DIVISIONS]}
@@ -427,7 +466,7 @@ export default function EntryRequirementsEditor({
           <p className="text-sm" style={{ color: 'var(--muted)' }}>
             {owner === 'organization'
               ? 'No divisions yet. Add them on the Divisions & Events page, then set what each asks for here.'
-              : 'This show has no divisions yet. Add them on the Divisions & Events step, then set what each asks for here.'}
+              : 'This show has no divisions yet. Add them on the Divisions, Events & Classes step, then set what each asks for here.'}
           </p>
         ) : (
           <div className="overflow-x-auto">
@@ -450,20 +489,24 @@ export default function EntryRequirementsEditor({
                           {d.label}
                         </td>
                         <td className={cell}>
-                          <input
-                            type="checkbox"
-                            checked={dd.relationship}
-                            onChange={(e) => setDivision(d.id, { relationship: e.target.checked })}
-                            aria-label={`${d.label}: ask the rider's relationship to the horse's owner`}
-                          />
+                          <OrganizationSetting difference={different[askKey(d.id, 'relationship')]}>
+                            <input
+                              type="checkbox"
+                              checked={dd.relationship}
+                              onChange={(e) => setDivision(d.id, { relationship: e.target.checked })}
+                              aria-label={`${d.label}: ask the rider's relationship to the horse's owner`}
+                            />
+                          </OrganizationSetting>
                         </td>
                         <td className={cell}>
-                          <input
-                            type="checkbox"
-                            checked={dd.statementOn}
-                            onChange={(e) => setDivision(d.id, { statementOn: e.target.checked })}
-                            aria-label={`${d.label}: exhibitors sign a statement`}
-                          />
+                          <OrganizationSetting difference={different[askKey(d.id, 'statement')]}>
+                            <input
+                              type="checkbox"
+                              checked={dd.statementOn}
+                              onChange={(e) => setDivision(d.id, { statementOn: e.target.checked })}
+                              aria-label={`${d.label}: exhibitors sign a statement`}
+                            />
+                          </OrganizationSetting>
                         </td>
                       </tr>
                       {dd.statementOn && (
@@ -503,7 +546,7 @@ export default function EntryRequirementsEditor({
       <SaveRow busy={busy} disabled={!changed()} saved={done && !changed()} error={error} onSave={() => void save()} />
       <p className="text-xs" style={{ color: 'var(--muted)' }}>
         {owner === 'organization'
-          ? 'Every new show starts with these, for each of its divisions named the same as one of yours. Changing them changes no show that exists.'
+          ? 'Every new show starts with these, for the divisions it takes from your list. Changing them changes no show that exists.'
           : 'Applies to entries made from now on. An entry already made keeps the flags it was given.'}
       </p>
     </div>

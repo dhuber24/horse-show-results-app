@@ -3,9 +3,9 @@
  *
  * The backend reads the bill (`extraction/showbill.py`), matches it against the
  * app (`showbill_import.prepare_draft`) and drafts two notes from it
- * (`showbill_draft.py`). The confirm page settles what a read cannot: the four
- * values a show row cannot exist without, who each judge the bill names *is*,
- * which venue it is held at, and the notes themselves. Create then makes the
+ * (`showbill_draft.py`). The confirm page settles what a read cannot: the show's
+ * name and dates, its breed associations and clubs, who each judge the bill names
+ * *is*, which venue it is held at, and the notes themselves. Create then makes the
  * show as a DRAFT, filled in as far as the bill allows — futurities and side
  * pots included — with nothing left to Accept: what to look at is in its
  * office notes.
@@ -14,7 +14,11 @@
  * to send and what it sends are testable without rendering anything.
  */
 
+import type { AssociationOption } from '@/components/AssociationSelect';
+import { chosenFor, type ChosenLines } from '@/lib/bill-classes';
+import { inWords } from '@/lib/company-associations';
 import type { ClubSanctionUnit, FeeUnit } from '@/lib/fee-units';
+import { OPEN_CODE, type PickedAssociations } from '@/lib/show-breed-association';
 
 // ── What the backend returns ────────────────────────────────────────────────
 
@@ -23,6 +27,7 @@ export type ExtractedShow = {
   start_date: string | null;
   end_date: string | null;
   entry_deadline: string | null;
+  /** Its code; `OPEN` where the bill says there is none, null where it does not say. */
   breed_association: string | null;
   /** The association's number for the show and its region, as the bill
    *  prints them (migration 225). A read from before then carried
@@ -121,8 +126,12 @@ export type ExtractedShowbill = {
 };
 
 export type ResolvedShowbill = {
-  /** The breed association the bill names, matched on its code; null is Open. */
+  /** The breed association the bill is under, matched on its code: the one whose
+   *  show number it prints. Null where it names none. */
   breed_association_id: string | null;
+  /** Every breed association the bill names, that one first. Missing on a page
+   *  served by an API from before 2026-12-29. */
+  breed_association_ids?: string[];
   venue_id: string | null;
   judges: {
     suggested_judge_id: string | null;
@@ -213,8 +222,10 @@ export type VenueChoice = { kind: 'directory'; venue_id: string } | ({ kind: 'ne
 
 export type StartForm = {
   name: string;
-  /** '' is an Open show: one no breed association approves. */
-  breed_association_id: string;
+  /** The breed associations and clubs checked, by id, once the office changes one.
+   *  Null until then: the bill's, or its organization's own, stand
+   *  (`associationsOnBill`). */
+  association_ids: string[] | null;
   start_date: string;
   end_date: string;
   attach_showbill: boolean;
@@ -222,11 +233,9 @@ export type StartForm = {
   venue: VenueChoice;
   public_notes: string;
   office_notes: string;
-  /** The code each class on the bill is created with, in the bill's order,
-   *  null for none — once the office changes one on the Class codes section.
-   *  Null until then, and again whenever the breed association changes: the
-   *  bill's own codes and the matches on that association's list stand. */
-  class_codes: (string | null)[] | null;
+  /** Whose the classes the office has changed are, with their codes: the rest are as
+   *  the bill says (`lib/bill-classes.ts`). */
+  classes: ChosenLines;
 };
 
 export const PUBLIC_NOTES_MAX = 5000;
@@ -257,16 +266,60 @@ export function newVenueFromBill(imp: ShowBillImport): NewVenue {
   };
 }
 
-/** What the bill said, with the breed association matched — or Open, when the
- *  bill names none, since an open show is what a bill without one is. A judge
- *  or a venue starts settled only where exactly one directory entry has its
- *  name. */
+/** What the bill says the show is, by id: the breed associations and clubs it names
+ *  that GaitDesk has, or none where it says it is an Open show. Null where it does
+ *  not say, and the show starts with its organization's own answers, as on New Show. */
+export function associationsOnBill({ extracted, resolved }: ShowBillImport): string[] | null {
+  const breeds = resolved?.breed_association_ids ?? [resolved?.breed_association_id ?? null];
+  const named = [...breeds, ...(resolved?.clubs ?? []).map((club) => club.association_id)].filter((id) => id !== null);
+  return named.length > 0 || extracted?.show.breed_association === OPEN_CODE ? named : null;
+}
+
+/** The same in words, beside the checklist: "The bill names APHA and NSBA.", and any
+ *  it names that GaitDesk does not list, which can't be checked. */
+export function billNames(imp: ShowBillImport, options: AssociationOption[]): string {
+  const { extracted, resolved } = imp;
+  const named = associationsOnBill(imp) ?? [];
+  const breed = extracted?.show.breed_association;
+  const open = breed === OPEN_CODE;
+  const unlisted = [
+    ...(breed && !open && !resolved?.breed_association_id ? [breed] : []),
+    ...(extracted?.clubs ?? []).flatMap(({ code }, i) => {
+      const club = resolved?.clubs[i];
+      return club && !club.association_id && !club.is_breed_association ? [code] : [];
+    }),
+  ];
+  const names = inWords([...options.filter((a) => named.includes(a.id)).map((a) => a.code), ...unlisted]);
+  const says = open
+    ? `The bill says it is an Open show${names ? `, and names ${names}` : ''}.`
+    : `The bill names ${names || 'no breed association or club'}.`;
+  return unlisted.length > 0 ? `${says} GaitDesk does not list ${inWords(unlisted)}.` : says;
+}
+
+/** What Create does with the clubs checked: a line for the ones the bill names, which
+ *  get the fees and classes it gives them, and a line for any other. */
+export function clubLines(imp: ShowBillImport, clubs: AssociationOption[]): string[] {
+  const onBill = associationsOnBill(imp) ?? [];
+  const line = (named: boolean, rest: (them: string) => string) => {
+    const codes = clubs.filter((a) => onBill.includes(a.id) === named).map((a) => a.code);
+    const [who, them] = codes.length === 1 ? ['a club that sanctions', 'it'] : ['clubs that sanction', 'them'];
+    return codes.length > 0 ? [`${inWords(codes)} as ${who} it, ${rest(them)}`] : [];
+  };
+  return [
+    ...line(true, (them) => `with the fees and classes the bill gives ${them}`),
+    ...line(false, (them) => `with no fee or classes yet, because the bill doesn’t name ${them}`),
+  ];
+}
+
+/** What the bill said, with its breed associations and clubs left to
+ *  `associationsOnBill` until the office changes one. A judge or a venue starts
+ *  settled only where exactly one directory entry has its name. */
 export function startDefaults(imp: ShowBillImport): StartForm {
   const s = imp.extracted?.show;
   const judges = imp.extracted?.judges ?? [];
   return {
     name: s?.name ?? '',
-    breed_association_id: imp.resolved?.breed_association_id ?? '',
+    association_ids: null,
     start_date: s?.start_date ?? '',
     end_date: s?.end_date ?? '',
     attach_showbill: true,
@@ -277,34 +330,8 @@ export function startDefaults(imp: ShowBillImport): StartForm {
     venue: imp.resolved?.venue_id ? { kind: 'directory', venue_id: imp.resolved.venue_id } : { kind: 'none' },
     public_notes: imp.drafted?.public_notes ?? '',
     office_notes: imp.drafted?.office_notes ?? '',
-    class_codes: null,
+    classes: {},
   };
-}
-
-/** The code each class on the bill gets under a breed association, left
- *  alone: the code the bill printed, else the match on the association's
- *  list. Null where that association keeps no list with codes, or for an Open
- *  show, which keeps none. */
-export function defaultClassCodes(imp: ShowBillImport, breedAssociationId: string): (string | null)[] | null {
-  const matches = breedAssociationId ? imp.resolved?.class_codes?.[breedAssociationId] : undefined;
-  if (!matches) return null;
-  return (imp.extracted?.classes ?? []).map(
-    (c, i) => c.association_class_code?.trim() || matches[i]?.code || null,
-  );
-}
-
-/** How the codes stand, for the Class codes section's folded line. */
-export function classCodeSummary(
-  imp: ShowBillImport,
-  codes: (string | null)[],
-  associationCode: string,
-): string {
-  const total = codes.length;
-  const coded = codes.filter(Boolean).length;
-  const printed = (imp.extracted?.classes ?? []).filter((c) => c.association_class_code?.trim()).length;
-  const parts = [`${associationCode ? `${associationCode} codes` : 'Codes'} on ${coded} of ${total} class${total === 1 ? '' : 'es'}`];
-  if (printed > 0) parts.push(`${printed} printed on the bill`);
-  return parts.join(', ');
 }
 
 /** Whether the bill names a venue somebody has to settle. */
@@ -354,11 +381,14 @@ export function startProblems(form: StartForm, imp: ShowBillImport, canAddVenue:
   return problems;
 }
 
-/** The body of `POST /show-bill-imports/{id}/create-show`. */
-export function startBody(form: StartForm) {
+/** The body of `POST /show-bill-imports/{id}/create-show`, for a show under the
+ *  breed associations and clubs checked. */
+export function startBody(form: StartForm, { breeds, clubs }: PickedAssociations) {
   return {
     name: form.name.trim(),
-    breed_association_id: form.breed_association_id || null,
+    breed_association_ids: breeds.map((a) => a.id),
+    club_ids: clubs.map((a) => a.id),
+    classes: chosenFor(form.classes, [...breeds, ...clubs]),
     start_date: form.start_date,
     end_date: form.end_date,
     attach_showbill: form.attach_showbill,
@@ -384,7 +414,6 @@ export function startBody(form: StartForm) {
         : form.venue.kind === 'new'
           ? { new: { name: form.venue.name, address: form.venue.address, city: form.venue.city, state: form.venue.state, zip: form.venue.zip } }
           : null,
-    ...(form.class_codes ? { class_codes: form.class_codes } : {}),
     public_notes: form.public_notes.trim() || null,
     office_notes: form.office_notes.trim() || null,
   };
@@ -482,9 +511,6 @@ export type ReadSummary = {
   classes: number;
   days: number;
   judges: number;
-  clubs: number;
-  /** Clubs the registry lacks, which cannot be attached. */
-  clubsUnknown: number;
   fees: number;
   futurities: number;
   sidePots: number;
@@ -501,13 +527,10 @@ export function readSummary(imp: ShowBillImport): ReadSummary | null {
   const x = imp.extracted;
   const r = imp.resolved;
   if (!x || !r) return null;
-  const notBreed = r.clubs.filter((c) => !c.is_breed_association);
   return {
     classes: x.classes.length,
     days: new Set(x.classes.map((c) => c.date).filter(Boolean)).size,
     judges: x.judges.length,
-    clubs: notBreed.length,
-    clubsUnknown: notBreed.filter((c) => !c.association_id).length,
     fees: x.fees.length,
     futurities: x.futurities?.length ?? 0,
     sidePots: x.side_pots?.length ?? 0,

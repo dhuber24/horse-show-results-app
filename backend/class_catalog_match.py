@@ -2,19 +2,21 @@
 
 A show read off its bill is built from the classes the bill prints, under the
 names it prints (2026-12-23, the owner's call: "match codes, keep the bill").
-Where the show runs under a breed association whose list gives codes (AQHA,
-APHA, PtHA), each class the bill printed without a code is matched to that list
-here, and the confirm page shows every match so the office can change it. A
-code the bill printed is the bill's, and is never replaced.
+Each class is matched to the lists of the associations the show runs under here,
+which helps say whose it is and gives it that one's code (`showbill_classes.py`),
+and the confirm page shows every match so the office can change it. A code the
+bill printed is the bill's, and is never replaced. A class typed on the Class
+Builder is matched the same way (`class_association.py`).
 
 **A match is only ever a suggestion, and only an unambiguous one.** Bills and
 lists word classes differently -- "Amateur Western Pleasure" on the bill is
 "Am Western Pleasure" on APHA's list and "WESTERN PLEASURE" under AQHA's
 Amateur division -- so both sides are reduced to the set of words they say,
 with the abbreviations both use spelled out. A class matches a row only when
-exactly one row says the same words, read with its division or without it, and
-anything less certain is left unmatched for the office: a wrong code would go
-out on the association's results.
+exactly one row says the same words, or one of several says them in the same
+order, and one that names no division is only ever the open one. Anything less
+certain is left unmatched for the office: a wrong code would go out on the
+association's results.
 """
 from __future__ import annotations
 
@@ -40,27 +42,48 @@ _WORDS = {
     "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
 }
 # Words that say nothing about which class it is.
-_NOISE = {"and", "the", "of", "class", "division", "a", "&", "-", "with"}
+_NOISE = {"and", "the", "of", "class", "division", "a", "&", "-", "with", "age", "ages"}
+# What some say in full and others leave out, there being no other kind: showmanship is
+# at halter, and so is a class of stallions, mares or geldings; horsemanship by itself is
+# western, and equitation hunt seat.
+_SAME = (
+    (re.compile(r"walk\s*[/-]?\s*trot|\bw\s*/\s*t\b"), " walk trot "),
+    # A class with no age group is the all-ages one: APHA's list says "A
+    # Western Pleasure All Ages" where a bill says "Amateur Western Pleasure".
+    (re.compile(r"\ball[\s-]*ages?\b"), " "),
+    (re.compile(r"showmanship\s+at\s+halter"), "showmanship"),
+    (re.compile(r"\bhalter\W+(?=(?:stallion|mare|gelding)s?\b)"), ""),
+    (re.compile(r"\bwestern\s+(?=horsemanship\b)"), ""),
+    (re.compile(r"\bhunt[\s-]*seat\s+(?=equitation\b)"), ""),
+    (re.compile(r"(\d+)\s*(?:yr|yo|y)\b"), r"\1 year"),
+    (re.compile(r"(\d+)\s*&\s*u\b"), r"\1 under"),
+)
 _SPLIT = re.compile(r"[^a-z0-9&]+")
 
 
+def _said(text: Optional[str]) -> tuple[str, ...]:
+    """What a class name says, word by word: abbreviations spelled out, and none of
+    the words that say nothing about which class it is."""
+    said = (text or "").lower()
+    for written, same in _SAME:
+        said = written.sub(same, said)
+    tokens = (token for token in _SPLIT.split(said) if token and token not in _NOISE)
+    return tuple(word for token in tokens for word in _WORDS.get(token, token).split())
+
+
 def words(text: Optional[str]) -> frozenset[str]:
-    """The words a class name says, abbreviations spelled out."""
-    lowered = (text or "").lower()
-    lowered = re.sub(r"walk\s*[/-]?\s*trot|\bw\s*/\s*t\b", " walk trot ", lowered)
-    # A class with no age group is the all-ages one: APHA's list says "A
-    # Western Pleasure All Ages" where a bill says "Amateur Western Pleasure".
-    lowered = re.sub(r"\ball[\s-]*ages?\b", " ", lowered)
-    # Showmanship is always at halter; lists say so and bills often don't.
-    lowered = re.sub(r"showmanship\s+at\s+halter", "showmanship", lowered)
-    lowered = re.sub(r"(\d+)\s*(?:yr|yo|y)\b", r"\1 year", lowered)
-    lowered = re.sub(r"(\d+)\s*&\s*u\b", r"\1 under", lowered)
-    out: set[str] = set()
-    for token in _SPLIT.split(lowered):
-        if not token or token in _NOISE:
-            continue
-        out.update(_WORDS.get(token, token).split())
-    return frozenset(out)
+    """The same, in no order."""
+    return frozenset(_said(text))
+
+
+def _only(rows: list[Any], name: str) -> Optional[Any]:
+    """The one of these that a class is: the only one, or of several that say the same
+    words, the one that says them in the same order. *Get of Sire* is not *Sire and Get*,
+    nor *Two-Year-Old Mares - Level 3* a *Three-Year-Old Mares - Level 2*."""
+    if len(rows) > 1:
+        said = _said(name)
+        rows = [row for row in rows if said in (_said(row.name), _said(f"{row.division} {row.name}"))]
+    return rows[0] if len(rows) == 1 else None
 
 
 class ListIndex:
@@ -84,36 +107,21 @@ class ListIndex:
         The bill's class says its name and, where the bill gave one, its
         division (`bracket`). A row read with its division is preferred to one
         read without it, so "Western Pleasure" under a bill's Amateur heading
-        finds AQHA's Amateur WESTERN PLEASURE rather than Youth's.
+        finds AQHA's Amateur WESTERN PLEASURE rather than Youth's. A class that
+        more than one division has, and says none of them, is the open one: a bill
+        prints Amateur or Youth on theirs, and hardly ever Open on that.
         """
         wanted = words(name) | words(bracket)
         if not wanted:
             return None
-        full = self.full.get(wanted, [])
-        if len(full) == 1:
-            return full[0]
-        bare = self.bare.get(wanted, [])
-        if not full and len(bare) == 1:
-            return bare[0]
-        return None
+        if wanted in self.full:
+            return _only(self.full[wanted], name)
+        rows = self.bare.get(wanted, [])
+        if len(rows) > 1:
+            rows = [row for row in rows if words(row.division) == {"open"}]
+        return _only(rows, name)
 
 
 def match(name: str, bracket: Optional[str], rows: Iterable[Any]) -> Optional[Any]:
     """`ListIndex.match` over a list read once."""
     return ListIndex(rows).match(name, bracket)
-
-
-def match_codes(classes: Iterable[dict], rows: list[Any]) -> list[Optional[Any]]:
-    """The row each class the bill printed is, in the bill's order, from the
-    list's coded rows. A class the bill printed a code for is that code's row,
-    or nothing where the list has no such code -- the bill's code stands either
-    way."""
-    index = ListIndex(row for row in rows if row.code)
-    out: list[Optional[Any]] = []
-    for cls in classes:
-        printed = (cls.get("association_class_code") or "").strip()
-        if printed:
-            out.append(index.by_code.get(printed.upper()))
-            continue
-        out.append(index.match(cls.get("name") or "", cls.get("bracket")))
-    return out

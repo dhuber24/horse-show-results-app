@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useRouter } from 'next/navigation';
 import FoldingSection from '@/components/FoldingSection';
 import { listSummary } from '@/lib/fold-summary';
@@ -10,30 +10,36 @@ import {
 } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
 import {
   ALL_DAY_FEE_UNITS,
-  AUTOMATIC_FEE_UNITS,
-  CLASS_FEE_UNIT_OPTIONS,
+  OTHER_FEE_UNITS,
   chargesNobody,
   isAllDayUnit,
+  isAutomaticUnit,
+  judgesFor,
+  judgesLabel,
   offersClassList,
   unitLabel,
   usesJudgeCount,
+  type ClassJudges,
+  chargedByShow,
   type FeeUnit,
 } from '@/lib/fee-units';
+import { inWords } from '@/lib/company-associations';
+import { namedIn, type OnShow } from '@/lib/whose';
 
 /**
- * Class Fees — the show's own charges, on top of what each class costs to
- * enter: an office/drug fee, an association assessment, a fee per class entered.
- * Every exhibitor who entered a class owes them whether they asked or not — a
- * `per_entry` ("per class") row included, once per class entered in its ticked
- * classes. A side pot's buy-in is set on the pot, not here: a per-class row
- * named for a jackpot charges every entry.
+ * *Other Fees* on the Show Fees step: the show's own charges besides what its classes
+ * cost, an office or drug fee, an association's fee. Every exhibitor who entered a class
+ * owes them whether they asked or not.
  *
- * One editor, used by setup Step 7 (Fees) and the Entry Fees screen, because both
- * were writing the same `show_fees` rows with different vocabulary. There is
- * one place these rows are shaped, and one box they live in — a class fee
- * does not get a second home outside it. `boxed` lets a caller that already
- * owns an outer "Class Fees" box (Entry Fees, which also holds the per-class
- * pricing table) render this without a second border and a second heading.
+ * **None of them is charged per class** (the owner, 2026-12-30: "no per class fees can be
+ * setup there"): each is for the exhibitor or the horse, and for each judge. What a class
+ * costs is in *Class Fees* above it (`ClassFees.tsx`), which lists the rest of the show's
+ * fee rows with this same editor (`useShowCharges`):
+ * * **an All Day fee**, which is charged instead of the class fees it covers;
+ * * **a fee charged for each class entered**, on a show that has one, off its bill or from
+ *   before this. None can be added: it is the class's own fee that is set now. A side
+ *   pot's buy-in is set on the pot: a per-class row named for a jackpot charges every
+ *   entry.
  *
  * The office charge is one of these rows (migration 132) and has no special
  * control of its own. It was `shows.office_charge_cents` + a basis column,
@@ -54,6 +60,10 @@ import {
  * fee; it no longer is. Which classes belong to a club is already decided
  * elsewhere (Sanctioned Classes, Step 5) by what the classes themselves say,
  * so there was nothing left for a second, fee-level toggle to add.
+ *
+ * **A fee may be for one association's classes** (the owner, 2026-12-30: an AQHA fee at a
+ * show for APHA and AQHA charges only the horses in AQHA's classes, "because there would
+ * likely also be a separate APHA fee, too"). A new fee named for one starts as that one's.
  */
 
 export type ShowCharge = {
@@ -70,6 +80,9 @@ export type ShowCharge = {
    *  added to the schedule later. Optional so a payload from before the field
    *  existed still parses as every class rather than as none. */
   class_ids?: string[];
+  /** The association whose classes this fee counts (migration 261); null is every class. */
+  association_id?: string | null;
+  association_code?: string | null;
 };
 
 /** The minimum of a class the scope picker needs. The two flags ride along on
@@ -78,6 +91,8 @@ export type ScopeClass = {
   id: string;
   class_number: string;
   class_name: string;
+  /** Whose class it is, by code; none for an open one. */
+  association_code?: string | null;
   sanctioning_codes?: string[];
   is_futurity_class?: boolean;
   /** Ticked Free in the per-class pricing (migration 166). */
@@ -87,18 +102,13 @@ export type ScopeClass = {
 /**
  * Whether a class may be ticked against one of the show's own fees.
  *
- * A club-sanctioned class is priced by that club (Step 5) and a futurity class
- * by its futurity's categories (Step 6), so neither is the show's to charge
- * per class; a free class is charged nothing at all (migration 166). Billing
- * leaves all three out of every per-class fee, so "Select all" means what the
- * list shows.
+ * Billing leaves a club's class, a futurity's and a free one out of every
+ * per-class fee (`chargedByShow`), so "Select all" means what the list shows.
+ * An All Day fee caps class entry fees, and a show's All-Breed All Day fee caps
+ * exactly the club-sanctioned classes (`billing.all_day_counts_class`).
  */
 function offeredForScope(cls: ScopeClass, unit: string): boolean {
-  if (cls.is_futurity_class || cls.is_free) return false;
-  // An All Day fee caps class entry fees, and a show's All-Breed All Day fee
-  // caps exactly the club-sanctioned classes (`billing.all_day_counts_class`).
-  if (isAllDayUnit(unit)) return true;
-  return (cls.sanctioning_codes ?? []).length === 0;
+  return isAllDayUnit(unit) ? !cls.is_futurity_class && !cls.is_free : chargedByShow(cls);
 }
 
 /**
@@ -116,6 +126,9 @@ type Draft = {
   unit: FeeUnit;
   notes: string;
   scope: ClassScope;
+  /** Whose classes it counts, by the association's id, and null for every class. A new fee
+   *  goes by its name until somebody picks. */
+  whose?: string | null;
 };
 
 const EMPTY_DRAFT: Draft = { label: '', amount: '', unit: 'per_horse', notes: '', scope: 'all' };
@@ -168,7 +181,16 @@ function draftFromCharge(charge: ShowCharge): Draft {
     unit: charge.unit,
     notes: charge.notes ?? '',
     scope: ids.length > 0 ? ids : 'all',
+    whose: charge.association_id ?? null,
   };
+}
+
+/** The association whose classes a draft would count, and null for every class. */
+function whoseClasses(draft: Draft, associations: OnShow[]): OnShow | null {
+  if (!isAutomaticUnit(draft.unit)) return null;
+  return draft.whose === undefined
+    ? namedIn(draft.label, associations)
+    : (associations.find(({ id }) => id === draft.whose) ?? null);
 }
 
 /**
@@ -224,6 +246,7 @@ function isDirty(charge: ShowCharge, draft: Draft): boolean {
     draft.label !== charge.label ||
     draft.unit !== charge.unit ||
     (draft.notes.trim() || null) !== (charge.notes ?? null) ||
+    (draft.whose ?? null) !== (charge.association_id ?? null) ||
     ids === null ||
     !sameIds(ids, charge.class_ids ?? [])
   );
@@ -243,33 +266,50 @@ function isDirty(charge: ShowCharge, draft: Draft): boolean {
  * It stays as visible text in the new-fee form below, which is the one place
  * the unit is actually being chosen.
  */
-function chargeExplanation(unit: string, cents: number, judgeCount: number): string {
+function chargeExplanation(unit: string, cents: number, panel: ClassJudges[], association: string | null): string {
   const rate = `$${dollarsFromCents(cents)}`;
-  const judges = `${judgeCount} judge${judgeCount === 1 ? '' : 's'}`;
-  const scopeNote =
-    " — only in the breed association's own classes, not ones a club like WSCA or MNSPHC sanctions outright";
+  const judges = judgesFor(panel, association);
+  const scopeNote = association
+    ? ` — in ${association} classes only`
+    : ' — in every class but the ones a club like NSBA or WSCA sanctions, which have a fee of their own';
+  const noJudges = judges.every(({ count }) => count === 0);
+  // "$5.00 × 3 judges = $15.00 per exhibitor", or at a show whose classes are not all
+  // judged by the same ones "$5.00 × 3 APHA judges = $15.00 per exhibitor in APHA classes
+  // and × 5 judges = $25.00 in open classes".
+  const times = (what: string) =>
+    `${rate} ${inWords(
+      judges.map(
+        ({ whose, count, code }, i) =>
+          `× ${judgesLabel(count, code)} = $${dollarsFromCents(cents * count)}` +
+          `${i === 0 ? ` ${what}` : ''}${whose ? ` in ${whose} classes` : ''}`,
+      ),
+    )}${scopeNote}.`;
+  const inSeveral = (who: string) =>
+    judges.length > 1 ? ` ${who} in more than one of these is charged for each judge once.` : '';
   switch (unit) {
     case 'per_exhibitor':
       return `${rate} once per exhibitor, however many horses they bring${scopeNote}.`;
     case 'per_horse':
       return `${rate} for each horse they enter${scopeNote}.`;
     case 'per_judge_per_exhibitor':
-      return judgeCount > 0
-        ? `${rate} × ${judges} = $${dollarsFromCents(cents * judgeCount)} per exhibitor${scopeNote}.`
-        : `${rate} per judge, charged once per exhibitor${scopeNote}.`;
+      return noJudges
+        ? `${rate} per judge, charged once per exhibitor${scopeNote}.`
+        : `${times('per exhibitor')}${inSeveral('Somebody')}`;
     case 'per_judge_per_horse':
-      return judgeCount > 0
-        ? `${rate} × ${judges} = $${dollarsFromCents(
-            cents * judgeCount,
-          )} for each horse they enter${scopeNote}.`
-        : `${rate} per judge, for each horse they enter${scopeNote}.`;
+      return noJudges
+        ? `${rate} per judge, for each horse they enter${scopeNote}.`
+        : `${times('for each horse they enter')}${inSeveral('A horse')}`;
     case 'per_judge_per_entry':
       // No live entry count to multiply by here — unlike horses, classes
       // entered isn't known until someone signs up, so this states the
       // formula rather than a total.
-      return judgeCount > 0
-        ? `${rate} × ${judges} × classes entered${scopeNote}.`
-        : `${rate} per judge, per class entered${scopeNote}.`;
+      return noJudges
+        ? `${rate} per judge, per class entered${scopeNote}.`
+        : `${rate} ${inWords(
+            judges.map(
+              ({ whose, count, code }) => `× ${judgesLabel(count, code)} × ${whose ? `${whose} ` : ''}classes entered`,
+            ),
+          )}${scopeNote}.`;
     case 'per_entry':
       // No `scopeNote`: the classes it could skip are not offered to tick.
       return `${rate} for each class entered, in the classes ticked below — two horses in one class are two entries.`;
@@ -308,10 +348,12 @@ function ChargesNobodyNote() {
 
 function BasisSelect({
   value,
+  units,
   onChange,
   title,
 }: {
   value: FeeUnit;
+  units: readonly FeeUnit[];
   onChange: (unit: FeeUnit) => void;
   /** What this row will actually charge, on hover — see `chargeExplanation`. */
   title?: string;
@@ -325,27 +367,49 @@ function BasisSelect({
       className="border rounded px-2 py-1 text-sm"
       style={{ borderColor: COLORS.border, color: COLORS.text }}
     >
-      {/* Two groups, because they are two kinds of money: a charge added on
-          top of what the classes cost, and an All Day fee that caps it. */}
-      <optgroup label="Added to the bill">
-        {AUTOMATIC_FEE_UNITS.map((unit) => (
-          <option key={unit} value={unit}>
-            {unitLabel(unit)}
-          </option>
-        ))}
-      </optgroup>
-      <optgroup label="All Day fee — caps class entry fees">
-        {ALL_DAY_FEE_UNITS.map((unit) => (
-          <option key={unit} value={unit}>
-            {unitLabel(unit)}
-          </option>
-        ))}
-      </optgroup>
+      {units.map((unit) => (
+        <option key={unit} value={unit}>
+          {unitLabel(unit)}
+        </option>
+      ))}
       {/* A row saved with a withdrawn unit keeps it on screen until changed,
           rather than the select silently showing some other unit. */}
-      {!(CLASS_FEE_UNIT_OPTIONS as readonly string[]).includes(value) && (
+      {!units.includes(value) && (
         <option value={value}>{unitLabel(value)}</option>
       )}
+    </select>
+  );
+}
+
+/** Whose classes a fee counts: every class of the show, or one association's. */
+function WhoseSelect({
+  value,
+  associations,
+  onChange,
+}: {
+  value: OnShow | null;
+  associations: OnShow[];
+  onChange: (id: string | null) => void;
+}) {
+  return (
+    <select
+      value={value?.id ?? ''}
+      onChange={(e) => onChange(e.target.value || null)}
+      aria-label="Charged for"
+      title={
+        value
+          ? `Charged only for ${value.code} classes. Somebody in none of them owes nothing.`
+          : 'Charged for every class of the show, except those a club approves, which have the club’s own fee.'
+      }
+      className="border rounded px-2 py-1 text-sm"
+      style={{ borderColor: COLORS.border, color: COLORS.text }}
+    >
+      <option value="">whole show</option>
+      {associations.map(({ id, code }) => (
+        <option key={id} value={id}>
+          {code} classes only
+        </option>
+      ))}
     </select>
   );
 }
@@ -497,36 +561,56 @@ function ClassScopePicker({
   );
 }
 
-export default function ShowChargesEditor({
-  showId,
-  initialCharges,
-  judgeCount,
-  judgesHref,
-  classes = [],
-  boxed = true,
-}: {
+/** What a fee charged for each class entered may be switched to. */
+const PER_CLASS_UNITS = ['per_entry', 'per_judge_per_entry'] as const satisfies readonly FeeUnit[];
+
+/** What a row may be charged per: another unit of its own kind. */
+const unitsFor = (unit: string): readonly FeeUnit[] =>
+  isAllDayUnit(unit) ? ALL_DAY_FEE_UNITS : offersClassList(unit) ? PER_CLASS_UNITS : OTHER_FEE_UNITS;
+
+type ChargesProps = {
   showId: string;
   initialCharges: ShowCharge[];
   /** The show's classes, for narrowing a per-class fee to some of them
    *  (migration 137). Empty is not a fault — the fees step comes after the
-   *  Class Builder, but somebody can still reach it before building a schedule
+   *  classes', but somebody can still reach it before building a schedule
    *  — and the picker says the fee will use every class that gets added. */
   classes?: ScopeClass[];
-  /** How many judges are on this show's panel. A per-judge charge multiplies by
-   *  it, so a show with none assigned yet bills nothing for one — which the
-   *  screen says outright rather than leaving the manager to discover it on
-   *  somebody's bill. */
-  judgeCount: number;
+  /** The breed associations the show runs under, for a fee that is one's. A club's classes
+   *  have the club's own fee, and none of these reaches them. */
+  associations: OnShow[];
+  /** The judges a per-judge charge multiplies by (`judgesOfClasses`). A show with
+   *  none assigned yet bills nothing for one — which the screen says outright
+   *  rather than leaving the manager to discover it on somebody's bill. */
+  judges: ClassJudges[];
   /** Where to go and fix an empty panel. */
   judgesHref?: string;
-  /** False when a parent already renders the outer "Class Fees" box (Entry
-   *  Fees, which also holds the per-class pricing table below this) — skips
-   *  this component's own border and top-level heading so there is exactly
-   *  one box, not two. Defaults to true for the fees step, which has no per-class
-   *  table and owns nothing else to share a box with. */
-  boxed?: boolean;
-}) {
+};
+
+/**
+ * The editor of some of a show's fee rows, for a section to show inside itself: *Other
+ * Fees*, or *Class Fees* with its `kind` of them. The rows and what is typed are kept
+ * here, out of the section, so that folding it loses nothing.
+ */
+export function useShowCharges({
+  kind,
+  showId,
+  initialCharges,
+  judges,
+  judgesHref,
+  classes = [],
+  associations: breeds,
+}: ChargesProps & { kind: 'class' | 'other' }): {
+  /** The rows, and the form that adds one. */
+  content: ReactNode;
+  charges: ShowCharge[];
+  /** Why the last save was refused, for a folded section to show. */
+  error: string | null;
+} {
   const router = useRouter();
+  const ofClasses = kind === 'class';
+  const noun = ofClasses ? 'an All Day fee' : 'a fee';
+  const empty: Draft = { ...EMPTY_DRAFT, unit: ofClasses ? 'all_day_per_horse' : 'per_horse' };
 
   const [charges, setCharges] = useState(initialCharges);
   const [drafts, setDrafts] = useState<Record<string, Draft>>(() =>
@@ -536,12 +620,27 @@ export default function ShowChargesEditor({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [newRow, setNewRow] = useState<Draft>(EMPTY_DRAFT);
+  const [newRow, setNewRow] = useState<Draft>(empty);
   const [error, setError] = useState<string | null>(null);
+
+  // One the show has since stopped running under keeps its fee, so it is still named.
+  const associations = [
+    ...new Map(
+      [
+        ...breeds,
+        ...charges.flatMap(({ association_id: id, association_code: code }) => (id && code ? [{ id, code }] : [])),
+      ].map((association) => [association.id, association]),
+    ).values(),
+  ];
 
   // The classes a fee may be ticked against: not a futurity's, not a free one,
   // and not a club's unless the fee is an All Day fee.
-  const scopeClassesFor = (unit: FeeUnit) => classes.filter((c) => offeredForScope(c, unit));
+  const scopeClassesFor = (draft: Draft) => {
+    const whose = whoseClasses(draft, associations);
+    const its = whose ? classes.filter((c) => c.association_code === whose.code) : classes;
+    const offered = its.filter((c) => offeredForScope(c, draft.unit));
+    return { classes: offered, leftOut: its.length - offered.length };
+  };
 
   const draftFor = (charge: ShowCharge): Draft => drafts[charge.id] ?? draftFromCharge(charge);
 
@@ -574,6 +673,7 @@ export default function ShowChargesEditor({
         // can see. Omitting it would mean a list could be narrowed and never
         // widened again.
         class_ids: classIds,
+        association_id: whoseClasses(draft, associations)?.id ?? null,
       }),
     });
     setBusyId(null);
@@ -622,6 +722,7 @@ export default function ShowChargesEditor({
         unit: newRow.unit,
         notes: newRow.notes.trim() || null,
         class_ids: classIds,
+        association_id: whoseClasses(newRow, associations)?.id ?? null,
         // Top of the list, not the bottom. The fee you have just added is the
         // one you are about to type an amount and a note into, and on a show
         // carrying a dozen charges it appeared below the fold — which reads
@@ -637,7 +738,7 @@ export default function ShowChargesEditor({
       const created: ShowCharge = await res.json();
       setCharges((prev) => [created, ...prev]);
       setDrafts((prev) => ({ ...prev, [created.id]: draftFromCharge(created) }));
-      setNewRow(EMPTY_DRAFT);
+      setNewRow(empty);
       setShowAddForm(false);
       router.refresh();
       return true;
@@ -656,10 +757,10 @@ export default function ShowChargesEditor({
     async () => {
       for (const charge of charges) {
         if (!isDirty(charge, draftFor(charge))) continue;
-        if (!(await save(charge))) throw new Error('A class fee could not be saved.');
+        if (!(await save(charge))) throw new Error('A fee could not be saved.');
       }
       if (newRowComplete) {
-        if (!(await add())) throw new Error('A class fee could not be added.');
+        if (!(await add())) throw new Error('A fee could not be added.');
       }
     },
     () => newRowComplete || charges.some((charge) => isDirty(charge, draftFor(charge))),
@@ -671,23 +772,160 @@ export default function ShowChargesEditor({
   );
 
   const judgePanelMissing =
-    judgeCount === 0 && charges.some((c) => usesJudgeCount(c.unit) && c.amount_cents > 0);
+    judges.every(({ count }) => count === 0) && charges.some((c) => usesJudgeCount(c.unit) && c.amount_cents > 0);
+
+  /** One fee: its name, amount and what it is charged per, each saved from its own row. */
+  const row = (charge: ShowCharge) => {
+    const draft = draftFor(charge);
+    const cents = centsFromDollars(draft.amount);
+    const invalid = cents === null;
+    const offered = scopeOffered(draft.unit, charge);
+    const problem = draftProblem(draft, charge);
+    const dirty = isDirty(charge, draft);
+    const whose = whoseClasses(draft, associations);
+    return (
+      <li key={charge.id} className="py-2.5 space-y-1.5">
+        <div className="flex items-center gap-2 flex-wrap">
+          <input
+            value={draft.label}
+            onChange={(e) => patchDraft(charge, { label: e.target.value })}
+            aria-label="Fee name"
+            className="flex-1 min-w-[150px] border rounded px-2 py-1 text-sm"
+            style={{ borderColor: COLORS.border }}
+          />
+          <div className="relative w-24">
+            <span
+              className="absolute left-2 top-1/2 -translate-y-1/2 text-xs"
+              style={{ color: COLORS.muted }}
+            >
+              $
+            </span>
+            <input
+              inputMode="decimal"
+              value={draft.amount}
+              onChange={(e) => patchDraft(charge, { amount: e.target.value })}
+              aria-label="Amount"
+              className="w-full border rounded pl-5 pr-2 py-1 text-sm"
+              style={{ borderColor: invalid ? 'var(--error-border)' : COLORS.border }}
+            />
+          </div>
+          <BasisSelect
+            value={draft.unit}
+            units={unitsFor(charge.unit)}
+            onChange={(unit) => patchDraft(charge, { unit })}
+            title={chargeExplanation(draft.unit, cents ?? 0, judges, whose?.code ?? null)}
+          />
+          {isAutomaticUnit(draft.unit) && associations.length > 0 && (
+            <WhoseSelect
+              value={whose}
+              associations={associations}
+              onChange={(id) => patchDraft(charge, { whose: id, scope: 'all' })}
+            />
+          )}
+          <button
+            type="button"
+            onClick={() => void save(charge)}
+            disabled={busyId === charge.id || !!problem || !dirty}
+            className="text-xs px-2 py-1 rounded font-medium disabled:opacity-40"
+            style={{ color: COLORS.accent }}
+            title={problem ?? (!dirty ? 'No change' : 'Save')}
+          >
+            {busyId === charge.id ? '…' : 'Save'}
+          </button>
+          {confirmDeleteId === charge.id ? (
+            <span className="flex items-center gap-1 text-xs">
+              <button
+                type="button"
+                onClick={() => remove(charge)}
+                className="text-red-600 hover:underline"
+                disabled={busyId === charge.id}
+              >
+                Yes
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteId(null)}
+                className="hover:underline"
+                style={{ color: COLORS.muted }}
+              >
+                No
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteId(charge.id)}
+              className="text-xs text-red-600 hover:underline"
+            >
+              Remove
+            </button>
+          )}
+        </div>
+        {invalid && (
+          <p className="text-xs text-red-600">
+            Enter an amount like 8 or 8.50.
+          </p>
+        )}
+        {chargesNobody(draft.unit) && (
+          <ChargesNobodyNote />
+        )}
+        {offered && (
+          <ClassScopePicker
+            // Keyed on the unit so switching to another per-class unit
+            // re-opens the list too, not only switching onto one.
+            key={draft.unit}
+            {...scopeClassesFor(draft)}
+            allDay={isAllDayUnit(draft.unit)}
+            scope={draft.scope}
+            onChange={(scope) => patchDraft(charge, { scope })}
+            defaultOpen={draft.unit !== charge.unit}
+            disabled={busyId === charge.id}
+          />
+        )}
+        <label className="block text-xs" style={{ color: COLORS.muted }}>
+          Note for the show bill (optional)
+          <input
+            value={draft.notes}
+            onChange={(e) => patchDraft(charge, { notes: e.target.value })}
+            placeholder="e.g. Paid once, however many days you show"
+            className="mt-0.5 w-full border rounded px-2 py-1 text-xs"
+            style={{ borderColor: COLORS.soft, color: COLORS.text }}
+          />
+        </label>
+      </li>
+    );
+  };
+
+  /** The rows of one kind, one under another. */
+  const list = (some: ShowCharge[]) => (
+    <ul className="divide-y" style={{ borderColor: COLORS.soft }}>
+      {some.map(row)}
+    </ul>
+  );
+  const allDay = charges.filter((c) => isAllDayUnit(c.unit));
+  const perClass = charges.filter((c) => !isAllDayUnit(c.unit));
+  const newWhose = whoseClasses(newRow, associations);
 
   const content = (
     <>
       {!showAddForm && (
         <div className="flex items-baseline justify-between gap-2 flex-wrap">
-          {!showAddForm && (
-            <button
-              type="button"
-              onClick={() => setShowAddForm(true)}
-              className="ml-auto text-xs px-3 py-1.5 rounded border hover:bg-amber-50 whitespace-nowrap"
-              style={{ borderColor: COLORS.border, color: COLORS.accent }}
-            >
-              + Add a fee
-            </button>
-          )}
+          {ofClasses && <SubHeading>All Day fees</SubHeading>}
+          <button
+            type="button"
+            onClick={() => setShowAddForm(true)}
+            className="ml-auto text-xs px-3 py-1.5 rounded border hover:bg-amber-50 whitespace-nowrap"
+            style={{ borderColor: COLORS.border, color: COLORS.accent }}
+          >
+            + Add {noun}
+          </button>
         </div>
+      )}
+      {ofClasses && !showAddForm && allDay.length === 0 && (
+        <p className="text-xs" style={{ color: COLORS.muted }}>
+          For a show that charges a horse or an exhibitor one price for a day of classes, or for the whole show. It is
+          charged instead of the class fees it covers, once those come to more.
+        </p>
       )}
 
       {error && <p className="text-xs text-red-600" role="alert">{error}</p>}
@@ -717,11 +955,11 @@ export default function ShowChargesEditor({
           style={{ borderColor: COLORS.soft, backgroundColor: COLORS.panel }}
         >
           <p className="text-xs font-semibold" style={{ color: COLORS.text }}>
-            New fee
+            {ofClasses ? 'New All Day fee' : 'New fee'}
           </p>
           <div className="flex flex-wrap gap-2 items-end">
             <input
-              placeholder="Name (e.g. Drug test fee)"
+              placeholder={ofClasses ? 'Name (e.g. All Day fee)' : 'Name (e.g. Drug test fee)'}
               value={newRow.label}
               onChange={(e) => setNewRow((p) => ({ ...p, label: e.target.value }))}
               aria-label="Fee name"
@@ -747,8 +985,16 @@ export default function ShowChargesEditor({
             </div>
             <BasisSelect
               value={newRow.unit}
+              units={unitsFor(newRow.unit)}
               onChange={(unit) => setNewRow((p) => ({ ...p, unit }))}
             />
+            {isAutomaticUnit(newRow.unit) && associations.length > 0 && (
+              <WhoseSelect
+                value={newWhose}
+                associations={associations}
+                onChange={(id) => setNewRow((p) => ({ ...p, whose: id, scope: 'all' }))}
+              />
+            )}
             <button
               type="button"
               onClick={() => void add()}
@@ -762,7 +1008,7 @@ export default function ShowChargesEditor({
               type="button"
               onClick={() => {
                 setShowAddForm(false);
-                setNewRow(EMPTY_DRAFT);
+                setNewRow(empty);
                 setError(null);
               }}
               className="text-xs hover:underline"
@@ -778,13 +1024,12 @@ export default function ShowChargesEditor({
             <ChargesNobodyNote />
           ) : (
             <p className="text-xs" style={{ color: COLORS.muted }}>
-              {chargeExplanation(newRow.unit, centsFromDollars(newRow.amount) ?? 0, judgeCount)}
+              {chargeExplanation(newRow.unit, centsFromDollars(newRow.amount) ?? 0, judges, newWhose?.code ?? null)}
             </p>
           )}
           {scopeOffered(newRow.unit) && (
             <ClassScopePicker
-              classes={scopeClassesFor(newRow.unit)}
-              leftOut={classes.length - scopeClassesFor(newRow.unit).length}
+              {...scopeClassesFor(newRow)}
               allDay={isAllDayUnit(newRow.unit)}
               scope={newRow.scope}
               onChange={(scope) => setNewRow((p) => ({ ...p, scope }))}
@@ -796,7 +1041,7 @@ export default function ShowChargesEditor({
             <input
               value={newRow.notes}
               onChange={(e) => setNewRow((p) => ({ ...p, notes: e.target.value }))}
-              placeholder="e.g. APHA classes only — All Breed classes are not included"
+              placeholder="e.g. Paid once, however many days you show"
               className="mt-0.5 w-full border rounded px-2 py-1 text-xs"
               style={{ borderColor: COLORS.soft, color: COLORS.text }}
             />
@@ -804,141 +1049,50 @@ export default function ShowChargesEditor({
         </div>
       )}
 
-      {charges.length === 0 ? (
+      {ofClasses ? (
+        <>
+          {allDay.length > 0 && list(allDay)}
+          {perClass.length > 0 && (
+            <div className="space-y-1">
+              <SubHeading>Also charged for each class</SubHeading>
+              <p className="text-xs" style={{ color: COLORS.muted }}>
+                This show has these besides the fees above, off its show bill or from before. Each is added for every
+                class entered. To charge one fee, change the class fees above and remove these.
+              </p>
+              {list(perClass)}
+            </div>
+          )}
+        </>
+      ) : charges.length === 0 ? (
         <p className="text-sm italic" style={{ color: COLORS.muted }}>
-          No class fees yet. Most shows add at least one — a drug or office fee per
-          horse is the usual example.
+          No other fees yet. Most shows have at least one: a drug or office fee for each horse is the usual example.
         </p>
       ) : (
-        <ul className="divide-y" style={{ borderColor: COLORS.soft }}>
-          {charges.map((charge) => {
-            const draft = draftFor(charge);
-            const cents = centsFromDollars(draft.amount);
-            const invalid = cents === null;
-            const offered = scopeOffered(draft.unit, charge);
-            const problem = draftProblem(draft, charge);
-            const dirty = isDirty(charge, draft);
-            return (
-              <li key={charge.id} className="py-2.5 space-y-1.5">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <input
-                    value={draft.label}
-                    onChange={(e) => patchDraft(charge, { label: e.target.value })}
-                    aria-label="Fee name"
-                    className="flex-1 min-w-[150px] border rounded px-2 py-1 text-sm"
-                    style={{ borderColor: COLORS.border }}
-                  />
-                  <div className="relative w-24">
-                    <span
-                      className="absolute left-2 top-1/2 -translate-y-1/2 text-xs"
-                      style={{ color: COLORS.muted }}
-                    >
-                      $
-                    </span>
-                    <input
-                      inputMode="decimal"
-                      value={draft.amount}
-                      onChange={(e) => patchDraft(charge, { amount: e.target.value })}
-                      aria-label="Amount"
-                      className="w-full border rounded pl-5 pr-2 py-1 text-sm"
-                      style={{ borderColor: invalid ? 'var(--error-border)' : COLORS.border }}
-                    />
-                  </div>
-                  <BasisSelect
-                    value={draft.unit}
-                    onChange={(unit) => patchDraft(charge, { unit })}
-                    title={chargeExplanation(draft.unit, cents ?? 0, judgeCount)}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void save(charge)}
-                    disabled={busyId === charge.id || !!problem || !dirty}
-                    className="text-xs px-2 py-1 rounded font-medium disabled:opacity-40"
-                    style={{ color: COLORS.accent }}
-                    title={problem ?? (!dirty ? 'No change' : 'Save')}
-                  >
-                    {busyId === charge.id ? '…' : 'Save'}
-                  </button>
-                  {confirmDeleteId === charge.id ? (
-                    <span className="flex items-center gap-1 text-xs">
-                      <button
-                        type="button"
-                        onClick={() => remove(charge)}
-                        className="text-red-600 hover:underline"
-                        disabled={busyId === charge.id}
-                      >
-                        Yes
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(null)}
-                        className="hover:underline"
-                        style={{ color: COLORS.muted }}
-                      >
-                        No
-                      </button>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(charge.id)}
-                      className="text-xs text-red-600 hover:underline"
-                    >
-                      Remove
-                    </button>
-                  )}
-                </div>
-                {invalid && (
-                  <p className="text-xs text-red-600">
-                    Enter an amount like 8 or 8.50.
-                  </p>
-                )}
-                {chargesNobody(draft.unit) && (
-                  <ChargesNobodyNote />
-                )}
-                {offered && (
-                  <ClassScopePicker
-                    // Keyed on the unit so switching to another per-class unit
-                    // re-opens the list too, not only switching onto one.
-                    key={draft.unit}
-                    classes={scopeClassesFor(draft.unit)}
-                    leftOut={classes.length - scopeClassesFor(draft.unit).length}
-                    allDay={isAllDayUnit(draft.unit)}
-                    scope={draft.scope}
-                    onChange={(scope) => patchDraft(charge, { scope })}
-                    defaultOpen={draft.unit !== charge.unit}
-                    disabled={busyId === charge.id}
-                  />
-                )}
-                <label className="block text-xs" style={{ color: COLORS.muted }}>
-                  Note for the show bill (optional)
-                  <input
-                    value={draft.notes}
-                    onChange={(e) => patchDraft(charge, { notes: e.target.value })}
-                    placeholder="e.g. APHA classes only — All Breed classes are not included"
-                    className="mt-0.5 w-full border rounded px-2 py-1 text-xs"
-                    style={{ borderColor: COLORS.soft, color: COLORS.text }}
-                  />
-                </label>
-              </li>
-            );
-          })}
-        </ul>
+        list(charges)
       )}
     </>
   );
 
-  if (!boxed) {
-    return <div className="space-y-3">{content}</div>;
-  }
+  return { content, charges, error };
+}
 
-  // Boxed, it is a section of the Fees step: each fee saves on its own row,
-  // with no Save button for the section, so it starts folded
-  // (`FoldingSection`) to the fees by name — or to the refusal, which a folded
-  // section must still show (one from leaving the step lands in here).
+function SubHeading({ children }: { children: ReactNode }) {
+  return (
+    <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: COLORS.accent }}>
+      {children}
+    </h3>
+  );
+}
+
+/** Each fee saves on its own row, with no Save button for the section, so it starts folded
+ *  (`FoldingSection`) to the fees by name, or to the refusal, which a folded section must
+ *  still show: one from leaving the step lands in here. */
+export default function ShowChargesEditor(props: ChargesProps) {
+  const { content, charges, error } = useShowCharges({ kind: 'other', ...props });
   return (
     <FoldingSection
-      title="Class Fees"
+      title="Other Fees"
+      hint="The show’s other fees, such as an office fee or an association’s, charged for each exhibitor, horse or judge. What a class costs is in Class Fees above."
       summary={
         error ? (
           <span className="text-red-600" role="alert">
@@ -947,7 +1101,7 @@ export default function ShowChargesEditor({
         ) : (
           listSummary(
             charges.map((c) => c.label),
-            'class fee',
+            'fee',
           )
         )
       }

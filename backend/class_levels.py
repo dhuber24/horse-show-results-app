@@ -126,7 +126,7 @@ _AQHA_SUFFIXES = {
     "05": ("level_2", "horse"),
 }
 
-_LEVEL_TAIL = re.compile(r"[\s-]*(ROOKIE|ROK|LEVEL\s*[123]|LVL?\s*[123])\s*$")
+LEVEL_TAIL = re.compile(r"[\s-]*(ROOKIE|ROK|LEVEL\s*[123]|LVL?\s*[123])\s*$")
 # A show's own name for the class, read when AQHA's list lacks its code, says
 # its level its own way: "... L1", "... (Level 1)", "L1 Amateur ...".
 _SHOW_LEVEL_TAIL = re.compile(r"(\s+L[123]|\s*\((ROOKIE|LEVEL\s*[123]|L[123])\))$")
@@ -158,7 +158,7 @@ def aqha_class_key(name: str) -> str:
     Junior/Senior and age group taken off."""
     n = " ".join((name or "").upper().replace("&", " AND ").split())
     n = _SHOW_LEVEL_TAIL.sub("", n)
-    n = _LEVEL_TAIL.sub("", n)
+    n = LEVEL_TAIL.sub("", n)
     # Glued on with no space: "PERFORMANCE RESERVE CHAMPION GELDINGSLV1".
     n = re.sub(r"(LV[123]|ROK)$", "", n).strip(" -")
     for _ in range(4):

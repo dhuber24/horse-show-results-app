@@ -232,7 +232,7 @@ export default function ClassScoringClient({
     return section(
       'No classes yet',
       <div className="rounded border p-4 text-sm" style={{ borderColor: COLORS.border, color: COLORS.muted }}>
-        This show has no classes yet. Build the schedule in the Class Builder, then choose how each is placed.
+        This show has no classes yet. Add them on the Divisions, Events &amp; Classes step, then choose how each is placed.
       </div>,
     );
   }

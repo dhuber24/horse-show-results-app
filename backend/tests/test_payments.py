@@ -480,7 +480,7 @@ def test_the_show_office_is_told_what_stops_online_payments(stripe_keys):
     assert reason(company_on=False) is None  # a choice, not an obstacle
     assert "Stripe" in reason(charges=False)
     assert "GaitDesk Pro" in reason(features=())
-    assert "Basics & Staff" in show_cannot_take_payments(None, set())
+    assert "organization that runs this show" in show_cannot_take_payments(None, set())
 
 
 @pytest.mark.parametrize("balance", [0, -2_000, None], ids=["settled", "in credit", "no account"])

@@ -2,6 +2,7 @@ import { auth } from '@/auth';
 import { redirect } from 'next/navigation';
 import { fetchVenues } from '@/lib/api';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
+import type { AssociationOption } from '@/components/AssociationSelect';
 import type { DirectoryJudge, DirectoryVenue } from '@/lib/showbill-import';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import { SHOWBILL_IMPORT, fetchMyFeatures, hasFeature } from '@/lib/show-companies';
@@ -14,13 +15,14 @@ import StartClient from './StartClient';
  *
  * The client polls the read itself, because it may still be running when
  * somebody lands here. Once it is in, the person confirms which organization
- * the show is for, its name, breed association and dates, finds each judge and
- * the venue in the directories (or adds them), looks over the two notes drafted
- * from the bill, and Create makes the show as a DRAFT, filled in as far as the
- * bill allows.
+ * the show is for, its name, dates, breed associations and clubs, finds each
+ * judge and the venue in the directories (or adds them), looks over the two notes
+ * drafted from the bill, and Create makes the show as a DRAFT, filled in as far
+ * as the bill allows.
  *
- * Gated like the upload (migration 142): a company whose feature was turned off
- * mid-read sees why rather than a page whose every call is refused.
+ * Gated like the upload (migration 142): a company that left the plan mid-read
+ * sees why rather than a page whose every call is refused, and a show for one
+ * that isn't on it is not created, whichever the bill was uploaded for.
  */
 export default async function ReviewShowbillPage({
   params,
@@ -64,11 +66,10 @@ export default async function ReviewShowbillPage({
   const [judges, venues, associations, choice] = await Promise.all([
     getJson<DirectoryJudge[]>(`${API_URL}/judges/`, []),
     fetchVenues().catch(() => [] as DirectoryVenue[]),
-    getJson<{ id: string; code: string; name: string; association_type: string }[]>(`${API_URL}/associations/`, []),
+    // Breed associations, clubs and saddle clubs: what a judge may be carded with.
+    getJson<AssociationOption[] | null>(`${API_URL}/associations/`, null),
     fetchShowOrganizations(headers),
   ]);
-  // What the show can run under; none of them is an Open show (migration 236).
-  const breedAssociations = associations.filter((a) => a.association_type === 'breed');
 
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
@@ -91,17 +92,31 @@ export default async function ReviewShowbillPage({
         </p>
       </div>
 
-      <StartClient
-        importId={importId}
-        breedAssociations={breedAssociations}
-        judgeDirectory={judges}
-        venueDirectory={venues}
-        associations={associations}
-        canAddVenue={role === 'ADMIN' || role === 'SHOW_MANAGER'}
-        // Unread, the backend settles it: the upload's, or their only one.
-        choice={choice ?? { organizations: [], default_id: null }}
-        mine={myFeatures}
-      />
+      {associations ? (
+        <StartClient
+          importId={importId}
+          judgeDirectory={judges}
+          venueDirectory={venues}
+          associations={associations}
+          canAddVenue={role === 'ADMIN' || role === 'SHOW_MANAGER'}
+          // Unread, the backend settles it: the upload's, or their only one.
+          choice={choice ?? { organizations: [], default_id: null }}
+          mine={myFeatures}
+        />
+      ) : (
+        // Not an empty list: a show made off that would be an Open one by accident.
+        <p
+          className="text-sm rounded border p-3"
+          role="alert"
+          style={{
+            borderColor: 'var(--error-border)',
+            backgroundColor: 'var(--error-bg)',
+            color: 'var(--error-strong)',
+          }}
+        >
+          The breed associations and clubs could not be loaded. Refresh in a moment.
+        </p>
+      )}
     </main>
   );
 }

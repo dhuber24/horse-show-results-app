@@ -166,6 +166,70 @@ describe('officeBillRows', () => {
     expect(row('charge-0').items).toHaveLength(2);
   });
 
+  it('tells apart a fee’s lines for each association’s judges, each with its own classes', () => {
+    const [line] = bill.charge_lines;
+    const judged = (judge_count: number, judge_association_code: string) => ({
+      judge_count,
+      judge_association_code,
+    });
+    const at = (entry_id: string, class_name: string, its: ReturnType<typeof judged>) =>
+      classLine({
+        entry_id,
+        class_name,
+        charge_cents: 500 * its.judge_count,
+        charges: [{ show_fee_id: 'judge', label: 'Judge fee', cents: 500 * its.judge_count, ...its }],
+      });
+    const [paint, quarter] = [judged(2, 'APHA'), judged(1, 'AQHA')];
+    const two = officeBillRows({
+      ...bill,
+      class_lines: [
+        at('p1', 'Paint Trail', paint),
+        at('p2', 'Paint Halter', paint),
+        at('q1', 'Quarter Trail', quarter),
+      ],
+      charge_lines: [
+        { ...line, unit: 'per_judge_per_entry', ...paint, entry_count: 2, quantity: 4, line_total_cents: 2000 },
+        { ...line, unit: 'per_judge_per_entry', ...quarter, entry_count: 1, quantity: 1, line_total_cents: 500 },
+      ],
+    }).filter((r) => r.key.startsWith('charge-'));
+    expect(two.map((r) => r.label)).toEqual([
+      'Judge fee — $5.00 per judge, per class × 4 (2 APHA judges)',
+      'Judge fee — $5.00 per judge, per class (1 AQHA judge)',
+    ]);
+    for (const r of two) expect(r.items!.reduce((sum, i) => sum + i.cents, 0)).toBe(r.cents);
+    expect(two.map((r) => r.items!.length)).toEqual([2, 1]);
+  });
+
+  it('lists a class price charged once apart from the classes priced one by one', () => {
+    const once = { priced_once: true, price_unit: 'per_horse', price_cents: 5000 };
+    const rows = officeBillRows({
+      ...bill,
+      class_lines: [
+        classLine({ entry_id: 'p1', class_name: 'Trail', ...once }),
+        classLine({ entry_id: 'p2', class_name: 'Halter', ...once }),
+        classLine({ entry_id: 'p3', class_name: 'Barrels', fee_cents: 2000, list_fee_cents: 2000 }),
+      ],
+      class_price_lines: [
+        {
+          whose: 'APHA',
+          unit: 'per_horse',
+          amount_cents: 5000,
+          horse_count: 2,
+          judge_count: 0,
+          class_count: 2,
+          entry_ids: ['p1', 'p2'],
+          quantity: 2,
+          line_total_cents: 10000,
+        },
+      ],
+    });
+    const price = rows.find((r) => r.key === 'class-price-0')!;
+    expect(price.label).toBe('APHA class fee — $50.00 × 2 horses, for 2 classes');
+    expect(price.cents).toBe(10000);
+    expect(price.items!.map((i) => i.amountText)).toEqual(['Included', 'Included']);
+    expect(rows.find((r) => r.key === 'classes')!.items!.map((i) => i.label)).toEqual(['1 Barrels']);
+  });
+
   it('lists the classes an All Day fee covered at their own prices', () => {
     const items = row('all-day-0').items!;
     expect(items.map((i) => i.label)).toEqual(['20 Barrels', '21 Poles']);

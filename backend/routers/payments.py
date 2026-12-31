@@ -60,7 +60,13 @@ from schemas import (
     ShowOnlinePaymentsOut,
     ShowPaymentAvailabilityOut,
 )
-from show_companies import ONLINE_PAYMENTS, online_payments_on, show_features
+from show_companies import (
+    ONLINE_PAYMENTS,
+    online_payments_answer,
+    online_payments_on,
+    show_cannot_take_payments,
+    show_features,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -137,20 +143,6 @@ async def payments_config():
 _CHOICES = {None: "organization", True: "on", False: "off"}
 
 
-def show_cannot_take_payments(company, features) -> Optional[str]:
-    """Why a show can take nothing online whatever its setup answers, in words
-    for its office, or None. The exhibitor's side is `unavailable_reason`."""
-    if not stripe_gateway.configured():
-        return "Online payment isn't available on GaitDesk yet."
-    if company is None:
-        return "Choose the organization that runs this show on Basics & Staff first. Payments go to its Stripe account."
-    if ONLINE_PAYMENTS not in features:
-        return f"Taking exhibitors' payments online is part of GaitDesk Pro, which {company.name} is not on."
-    if not company.stripe_account_id or not company.stripe_charges_enabled:
-        return f"{company.name} has not finished connecting a Stripe account."
-    return None
-
-
 async def _show_online_payments(show: Show, user_id: str, db: AsyncSession) -> ShowOnlinePaymentsOut:
     company = await db.get(ShowCompany, show.company_id) if show.company_id else None
     member = company is not None and (
@@ -196,13 +188,14 @@ async def set_show_online_payments(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """Turn online payments on or off for this one show, or go back to
-    following its organization. A payment already made is recorded either way."""
+    """Take no cards at this one show, or go back to following its organization. A
+    payment already made is recorded either way. A show could be switched on by itself
+    until 2026-12-30 (the owner's request); one that was keeps it until it is answered."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     show = await db.get(Show, show_id)
     if show is None:
         raise HTTPException(404, "Show not found")
-    show.online_payments = {"organization": None, "on": True, "off": False}[body.choice]
+    show.online_payments = online_payments_answer(body.choice)
     await db.commit()
     logger.info("Show %s online payments: %s by user=%s", show.id, body.choice, x_user_id)
     return await _show_online_payments(show, x_user_id, db)

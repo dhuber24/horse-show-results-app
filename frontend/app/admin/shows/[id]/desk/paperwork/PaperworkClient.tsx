@@ -4,8 +4,15 @@ import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import FoldingSection from '@/components/FoldingSection';
+import OrganizationSetting, { OrganizationNote } from '@/components/OrganizationSetting';
 import { CLASS_ELIGIBILITY_CHECK } from '@/lib/class-eligibility';
 import { listSummary } from '@/lib/fold-summary';
+import {
+  countDifferences,
+  paperworkDifferences,
+  type OrganizationSettings,
+  type PaperworkField,
+} from '@/lib/organization-settings';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '../../setup/_lib/StepAutosave';
 
 /**
@@ -135,8 +142,9 @@ function InspectionOption({
   );
 }
 
-/** On the setup step a card folds (`FoldingSection`); at the desk it does not. */
-type Fold = { open: boolean; onToggle: () => void; summary: string };
+/** On the setup step a card folds (`FoldingSection`); at the desk it does not.
+ *  `different` is how many of its settings are not the organization's. */
+type Fold = { open: boolean; onToggle: () => void; summary: string; different?: number };
 
 function Card({
   title,
@@ -151,7 +159,14 @@ function Card({
 }) {
   if (fold) {
     return (
-      <FoldingSection title={title} hint={hint} summary={fold.summary} open={fold.open} onToggle={fold.onToggle}>
+      <FoldingSection
+        title={title}
+        hint={hint}
+        summary={fold.summary}
+        different={fold.different}
+        open={fold.open}
+        onToggle={fold.onToggle}
+      >
         {children}
       </FoldingSection>
     );
@@ -175,6 +190,7 @@ export default function PaperworkClient({
   initialRequirements,
   initialWaivers,
   folding = false,
+  organization = null,
 }: {
   showId: string;
   initialRequirements: HealthRequirements;
@@ -183,6 +199,9 @@ export default function PaperworkClient({
    *  saves start open and fold once it saves; the releases, added and removed
    *  one at a time, start folded. The desk's page leaves them open. */
   folding?: boolean;
+  /** The setup step's: the show's organization's settings, to highlight what is
+   *  different. The desk's page compares nothing. */
+  organization?: OrganizationSettings | null;
 }) {
   const router = useRouter();
   const [req, setReq] = useState(initialRequirements);
@@ -198,12 +217,14 @@ export default function PaperworkClient({
   const [draftBody, setDraftBody] = useState('');
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [folded, setFolded] = useState<Record<string, boolean>>({ waivers: true });
-  const foldFor = (key: 'health' | 'desk' | 'waivers', summary: string): Fold | undefined =>
+  const different = organization ? paperworkDifferences(organization, req) : {};
+  const foldFor = (key: 'health' | 'desk' | 'waivers', summary: string, fields: PaperworkField[] = []) =>
     folding
       ? {
           open: !folded[key],
           onToggle: () => setFolded((prev) => ({ ...prev, [key]: !prev[key] })),
           summary,
+          different: countDifferences(different, fields),
         }
       : undefined;
 
@@ -366,6 +387,7 @@ export default function PaperworkClient({
 
   return (
     <div className="space-y-4">
+      <OrganizationNote organization={organization?.organization} count={countDifferences(different)} />
       {error && (
         <p
           role="alert"
@@ -390,119 +412,140 @@ export default function PaperworkClient({
       <Card
         title="Health documents"
         hint="Select the health record documents required for this show."
-        fold={foldFor('health', healthSummary)}
+        fold={foldFor('health', healthSummary, [
+          'requires_coggins',
+          'requires_health_certificate',
+          'health_certificate_valid_days',
+          'requires_vaccination',
+          'vaccination_valid_days',
+          'vaccination_notes',
+        ])}
       >
         <div className="space-y-3">
-          <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
-            <input
-              type="checkbox"
-              className="mt-1"
-              checked={req.requires_coggins}
-              onChange={(e) => setReq({ ...req, requires_coggins: e.target.checked })}
-            />
-            <span>
-              <span className="font-medium">Negative Coggins (EIA)</span>
-              <span
-                className="block text-xs"
-                style={{ color: COLORS.muted }}
-                title="A Coggins must carry its own expiry date: how long a negative test stays good is a state rule, and the app does not know which state the horse is standing in. Judged against the show's last day, not today."
-              >
-                Require exhibitors to upload a current Coggins document.
-              </span>
-            </span>
-          </label>
-
-          <div className="pt-2 border-t" style={{ borderColor: COLORS.borderSoft }}>
+          <OrganizationSetting difference={different.requires_coggins}>
             <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
               <input
                 type="checkbox"
                 className="mt-1"
-                checked={req.requires_health_certificate}
-                onChange={(e) =>
-                  setReq({ ...req, requires_health_certificate: e.target.checked })
-                }
+                checked={req.requires_coggins}
+                onChange={(e) => setReq({ ...req, requires_coggins: e.target.checked })}
               />
               <span>
-                <span className="font-medium">Health certificate (CVI)</span>
+                <span className="font-medium">Negative Coggins (EIA)</span>
                 <span
                   className="block text-xs"
                   style={{ color: COLORS.muted }}
-                  title="Usually only for out-of-state arrivals or a venue that insists. A CVI is written as 'issued within N days', so the window below is counted from the issue date."
+                  title="A Coggins must carry its own expiry date: how long a negative test stays good is a state rule, and the app does not know which state the horse is standing in. Judged against the show's last day, not today."
                 >
-                  Require a health certificate for this show.
+                  Require exhibitors to upload a current Coggins document.
                 </span>
               </span>
             </label>
-            {req.requires_health_certificate && (
-              <label className="flex items-center gap-2 text-sm mt-2 ml-6" style={{ color: COLORS.text }}>
-                Good for
+          </OrganizationSetting>
+
+          <div className="pt-2 border-t" style={{ borderColor: COLORS.borderSoft }}>
+            <OrganizationSetting difference={different.requires_health_certificate}>
+              <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
                 <input
-                  type="number"
-                  min={1}
-                  max={3650}
-                  value={req.health_certificate_valid_days}
+                  type="checkbox"
+                  className="mt-1"
+                  checked={req.requires_health_certificate}
                   onChange={(e) =>
-                    setReq({
-                      ...req,
-                      health_certificate_valid_days: Math.max(1, Number(e.target.value) || 1),
-                    })
+                    setReq({ ...req, requires_health_certificate: e.target.checked })
                   }
-                  className="w-20 border rounded px-2 py-1 text-sm"
-                  style={{ borderColor: COLORS.border }}
                 />
-                days from issue
+                <span>
+                  <span className="font-medium">Health certificate (CVI)</span>
+                  <span
+                    className="block text-xs"
+                    style={{ color: COLORS.muted }}
+                    title="Usually only for out-of-state arrivals or a venue that insists. A CVI is written as 'issued within N days', so the window below is counted from the issue date."
+                  >
+                    Require a health certificate for this show.
+                  </span>
+                </span>
               </label>
+            </OrganizationSetting>
+            {req.requires_health_certificate && (
+              <div className="ml-6 mt-2">
+                <OrganizationSetting difference={different.health_certificate_valid_days}>
+                  <label className="flex items-center gap-2 text-sm" style={{ color: COLORS.text }}>
+                    Good for
+                    <input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={req.health_certificate_valid_days}
+                      onChange={(e) =>
+                        setReq({
+                          ...req,
+                          health_certificate_valid_days: Math.max(1, Number(e.target.value) || 1),
+                        })
+                      }
+                      className="w-20 border rounded px-2 py-1 text-sm"
+                      style={{ borderColor: COLORS.border }}
+                    />
+                    days from issue
+                  </label>
+                </OrganizationSetting>
+              </div>
             )}
           </div>
 
           <div className="pt-2 border-t" style={{ borderColor: COLORS.borderSoft }}>
-            <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
-              <input
-                type="checkbox"
-                className="mt-1"
-                checked={req.requires_vaccination}
-                onChange={(e) => setReq({ ...req, requires_vaccination: e.target.checked })}
-              />
-              <span>
-                <span className="font-medium">Vaccination records</span>
-                <span
-                  className="block text-xs"
-                  style={{ color: COLORS.muted }}
-                  title="Which shots a horse needs is a venue rule rather than a breed-association one, so the app cannot supply the list."
-                >
-                  Require vaccination records (describe which ones below after checking the
-                  box).
+            <OrganizationSetting difference={different.requires_vaccination}>
+              <label className="flex items-start gap-2 text-sm" style={{ color: COLORS.text }}>
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={req.requires_vaccination}
+                  onChange={(e) => setReq({ ...req, requires_vaccination: e.target.checked })}
+                />
+                <span>
+                  <span className="font-medium">Vaccination records</span>
+                  <span
+                    className="block text-xs"
+                    style={{ color: COLORS.muted }}
+                    title="Which shots a horse needs is a venue rule rather than a breed-association one, so the app cannot supply the list."
+                  >
+                    Require vaccination records (describe which ones below after checking the
+                    box).
+                  </span>
                 </span>
-              </span>
-            </label>
+              </label>
+            </OrganizationSetting>
             {req.requires_vaccination && (
               <div className="ml-6 mt-2 space-y-2">
-                <label className="flex items-center gap-2 text-sm" style={{ color: COLORS.text }}>
-                  Good for
-                  <input
-                    type="number"
-                    min={1}
-                    max={3650}
-                    value={req.vaccination_valid_days}
-                    onChange={(e) =>
-                      setReq({
-                        ...req,
-                        vaccination_valid_days: Math.max(1, Number(e.target.value) || 1),
-                      })
-                    }
-                    className="w-20 border rounded px-2 py-1 text-sm"
+                <OrganizationSetting difference={different.vaccination_valid_days}>
+                  <label className="flex items-center gap-2 text-sm" style={{ color: COLORS.text }}>
+                    Good for
+                    <input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={req.vaccination_valid_days}
+                      onChange={(e) =>
+                        setReq({
+                          ...req,
+                          vaccination_valid_days: Math.max(1, Number(e.target.value) || 1),
+                        })
+                      }
+                      className="w-20 border rounded px-2 py-1 text-sm"
+                      style={{ borderColor: COLORS.border }}
+                    />
+                    days from issue
+                  </label>
+                </OrganizationSetting>
+                <OrganizationSetting difference={different.vaccination_notes}>
+                  <textarea
+                    rows={2}
+                    value={req.vaccination_notes ?? ''}
+                    onChange={(e) => setReq({ ...req, vaccination_notes: e.target.value })}
+                    placeholder="e.g. Flu/rhino within 6 months; rabies current."
+                    className="w-full border rounded px-2 py-1 text-sm"
                     style={{ borderColor: COLORS.border }}
                   />
-                  days from issue
-                </label>
-                <textarea
-                  rows={2}
-                  value={req.vaccination_notes ?? ''}
-                  onChange={(e) => setReq({ ...req, vaccination_notes: e.target.value })}
-                  placeholder="e.g. Flu/rhino within 6 months; rabies current."
-                  className="w-full border rounded px-2 py-1 text-sm"
-                  style={{ borderColor: COLORS.border }}
-                />
+                </OrganizationSetting>
                 <p className="text-xs" style={{ color: COLORS.muted }}>
                   Shown to exhibitors on their horse&apos;s health line, so they know what to bring.
                 </p>
@@ -517,7 +560,11 @@ export default function PaperworkClient({
       <Card
         title="Checked at the registration desk"
         hint="Select the documentation you require your show office to visually inspect prior to allowing an entry to a class"
-        fold={foldFor('desk', deskSummary)}
+        fold={foldFor('desk', deskSummary, [
+          'requires_horse_age_check',
+          'requires_physical_document_check',
+          'requires_class_eligibility_check',
+        ])}
       >
         <div className="space-y-3">
           <p className="text-xs" style={{ color: COLORS.muted }}>
@@ -532,33 +579,39 @@ export default function PaperworkClient({
             .
           </p>
           <div className="pt-2 border-t" style={{ borderColor: COLORS.borderSoft }}>
-            <InspectionOption
-              label="Horse's age"
-              detail="The foaling date on each horse's papers — worth keeping for age-restricted classes even where the papers themselves are not checked."
-              checked={req.requires_horse_age_check}
-              onChange={(checked) => setReq({ ...req, requires_horse_age_check: checked })}
-            />
+            <OrganizationSetting difference={different.requires_horse_age_check}>
+              <InspectionOption
+                label="Horse's age"
+                detail="The foaling date on each horse's papers — worth keeping for age-restricted classes even where the papers themselves are not checked."
+                checked={req.requires_horse_age_check}
+                onChange={(checked) => setReq({ ...req, requires_horse_age_check: checked })}
+              />
+            </OrganizationSetting>
           </div>
           <div className="pt-2 border-t" style={{ borderColor: COLORS.borderSoft }}>
-            <InspectionOption
-              label="Health documents, in person"
-              detail="Exhibitors show the original of each health document required above. Untick if the uploaded document is enough — the desk can still record a paper it is handed."
-              title="The desk sign-off is the only thing that answers whether a paper is genuine, present, and describes this horse — the uploaded file only answers whether the date is still good."
-              checked={req.requires_physical_document_check}
-              onChange={(checked) =>
-                setReq({ ...req, requires_physical_document_check: checked })
-              }
-              disabled={!anyDocumentRequired}
-              disabledReason="No health document is required above, so there is nothing to show in person."
-            />
+            <OrganizationSetting difference={different.requires_physical_document_check}>
+              <InspectionOption
+                label="Health documents, in person"
+                detail="Exhibitors show the original of each health document required above. Untick if the uploaded document is enough — the desk can still record a paper it is handed."
+                title="The desk sign-off is the only thing that answers whether a paper is genuine, present, and describes this horse — the uploaded file only answers whether the date is still good."
+                checked={req.requires_physical_document_check}
+                onChange={(checked) =>
+                  setReq({ ...req, requires_physical_document_check: checked })
+                }
+                disabled={!anyDocumentRequired}
+                disabledReason="No health document is required above, so there is nothing to show in person."
+              />
+            </OrganizationSetting>
           </div>
           <div className="pt-2 border-t" style={{ borderColor: COLORS.borderSoft }}>
-            <InspectionOption
-              label={CLASS_ELIGIBILITY_CHECK}
-              detail="Your office confirms that each exhibitor and their horse are eligible for the classes they entered. A class entered later is checked too."
-              checked={req.requires_class_eligibility_check}
-              onChange={(checked) => setReq({ ...req, requires_class_eligibility_check: checked })}
-            />
+            <OrganizationSetting difference={different.requires_class_eligibility_check}>
+              <InspectionOption
+                label={CLASS_ELIGIBILITY_CHECK}
+                detail="Your office confirms that each exhibitor and their horse are eligible for the classes they entered. A class entered later is checked too."
+                checked={req.requires_class_eligibility_check}
+                onChange={(checked) => setReq({ ...req, requires_class_eligibility_check: checked })}
+              />
+            </OrganizationSetting>
           </div>
           {saveRow('desk')}
         </div>

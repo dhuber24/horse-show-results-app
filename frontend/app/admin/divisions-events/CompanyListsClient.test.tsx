@@ -72,12 +72,23 @@ const WITH_LISTS: CompanyShowRules = {
   ],
 };
 
+/** The row as added from an association's list. */
+const from = <T extends object>(association_code: string, row: T) => ({ ...row, association_code });
+
+/** The same lists, added from APHA's. */
+const FROM_APHA: CompanyShowRules = {
+  ...WITH_LISTS,
+  divisions: WITH_LISTS.divisions.map((d) => from('APHA', d)),
+  disciplines: WITH_LISTS.disciplines.map((e) => from('APHA', e)),
+};
+
 type Lists = {
   divisions: {
     id?: string;
     name: string;
     age_min: number | null;
     age_max: number | null;
+    age_as_of?: string | null;
     association?: string;
   }[];
   disciplines: { id?: string; name: string; default_score_type?: string; association?: string }[];
@@ -112,14 +123,20 @@ function mockBackend(start: CompanyShowRules, opts: Opts = {}): Call[] {
     page = {
       ...page,
       divisions: sent.divisions.map((d) => ({
-        ...(page.divisions.find((x) => x.id === d.id) ?? division(`div-${next++}`, d.name)),
+        ...(page.divisions.find((x) => x.id === d.id) ?? {
+          ...division(`div-${next++}`, d.name),
+          association_code: d.association ?? null,
+        }),
         name: d.name,
         label: d.name,
         age_min: d.age_min,
         age_max: d.age_max,
       })),
       disciplines: sent.disciplines.map((d) => ({
-        id: d.id ?? `ev-${next++}`,
+        ...(page.disciplines.find((x) => x.id === d.id) ?? {
+          id: `ev-${next++}`,
+          association_code: d.association ?? null,
+        }),
         name: d.name,
         default_score_type: d.default_score_type ?? 'placement',
       })),
@@ -135,9 +152,9 @@ const draw = (initial: CompanyShowRules, tab?: ListTab) =>
 
 type User = ReturnType<typeof userEvent.setup>;
 const showTab = (user: User, name: 'Divisions' | 'Events') => user.click(screen.getByRole('tab', { name }));
-/** The *Add* panel starts closed, on an empty list too (the owner, 2026-12-28). */
+/** The *Add your own* panel starts closed, on an empty list too (the owner, 2026-12-28). */
 const openAdd = (user: User, plural: 'divisions' | 'events') =>
-  user.click(screen.getByRole('button', { name: `Add ${plural}` }));
+  user.click(screen.getByRole('button', { name: `Add your own ${plural}` }));
 
 const csv = (text: string, name: string) => new File([text], name, { type: 'text/csv' });
 
@@ -196,11 +213,12 @@ describe('CompanyListsClient', () => {
       ['Events', 'events', 'Add an event'],
     ] as const) {
       await showTab(user, tab);
-      expect(screen.getByRole('button', { name: `Add ${plural}` }).getAttribute('aria-expanded')).toBe('false');
+      const add = screen.getByRole('button', { name: `Add your own ${plural}` });
+      expect(add.getAttribute('aria-expanded')).toBe('false');
       expect(screen.queryByLabelText(box)).toBeNull();
       expect(
         screen.getByText(
-          `No ${plural} yet — pick the ones your shows run from APHA’s list above, or open Add ${plural} to type your own or upload a CSV file.`,
+          `No ${plural} yet — pick the ones your shows run from APHA’s list above, or open Add your own ${plural} to type them or upload a CSV file.`,
         ),
       ).toBeTruthy();
 
@@ -208,7 +226,7 @@ describe('CompanyListsClient', () => {
       expect(screen.getByLabelText(box)).toBeTruthy();
       expect(screen.getByText(`Or bulk upload a CSV file of ${plural}`)).toBeTruthy();
       expect(screen.queryByText(/Select from/)).toBeNull();
-      expect(screen.queryAllByRole('button', { name: /^Add (?!divisions|events|APHA)/ })).toEqual([]);
+      expect(screen.queryAllByRole('button', { name: /^Add (?!your own|APHA)/ })).toEqual([]);
     }
   });
 
@@ -408,8 +426,9 @@ const APHA = {
   ],
 };
 
-/** The organization's backend (`mockBackend`), with APHA's list beside it.
- *  `answers` are the list's, one per read; the last one repeats. */
+/** The organization's backend (`mockBackend`), with an association's list beside
+ *  it, APHA's unless given. `answers` are the list's, one per read; the last one
+ *  repeats. */
 function mockWithApha(
   start: CompanyShowRules,
   answers: { ok: boolean; body: unknown }[] = [{ ok: true, body: APHA }],
@@ -501,10 +520,10 @@ describe('Add APHA divisions and events', () => {
     ]);
   });
 
-  it('offers only what the list does not have, and Masters beside Amateur', async () => {
+  it('offers only the ones of its own the list does not have, and Masters beside Amateur', async () => {
     const user = userEvent.setup();
-    const { calls } = mockWithApha(WITH_LISTS);
-    draw(WITH_LISTS);
+    const { calls } = mockWithApha(FROM_APHA);
+    draw(FROM_APHA);
     await openApha(user, 'divisions');
     expect(plus('Amateur')).toBeNull();
     expect(youthOnOffer()).toEqual([]);
@@ -522,8 +541,8 @@ describe('Add APHA divisions and events', () => {
 
   it('adds an event with how it is scored, and the organizer’s own beside it', async () => {
     const user = userEvent.setup();
-    const { calls } = mockWithApha(WITH_LISTS);
-    draw(WITH_LISTS, 'events');
+    const { calls } = mockWithApha(FROM_APHA);
+    draw(FROM_APHA, 'events');
     await openApha(user, 'events');
     expect(plus('Trail')).toBeNull();
     expect(plus('Reining')).toBeTruthy();
@@ -540,9 +559,13 @@ describe('Add APHA divisions and events', () => {
     await openAdd(user, 'events');
     await user.type(screen.getByLabelText('Add an event'), 'Keyhole Race{Enter}');
     expect(await screen.findByRole('button', { name: 'Remove Keyhole Race' })).toBeTruthy();
-    // One typed by hand leaves APHA's list the same way.
-    await user.type(screen.getByLabelText('Add an event'), 'reining{Enter}');
+    // One typed by hand is your own, so APHA's is still there to add.
+    await user.type(screen.getByLabelText('Add an event'), 'Reining{Enter}');
+    expect(await screen.findByRole('button', { name: 'Remove Reining' })).toBeTruthy();
+    await user.click(plus('Reining')!);
     expect(await screen.findByText('Every APHA event is on your list.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove Reining (your own)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Remove Reining (APHA)' })).toBeTruthy();
   });
 
   it('saves quick presses in turn, and leaves the tab only once they are saved', async () => {
@@ -607,6 +630,287 @@ describe('Add APHA divisions and events', () => {
   });
 });
 
+// ── AQHA's, every split of which stands beside its division (2026-12-29) ────
+
+const YOUNG = (name: string, age_min: number | null, age_max: number) => ({ name, age_min, age_max, age_as_of: null });
+const AQHA = {
+  association_code: 'AQHA',
+  source_year: 2027,
+  divisions: [
+    {
+      name: 'Amateur',
+      ...none,
+      splits: [
+        { name: 'Amateur', ...none, age_as_of: null },
+        { name: 'Select Amateur', age_min: 50, age_max: null, age_as_of: 'show_day' },
+      ],
+      ways: [],
+    },
+    {
+      ...YOUNG('Youth', null, 18),
+      splits: [
+        YOUNG('Youth', null, 18),
+        YOUNG('Youth 13 & Under', null, 13),
+        YOUNG('Youth 14-18', 14, 18),
+        YOUNG('Youth 11 & Under', null, 11),
+        YOUNG('Youth 12-14', 12, 14),
+        YOUNG('Youth 15-18', 15, 18),
+      ],
+      ways: [
+        ['Youth 13 & Under', 'Youth 14-18'],
+        ['Youth 11 & Under', 'Youth 12-14', 'Youth 15-18'],
+      ],
+    },
+  ],
+  events: [],
+};
+
+describe('Add AQHA divisions', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/admin/divisions-events');
+  });
+
+  const start = { ...EMPTY, associations: [puts('AQHA')] };
+  /** The rows of AQHA's list, each as it reads. */
+  const words = (parts: HTMLCollection) => [...parts].map((part) => part.textContent).join(' ');
+  const offered = () =>
+    [...panelOf('Add AQHA divisions').querySelectorAll('li')].map((row) =>
+      [...row.children].map((c) => (c.tagName === 'BUTTON' ? c.textContent : words(c.children))).join(' '),
+    );
+  async function openAqha(user: User) {
+    await user.click(screen.getByRole('button', { name: 'Add AQHA divisions' }));
+    await screen.findByText(/Press \+ to add/);
+  }
+
+  it('offers Youth whole, split in two or split in three, and any of them beside another', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockWithApha(start, [{ ok: true, body: AQHA }]);
+    draw(start);
+    await openAqha(user);
+    expect(screen.getByText(/add it whole, add its splits, or add both\./)).toBeTruthy();
+    expect(offered()[1]).toBe(
+      '+ Youth (18 & Under) age split: + Youth 13 & Under + Youth 14-18 or: + Youth 11 & Under + Youth 12-14 + Youth 15-18',
+    );
+
+    // Halter is never split by age, so one that splits Youth may want it whole too.
+    await user.click(plus('Youth 13 & Under')!);
+    await waitFor(() => expect(plus('Youth 13 & Under')).toBeNull());
+    expect(offered()[1]).toBe(
+      '+ Youth (18 & Under) age split: + Youth 14-18 or: + Youth 11 & Under + Youth 12-14 + Youth 15-18',
+    );
+    await user.click(plus('Youth, 18 & Under')!);
+    await waitFor(() => expect(plus('Youth, 18 & Under')).toBeNull());
+    expect(offered()[1]).toBe('+ Youth 14-18 or: + Youth 11 & Under + Youth 12-14 + Youth 15-18');
+    await user.click(plus('Youth 14-18')!);
+    await waitFor(() => expect(offered()[1]).toBe('+ Youth 11 & Under + Youth 12-14 + Youth 15-18'));
+    expect(namesIn(calls[2])).toEqual(['Youth 13 & Under', 'Youth', 'Youth 14-18']);
+  });
+
+  it('adds Select Amateur with its age, counted as AQHA counts it', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockWithApha(start, [{ ok: true, body: AQHA }]);
+    draw(start);
+    await openAqha(user);
+    expect(offered()[0]).toBe('+ Amateur age split: + Select Amateur (50 & Over)');
+    await user.click(plus('Select Amateur, 50 & Over')!);
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body.divisions).toEqual([
+      { name: 'Select Amateur', age_min: 50, age_max: null, age_as_of: 'show_day', association: 'AQHA' },
+    ]);
+    // The next save leaves how it counts to the row, which Entry Requirements changes.
+    await user.click(plus('Amateur')!);
+    await waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[1].body.divisions[0]).toEqual({
+      id: 'div-1',
+      name: 'Select Amateur',
+      age_min: 50,
+      age_max: null,
+    });
+  });
+});
+
+// ── A name more than one of them has (the owner, 2026-12-29) ─────────────────
+
+describe('an Amateur of APHA’s, one of AQHA’s and one of your own', () => {
+  beforeEach(() => {
+    window.history.replaceState(null, '', '/admin/divisions-events');
+  });
+
+  const trail = (id: string) => ({ id, name: 'Trail', default_score_type: 'pattern' });
+  const APHAS: CompanyShowRules = {
+    ...EMPTY,
+    associations: [puts('APHA'), puts('AQHA')],
+    divisions: [from('APHA', division('d-apha', 'Amateur'))],
+    disciplines: [from('APHA', trail('e-apha'))],
+  };
+  const BOTH: CompanyShowRules = {
+    ...APHAS,
+    divisions: [from('AQHA', division('d-aqha', 'Amateur')), division('d-fry', 'Small Fry'), ...APHAS.divisions],
+    disciplines: [from('AQHA', trail('e-aqha')), ...APHAS.disciplines],
+  };
+  /** The list on screen, row by row: the association, then the name. */
+  const listed = () =>
+    screen
+      .getAllByRole('row')
+      .slice(1)
+      .map((row) => {
+        const [, association, name] = within(row).getAllByRole('cell');
+        return `${association.textContent} ${name.textContent}`;
+      });
+
+  it('are three rows, each with its association in a column beside it, and so with events', async () => {
+    const user = userEvent.setup();
+    draw({
+      ...BOTH,
+      divisions: [...BOTH.divisions, division('d-own', 'Amateur')],
+      disciplines: [...BOTH.disciplines, trail('e-own')],
+    });
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+      '',
+      'Association',
+      'Division',
+      'Rider Age from:',
+      'Rider Age to:',
+      'Rename or remove',
+    ]);
+    // The organization's own has none.
+    expect(listed()).toEqual(['— Amateur', 'APHA Amateur', 'AQHA Amateur', '— Small Fry']);
+
+    await showTab(user, 'Events');
+    expect(screen.getAllByRole('columnheader').map((h) => h.textContent)).toEqual([
+      '',
+      'Association',
+      'Event',
+      'Rename or remove',
+    ]);
+    expect(listed()).toEqual(['— Trail', 'APHA Trail', 'AQHA Trail']);
+  });
+
+  it('are added each from its own association’s list, and removed the same way', async () => {
+    const user = userEvent.setup();
+    const { calls } = mockWithApha(APHAS, [
+      { ok: true, body: APHA },
+      { ok: true, body: AQHA },
+    ]);
+    draw(APHAS);
+    const amateurOn = (code: string) =>
+      within(panelOf(`Add ${code} divisions`)).queryByRole('button', { name: 'Add Amateur' });
+    for (const code of ['APHA', 'AQHA']) {
+      await user.click(screen.getByRole('button', { name: `Add ${code} divisions` }));
+      await within(panelOf(`Add ${code} divisions`)).findByText(/Press \+ to add/);
+    }
+    // APHA's is on the list, which leaves AQHA's still to add.
+    expect(amateurOn('APHA')).toBeNull();
+    await user.click(amateurOn('AQHA')!);
+    await waitFor(() => expect(listed()).toEqual(['APHA Amateur', 'AQHA Amateur']));
+    expect(calls[0].body.divisions).toEqual([
+      { id: 'd-apha', name: 'Amateur', ...none },
+      { name: 'Amateur', ...none, association: 'AQHA' },
+    ]);
+    expect(amateurOn('AQHA')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: 'Remove Amateur (APHA)' }));
+    await waitFor(() => expect(listed()).toEqual(['AQHA Amateur']));
+    expect(amateurOn('APHA')).toBeTruthy();
+    expect(amateurOn('AQHA')).toBeNull();
+    // Alone, it needs no telling apart.
+    expect(screen.getByRole('button', { name: 'Remove Amateur' })).toBeTruthy();
+  });
+
+  it('have ages and classes of their own', async () => {
+    const user = userEvent.setup();
+    const amateurTrail = { id: 'c-1', name: 'A Trail', division_id: 'd-apha', discipline_id: 'e-apha' };
+    const page = { ...BOTH, classes: [amateurTrail] } as unknown as CompanyShowRules;
+    const calls = mockBackend(page);
+    draw(page);
+    await user.type(screen.getByLabelText('Rider age from, Amateur (AQHA)'), '19');
+    await user.click(screen.getByRole('button', { name: 'Save ages' }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0].body.divisions.map((d) => [d.id, d.age_min])).toEqual([
+      ['d-aqha', 19],
+      ['d-fry', null],
+      ['d-apha', null],
+    ]);
+    await user.click(screen.getByRole('button', { name: 'Remove Amateur (APHA)' }));
+    expect(screen.getByText('Remove Amateur (APHA) and its 1 class?')).toBeTruthy();
+    expect(calls).toHaveLength(1);
+  });
+
+  it('may each have the name, once', async () => {
+    const user = userEvent.setup();
+    const page = { ...APHAS, divisions: [...APHAS.divisions, from('AQHA', division('d-one', 'Level 1 Amateur'))] };
+    const calls = mockBackend(page);
+    draw(page);
+    // One typed is your own, for your Open shows, whatever APHA has.
+    await openAdd(user, 'divisions');
+    await user.type(screen.getByLabelText('Add a division'), 'Amateur{Enter}');
+    await waitFor(() => expect(listed()).toEqual(['— Amateur', 'APHA Amateur', 'AQHA Level 1 Amateur']));
+    expect(calls[0].body.divisions[2]).toEqual({ name: 'Amateur', ...none });
+    await user.type(screen.getByLabelText('Add a division'), 'amateur{Enter}');
+    expect(screen.getByRole('alert').textContent).toBe('“Amateur” is already on your list.');
+
+    // AQHA has no Amateur here, so its Level 1 Amateur may take the name.
+    await user.click(screen.getByRole('button', { name: 'Rename Level 1 Amateur' }));
+    const box = screen.getByRole('textbox', { name: 'New name for Level 1 Amateur' });
+    await user.clear(box);
+    await user.type(box, 'Amateur{Enter}');
+    await waitFor(() => expect(listed()).toEqual(['— Amateur', 'APHA Amateur', 'AQHA Amateur']));
+    expect(calls).toHaveLength(2);
+  });
+
+  it('are typed for whichever the box beside the name says', async () => {
+    const user = userEvent.setup();
+    const calls = mockBackend(APHAS);
+    draw(APHAS);
+    await openAdd(user, 'divisions');
+    const whose = screen.getByLabelText('Association') as HTMLSelectElement;
+    expect([...whose.options].map((o) => o.text)).toEqual(['APHA', 'AQHA', 'None, your own']);
+    expect(whose.selectedOptions[0].text).toBe('None, your own');
+    await user.selectOptions(whose, 'AQHA');
+    await user.type(screen.getByLabelText('Add a division'), 'Amateur{Enter}');
+    await waitFor(() => expect(listed()).toEqual(['APHA Amateur', 'AQHA Amateur']));
+    expect(calls[0].body.divisions[1]).toEqual({ name: 'Amateur', ...none, association: 'AQHA' });
+    await user.selectOptions(whose, 'APHA');
+    await user.type(screen.getByLabelText('Add a division'), 'amateur{Enter}');
+    expect(screen.getByRole('alert').textContent).toBe('“Amateur” is already on your list.');
+  });
+
+  it('go back under their associations when an exported list is uploaded', async () => {
+    const user = userEvent.setup();
+    const calls = mockBackend(APHAS);
+    draw(APHAS);
+    await openAdd(user, 'divisions');
+    const file = csv(
+      'Association,Division,Rider Age From,Rider Age To\r\n,Amateur,,\r\nAPHA,Amateur,,\r\nAQHA,Amateur,19,\r\n',
+      'river-city-divisions.csv',
+    );
+    await user.upload(screen.getByLabelText('Choose a CSV file of divisions'), file);
+    const preview = await screen.findByRole('group', { name: 'What river-city-divisions.csv holds' });
+    expect(preview.textContent).toContain('2 divisions to add — Amateur, Amateur (AQHA, 19 & Over)');
+    expect(within(preview).getByText('Already on your list, left as it is: Amateur (APHA)')).toBeTruthy();
+    await user.click(within(preview).getByRole('button', { name: 'Add 2 divisions' }));
+    for (const whose of ['your own', 'APHA', 'AQHA'])
+      expect(await screen.findByRole('button', { name: `Remove Amateur (${whose})` })).toBeTruthy();
+    expect(calls[0].body.divisions.slice(1)).toEqual([
+      { name: 'Amateur', ...none },
+      { name: 'Amateur', age_min: 19, age_max: null, association: 'AQHA' },
+    ]);
+  });
+
+  it('refuses an association’s second of a name when one is renamed to it', async () => {
+    const user = userEvent.setup();
+    const page = { ...BOTH, divisions: [...BOTH.divisions, from('APHA', division('d-m', 'Amateur Masters'))] };
+    const calls = mockBackend(page);
+    draw(page);
+    await user.click(screen.getByRole('button', { name: 'Rename Amateur Masters' }));
+    const box = screen.getByRole('textbox', { name: 'New name for Amateur Masters' });
+    await user.clear(box);
+    await user.type(box, 'Amateur{Enter}');
+    expect(screen.getByRole('alert').textContent).toBe('“Amateur” is already on your list.');
+    expect(calls).toHaveLength(0);
+  });
+});
+
 // ── Whose names are offered (migration 251) ──────────────────────────────────
 
 /** The organization says on My Organizations which shows it puts on. */
@@ -644,12 +948,12 @@ describe('the associations whose divisions and events are offered', () => {
 
   it('offers none where the organization has picked none, or none GaitDesk has names for', async () => {
     const user = userEvent.setup();
-    for (const associations of [[], [puts('AQHA', { offered: false })]]) {
+    for (const associations of [[], [puts('WSCA', { association_type: 'club', offered: false })]]) {
       const { unmount } = draw({ ...EMPTY, associations });
       expect(pickers()).toEqual([]);
       expect(
         screen.getByText(
-          'No divisions yet — open Add divisions above to type the ones your shows run, or to upload them from a CSV file.',
+          'No divisions yet — open Add your own divisions above to type the ones your shows run, or to upload them from a CSV file.',
         ),
       ).toBeTruthy();
       await openAdd(user, 'divisions');

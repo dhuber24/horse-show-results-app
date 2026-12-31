@@ -67,6 +67,60 @@ def make_show(**overrides) -> SimpleNamespace:
     return SimpleNamespace(**defaults)
 
 
+def make_association(code: str, kind: str = "breed", **overrides) -> SimpleNamespace:
+    """A row of the association registry: a breed association, or a club."""
+    return SimpleNamespace(**{
+        "id": uuid4(), "code": code, "name": f"{code} Association", "association_type": kind, "is_active": True,
+        **overrides,
+    })
+
+
+def show_under(*associations, clubs=(), **overrides) -> SimpleNamespace:
+    """A show under these breed associations, in this order (none is an Open show),
+    sanctioned by these clubs: as an ordinary read of its row has it."""
+    first = associations[0] if associations else None
+    return make_show(**{
+        "breed_association": first,
+        "breed_association_id": first.id if first else None,
+        "breed_associations": [
+            SimpleNamespace(association_id=a.id, association=a, sort_order=n, show_number=None, region=None)
+            for n, a in enumerate(associations)
+        ],
+        "sanctioning": [
+            SimpleNamespace(association_id=club.id, association=club, fee_amount_cents=0, fee_unit="per_entry")
+            for club in clubs
+        ],
+        **overrides,
+    })
+
+
+def adopt_rules(
+    show=None, company_divisions=(), company_disciplines=(), show_divisions=(), show_disciplines=(), **over
+) -> list:
+    """An organization's rules reaching this show's divisions and events, an Open show
+    unless it says: `company_show_rules.apply_company_rules`, with whose each row is
+    worked out as `adopt_company_rules` does."""
+    from company_list_sources import on_the_show, whose_on_show
+    from company_show_rules import apply_company_rules
+
+    show = show or show_under()
+    whose = whose_on_show(show, company_divisions, company_disciplines)
+    return apply_company_rules(**{
+        "show_id": show.id,
+        "company_divisions": company_divisions,
+        "division_map": on_the_show(show, company_divisions, show_divisions, whose),
+        "discipline_map": on_the_show(show, company_disciplines, show_disciplines, whose),
+        "company_rules": None,
+        "company_limits": [],
+        "show_has_rules": False,
+        "existing_limits": [],
+        "new_division_ids": (),
+        "new_discipline_ids": (),
+        "rules_too": False,
+        **over,
+    })
+
+
 def make_sanctioning(
     code: Optional[str],
     fee_amount_cents: int = 300,
@@ -86,7 +140,7 @@ def make_sanctioning(
     every club charged before the unit existed, and what a test saying nothing
     about units should get."""
     association_id = association_id or uuid4()
-    association = None if code is None else SimpleNamespace(code=code, name=code)
+    association = None if code is None else SimpleNamespace(id=association_id, code=code, name=code)
     return SimpleNamespace(
         association=association,
         association_id=association_id,
@@ -126,6 +180,9 @@ def make_fee(**overrides) -> SimpleNamespace:
         # `lazy="selectin"` and is never absent. Empty means the whole
         # schedule, which is what almost every fee at every show wants.
         scoped_classes=[],
+        # Nor one association's classes (migration 261).
+        association_id=None,
+        association_code=None,
     )
     defaults.update(overrides)
     return SimpleNamespace(**defaults)
@@ -176,6 +233,9 @@ def make_class(**overrides) -> SimpleNamespace:
         # rather than omitted so a class built here behaves like one the ORM
         # loaded — `sanctioning` is `lazy="selectin"` and is never absent.
         sanctioning=[],
+        # Nor is it an association's class, with a code on its list: it is an open one.
+        associations=[],
+        division_association_id=None,
         # Not free unless a test says so (migration 166), as every class is
         # until the office ticks it.
         is_free=False,

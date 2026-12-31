@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from typing import Callable, Iterable, Optional
 
 from cancellations import is_on_roster
+from whose import associations_on
 
 # Which `show_fees` rows an exhibitor may reserve a quantity of at sign-up.
 # Keyed on unit rather than a list of codes so a show that adds its own
@@ -195,6 +196,16 @@ CLUB_SANCTION_UNITS = (
 )
 
 
+# How a class's own price is charged (`classes.entry_fee_unit`, migration 259): the
+# units a club's fee has, and one a club's has not, the price of an entry for each judge.
+#
+# The first two are what one entry pays, and are on its class line (`class_fee_cents`).
+# The others belong to no single class: "$50 per horse" on forty classes is $50 for the
+# horse, not $50 for each class it goes in, so they are charged once over the classes
+# priced together (`class_price_lines`), as a club's are over the classes it approves.
+CLASS_PRICE_UNITS = (*CLUB_SANCTION_UNITS, "per_judge_per_entry")
+
+
 def sanction_fee_unit(row) -> str:
     """How this club's fee is charged, defaulting to the pre-133 behaviour.
 
@@ -225,39 +236,47 @@ def carded_judge_count(show, association_id=None, code=None) -> tuple[int, Optio
     fee from every bill; counting the panel is what every bill did before this.
     The code on the line is what tells the two cases apart on a printed bill.
     """
+    judges, judges_code = _carded_judges(show, association_id, code)
+    return len(judges), judges_code
+
+
+def _carded_judges(show, association_id=None, code=None) -> tuple[frozenset[int], Optional[str]]:
+    """`carded_judge_count`, saying which judges: their places on the panel."""
     panel = list(getattr(show, "judges", None) or [])
+    whole = frozenset(range(len(panel)))
     if association_id is None and not code:
-        return len(panel), None
-    carded = 0
-    for assignment in panel:
-        judge = getattr(assignment, "judge", None)
-        for association in (getattr(judge, "associations", None) or []):
-            same_id = (
-                association_id is not None
-                and getattr(association, "id", None) == association_id
-            )
-            same_code = bool(code) and getattr(association, "code", None) == code
-            if same_id or same_code:
-                carded += 1
-                break
-    if carded == 0:
-        return len(panel), None
-    return carded, code
+        return whole, None
+    carded = frozenset(
+        place
+        for place, assignment in enumerate(panel)
+        if any(
+            (association_id is not None and getattr(association, "id", None) == association_id)
+            or (bool(code) and getattr(association, "code", None) == code)
+            for association in (getattr(getattr(assignment, "judge", None), "associations", None) or [])
+        )
+    )
+    return (carded, code) if carded else (whole, None)
 
 
-def breed_judge_count(show) -> tuple[int, Optional[str]]:
-    """The judge count the show's own automatic charges multiply by.
+def judges_counted(show, classes: Iterable) -> tuple[int, Optional[str]]:
+    """The judge count the show's own automatic charges multiply by for these classes,
+    and whose judges they are where they are one association's.
 
-    Those charges already count only the breed association's own classes
-    (`charge_lines`), so a per-judge one is per *breed association* judge: a
-    WSCA-only judge added to an APHA panel for the All Breed classes does not
-    judge an APHA entry. Matched on the show's breed association itself
-    (migration 236). An Open show has no breed body and counts its whole panel.
+    A class is judged by the judges carded with the association whose class it is
+    (`whose.py`): a WSCA-only judge added to an APHA panel for the All Breed classes
+    does not judge an APHA entry. An open class is nobody's in particular, so its
+    judges are the whole panel, and so are those of a class whose association the show
+    no longer runs under.
+
+    A horse shown in one of APHA's classes and one of AQHA's is judged by both, each
+    judge counted once.
     """
-    association = getattr(show, "breed_association", None)
-    if association is None:
-        return len(getattr(show, "judges", None) or []), None
-    return carded_judge_count(show, association_id=association.id, code=association.code)
+    on_show = associations_on(show)
+    judges = [
+        _carded_judges(show, i, on_show[i]) if i in on_show else _carded_judges(show)
+        for i in {getattr(cls, "division_association_id", None) for cls in classes} or {None}
+    ]
+    return len(frozenset().union(*(places for places, _ in judges))), judges[0][1] if len(judges) == 1 else None
 
 
 def class_carries_sanction(cls, association_id) -> bool:
@@ -335,6 +354,111 @@ def class_sanction_cents(cls, rates: dict) -> int:
     for row in (getattr(cls, "sanctioning", None) or []):
         total += rates.get(row.association_id, 0)
     return total
+
+
+def class_fee_unit(cls) -> str:
+    """How this class's price is charged: `CLASS_PRICE_UNITS`, per entry unless the
+    show said otherwise."""
+    return getattr(cls, "entry_fee_unit", None) or "per_entry"
+
+
+def _priced_for(cls) -> frozenset:
+    """Whose class this is, for its price: its association's, or that of the clubs that
+    approve an open one. Empty for a class that is nobody's in particular."""
+    association_id = getattr(cls, "division_association_id", None)
+    if association_id is not None:
+        return frozenset([association_id])
+    return frozenset(row.association_id for row in getattr(cls, "sanctioning", None) or [])
+
+
+def class_price_judges(show, cls) -> tuple[int, Optional[str]]:
+    """The judges a class's own price multiplies by, and whose they are where they are
+    one association's.
+
+    Those who judge it (`judges_counted`): its association's, or the whole panel for an
+    open class. An open class that a club approves is judged by that club's judges, as
+    the club's own fee on it counts them (`carded_judge_count`).
+    """
+    approving = _priced_for(cls) if getattr(cls, "division_association_id", None) is None else ()
+    if not approving:
+        return judges_counted(show, [cls])
+    on_show = associations_on(show)
+    judges = [_carded_judges(show, club, on_show.get(club)) for club in approving]
+    return len(frozenset().union(*(places for places, _ in judges))), judges[0][1] if len(judges) == 1 else None
+
+
+def class_fee_cents(show, cls) -> int:
+    """What one entry in this class pays for the class itself.
+
+    Nothing where the class is free (`is_free_class`), and nothing where its price is
+    charged once over several classes: that money is on a line of its own, and an entry
+    adds to it only where it is the exhibitor's first, or the horse's
+    (`class_price_lines`).
+    """
+    if is_free_class(cls):
+        return 0
+    unit = class_fee_unit(cls)
+    if unit == "per_entry":
+        return cls.entry_fee_cents
+    if unit == "per_judge_per_entry":
+        return cls.entry_fee_cents * class_price_judges(show, cls)[0]
+    return 0
+
+
+def is_priced_once(cls) -> bool:
+    """Whether this class's price is charged over the classes priced with it, not for
+    each entry."""
+    return (
+        class_fee_unit(cls) not in PER_ENTRY_CHARGE_UNITS
+        and (cls.entry_fee_cents or 0) > 0
+        and not is_free_class(cls)
+    )
+
+
+def class_price_lines(show, entries: Iterable) -> tuple[list[dict], int]:
+    """The class prices one exhibitor pays once, however many of the classes they enter.
+
+    Returns (lines, total_cents): a line for each association's classes at one price and
+    one unit that this exhibitor entered. "$50.00 per horse" on APHA's classes and on
+    AQHA's is two prices, since nothing is shared between associations (`whose.py`), and
+    a horse shown in both owes both.
+
+    An All Day fee does not cover these classes. It replaces what a day of entries adds
+    up to, and these have one price for all of them already.
+    """
+    priced: dict = {}
+    for entry in entries:
+        cls = entry.class_
+        if cls is not None and is_priced_once(cls):
+            priced.setdefault((_priced_for(cls), class_fee_unit(cls), cls.entry_fee_cents), []).append(entry)
+
+    on_show = associations_on(show) if priced else {}
+    lines: list[dict] = []
+    total = 0
+    for (whose, unit, amount), group in priced.items():
+        horse_count = len({entry.horse_id for entry in group if entry.horse_id})
+        judge_count, judge_code = class_price_judges(show, group[0].class_)
+        quantity = charge_multiplier(unit, horse_count, judge_count, len(group))
+        if quantity <= 0:
+            continue
+        lines.append(
+            {
+                # Whose classes these are, "APHA" or "MNSPHC, WSCA", and None for open ones.
+                "whose": ", ".join(sorted(on_show[i] for i in whose if i in on_show)) or None,
+                "unit": unit,
+                "amount_cents": amount,
+                "horse_count": horse_count,
+                "judge_count": judge_count,
+                "judge_association_code": judge_code,
+                "class_count": len(group),
+                # Which class lines this is the price of.
+                "entry_ids": [entry.id for entry in group],
+                "quantity": quantity,
+                "line_total_cents": amount * quantity,
+            }
+        )
+        total += amount * quantity
+    return lines, total
 
 
 def sanction_charge_lines(
@@ -548,11 +672,16 @@ def fee_counts_class(fee, cls) -> bool:
     class before it is entered (`per_class_charges`) and the bill charging it
     afterwards cannot disagree: never a club-sanctioned class, never a free one
     (migration 166 -- no fee of any unit counts it, so an exhibitor entered only
-    in free classes owes no office or per-horse charge either), only the fee's
-    own classes where it names some (migration 137), and a per-class fee never
-    a futurity class, which the futurity prices.
+    in free classes owes no office or per-horse charge either), only one
+    association's classes where the fee is that association's (migration 261: an
+    "AQHA fee" counts no horse that is only in APHA's classes or open ones),
+    only the fee's own classes where it names some (migration 137), and a
+    per-class fee never a futurity class, which the futurity prices.
     """
     if cls is None or is_club_sanctioned_class(cls) or is_free_class(cls):
+        return False
+    whose = getattr(fee, "association_id", None)
+    if whose is not None and getattr(cls, "division_association_id", None) != whose:
         return False
     scoped = scoped_class_ids(fee)
     if scoped is not None and cls.id not in scoped:
@@ -617,6 +746,10 @@ def charge_lines(
     finer lines than that -- an "APHA Youth class" rate, an "All Breed WSCA"
     rate, and two All Day fees split Open/Amateur against Youth were all billing
     every exhibitor whatever they had entered.
+
+    Or it may be **one association's** (`show_fees.association_id`, migration 261): an
+    "AQHA fee" and an "APHA fee" at a show for both each count their own classes. The
+    judges of a fee per judge follow from the classes it counts (`judges_counted`).
 
     Every automatic charge counts only the breed association's own classes —
     a class a club like WSCA or MNSPHC sanctions outright already carries its
@@ -685,10 +818,12 @@ def charge_lines(
                 # not foot.
                 "horse_count": fee_horses,
                 "judge_count": judge_count,
-                # The breed body whose carded judges `judge_count` is, or None
-                # for the whole panel -- see `breed_judge_count`.
+                # The association whose carded judges `judge_count` is, or None
+                # for the whole panel -- see `judges_counted`.
                 "judge_association_code": judge_association_code,
                 "entry_count": fee_count,
+                # Whose classes the fee is for, "AQHA", or None for every class.
+                "whose": getattr(fee, "association_code", None),
                 # Whether this line was narrowed, so a bill can say so rather
                 # than leaving somebody to wonder why the counts differ from
                 # the line above.
@@ -707,6 +842,46 @@ def charge_lines(
     return lines, total
 
 
+def _judged_alike(show, unit: str, entries: list) -> list[tuple[list, int, Optional[str]]]:
+    """An exhibitor's entries with the judges one fee counts for them (`judges_counted`),
+    apart where that differs between them: a fee per judge for each class, or for each
+    horse, with classes of several associations or open ones. One group for everything
+    else."""
+
+    def judged(some: list) -> tuple[int, Optional[str]]:
+        return judges_counted(show, [entry.class_ for entry in some])
+
+    if unit not in ("per_judge_per_entry", "per_judge_per_horse"):
+        return [(entries, *judged(entries))]
+    charged: dict = {}
+    for place, entry in enumerate(entries):
+        # By its place, not its id: an entry being made has none yet.
+        charged.setdefault(place if unit == "per_judge_per_entry" else entry.horse_id, []).append(entry)
+    alike: dict = {}
+    for once in charged.values():
+        alike.setdefault(judged(once), []).extend(once)
+    return [(group, *judges) for judges, group in alike.items()]
+
+
+def show_charge_lines(show, entries: Iterable) -> tuple[list[dict], int]:
+    """`charge_lines` for one exhibitor at this show, with its own fees and judges.
+
+    A fee has more than one line where its classes are not all judged by the same
+    judges, "x 3 APHA judges" and "x 2 AQHA judges", so that each still foots.
+    `show` needs its `fees` and `judges` loaded, and each judge's associations.
+    """
+    entry_list = [entry for entry in entries if entry.class_ is not None]
+    lines: list[dict] = []
+    total = 0
+    for fee in show.fees or []:
+        counted = [entry for entry in entry_list if fee_counts_class(fee, entry.class_)]
+        for group, judge_count, judge_code in _judged_alike(show, fee.unit, counted):
+            fee_lines, cents = charge_lines([fee], group, judge_count, judge_code)
+            lines.extend(fee_lines)
+            total += cents
+    return lines, total
+
+
 def all_day_counts_class(fee, cls) -> bool:
     """Whether an All Day fee covers an entry in this class.
 
@@ -722,7 +897,7 @@ def all_day_counts_class(fee, cls) -> bool:
     return scoped is None or cls.id in scoped
 
 
-def all_day_lines(fees: Iterable, entries: Iterable) -> tuple[list[dict], dict]:
+def all_day_lines(show, entries: Iterable) -> tuple[list[dict], dict]:
     """Apply the show's All Day fees to one exhibitor's class entry fees.
 
     Returns (lines, covered), where `covered` maps each entry id an All Day fee
@@ -732,10 +907,12 @@ def all_day_lines(fees: Iterable, entries: Iterable) -> tuple[list[dict], dict]:
     own rule. Where they come to the same or less, the classes are charged one
     by one and no line is made: nothing changes, so nothing is said.
 
-    Only `classes.entry_fee_cents` is replaced. An association's assessment, a
-    club's sanction fee, the show's per-class charges, side pots and futurities
-    are charged in full on top, which is what the MNSPHC bill says of its own
-    All Day fees ("does not include APHA fees").
+    Only what the entries pay for the classes themselves is replaced
+    (`class_fee_cents`). An association's assessment, a club's sanction fee, the
+    show's per-class charges, side pots and futurities are charged in full on
+    top, which is what the MNSPHC bill says of its own All Day fees ("does not
+    include APHA fees"), and so is a price charged once over several classes
+    (`class_price_lines`).
 
     An entry is covered by one All Day fee at most. Fees are taken in the show's
     fee order, and an entry an earlier fee covered is not counted again by a
@@ -748,7 +925,7 @@ def all_day_lines(fees: Iterable, entries: Iterable) -> tuple[list[dict], dict]:
     entry_list = [e for e in entries if e.class_ is not None]
     lines: list[dict] = []
     covered: dict = {}
-    for fee in fees:
+    for fee in show.fees or []:
         if fee.unit not in ALL_DAY_FEE_UNITS or fee.amount_cents <= 0:
             continue
         per_horse = fee.unit.endswith("_per_horse")
@@ -758,7 +935,7 @@ def all_day_lines(fees: Iterable, entries: Iterable) -> tuple[list[dict], dict]:
             cls = entry.class_
             if entry.id in covered or not all_day_counts_class(fee, cls):
                 continue
-            if cls.entry_fee_cents <= 0:
+            if class_fee_cents(show, cls) <= 0:
                 continue
             key = (
                 entry.horse_id if per_horse else None,
@@ -766,8 +943,8 @@ def all_day_lines(fees: Iterable, entries: Iterable) -> tuple[list[dict], dict]:
             )
             groups.setdefault(key, []).append(entry)
         for (horse_id, day), group in groups.items():
-            class_fee_cents = sum(e.class_.entry_fee_cents for e in group)
-            if class_fee_cents <= fee.amount_cents:
+            replaced = sum(class_fee_cents(show, e.class_) for e in group)
+            if replaced <= fee.amount_cents:
                 continue
             horse = getattr(group[0], "horse", None) if per_horse else None
             line = {
@@ -782,7 +959,7 @@ def all_day_lines(fees: Iterable, entries: Iterable) -> tuple[list[dict], dict]:
                 "class_count": len(group),
                 # What the covered classes would have cost one by one, so the
                 # bill can say what the All Day fee saved.
-                "class_fee_cents": class_fee_cents,
+                "class_fee_cents": replaced,
                 "line_total_cents": fee.amount_cents,
             }
             lines.append(line)
@@ -1008,16 +1185,20 @@ def build_bill(
     # once instead. `fee_cents` stays what the line *charges*, so every screen
     # that adds up class lines keeps footing; `list_fee_cents` is the class's
     # own price, for saying what was replaced.
-    all_day_line_list, all_day_covered = all_day_lines(show.fees or [], entry_list)
+    all_day_line_list, all_day_covered = all_day_lines(show, entry_list)
     all_day_total = sum(line["line_total_cents"] for line in all_day_line_list)
     for entry in entry_list:
         cls = entry.class_
         if cls is None:
             continue
         sanction = class_sanction_cents(cls, rates)
-        # Held at 0 on the row while the class is free (a CHECK, migration
-        # 166); read through the flag as well, so a bill can never charge one.
-        list_fee = 0 if is_free_class(cls) else cls.entry_fee_cents
+        list_fee = class_fee_cents(show, cls)
+        # The price as the show set it, where the line above is not simply that:
+        # so much for each judge, or charged once (`class_price_lines`).
+        unit = class_fee_unit(cls)
+        by_judges = (None, None)
+        if unit == "per_judge_per_entry" and not is_free_class(cls):
+            by_judges = class_price_judges(show, cls)
         all_day = all_day_covered.get(entry.id)
         fee = 0 if all_day is not None else list_fee
         class_lines.append(
@@ -1030,6 +1211,11 @@ def build_bill(
                 "horse_name": entry.horse.name if getattr(entry, "horse", None) else None,
                 "fee_cents": fee,
                 "list_fee_cents": list_fee,
+                "price_unit": unit,
+                "price_cents": 0 if is_free_class(cls) else cls.entry_fee_cents,
+                "price_judge_count": by_judges[0],
+                "price_judge_association_code": by_judges[1],
+                "priced_once": is_priced_once(cls),
                 # The All Day fee this class's entry fee went into, if any.
                 "all_day_fee_id": all_day["show_fee_id"] if all_day else None,
                 "all_day_label": all_day["label"] if all_day else None,
@@ -1045,6 +1231,10 @@ def build_bill(
         )
         class_fee_total += fee
         class_sanction_total += sanction
+
+    # The class prices charged once over several classes (migration 259). Class money, and
+    # beside `class_fee_total_cents` as the All Day fees are: those lines charge nothing.
+    class_price_line_list, class_price_total = class_price_lines(show, entry_list)
 
     reservation_lines: list[dict] = []
     reservation_total = 0
@@ -1085,13 +1275,7 @@ def build_bill(
     # A per-judge charge counts the breed body's own judges, and a club's
     # per-judge fee counts that club's -- never simply the panel, which on a
     # dual-sanctioned show is both bodies' judges together.
-    judge_count, judge_code = breed_judge_count(show)
-    charge_line_list, charge_total = charge_lines(
-        show.fees or [],
-        entry_list,
-        judge_count,
-        judge_code,
-    )
+    charge_line_list, charge_total = show_charge_lines(show, entry_list)
     # The clubs that charge per horse or per exhibitor rather than per class
     # (migration 133). Their money is club sanction money like any other, so it
     # totals into `sanction_total_cents` and every screen that reads that figure
@@ -1119,7 +1303,14 @@ def build_bill(
         )
         for entry_id in entry_ids:
             charges_by_entry.setdefault(entry_id, []).append(
-                {"show_fee_id": line["show_fee_id"], "label": line["label"], "cents": per_entry_cents}
+                {
+                    "show_fee_id": line["show_fee_id"],
+                    # Which of the fee's lines, where it has more than one.
+                    "judge_count": line["judge_count"],
+                    "judge_association_code": line["judge_association_code"],
+                    "label": line["label"],
+                    "cents": per_entry_cents,
+                }
             )
     class_charge_total = 0
     for class_line in class_lines:
@@ -1150,11 +1341,14 @@ def build_bill(
         "futurity_lines": futurity_line_list,
         "side_pot_lines": side_pot_line_list,
         "all_day_lines": all_day_line_list,
+        "class_price_lines": class_price_line_list,
         # What the class entry fees charged one by one -- the classes an All
         # Day fee covered are not in it; `all_day_total_cents` is what replaced
         # them.
         "class_fee_total_cents": class_fee_total,
         "all_day_total_cents": all_day_total,
+        # The class prices charged once, which `class_fee_total_cents` leaves out too.
+        "class_price_total_cents": class_price_total,
         "class_sanction_total_cents": class_sanction_total,
         "sanction_total_cents": class_sanction_total + sanction_charge_total,
         "reservation_total_cents": reservation_total,
@@ -1170,6 +1364,7 @@ def build_bill(
         "total_cents": (
             class_fee_total
             + all_day_total
+            + class_price_total
             + class_sanction_total
             + sanction_charge_total
             + reservation_total
@@ -1245,6 +1440,7 @@ def summarize_accounts(accounts: Iterable) -> dict:
         "accounts": 0,
         "class_fee_total_cents": 0,
         "all_day_total_cents": 0,
+        "class_price_total_cents": 0,
         "sanction_total_cents": 0,
         "reservation_total_cents": 0,
         "charge_total_cents": 0,
@@ -1277,6 +1473,7 @@ def summarize_accounts(accounts: Iterable) -> dict:
         for key in (
             "class_fee_total_cents",
             "all_day_total_cents",
+            "class_price_total_cents",
             "sanction_total_cents",
             "reservation_total_cents",
             "charge_total_cents",
@@ -1323,6 +1520,8 @@ def summarize_accounts(accounts: Iterable) -> dict:
             if line["is_early_rate"]:
                 fee["early_rate_quantity"] += line["quantity"]
 
+        # An exhibitor once for a fee, though one bill can have two lines of it.
+        charged = set()
         for line in bill.get("charge_lines", []):
             charge = charge_rollup.setdefault(
                 line["show_fee_id"],
@@ -1339,7 +1538,8 @@ def summarize_accounts(accounts: Iterable) -> dict:
             )
             charge["quantity"] += line["quantity"]
             charge["line_total_cents"] += line["line_total_cents"]
-            charge["exhibitors"] += 1
+            charge["exhibitors"] += line["show_fee_id"] not in charged
+            charged.add(line["show_fee_id"])
 
     totals["net_balance_cents"] = totals["billed_cents"] - totals["net_paid_cents"]
     totals["fee_lines"] = sorted(fee_lines.values(), key=lambda f: f["label"] or "")

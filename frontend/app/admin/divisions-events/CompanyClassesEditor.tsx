@@ -4,6 +4,7 @@ import { useRef, useState } from 'react';
 import { useRegisterStepAutosave } from '@/app/admin/shows/[id]/setup/_lib/StepAutosave';
 import FoldingSection from '@/components/FoldingSection';
 import ExportButton from '@/components/show-rules/ExportButton';
+import OwnClassForm from '@/components/show-rules/OwnClassForm';
 import { SavedNote } from '@/components/show-rules/parts';
 import { useRowTicks } from '@/components/show-rules/useRowTicks';
 import { nameKey } from '@/lib/class-catalogs';
@@ -17,10 +18,11 @@ import {
   type CompanyClass,
   type OfferedClass,
   type OwnClass,
+  type TypedClass,
 } from '@/lib/company-classes';
+import { byName, sameOwner, toldApartBy, withWhose, type ListRow } from '@/lib/company-lists';
 import type { CompanyShowRules } from '@/lib/show-rules';
-import AssociationClassesPicker from './AssociationClassesPicker';
-import OwnClassForm from './OwnClassForm';
+import AssociationClasses from './AssociationClasses';
 
 const COLORS = {
   text: 'var(--foreground)',
@@ -31,7 +33,6 @@ const COLORS = {
 } as const;
 
 const tidy = (name: string) => name.trim().replace(/\s+/g, ' ');
-const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 const messageOf = (e: unknown, fallback: string) => (e instanceof Error && e.message ? e.message : fallback);
 
 /** More classes than this, and the table gets boxes to narrow it with. */
@@ -44,10 +45,14 @@ export type SaveClasses = (change: (held: CompanyClass[]) => ClassItem[]) => Pro
 /** The list as it is, for a save that adds to it or takes from it. */
 const keep = (held: CompanyClass[]): ClassItem[] => held.map((c) => ({ id: c.id }));
 
+/** The names of the divisions, or of the events, by id. */
+const namesById = (rows: ListRow[]) => new Map(rows.map((row) => [row.id, row.name]));
+
 /**
  * An organization's standard classes (migration 248, the owner's request,
- * 2026-12-27): the *Classes* tab of its Divisions & Events page, and the classes
- * every new show starts from. They have no day: a show's Class Builder is where
+ * 2026-12-27): the *Classes* tab of its Divisions & Events page. A new show starts
+ * from the ones that are for it: its association's and the organization's own
+ * (`lib/company-lists.ts`). They have no day: a show's own Classes tab is where
  * each is given one.
  *
  * **A class added here, off an association's list or made up, adds its division
@@ -90,23 +95,28 @@ export default function CompanyClassesEditor({
   const coded = associations.filter((a) => a.gives_codes).map((a) => a.code);
   const divisions = [...page.divisions].sort(byName);
   const events = [...page.disciplines].sort(byName);
-  const divisionName = new Map(divisions.map((d) => [d.id, d.name]));
-  const eventName = new Map(events.map((e) => [e.id, e.name]));
+  const [divisionName, eventName] = [namesById(divisions), namesById(events)];
+  const whose = toldApartBy(classes);
   const rows = classes.map((c) => ({
     ...c,
     code: c.class_code,
     division: divisionName.get(c.division_id) ?? '',
     event: eventName.get(c.discipline_id) ?? '',
   }));
+  /** A class in words: "Broodmares (APHA)" where the list has AQHA's too. */
+  const nameOf = (c: CompanyClass) => withWhose(c.name, whose(c));
   const shown = filterClasses(rows, { division, event, query });
   const ticks = useRowTicks(shown);
   // Kept while one is in use, however short the list gets.
   const filters = classes.length > NARROW_FROM || division !== ALL || event !== ALL || query !== '';
 
-  /** Why a name cannot be a class's, or null. */
-  function nameProblem(value: string, except?: string): string | null {
+  /** Why a name cannot be a class's, or null. `renamed` is the one it is for, left out
+   *  for a new one. Another association's class of the name is not in the way. */
+  function nameProblem(value: string, association?: string | null, renamed?: CompanyClass): string | null {
     if (!value) return 'A class needs a name.';
-    const twin = classes.find((c) => c.id !== except && nameKey(c.name) === nameKey(value));
+    const twin = classes.find(
+      (c) => c.id !== renamed?.id && nameKey(c.name) === nameKey(value) && sameOwner(c.association_code, association),
+    );
     return twin ? `“${twin.name}” is already on your list.` : null;
   }
 
@@ -137,15 +147,21 @@ export default function CompanyClassesEditor({
     setPage(await save((held) => [...keep(held), ...offered.map((r) => ({ catalog_id: r.id }))]));
   }
 
-  async function addOwn(own: OwnClass): Promise<CompanyShowRules | null> {
-    const problem = nameProblem(own.name);
+  async function addOwn({ name, association, event: itsEvent, division: its }: TypedClass) {
+    const own: OwnClass = {
+      name,
+      ...(association && { association }),
+      ...(itsEvent.id ? { discipline_id: itsEvent.id } : { discipline_name: itsEvent.name }),
+      ...(its.id ? { division_id: its.id } : { division_name: its.name }),
+    };
+    const problem = nameProblem(name, association);
     if (problem) {
       setError(problem);
       return null;
     }
     return run(
       save((held) => [...keep(held), own]),
-      `Could not add ${own.name}.`,
+      `Could not add ${name}.`,
     );
   }
 
@@ -170,7 +186,8 @@ export default function CompanyClassesEditor({
     }
     const { id } = renaming;
     const value = tidy(renaming.draft);
-    const problem = nameProblem(value, id);
+    const row = classes.find((c) => c.id === id);
+    const problem = nameProblem(value, row?.association_code, row);
     if (problem) {
       setError(problem);
       return false;
@@ -209,13 +226,13 @@ export default function CompanyClassesEditor({
   return (
     <FoldingSection
       title="Classes"
-      hint={`The classes that are standard at your shows. Adding one also adds its division and event to their tabs. Every new show starts from this list, and you choose each class’s day in the show’s Class Builder.${codeHint}`}
+      hint={`The classes that are standard at your shows. Adding one also adds its division and event to their tabs. You choose each class’s day in the show’s setup.${codeHint}`}
       summary={classes.length === 0 ? 'No classes yet' : classCount(classes.length)}
       defaultOpen
     >
       <div className="space-y-3">
         {associations.map((a, i) => (
-          <AssociationClassesPicker
+          <AssociationClasses
             key={a.code}
             companyId={companyId}
             association={a.code}
@@ -229,7 +246,15 @@ export default function CompanyClassesEditor({
             onAdd={(rows) => addOffered(a.code, rows)}
           />
         ))}
-        <OwnClassForm coded={coded} divisions={divisions} events={events} busy={busy} onAdd={addOwn} />
+        <OwnClassForm
+          owner="organization"
+          whoseCanBe={(page.associations ?? []).map((a) => a.code)}
+          coded={coded}
+          divisions={divisions}
+          events={events}
+          busy={busy}
+          onAdd={addOwn}
+        />
 
         {error && (
           <p className="text-sm" role="alert" style={{ color: 'var(--error)' }}>
@@ -240,7 +265,7 @@ export default function CompanyClassesEditor({
 
         {classes.length === 0 ? (
           <p className="text-sm" style={{ color: COLORS.muted }}>
-            No classes yet. Until you add some, each new show&rsquo;s classes are made in its Class Builder.
+            No classes yet. Until you add some, each new show&rsquo;s classes are added in its setup.
           </p>
         ) : (
           <>
@@ -248,10 +273,10 @@ export default function CompanyClassesEditor({
               <div className="flex flex-wrap items-end gap-3 text-xs" style={{ color: COLORS.text }}>
                 {(
                   [
-                    ['Filter by division', 'All divisions', divisions, division, setDivision],
-                    ['Filter by event', 'All events', events, event, setEvent],
+                    ['Filter by division', 'All divisions', divisions, toldApartBy(divisions), division, setDivision],
+                    ['Filter by event', 'All events', events, toldApartBy(events), event, setEvent],
                   ] as const
-                ).map(([label, all, names, value, set]) => (
+                ).map(([label, all, list, from, value, set]) => (
                   <label key={label}>
                     <span className="font-medium">{label}</span>
                     <select
@@ -261,9 +286,9 @@ export default function CompanyClassesEditor({
                       style={{ borderColor: COLORS.border }}
                     >
                       <option value={ALL}>{all}</option>
-                      {names.map((r) => (
-                        <option key={r.id} value={r.name}>
-                          {r.name}
+                      {list.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {withWhose(r.name, from(r))}
                         </option>
                       ))}
                     </select>
@@ -352,7 +377,7 @@ export default function CompanyClassesEditor({
                           type="checkbox"
                           checked={ticks.has(c.id)}
                           onChange={() => ticks.toggle(c.id)}
-                          aria-label={`Select ${c.name}`}
+                          aria-label={`Select ${nameOf(c)}`}
                         />
                       </td>
                       <td className="pr-4 py-1.5 whitespace-nowrap" style={{ color: COLORS.muted }}>
@@ -376,7 +401,7 @@ export default function CompanyClassesEditor({
                               maxLength={MAX_CLASS_NAME}
                               autoFocus
                               onChange={(e) => setRenaming({ id: c.id, draft: e.target.value })}
-                              aria-label={`New name for ${c.name}`}
+                              aria-label={`New name for ${nameOf(c)}`}
                               className="w-56 max-w-full border rounded px-2 py-1 text-sm"
                               style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg, color: COLORS.text }}
                             />
@@ -423,7 +448,7 @@ export default function CompanyClassesEditor({
                               type="button"
                               onClick={() => void startRename(c)}
                               disabled={busy}
-                              aria-label={`Rename ${c.name}`}
+                              aria-label={`Rename ${nameOf(c)}`}
                               className={small}
                               style={{ borderColor: COLORS.border, color: COLORS.text, backgroundColor: COLORS.bg }}
                             >
@@ -433,7 +458,7 @@ export default function CompanyClassesEditor({
                               type="button"
                               onClick={() => void remove(new Set([c.id]))}
                               disabled={busy}
-                              aria-label={`Remove ${c.name}`}
+                              aria-label={`Remove ${nameOf(c)}`}
                               className={small}
                               style={{ borderColor: COLORS.border, color: 'var(--error)', backgroundColor: COLORS.bg }}
                             >

@@ -5,7 +5,7 @@ import Breadcrumbs from '@/components/Breadcrumbs';
 import ReportTable from '@/components/ReportTable';
 import PrintButton from '@/components/PrintButton';
 import { type Report } from '@/lib/reports';
-import { breedCode } from '@/lib/show-breed-association';
+import { breedCode, showNumbers, type ShowBreedFields } from '@/lib/show-breed-association';
 
 /**
  * The one-year retention bundle.
@@ -24,11 +24,8 @@ import { breedCode } from '@/lib/show-breed-association';
  * The caveats are on the page rather than in a doc, because the person printing
  * it is the person who needs to know the signed cards are still paper.
  */
-interface Bundle {
+interface Bundle extends ShowBreedFields {
   show_name: string;
-  /** Null at an Open show, which runs under no breed association. */
-  breed_association_code: string | null;
-  show_number: string | null;
   start_date: string;
   end_date: string;
   generated_at: string;
@@ -102,7 +99,7 @@ export default async function RetentionArchivePage({
             <p className="text-sm" style={{ color: 'var(--muted)' }}>
               {formatRange(bundle.start_date, bundle.end_date)}
               {` · ${breedCode(bundle)}`}
-              {bundle.show_number && ` · Show #${bundle.show_number}`}
+              {showNumbers(bundle) && ` · Show # ${showNumbers(bundle)}`}
             </p>
             <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
               Show record for retention · generated{' '}

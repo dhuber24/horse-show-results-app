@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { relayToBackend } from '@/lib/backend-fetch';
 
-/** Run every ticked class on one of the show's days — the Class Builder's bulk bar. */
+/** Run every ticked class on one of the show's days — from the Classes tab. */
 export async function POST(request: NextRequest, { params }: { params: Promise<{ showId: string }> }) {
   const { showId } = await params;
   const body = await request.json().catch(() => null);

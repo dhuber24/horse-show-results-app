@@ -1,19 +1,18 @@
 """User invitation tokens.
 
-Replaces the inline-password "create scribe" flow on the Show Staff page.
-A manager/secretary submits first/last/email and a role -- scribe, gate
-steward, or show secretary -- and gets back an invite URL they can share. The
-invitee opens the URL, chooses a password, and lands with that role, assigned
-to the show that issued the invite. A secretary invited this way works that
-show from outside its company: their own company, as every show secretary has
-one (migration 143), and the show's `show_secretaries` row. A show manager or
-secretary who already has an account gets no link: the invite puts them on the
-show (`_put_account_on_show`).
+**Create new**, on New Show's first step and a show's Basics & Staff: the office
+types a name, an email and a role -- show secretary, scribe or gate steward -- and
+that person has an account and is on the show at once. They are emailed a link to
+confirm it by choosing a password (`account_setup.py`, migration 258), and the
+answer carries the link for when the email does not go. A secretary also joins the
+staff of the organization that runs the show, and so every show it runs, where the
+office ticks that; otherwise they work this show from outside it, in a company of
+their own, as every show secretary has one (migration 143). A show manager or
+secretary who already has an account gets no link: they are put on the show
+(`_put_account_on_show`).
 
-SMTP email delivery is intentionally out of scope for this pass — the
-`accept_url` is returned in the create response so the issuer can paste it
-into their preferred channel (text, DM, etc.). Wiring `aiosmtplib` here
-when SMTP credentials become available is a one-function change.
+An invite made before that has no account until it is accepted, which still works
+(`POST /by-token/{token}/accept`).
 
 **Invites from My Organizations** (migration 169, by email alone since 218) are made
 and emailed in `routers/my_company.py` and accepted here, by the rules in
@@ -25,64 +24,70 @@ the invited address.
 """
 from __future__ import annotations
 
-import os
-import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from uuid import UUID
 
 import bcrypt
 from typing import Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select, union, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from database import get_db
 from dependencies import (
-    INTERNAL_API_KEY,
     require_admin_or_show_admin,
     require_api_key,
     safe_uuid,
 )
-from models import Show, ShowCompanyCrew, ShowGateSteward, ShowScribe, ShowSecretary, User, UserInvite
+from models import (
+    Show,
+    ShowCompany,
+    ShowCompanyCrew,
+    ShowCompanyMember,
+    ShowGateSteward,
+    ShowManager,
+    ShowScribe,
+    ShowSecretary,
+    User,
+    UserInvite,
+)
 from show_access import SHOW_OFFICE_TABLES, works_show
 from schemas import (
+    ConfirmSentOut,
+    StaffAddedOut,
     UserInviteAcceptBody,
-    UserInviteAddedOut,
     UserInviteByTokenOut,
     UserInviteCreate,
-    UserInviteCreateResult,
     UserInviteJoinOut,
     UserInviteOut,
 )
 from company_invites import acceptance, is_staff_invite
 from routers.people import _ensure_role_profile
 from routers.show_companies import _load as _load_company
+from routers.show_company_staff import _managed_company
+from account_setup import (
+    SHOW_TABLES,
+    accept_url,
+    ask_to_confirm,
+    awaiting_confirmation,
+    confirming_invite,
+    email_taken,
+    make_account,
+    reach,
+    send_confirmation,
+    where_they_work,
+)
 from show_companies import ALL_FEATURE_ROLES, SHOW_OFFICE_ROLES, add_company_member, place_in_company, show_freeze
 from terms_acceptance import terms_acceptance
 from welcome_email import send_welcome_email
 
 router = APIRouter(prefix="/user-invites", tags=["User Invites"])
 
-INVITE_TTL_DAYS = 14
-ROLE_ALLOWED = {"SCRIBE", "GATE_STEWARD", "SHOW_SECRETARY"}
-
-
-def _public_app_url() -> str:
-    return os.getenv("PUBLIC_APP_URL", "http://localhost:3000").rstrip("/")
-
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
-
-
-def _generate_token() -> str:
-    # 32 url-safe chars (~ 192 bits of entropy). Stored in plain text — the
-    # token IS the secret, so leaking the DB row leaks the invite. Acceptable
-    # because: short TTL, single-use, and accept flow has no privilege beyond
-    # creating a SCRIBE account assigned to one show.
-    return secrets.token_urlsafe(32)
 
 
 async def _assert_show_access(
@@ -98,9 +103,12 @@ async def _assert_show_access(
             raise HTTPException(403, message)
 
 
-async def _put_account_on_show(db: AsyncSession, show_id: UUID, role: str, account: User) -> dict:
-    """A show manager or secretary who already has an account, invited to one show:
-    on it at once, as a guest, under the role their account has.
+async def _put_account_on_show(
+    db: AsyncSession, show_id: UUID, role: str, account: User, company: Optional[ShowCompany], caller: UUID
+) -> None:
+    """A show manager or secretary who already has an account, added to one show: on it
+    at once, under the role their account has. `company` is the organization whose staff
+    they join instead, and so every show it runs; without one they are a guest on this one.
 
     The staff pickers list an office's own people and nobody else
     (`people.list_users_by_role`), so the address is how it brings in anybody from
@@ -122,16 +130,50 @@ async def _put_account_on_show(db: AsyncSession, show_id: UUID, role: str, accou
             "from My Organizations instead, where they can accept the role. They join your staff for "
             "every show.",
         )
+    if company is not None:
+        # Refuses somebody already on its staff.
+        await add_company_member(company, account, caller, db)
+        return
     if await works_show(db, show_id, account.id, account.role):
         raise HTTPException(409, f"{account.full_name} already works this show.")
     db.add(table(show_id=show_id, user_id=account.id))
-    await db.commit()
-    return {"added_name": account.full_name}
+
+
+async def _make_staff_account(
+    db: AsyncSession, show: Show, body: UserInviteCreate, email: str, company: Optional[ShowCompany], caller: UUID
+) -> User:
+    """Somebody with no account: one made, and on the show (`account_setup.py`)."""
+    account = await make_account(
+        db, email=email, first_name=body.first_name.strip(), last_name=body.last_name.strip(), role=body.role
+    )
+    # An invite this show sent them before accounts were made at once would make a second.
+    await db.execute(
+        update(UserInvite)
+        .where(
+            UserInvite.show_id == show.id,
+            UserInvite.email == email,
+            UserInvite.status == "pending",
+            UserInvite.confirms_user_id.is_(None),
+        )
+        .values(status="cancelled")
+    )
+    if company is not None:
+        await add_company_member(company, account, caller, db)
+        return account
+    db.add(SHOW_TABLES[body.role](show_id=show.id, user_id=account.id))
+    if body.role == "SHOW_SECRETARY":
+        # A guest on this show, in a company of their own, like any secretary account.
+        await place_in_company(account, db)
+    elif show.company_id is not None:
+        # Onto the crew of the organization that runs it (migration 169), so the office
+        # can pick them for its next show without typing them again.
+        db.add(ShowCompanyCrew(company_id=show.company_id, user_id=account.id, added_by_user_id=caller))
+    return account
 
 
 @router.post(
     "/",
-    response_model=UserInviteCreateResult | UserInviteAddedOut,
+    response_model=StaffAddedOut,
     status_code=201,
     dependencies=[Depends(require_admin_or_show_admin)],
 )
@@ -142,54 +184,72 @@ async def create_invite(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    if body.role not in ROLE_ALLOWED:
-        raise HTTPException(400, f"Invite role must be one of: {', '.join(sorted(ROLE_ALLOWED))}")
+    """Put somebody on a show's staff by name and email. They work it from now on: with
+    an account made here, which an email asks them to confirm, or with the one they have."""
     if body.show_id is None:
         raise HTTPException(400, "show_id is required for staff invites")
+    show = await db.get(Show, body.show_id)
+    if show is None:
+        raise HTTPException(404, "Show not found")
+    await _assert_show_access(show.id, x_user_id, x_user_role, db)
+    caller = safe_uuid(x_user_id)
+    company = None
+    if body.join_organization and body.role == "SHOW_SECRETARY":
+        company = await _managed_company(db, show.id, x_user_role, caller)
+    joined = company.name if company is not None else None
 
-    if body.show_id is not None:
-        if not await db.get(Show, body.show_id):
-            raise HTTPException(404, "Show not found")
-        await _assert_show_access(body.show_id, x_user_id, x_user_role, db)
-
-    email_norm = body.email.strip().lower()
-    # Outstanding pending invite for the same (email, role, show)?
-    existing = await db.execute(
-        select(UserInvite).where(
-            UserInvite.email == email_norm,
-            UserInvite.role == body.role,
-            UserInvite.show_id == body.show_id,
-            UserInvite.status == "pending",
-        )
+    email = body.email.strip().lower()
+    account = await _account_for(db, email)
+    if account is None:
+        account = await _make_staff_account(db, show, body, email, company, caller)
+    else:
+        await _put_account_on_show(db, show.id, body.role, account, company, caller)
+    out = StaffAddedOut(
+        user_id=account.id, added_name=account.full_name, email=account.email, role=account.role, joined=joined
     )
-    if existing.scalar_one_or_none():
-        raise HTTPException(409, "A pending invite for this email and show already exists")
-
-    # Somebody with an account needs no link.
-    account = await _account_for(db, email_norm)
-    if account is not None:
-        return await _put_account_on_show(db, body.show_id, body.role, account)
-
-    invite = UserInvite(
-        token=_generate_token(),
-        email=email_norm,
-        first_name=body.first_name.strip(),
-        last_name=body.last_name.strip(),
-        role=body.role,
-        show_id=body.show_id,
-        expires_at=_now() + timedelta(days=INVITE_TTL_DAYS),
-        invited_by_user_id=safe_uuid(x_user_id),
-    )
-    db.add(invite)
+    if not awaiting_confirmation(account):
+        await db.commit()
+        return out
+    invite = await ask_to_confirm(db, account, show_id=show.id, asked_by=caller)
     await db.commit()
-    await db.refresh(invite)
+    return out.model_copy(update=await _sent(db, invite, caller, x_user_role))
 
-    accept_url = f"{_public_app_url()}/invite/{invite.token}"
+
+async def _sent(db: AsyncSession, invite: UserInvite, caller: UUID, role: str) -> dict:
+    """Email a confirming link, and what the office is told about it."""
+    email_sent = await send_confirmation(db, invite)
+    _, everywhere = await reach(db, invite.confirms_user_id, caller, role)
     return {
-        **UserInviteOut.model_validate(invite, from_attributes=True).model_dump(),
-        "token": invite.token,
-        "accept_url": accept_url,
+        "unconfirmed": True,
+        "email_sent": email_sent,
+        "accept_url": accept_url(invite.token) if everywhere else None,
     }
+
+
+@router.post(
+    "/confirm/{user_id}",
+    response_model=ConfirmSentOut,
+    dependencies=[Depends(require_admin_or_show_admin)],
+)
+async def send_confirmation_again(
+    user_id: UUID,
+    x_api_key: str = Header(...),
+    x_user_id: str = Header(...),
+    x_user_role: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """The email again, with a new link, for whoever works with them anywhere."""
+    caller = safe_uuid(x_user_id)
+    account = await db.get(User, user_id)
+    works_with, _ = await reach(db, user_id, caller, x_user_role) if account is not None else (False, False)
+    if account is None or not works_with:
+        raise HTTPException(404, "That person isn't on your staff.")
+    invite = await confirming_invite(db, user_id) if awaiting_confirmation(account) else None
+    if invite is None:
+        raise HTTPException(409, f"{account.full_name} has confirmed their account already.")
+    await ask_to_confirm(db, account, show_id=invite.show_id, asked_by=caller)
+    await db.commit()
+    return ConfirmSentOut(email=account.email, **await _sent(db, invite, caller, x_user_role))
 
 
 @router.get(
@@ -204,15 +264,37 @@ async def list_invites_for_show(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
+    """Who on the show's staff has not confirmed their account (`confirms_user_id`), and
+    any invite from before accounts were made at once."""
     if not await db.get(Show, show_id):
         raise HTTPException(404, "Show not found")
     await _assert_show_access(show_id, x_user_id, x_user_role, db)
     result = await db.execute(
         select(UserInvite)
-        .where(UserInvite.show_id == show_id, UserInvite.status == "pending")
+        .outerjoin(User, User.id == UserInvite.confirms_user_id)
+        .where(
+            UserInvite.status != "accepted",
+            or_(
+                and_(
+                    UserInvite.show_id == show_id,
+                    UserInvite.confirms_user_id.is_(None),
+                    UserInvite.status == "pending",
+                ),
+                and_(User.hashed_password.is_(None), UserInvite.confirms_user_id.in_(_on_show(show_id))),
+            ),
+        )
         .order_by(UserInvite.created_at.desc())
     )
     return result.scalars().all()
+
+
+def _on_show(show_id: UUID):
+    """The accounts on a show's staff: by name, or on its organization's staff."""
+    company = select(Show.company_id).where(Show.id == show_id).scalar_subquery()
+    return union(
+        *(select(table.user_id).where(table.show_id == show_id) for table in (*SHOW_TABLES.values(), ShowManager)),
+        select(ShowCompanyMember.user_id).where(ShowCompanyMember.company_id == company),
+    )
 
 
 @router.delete(
@@ -232,6 +314,8 @@ async def cancel_invite(
         raise HTTPException(404, "Invite not found")
     if invite.status != "pending":
         raise HTTPException(409, f"Invite is already {invite.status}")
+    if invite.confirms_user_id is not None:
+        raise HTTPException(409, "They are on the staff already. Take them off it instead.")
     if invite.show_id is not None:
         await _assert_show_access(invite.show_id, x_user_id, x_user_role, db)
     invite.status = "cancelled"
@@ -276,13 +360,16 @@ async def get_invite_by_token(
         "expires_at": invite.expires_at,
         "status": invite.status,
     }
+    if invite.confirms_user_id is not None:
+        out["confirms"] = True
+        out["company_name"], out["show_name"] = await where_they_work(db, invite.confirms_user_id, invite.show_id)
     if _from_my_company(invite):
         out.update(await _company_invite_state(db, invite, safe_uuid(x_user_id) if x_user_id else None))
     return out
 
 
 def _from_my_company(invite: UserInvite) -> bool:
-    return invite.company_id is not None and invite.show_id is None
+    return invite.company_id is not None and invite.show_id is None and invite.confirms_user_id is None
 
 
 def _same_address(a: str, b: str) -> bool:
@@ -300,10 +387,13 @@ async def _company_invite_state(db: AsyncSession, invite: UserInvite, caller: Op
     has opened it."""
     company = await _load_company(db, invite.company_id)
     staff = is_staff_invite(invite.role)
+    account = await _account_for(db, invite.email)
     state = {
         "company_id": company.id,
         "kind": "staff" if staff else "crew",
-        "has_account": await _account_for(db, invite.email) is not None,
+        "has_account": account is not None,
+        # Made by a show office and not confirmed yet: nobody can sign in to it.
+        "confirm_first": account is not None and awaiting_confirmation(account),
     }
     user = await db.get(User, caller) if caller else None
     if user is None:
@@ -325,6 +415,33 @@ async def _company_invite_state(db: AsyncSession, invite: UserInvite, caller: Op
     return state
 
 
+async def _confirm(
+    db: AsyncSession, invite: UserInvite, password: str, terms: dict, background: BackgroundTasks
+) -> UserInvite:
+    """The person has opened the link the office's account sent them: the password they
+    choose is what makes it theirs. Everything else about it is set already."""
+    account = await db.get(User, invite.confirms_user_id)
+    if account is None or not awaiting_confirmation(account):
+        raise HTTPException(409, "This account has been confirmed already. Sign in with your password.")
+    account.hashed_password = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+    for field, value in terms.items():
+        setattr(account, field, value)
+    invite.status = "accepted"
+    invite.accepted_at = _now()
+    invite.accepted_user_id = account.id
+    company_name, show_name = await where_they_work(db, account.id, invite.show_id)
+    await db.commit()
+    background.add_task(
+        send_welcome_email,
+        account.email,
+        account.first_name,
+        account.role,
+        show_name=None if company_name else show_name,
+        company_name=company_name,
+    )
+    return invite
+
+
 @router.post(
     "/by-token/{token}/accept",
     response_model=UserInviteOut,
@@ -336,10 +453,11 @@ async def accept_invite(
     background: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ):
-    """Public-ish: anyone with a valid token can complete this. Creates a
-    new User row, optionally assigns them to the issuing show, and marks
-    the invite accepted. Idempotent on repeat calls — the second call hits
-    the status guard and returns 409."""
+    """Public-ish: anyone with a valid token can complete this. Confirms the
+    account the show office made (`confirms_user_id`), or creates a new User row
+    and assigns them to the issuing show, and marks the invite accepted.
+    Idempotent on repeat calls — the second call hits the status guard and
+    returns 409."""
     terms = terms_acceptance(body)
     invite_q = await db.execute(
         select(UserInvite)
@@ -356,9 +474,15 @@ async def accept_invite(
         await db.commit()
         raise HTTPException(410, "Invite has expired")
 
+    if invite.confirms_user_id is not None:
+        return await _confirm(db, invite, body.password, terms, background)
+
     # If a user with this email exists, block — they already have an account.
     # (One from My Organizations then joins with it: `POST /by-token/{token}/join`.)
-    if await _account_for(db, invite.email) is not None:
+    existing = await _account_for(db, invite.email)
+    if existing is not None and awaiting_confirmation(existing):
+        raise await email_taken(db, existing)
+    if existing is not None:
         raise HTTPException(
             409,
             "An account already exists for this email. Log in with your existing password.",

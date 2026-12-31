@@ -1,9 +1,14 @@
-import { fetchShow, fetchDisciplines, fetchDivisions } from '@/lib/api';
+import { fetchClasses, fetchDisciplines, fetchDivisions, fetchRings, fetchShow } from '@/lib/api';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
+import { byName } from '@/lib/company-lists';
+import type { DivisionRow, EventRow } from '@/components/show-rules/ListsEditor';
+import type { OrganizationSettings } from '@/lib/organization-settings';
+import { LIST_TABS, pickTab } from '@/lib/show-rules';
+import type { ShowClass, ShowRing } from '@/lib/show-schedule';
+import { associationsOn, runsUnder, takenToBe } from '@/lib/whose';
 import StepLayout from '../_lib/StepLayout';
 import { fetchStepCounts } from '../_lib/fetchStepCounts';
-import { chosenAxisRows } from '@/lib/class-order';
-import DivisionsEventsClient, { type DivisionRow, type EventRow } from './DivisionsEventsClient';
+import ShowListsClient, { type OrganizationLists } from './ShowListsClient';
 
 async function fetchAuthed<T>(url: string, fallback: T): Promise<T> {
   const headers = await getAuthHeaders();
@@ -13,67 +18,81 @@ async function fetchAuthed<T>(url: string, fallback: T): Promise<T> {
   return res.json();
 }
 
-/** One name each, alphabetical: the chips the step offers. */
-function chips(names: string[]): string[] {
-  const seen = new Map<string, string>();
-  for (const raw of names) {
-    const name = raw.trim();
-    const key = name.toLowerCase();
-    if (name && !seen.has(key)) seen.set(key, name);
-  }
-  return Array.from(seen.values()).sort((a, b) => a.localeCompare(b));
-}
+const NONE_OFFERED: OrganizationLists = {
+  divisions: [],
+  disciplines: [],
+  left_out: { divisions: [], disciplines: [] },
+};
 
 /**
- * Setup: Divisions & Events — the divisions and events this show runs, and
- * nothing else (2026-12-02).
+ * Setup: Divisions, Events & Classes. What this show runs, a tab for each, as on its
+ * organization's own Divisions & Events page (the owner, 2026-12-30). It was two steps:
+ * Divisions & Events, and the Class Builder, whose address (`/classes`) comes here.
  *
- * Straight before the Class Builder, whose grid is these two lists crossed: an
- * event is a column, a division a row, and a square is the class. The grid used
- * to draw the show type's whole standard library merged with the show's own
- * rows, creating a row on the click that first needed it, so a show running
- * eight events picked its classes out of thirty columns. The office names its
- * events and divisions here instead, from its organization's own lists or in
- * its own words, and the grid draws only those. GaitDesk offers no ready-made
- * names (2026-12-15): the chips are the organization's, from its Divisions &
- * Events page (`GET /shows/{id}/organization-lists`).
+ * The divisions and events are started from the organization's that are for this show
+ * (`GET /shows/{id}/organization-lists`), and every one on the lists of the associations
+ * it runs under is there to add. Each division, event and class is one association's or an
+ * open one (`lib/whose.ts`). A division has its riders' ages (migration 212).
  *
- * Divisions carry the riders' ages too (migration 212) — set here because this
- * is where a division is made. They were a folded panel under the Class Builder.
+ * Ahead of Club Fees & Classes, Futurities and Fees, which all pick from the classes.
  */
 export default async function SetupDivisionsEventsPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ tab?: string | string[] }>;
 }) {
   const { id } = await params;
-  const [show, stepsInput, disciplines, divisions, organization] = await Promise.all([
+  const { tab } = await searchParams;
+  const url = `${API_URL}/shows/${encodeURIComponent(id)}`;
+  const [show, stepsInput, disciplines, divisions, classes, rings, lists, organization] = await Promise.all([
     fetchShow(id),
     fetchStepCounts(id),
     fetchDisciplines(id),
     fetchDivisions(id),
-    fetchAuthed<{ divisions: string[]; disciplines: string[] }>(
-      `${API_URL}/shows/${encodeURIComponent(id)}/organization-lists`,
-      { divisions: [], disciplines: [] },
-    ),
+    fetchClasses(id),
+    fetchRings(id),
+    fetchAuthed(`${url}/organization-lists`, NONE_OFFERED),
+    fetchAuthed<OrganizationSettings | null>(`${url}/organization-settings`, null),
   ]);
+  // An API a deploy has not reached yet says nothing of whose its names are.
+  const offered = lists.left_out ? lists : NONE_OFFERED;
 
   return (
     <StepLayout
       showId={id}
       showName={show.name}
       current="divisions"
-      title="Divisions & Events"
-      subtitle="Create the Divisions and Events this show will run. You will configure and build the Classes in the next step, which will use the Divisions and Events you create on this step"
+      title="Divisions, Events & Classes"
+      subtitle="The divisions, events and classes this show runs. A class you add brings its division and event with it."
       stepsInput={stepsInput}
       width="form"
     >
-      <DivisionsEventsClient
-        showId={id}
-        initialDivisions={chosenAxisRows(divisions as DivisionRow[])}
-        initialEvents={chosenAxisRows(disciplines as EventRow[])}
-        offeredDivisions={chips(organization.divisions)}
-        offeredEvents={chips(organization.disciplines)}
+      <ShowListsClient
+        show={{
+          id,
+          name: show.name,
+          start_date: show.start_date,
+          end_date: show.end_date,
+          associations: associationsOn(show),
+          runsUnder: runsUnder(show),
+          rings: rings as ShowRing[],
+        }}
+        takenToBe={takenToBe(show)}
+        initial={{
+          divisions: divisions as DivisionRow[],
+          events: disciplines as EventRow[],
+          classes: classes as ShowClass[],
+        }}
+        initialTab={pickTab(LIST_TABS, typeof tab === 'string' ? tab : undefined)}
+        offered={{
+          ...offered,
+          divisions: offered.divisions.sort(byName),
+          disciplines: offered.disciplines.sort(byName),
+        }}
+        initialOrganization={organization}
+        initialManualNumbers={Boolean(show.class_numbers_as_printed)}
       />
     </StepLayout>
   );

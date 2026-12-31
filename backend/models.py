@@ -3,7 +3,7 @@ from datetime import date, datetime
 from sqlalchemy import (
     Column, Text, Date, Time, Boolean, Integer, SmallInteger, LargeBinary, ForeignKey,
     ForeignKeyConstraint, Table, TIMESTAMP, UniqueConstraint, CheckConstraint,
-    Index, Identity, Numeric, func, event, text, exists
+    Index, Identity, Numeric, func, event, select, text, exists
 )
 from sqlalchemy.dialects.postgresql import ARRAY, UUID, JSONB
 from sqlalchemy.orm import column_property, deferred, relationship
@@ -240,11 +240,10 @@ class Show(Base):
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     name = Column(Text, nullable=False)
     venue_id = Column(UUID(as_uuid=True), ForeignKey("venues.id"), nullable=True)
-    # The breed association the show runs under (migration 236, in place of its
-    # show type): its cards and papers are what the desk asks about, its judges
-    # are the ones a per-judge fee counts, its catalog holds the class codes.
-    # NULL is an Open show, which every new show starts as. Only an
-    # association_type 'breed' row (`breed_associations.require_breed`).
+    # The first of the breed associations the show runs under; NULL is an Open show
+    # (migration 236, in place of its show type). `ShowBreedAssociation` has them all
+    # (migration 256). Read through `breed_associations.show_breeds`, written by
+    # `set_breeds`.
     breed_association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id"), nullable=True)
     start_date = Column(Date, nullable=False)
     end_date = Column(Date, nullable=False)
@@ -272,8 +271,8 @@ class Show(Base):
     # is text on the readiness panel. Migration 215 drops the column.
     status = Column(Text, nullable=False, default="DRAFT")
     # The number the association the show runs under gave it, and that body's
-    # region or zone as it writes it (migration 225). Generic names: the office
-    # knows which body it runs under. They replaced `apha_show_number`,
+    # region or zone as it writes it (migration 225): the first one's, where it
+    # runs under several (migration 256). They replaced `apha_show_number`,
     # `aqha_show_number` and `apha_zone`, which migration 226 dropped.
     show_number = Column(Text, nullable=True)
     region = Column(Text, nullable=True)
@@ -372,6 +371,10 @@ class Show(Base):
     # show created before the column, until its office chooses a company.
     company_id = Column(UUID(as_uuid=True), ForeignKey("show_companies.id", ondelete="SET NULL"), nullable=True)
     created_by_user_id = Column(UUID(as_uuid=True), ForeignKey("users.id"), nullable=True)
+    # It was made while its organization was on Pro or Pro+ (migration 260), which
+    # deletes it if the organization moves to Basic while it is a draft
+    # (`plan_moves.py`). The server's own: on no payload.
+    made_on_pro = Column(Boolean, nullable=False, server_default="false", default=False)
     # A testing-only (demo) show (migration 221): listed only to GaitDesk
     # admins and `User.is_tester` accounts -- its own office included. Hidden
     # from lists, not locked -- see `testing_visibility.py`.
@@ -394,6 +397,14 @@ class Show(Base):
     # request. A selectin load rides along on every refresh, so no caller has
     # to know.
     breed_association = relationship("Association", lazy="selectin")
+    # Every breed association it runs under, the one above first (migration 256).
+    breed_associations = relationship(
+        "ShowBreedAssociation",
+        lazy="selectin",
+        order_by="ShowBreedAssociation.sort_order",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
     created_by = relationship("User", foreign_keys=[created_by_user_id])
     # There is no `affiliations` (migration 236): `show_affiliations` named
     # other show types offered in some classes, and no screen ever wrote it.
@@ -410,7 +421,7 @@ class Show(Base):
     futurities = relationship("Futurity", back_populates="show", cascade="all, delete")
     fees = relationship("ShowFee", back_populates="show", cascade="all, delete", order_by="ShowFee.sort_order")
     judges = relationship("ShowJudge", back_populates="show", cascade="all, delete", order_by="ShowJudge.sort_order")
-    sanctioning = relationship("ShowSanctioning", back_populates="show", cascade="all, delete", lazy="selectin")
+    sanctioning = relationship("ShowSanctioning", back_populates="show", cascade="all, delete-orphan", lazy="selectin")
     # The show's Horses & Riders rules and their numbers (migration 210).
     # `lazy="selectin"` because both entry doors and the public show payload
     # read them: they are rules exhibitors are held to. The database cascades
@@ -732,6 +743,9 @@ class Discipline(Base):
     name = Column(Text, nullable=False)
     sort_order = Column(Integer, nullable=True)
     default_score_type = Column(Text, nullable=False, server_default="placement")
+    # The breed association or club whose event it is (migration 257); NULL is an
+    # open one. Never shared: a class is in a division of the same one (`whose.py`).
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True)
 
     show = relationship("Show", back_populates="disciplines")
     classes = relationship("Class", back_populates="discipline")
@@ -783,6 +797,9 @@ class Division(Base):
     # A card of a named kind ("Amateur"): retired for now (2026-12-17). Kept as
     # the organizer typed it, offered and checked nowhere.
     required_card = Column(Text, nullable=True)
+    # The breed association or club whose division it is (migrations 256 and 257);
+    # NULL is an open one. A class in it is that one's (`whose.py`).
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True)
 
     __table_args__ = (
         UniqueConstraint("show_id", "name", name="uq_divisions_show_name"),
@@ -820,7 +837,7 @@ class HorseRiderRules(Base):
     # Under each answer, one number for every division or event (`_count`,
     # NULL no limit) or a different one for each (`_each`, the
     # `HorseRiderLimit` rows) (migration 214). One number is kept on the rule so
-    # a division the Class Builder adds later is under it too.
+    # a division the show adds later is under it too.
     horses_per_rider_each = Column(Boolean, nullable=False, server_default="false")
     horses_per_rider_count = Column(SmallInteger, nullable=True)
     riders_per_horse_each = Column(Boolean, nullable=False, server_default="false")
@@ -1071,6 +1088,9 @@ class Class(Base):
     status = Column(Text, nullable=False, default="OPEN")
     score_type = Column(Text, nullable=False, server_default="placement")
     entry_fee_cents = Column(Integer, nullable=False, server_default="0")
+    # How that price is charged (migration 259): for every entry, for each judge, or once
+    # over the classes priced together. See `billing.CLASS_PRICE_UNITS`.
+    entry_fee_unit = Column(Text, nullable=False, server_default="per_entry")
     # Entered by placing, not by signing up (migration 129). A Grand & Reserve
     # Champion halter class calls back the first and second from each qualifying
     # class, so there is nothing to enter at registration time. Seeded from the
@@ -2513,12 +2533,20 @@ class CompanyDivision(Base):
     attestation_text = Column(Text, nullable=True)
     # Retired for now, as on `Division.required_card`; still copied to a show.
     required_card = Column(Text, nullable=True)
-    # Whose list it was added from; NULL for one typed or uploaded (migration 250).
+    # Whose list it was added from; NULL for the organization's own, typed or
+    # uploaded (migration 250). Each has a name once (`company_list_sources.py`).
     association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
-        Index("uq_company_divisions_name", "company_id", text("lower(name)"), unique=True),
+        # A name once for each association, and once as the organization's own (254).
+        Index(
+            "uq_company_divisions_name",
+            "company_id",
+            text("COALESCE(association_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            text("lower(name)"),
+            unique=True,
+        ),
         CheckConstraint("age_min IS NULL OR age_min BETWEEN 1 AND 120", name="ck_company_divisions_age_min"),
         CheckConstraint("age_max IS NULL OR age_max BETWEEN 1 AND 120", name="ck_company_divisions_age_max"),
         CheckConstraint(
@@ -2546,7 +2574,13 @@ class CompanyDiscipline(Base):
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
-        Index("uq_company_disciplines_name", "company_id", text("lower(name)"), unique=True),
+        Index(
+            "uq_company_disciplines_name",
+            "company_id",
+            text("COALESCE(association_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            text("lower(name)"),
+            unique=True,
+        ),
     )
 
 
@@ -2574,7 +2608,14 @@ class CompanyClass(Base):
     created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
 
     __table_args__ = (
-        Index("uq_company_classes_name", "company_id", text("lower(name)"), unique=True),
+        # A name once for each association, and once as the organization's own (255).
+        Index(
+            "uq_company_classes_name",
+            "company_id",
+            text("COALESCE(association_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
+            text("lower(name)"),
+            unique=True,
+        ),
         Index(
             "uq_company_classes_code",
             "company_id",
@@ -3468,8 +3509,13 @@ class ShowFee(Base):
     # rather than per stall (migration 196) -- the show's choice for an Early
     # Move-In Pass. Billing is unchanged: the quantity is 0 or 1.
     one_per_exhibitor = Column(Boolean, nullable=False, server_default="false")
+    # Whose classes an automatic fee counts (migration 261): an "AQHA fee" at a show for
+    # two breeds. NULL is every class of the show. See `billing.fee_counts_class`.
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id"), nullable=True)
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 
+    # Eager for the reason `scoped_classes` is, and no query for a fee with none.
+    association = relationship("Association", lazy="selectin")
     # Eager, like `Class.sanctioning` and for the identical reason: every path
     # that prices a bill reads it, and an unloaded relationship in an async
     # request is a MissingGreenlet 500 rather than a slow query. One extra
@@ -3492,6 +3538,10 @@ class ShowFee(Base):
         the payload. Empty is the whole schedule -- see `ShowFeeClass`.
         """
         return [row.class_id for row in self.scoped_classes]
+
+    @property
+    def association_code(self) -> "str | None":
+        return self.association.code if self.association is not None else None
 
     @property
     def stall_kind_effective(self) -> "str | None":
@@ -5153,6 +5203,13 @@ Class.is_futurity_class = column_property(
     exists().where(FuturityClass.class_id == Class.id)
 )
 
+# Whose class it is (migrations 256 and 257): the breed association's or the club's
+# whose division it is in, or None for an open class. Read with the class for the same
+# reason: the bill and the quote both ask whose judges judge it.
+Class.division_association_id = column_property(
+    select(Division.association_id).where(Division.id == Class.division_id).correlate_except(Division).scalar_subquery()
+)
+
 
 class FuturityDivision(Base):
     """A Hi-Point award bracket within a futurity (Yearling, 2 Year Old).
@@ -5312,6 +5369,25 @@ class SanctionedAssociationRequest(Base):
     approved_association = relationship("Association")
 
 
+class ShowBreedAssociation(Base):
+    """A breed association a show runs under (migration 256): as many as its office
+    picks on Step 1, and none is an Open show. The number and region are the ones
+    this association gave the show. `breed_associations.py` reads and writes them."""
+    __tablename__ = "show_breed_associations"
+
+    show_id = Column(UUID(as_uuid=True), ForeignKey("shows.id", ondelete="CASCADE"), primary_key=True)
+    association_id = Column(UUID(as_uuid=True), ForeignKey("associations.id"), primary_key=True)
+    # The order they came to the show in.
+    sort_order = Column(SmallInteger, nullable=False, server_default="0", default=0)
+    show_number = Column(Text, nullable=True)
+    region = Column(Text, nullable=True)
+    created_at = Column(TIMESTAMP(timezone=True), nullable=False, server_default=func.now())
+
+    __table_args__ = (Index("idx_show_breed_associations_association", "association_id"),)
+
+    association = relationship("Association", lazy="selectin")
+
+
 class ShowSanctioning(Base):
     """Per-show club sanctioning enrollment + the fee the secretary collects for it.
 
@@ -5373,6 +5449,11 @@ class UserInvite(Base):
     accepted_at = Column(TIMESTAMP(timezone=True), nullable=True)
     accepted_user_id = Column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    # Migration 258: the account, made already by the show office, that opening this
+    # confirms (`account_setup.py`). NULL for one that makes the account.
+    confirms_user_id = Column(
+        UUID(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=True, unique=True
     )
     created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())
 

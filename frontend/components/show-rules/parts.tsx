@@ -66,6 +66,7 @@ export function AddChip({
   name,
   note,
   adding,
+  disabled = false,
   onAdd,
 }: {
   name: string;
@@ -73,13 +74,15 @@ export function AddChip({
   note?: string | null;
   /** Its save is under way. */
   adding: boolean;
+  /** Nothing can be added yet; the page says what comes first. */
+  disabled?: boolean;
   onAdd: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onAdd}
-      disabled={adding}
+      disabled={adding || disabled}
       aria-label={note ? `Add ${name}, ${note}` : `Add ${name}`}
       className="text-xs rounded-full border px-2.5 py-1 disabled:opacity-60"
       style={{

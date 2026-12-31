@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from '@jest/globals';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { organization } from '@/lib/organization-settings.sample';
 import PaperworkClient, { type HealthRequirements } from './PaperworkClient';
 
 // The global `jest`, whose mocks are hoisted above the imports: see
@@ -45,5 +46,34 @@ describe('Checked at the registration desk', () => {
     expect(
       await screen.findByText("Horse's age, Health documents in person, Horse and Exhibitor Class Eligibility"),
     ).toBeTruthy();
+  });
+});
+
+/** The owner, 2026-12-30: "highlight each field that was overridden/different from their
+ *  defaults". */
+describe('what is different from its organization’s settings', () => {
+  // It asks for a Coggins and nothing else; the show's bill asks for vaccinations.
+  const its = organization({}, { bill: { requires_vaccination: true } });
+  const SHOW = { ...REQUIREMENTS, requires_coggins: false, requires_vaccination: true };
+  const note = () => screen.queryAllByRole('status').map((line) => line.textContent);
+
+  it('is highlighted with the organization’s own under it, until it is the same again', async () => {
+    render(
+      <PaperworkClient showId="show-1" initialRequirements={SHOW} initialWaivers={[]} folding organization={its} />,
+    );
+    expect(note()[0]).toMatch(/^2 settings here are different from Paint & Quarter Club’s\./);
+    expect(screen.getByText('Different from your organization’s default settings: required.')).toBeTruthy();
+    expect(screen.getByText('From the show bill. Your organization’s default setting: not required.')).toBeTruthy();
+    expect(screen.getByText('2 different')).toBeTruthy();
+
+    await userEvent.click(screen.getByRole('checkbox', { name: /Coggins/ }));
+    expect(note()[0]).toMatch(/^1 setting here is different/);
+    expect(screen.queryByText(/^Different from your organization’s default settings/)).toBeNull();
+  });
+
+  it('is said of nothing at the desk, or at a show of no organization’s', () => {
+    render(<PaperworkClient showId="show-1" initialRequirements={SHOW} initialWaivers={[]} />);
+    expect(document.body.textContent).not.toContain('organization’s setting');
+    expect(note()).toEqual([]);
   });
 });

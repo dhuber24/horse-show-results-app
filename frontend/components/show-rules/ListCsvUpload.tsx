@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { withWhose, type ListRow } from '@/lib/company-lists';
 import { divisionLabel } from '@/lib/division-label';
 import {
   MAX_CSV_BYTES,
@@ -44,12 +45,15 @@ function namesLine(names: string[]): string {
  */
 export default function ListCsvUpload({
   axis,
-  names,
+  held,
+  associations,
   onAdd,
 }: {
   axis: ListAxis;
   /** The list as it stands. */
-  names: string[];
+  held: ListRow[];
+  /** The associations whose names an exported list may put back, by code. */
+  associations: string[];
   /** Adds the rows; throws an Error saying why not. */
   onAdd: (rows: ListCsvRow[]) => Promise<void>;
 }) {
@@ -79,7 +83,7 @@ export default function ListCsvUpload({
       setError(`${chosen.name} could not be read.`);
       return;
     }
-    setFile({ name: chosen.name, result: parseListCsv(axis, text, names) });
+    setFile({ name: chosen.name, result: parseListCsv(axis, text, held, associations) });
   }
 
   async function add() {
@@ -99,8 +103,10 @@ export default function ListCsvUpload({
   }
 
   const result = file?.result;
-  const shown = (row: ListCsvRow) =>
-    axis === 'division' ? divisionLabel(row.name, row.age_min, row.age_max) : row.name;
+  const shown = (row: ListCsvRow) => {
+    const whose = row.association ?? null;
+    return axis === 'division' ? divisionLabel(row.name, row.age_min, row.age_max, whose) : withWhose(row.name, whose);
+  };
 
   return (
     <div className="space-y-2 border-t pt-3" style={{ borderColor: COLORS.border }}>

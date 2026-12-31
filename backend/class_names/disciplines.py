@@ -336,7 +336,7 @@ def entered_by_qualification(name: str | None) -> bool:
 # the cattle classes run in teams. Like the call-back test above, the class
 # list says it in the name and nowhere else, and this decides only the starting
 # value of `classes.team_size` (migration 192) -- the office corrects it on the
-# Class Builder and the stored value wins from then on.
+# schedule and the stored value wins from then on.
 #
 # Deliberately short, and each entry is a class whose team is the same size at
 # every show that runs it. "Relay", "Leadline" and plain "Team Roping" are left

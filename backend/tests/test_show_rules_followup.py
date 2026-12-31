@@ -9,7 +9,6 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from company_show_rules import apply_company_rules
 from horse_rider_rules import (
     BY_SHOW,
     CLASS_CONFLICT,
@@ -38,6 +37,7 @@ from routers.horse_rider_rules import (
     conflict_out,
     conflict_problem,
 )
+from tests.factories import adopt_rules, make_association, show_under
 
 WALK_TROT, YOUTH, AMATEUR = uuid4(), uuid4(), uuid4()
 PLEASURE, RANCH, TRAIL = uuid4(), uuid4(), uuid4()
@@ -364,8 +364,8 @@ def test_the_workload_numbers_are_bounded():
 # ── Copied from the organization ──────────────────────────────────────────────
 
 
-def named(name):
-    return SimpleNamespace(id=uuid4(), name=name)
+def named(name, association=None):
+    return SimpleNamespace(id=uuid4(), name=name, association_id=association.id if association else None)
 
 
 def org_conflict(members, *, every_other=False, applies_to="rider"):
@@ -379,23 +379,8 @@ def org_conflict(members, *, every_other=False, applies_to="rider"):
     )
 
 
-def copy(**over):
-    values = dict(
-        show_id=uuid4(),
-        company_divisions=[],
-        company_disciplines=[],
-        company_rules=None,
-        company_limits=[],
-        show_divisions=[],
-        show_disciplines=[],
-        show_has_rules=False,
-        existing_limits=[],
-        new_division_ids=(),
-        new_discipline_ids=(),
-        rules_too=True,
-    )
-    values.update(over)
-    return [row for row in apply_company_rules(**values) if isinstance(row, ClassConflictRule)]
+def copy(show=None, **over):
+    return [row for row in adopt_rules(show, **{"rules_too": True, **over}) if isinstance(row, ClassConflictRule)]
 
 
 def test_conflicts_are_copied_through_the_names():
@@ -439,6 +424,22 @@ def test_a_conflict_left_with_an_empty_group_is_not_copied():
         show_divisions=[named("Walk-Trot")],
     )
     assert made.b_every_other is True and [m.side for m in made.members] == ["a"]
+
+
+def test_a_conflict_names_the_divisions_of_the_associations_the_show_runs_under():
+    """APHA's Amateur and AQHA's are two divisions, and an AQHA show has AQHA's."""
+    apha, aqha = make_association("APHA"), make_association("AQHA")
+    walk, paint, quarter = named("Walk-Trot"), named("Amateur", apha), named("Amateur", aqha)
+    for_both = org_conflict([("a", walk.id, None), ("b", paint.id, None), ("b", quarter.id, None)])
+    for_apha = org_conflict([("a", walk.id, None), ("b", paint.id, None)])
+    walk_trot, amateur = named("Walk-Trot"), named("Amateur", aqha)
+    [made] = copy(
+        show_under(aqha),
+        company_divisions=[walk, paint, quarter],
+        company_conflicts=[for_both, for_apha],
+        show_divisions=[walk_trot, amateur],
+    )
+    assert [(m.side, m.division_id) for m in made.members] == [("a", walk_trot.id), ("b", amateur.id)]
 
 
 def test_conflicts_are_copied_only_onto_a_show_with_no_rules_of_its_own():

@@ -17,6 +17,7 @@ import ReservationFields, {
 } from '../_components/ReservationFields';
 import { errorMessage } from '@/lib/api-error';
 import { numbersEachHorse } from '@/lib/back-numbers';
+import { breedCodes } from '@/lib/show-breed-association';
 import { formatMoney, type PreviewData } from './types';
 
 /**
@@ -487,7 +488,7 @@ export default function RegisterShowForm({
             // what nothing consumes is how people learn to skim past the
             // questions that matter.
             needsRelationship={preview.classes.some((c) => c.requirements?.requires_relationship_to_owner)}
-            breedAssociationCode={show.breed_association_code}
+            papersWith={show.papers_association_codes ?? show.breed_association_codes ?? breedCodes(show)}
           />
           {signupError && (
             <div

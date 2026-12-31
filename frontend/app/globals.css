@@ -146,8 +146,8 @@ body {
        of line items (staff, fees, invoices, the desk's exhibitors), so a new
        one gets it without anybody remembering;
      - each child of a list marked `data-rows`, for the few that rule their
-       lines another way (a border on each row) — the Events list on the
-       Divisions & Events step, the Judges list.
+       lines another way (a border on each row) — an association's divisions
+       on the Divisions & Events page, the Judges list.
    `tbody.divide-y` is left to the table rule, or its rows would take the wash
    twice.
 

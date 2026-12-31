@@ -10,7 +10,7 @@ import { classEntryText, formatDeadline } from '@/lib/registration-window';
 import { signupIsOpen } from '@/lib/show-signup';
 import SignupClosedNotice from '../_components/SignupClosedNotice';
 import { formatMoney, healthWarnings, type HorseNumber, type PreviewData } from './types';
-import type { BillClassLine } from '@/lib/my-shows';
+import { classLinePrice, type BillClassLine } from '@/lib/my-shows';
 import { numbersEachHorse } from '@/lib/back-numbers';
 import TeamEditor, { type SeatClubChoices, type TeamCandidate, type TeamHorseOption } from '@/components/TeamEditor';
 import RiderClubs from '@/components/RiderClubs';
@@ -117,6 +117,9 @@ function EnteredRow({
             All Day
           </span>
         )}
+        {/* Priced once for all its classes (migration 259): that price is on the
+            bill below. */}
+        {line.priced_once && <span className="block text-xs">{classLinePrice(line)}</span>}
       </td>
       <td className="py-1.5 text-right whitespace-nowrap">
         {lockedReason ? (
@@ -417,13 +420,14 @@ export default function ClassEntryScreen({
               </h2>
               {entered.length > 0 && (
                 <span className="text-xs" style={{ color: 'var(--muted)' }}>
-                  {/* What the rows below add up to: entry fees, per-class club
+                  {/* What the rows below come to: entry fees, per-class club
                       fees and the show's per-class fees. A club or a show fee
                       charging per horse or per exhibitor is not a class fee and
                       is in the bill further down, with its arithmetic. */}
                   {formatMoney(
                     bill.class_fee_total_cents +
                       (bill.all_day_total_cents ?? 0) +
+                      (bill.class_price_total_cents ?? 0) +
                       bill.class_sanction_total_cents +
                       (bill.class_charge_total_cents ?? 0),
                   )}{' '}

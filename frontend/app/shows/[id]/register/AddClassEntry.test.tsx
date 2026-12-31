@@ -71,6 +71,37 @@ describe("a class outside the rider's ages", () => {
   });
 });
 
+// A class's price may be charged once for all the classes at it (migration 259): what an
+// entry adds then depends on what else they enter, so it is said and never added up.
+describe('a class priced per horse', () => {
+  it('says so, and is not added to what the ticked classes come to', async () => {
+    const user = userEvent.setup();
+    const perHorse = { entry_fee_cents: 5000, entry_fee_unit: 'per_horse', entry_cents: 0 };
+    render(
+      <AddClassEntry
+        showId="s1"
+        classes={[
+          cls('c1', '4', 'Open Trail'),
+          cls('c2', '5', 'Paint Trail', perHorse),
+          cls('c3', '6', 'Paint Halter', perHorse),
+          cls('c4', '7', 'Paint Rail', { entry_fee_cents: 900, entry_fee_unit: 'per_judge_per_entry', entry_cents: 3600 }),
+        ]}
+        horses={[{ id: 'h1', name: 'Dusty' }]}
+        existingEntries={[]}
+        onAdded={jest.fn()}
+      />,
+    );
+    expect(screen.getAllByText('$50.00 per horse')).toHaveLength(2);
+    expect(screen.getByText('$36.00')).toBeTruthy();
+
+    await user.click(screen.getByRole('checkbox', { name: /Paint Trail/ }));
+    await user.click(screen.getByRole('checkbox', { name: /Paint Halter/ }));
+    expect(screen.getByText('$50.00 per horse, charged once')).toBeTruthy();
+    await user.click(screen.getByRole('checkbox', { name: /Open Trail/ }));
+    expect(screen.getByText('$25.00 added to your bill · $50.00 per horse, charged once')).toBeTruthy();
+  });
+});
+
 // A class this rider's entries rule out under the show's class conflicts
 // (`conflict_refusal`, migration 228) is greyed out the same way.
 describe("a class the rider's entries rule out", () => {

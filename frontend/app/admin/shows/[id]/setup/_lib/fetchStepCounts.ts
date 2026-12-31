@@ -7,6 +7,7 @@ import { EARLY_MOVE_IN_CODES } from '@/lib/stalls-open';
 import { isPermit } from '@/lib/permits';
 import { isCampingOption } from '@/lib/camping';
 import { chosenAxisRows } from '@/lib/class-order';
+import type { ShowClub } from '@/lib/show-clubs';
 import type { SkipKey, WizardStepsInput } from '../../../_wizard/steps';
 
 /** The rows the Lodging step manages, found by `code` — also what that step
@@ -43,7 +44,7 @@ type ClassRow = {
   id: string;
   score_type?: string | null;
   judging_system_id?: string | null;
-  /** What the class costs to enter; a priced class is a Step 7 fee. */
+  /** What the class costs to enter; a priced class is one of the Fees step's. */
   entry_fee_cents?: number;
   /** What somebody chose on the Scoring step (migration 155), or null. */
   card_type?: string | null;
@@ -75,7 +76,7 @@ export const fetchStepCounts = cache(async function fetchStepCounts(
   const [
     show,
     judges,
-    sanctioning,
+    clubs,
     fees,
     classes,
     futurities,
@@ -88,10 +89,7 @@ export const fetchStepCounts = cache(async function fetchStepCounts(
   ] = await Promise.all([
     fetchShow(showId),
     getJson<{ id: string }[]>(`${API_URL}/shows/${showId}/judges/`, []),
-    getJson<{ association_id: string }[]>(
-      `${API_URL}/shows/${showId}/sanctioning/`,
-      [],
-    ),
+    getJson<Pick<ShowClub, 'class_ids'>[]>(`${API_URL}/shows/${showId}/classes/sanctioning`, []),
     getJson<FeeRow[]>(`${API_URL}/shows/${showId}/fees/`, []),
     getJson<ClassRow[]>(`${API_URL}/shows/${showId}/classes/`, []),
     getJson<{ id: string }[]>(`${API_URL}/shows/${showId}/futurities/`, []),
@@ -118,7 +116,7 @@ export const fetchStepCounts = cache(async function fetchStepCounts(
   // CLASS_FEE_EDITOR_UNITS). The office charge is one of these rows since
   // migration 132, so it needs no separate term here.
   // A class priced on the class itself (the show bill reader writes the bill's
-  // rates there) is a class fee too, and Step 7 now shows and edits it.
+  // rates there) is a class fee too, and the Fees step shows and edits it.
   const feesDone =
     fees.some((f) => isClassFeeEditorUnit(f.unit)) || classes.some((c) => (c.entry_fee_cents ?? 0) > 0);
 
@@ -126,8 +124,10 @@ export const fetchStepCounts = cache(async function fetchStepCounts(
     showId,
     registrationAnswered: registrationAnswered(show),
     judgeCount: judges.length,
-    sanctioningCount: sanctioning.length,
+    clubCount: clubs.length,
+    approvingClubCount: clubs.filter((club) => club.class_ids.length > 0).length,
     lodgingFeeCount,
+    hasStallPeriod: show.stalls_open_date != null,
     feesCount: feesDone ? 1 : 0,
     divisionCount: chosenAxisRows(divisions).length,
     eventCount: chosenAxisRows(disciplines).length,

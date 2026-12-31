@@ -510,7 +510,7 @@ export default function FuturityForm({
         >
           {classes.length === 0 ? (
             <p className="text-sm" style={{ color: COLORS.muted }}>
-              This show has no classes yet — build the schedule in the Class Builder step first.
+              This show has no classes yet — add them on the Divisions, Events &amp; Classes step first.
             </p>
           ) : (
             classes.map((c) => (

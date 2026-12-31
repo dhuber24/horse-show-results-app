@@ -1,31 +1,38 @@
 """An organization's own class list (migration 248, the owner's request,
 2026-12-27): the *Classes* tab of its Divisions & Events page, and the classes
-every new show of its starts from.
+its new shows start from, each from the ones that are for it.
 
 A class is in one of the organization's divisions and one of its events:
 
 * **A class added brings its division and its event** where the organization has
-  not got them (`OrganizationLists`), and nothing else.
+  not got them (`OrganizationLists`), and nothing else. They are its own
+  association's, always: AQHA's *Amateur Trail* goes in AQHA's *Amateur* and
+  *Trail*, beside APHA's of the same names and the organization's own.
+* **Each association's classes, and the organization's own, have a name once**
+  (`company_list_sources.py`): *Broodmares* is on APHA's list and on AQHA's.
 * **A division or an event added creates no class** (the owner, 2026-12-28; for a
   day it created its classes). The organizer picks the classes, and nothing on
   the tab creates or lists the ones they have not picked.
 * **An association's classes are offered only to an organization that puts on its
   shows**: one that picked it on My Organizations (`company_associations.py`).
 * **The code comes from the association's list, never from the page**: the page
-  names the row it wants, and the name and code are read off it here.
+  names the row it wants, and the name and code are read off it here. One typed in an
+  association's division and event is that association's too, and takes the code of the
+  one class on its list that says the same, or has none.
 * **A standard class has no day** (the owner, 2026-12-27). A show of one day
-  starts with a copy of them on it (`copy_classes_to_new_show`), in the list's
-  order; a longer one is offered them in its Class Builder, where the office
-  gives each its day (`company_classes_on_show.py`). A show read off its bill
-  keeps the bill's classes.
-* **A show gets a class's code only where it runs under that association**, as
-  with a class picked in the Class Builder (`standard_classes.gives_codes`), and
-  only while the association's list still has it.
+  starts with a copy of them on it, in the list's order; a longer one is offered
+  them on its own Classes tab, where the office gives each its day
+  (`company_classes_on_show.py`). A show read off its bill keeps the bill's
+  classes.
+* **A show gets a class's code only while the association's list still has it.**
+  Another association's classes are not on it at all, and one of the
+  organization's own is an open class there, with no code.
 """
 from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Iterable, Optional
 from uuid import UUID, uuid4
 
@@ -39,16 +46,18 @@ from association_names import (
     NameWithAges,
     division_choices,
     division_for,
+    files_under,
     prints_a_split,
 )
+from class_catalog_match import ListIndex
 from class_names.disciplines import classify_class_name
-from class_numbers import number_in_order
+from division_ages import DEFAULT_AGE_BASIS
 from division_names import division_key
 from grid_names import grid_class_name, grid_rename
 from models import Association, CompanyClass, CompanyDiscipline, CompanyDivision
 
-#: Every class APHA lists, and room for the organization's own.
-MAX_CLASSES = 1000
+#: Every class AQHA and APHA list, and room for the organization's own.
+MAX_CLASSES = 3000
 
 
 def name_key(name: str) -> str:
@@ -81,14 +90,45 @@ class Catalog:
         self.code = code
         self.association_id = association_id
         self.rows: list[Any] = list(rows)
-        self.choices: list[DivisionChoice] = division_choices(code, self.rows)
-        #: What a class is called on an organization's list, by its row.
-        self.names: dict[UUID, str] = standard_classes.show_class_names(self.rows)
-        #: A class's event and how that is scored, by its row. One whose name
-        #: reads as no event has none, and is not offered.
-        self.events: dict[UUID, tuple[str, str]] = {
-            row.id: event for row in self.rows if (event := classify_class_name(row.name))
-        }
+
+    @cached_property
+    def choices(self) -> list[DivisionChoice]:
+        """Its divisions; none for an association whose names are not offered."""
+        return division_choices(self.code, self.rows) if self.code in OFFERED else []
+
+    @cached_property
+    def names(self) -> dict[UUID, str]:
+        """What a class picked off it is called, by its row."""
+        return standard_classes.show_class_names(self.rows)
+
+    @cached_property
+    def events(self) -> dict[UUID, tuple[str, str]]:
+        """A class's event and how that is scored, by its row. One whose name reads as
+        no event has none, and is not offered."""
+        return {row.id: event for row in self.rows if (event := classify_class_name(row.name))}
+
+    @cached_property
+    def coded(self) -> ListIndex:
+        """Its classes that have a code."""
+        return ListIndex(row for row in self.rows if row.code)
+
+    @cached_property
+    def _picked(self) -> dict[str, Any]:
+        """The row of each class picked off it, by what that is called."""
+        return {name_key(self.names[row.id]): row for row in self.rows}
+
+    def code_of(self, name: str, division: Optional[str]) -> Optional[str]:
+        """The code of the one class on the list that a class in this division is, or
+        None: by the words the two of them say, or else because it is called what that one
+        is when it is picked, in a division that one goes in. A division can say more than
+        the list does: *Y Tobiano Color Class* is in *Youth 18 & Under* where Youth is
+        split."""
+        row = self.coded.match(name, division)
+        if row is None and division:
+            picked = self._picked.get(name_key(name))
+            if picked is not None and files_under(self.code, picked, self.choices, division):
+                row = picked
+        return row.code if row else None
 
 
 @dataclass(frozen=True)
@@ -100,22 +140,29 @@ class OfferedClass:
     notes: Optional[str]
     division: NameWithAges
     event: str
-    #: The organization's own, by id: None for one it would be given with the class.
+    #: The organization's record of each, by id: None for one it would be given with
+    #: the class.
     division_id: Optional[UUID]
     discipline_id: Optional[UUID]
+
+
+def _of(association_id: Optional[UUID], rows: Iterable[Any]) -> list[Any]:
+    """The divisions or events of the organization's that this association's classes go
+    in: its own, and nobody else's. None is the organization's own."""
+    return [row for row in rows if row.association_id == association_id]
 
 
 def offered_classes(catalog: Catalog, divisions: Iterable[Any], disciplines: Iterable[Any]) -> list[OfferedClass]:
     """Every class on an association's list that has a division and an event, in
     the list's order, each with the ones of the organization's it goes in
     (`association_names.division_for`)."""
-    divisions = list(divisions)
+    divisions = _of(catalog.association_id, divisions)
     held = [d.name for d in divisions]
     division_ids = {division_key(d.name): d.id for d in divisions}
-    event_ids = {division_key(d.name): d.id for d in disciplines}
+    event_ids = {division_key(d.name): d.id for d in _of(catalog.association_id, disciplines)}
     offered = []
     for row in catalog.rows:
-        division = division_for(row, catalog.choices, held)
+        division = division_for(catalog.code, row, catalog.choices, held)
         if division is None or row.id not in catalog.events:
             continue
         event, _ = catalog.events[row.id]
@@ -185,7 +232,7 @@ def number_list(classes: Iterable[Any]) -> None:
 
 class OrganizationLists:
     """An organization's divisions and events while classes are added to it: each
-    is found by its name, or put at the end of its list."""
+    is found by its name and whose it is, or put at the end of its list."""
 
     def __init__(self, db: AsyncSession, company_id: UUID, divisions: Iterable[Any], disciplines: Iterable[Any]):
         self._db = db
@@ -193,8 +240,9 @@ class OrganizationLists:
         self.divisions = list(divisions)
         self.disciplines = list(disciplines)
 
-    def _named(self, rows: list[Any], name: str) -> Optional[Any]:
-        return next((r for r in rows if division_key(r.name) == division_key(name)), None)
+    def _named(self, rows: list[Any], name: str, association_id: Optional[UUID]) -> Optional[Any]:
+        """The row of this name that a class of this association's goes in."""
+        return next((r for r in _of(association_id, rows) if division_key(r.name) == division_key(name)), None)
 
     def _add(self, rows: list[Any], row: Any) -> Any:
         row.id = uuid4()
@@ -205,12 +253,13 @@ class OrganizationLists:
         return row
 
     def division(self, wanted: NameWithAges, association_id: Optional[UUID] = None) -> Any:
-        return self._named(self.divisions, wanted.name) or self._add(self.divisions, CompanyDivision(
-            name=wanted.name, age_min=wanted.age_min, age_max=wanted.age_max, association_id=association_id,
+        return self._named(self.divisions, wanted.name, association_id) or self._add(self.divisions, CompanyDivision(
+            name=wanted.name, age_min=wanted.age_min, age_max=wanted.age_max,
+            age_as_of=wanted.age_as_of or DEFAULT_AGE_BASIS, association_id=association_id,
         ))
 
     def event(self, name: str, score_type: str, association_id: Optional[UUID] = None) -> Any:
-        return self._named(self.disciplines, name) or self._add(self.disciplines, CompanyDiscipline(
+        return self._named(self.disciplines, name, association_id) or self._add(self.disciplines, CompanyDiscipline(
             name=name, default_score_type=score_type, association_id=association_id,
         ))
 
@@ -221,10 +270,11 @@ def places_for(catalog: Catalog, wanted: set[UUID], lists: OrganizationLists) ->
     rows = [row for row in catalog.rows if row.id in wanted and row.id in catalog.events]
     # One that says its riders' ages goes first, so that a division nobody has
     # added yet comes in split, and the classes for all of it follow.
-    rows.sort(key=lambda row: not prints_a_split(row, catalog.choices))
+    rows.sort(key=lambda row: not prints_a_split(catalog.code, row, catalog.choices))
     places = {}
     for row in rows:
-        division = division_for(row, catalog.choices, [d.name for d in lists.divisions])
+        held = [d.name for d in _of(catalog.association_id, lists.divisions)]
+        division = division_for(catalog.code, row, catalog.choices, held)
         if division is None:
             continue
         places[row.id] = (
@@ -246,9 +296,9 @@ def rename_built_classes(
 ) -> dict[UUID, str]:
     """New names for the classes named after a division and event being renamed
     ("Trail Open"), as a show's are (`grid_names`). One named by hand, or by an
-    association, keeps its own; so does one whose new name is taken."""
+    association, keeps its own; so does one whose new name is in use."""
     classes = list(classes)
-    taken = {name_key(c.name) for c in classes}
+    in_use = {(c.association_id, name_key(c.name)) for c in classes}
     renamed: dict[UUID, str] = {}
     for c in classes:
         d, e = c.company_division_id, c.company_discipline_id
@@ -259,76 +309,12 @@ def rename_built_classes(
             grid_class_name(old_disciplines[e], old_divisions[d]),
             grid_class_name(new_disciplines[e], new_divisions[d]),
         )
-        if name is None or (name_key(name) != name_key(c.name) and name_key(name) in taken):
+        if name is None or (name_key(name) != name_key(c.name) and (c.association_id, name_key(name)) in in_use):
             continue
-        taken.discard(name_key(c.name))
-        taken.add(name_key(name))
+        in_use.discard((c.association_id, name_key(c.name)))
+        in_use.add((c.association_id, name_key(name)))
         renamed[c.id] = name
     return renamed
-
-
-# ── Onto a new show ──────────────────────────────────────────────────────────
-
-
-def show_class_items(
-    classes: Iterable[Any],
-    divisions: dict[UUID, Any],
-    disciplines: dict[UUID, Any],
-    breed_association_id: Optional[UUID],
-    listed: set[tuple[UUID, str]],
-) -> list[dict]:
-    """The organization's classes as `_create_classes_auto_routed` takes them."""
-    items = []
-    for c in classes:
-        division = divisions[c.company_division_id]
-        discipline = disciplines[c.company_discipline_id]
-        carries_code = (
-            breed_association_id is not None
-            and c.association_id == breed_association_id
-            and (c.association_id, c.association_class_code) in listed
-        )
-        items.append({
-            "name": c.name,
-            "bracket": division.name,
-            "explicit_discipline": discipline.name,
-            "explicit_score_type": discipline.default_score_type or "placement",
-            "association_code": c.association_class_code if carries_code else None,
-        })
-    return items
-
-
-async def copy_classes_to_new_show(db: AsyncSession, show) -> None:
-    """Put the organization's classes on a show of one day just made on Step 1
-    (a longer one is offered them instead, `company_classes_on_show`). Call it
-    after `copy_lists_to_new_show`, which makes the divisions and events they go
-    under. A no-op with no company or no classes. The caller commits."""
-    if show.company_id is None:
-        return
-    classes = await company_classes(db, show.company_id)
-    if not classes:
-        return
-    # Here, not at the top: the classes router imports the shows router, which
-    # imports this module.
-    from routers.classes import _create_classes_auto_routed
-
-    async def by_id(model):
-        rows = (await db.execute(select(model).where(model.company_id == show.company_id))).scalars().all()
-        return {row.id: row for row in rows}
-
-    created = await _create_classes_auto_routed(
-        show_id=show.id,
-        items=show_class_items(
-            classes,
-            await by_id(CompanyDivision),
-            await by_id(CompanyDiscipline),
-            show.breed_association_id,
-            await codes_still_listed(db, classes),
-        ),
-        breed_association_id=show.breed_association_id,
-        class_date=show.start_date,
-        db=db,
-    )
-    number_in_order(created, as_printed=bool(show.class_numbers_as_printed))
 
 
 __all__ = [
@@ -341,11 +327,9 @@ __all__ = [
     "catalogs_of",
     "codes_still_listed",
     "company_classes",
-    "copy_classes_to_new_show",
     "name_key",
     "number_list",
     "offered_classes",
     "places_for",
     "rename_built_classes",
-    "show_class_items",
 ]

@@ -70,8 +70,10 @@ describe('parseListCsv', () => {
     expect(result.problems).toEqual(['Line 7: no event name.']);
   });
 
-  it('leaves alone a name already on the list, however it is spelled', () => {
-    const result = parseListCsv('division', 'Division\nJR\nopen\nAmateur\n', ['Jr.', 'Open']);
+  it('leaves alone a name of your own already on the list, however it is spelled', () => {
+    const held = [{ name: 'Jr.' }, { name: 'Open' }, { name: 'Amateur', association_code: 'APHA' }];
+    const result = parseListCsv('division', 'Division\nJR\nopen\nAmateur\n', held, ['APHA']);
+    // APHA's Amateur is not yours, so yours goes beside it.
     expect(result.rows).toEqual([row('Amateur')]);
     expect(result.existing).toEqual(['JR', 'open']);
   });
@@ -119,6 +121,47 @@ describe('parseListCsv', () => {
     );
   });
 
+  // What `ExportButton` saves for each list, with whose each name is first.
+  const divisions = 'Association,Division,Rider Age From,Rider Age To\nAPHA,Youth,,18\nAQHA,Youth,,18\n,Small Fry,,9\n';
+  const events = 'Association,Event\nAPHA,Trail\n';
+
+  it('gives each row of an exported list back to its association', () => {
+    const [paint, quarter, own] = [
+      { ...row('Youth', null, 18), association: 'APHA' },
+      { ...row('Youth', null, 18), association: 'AQHA' },
+      row('Small Fry', null, 9),
+    ];
+    expect(parseListCsv('division', divisions, [], ['APHA', 'AQHA']).rows).toEqual([paint, quarter, own]);
+    // What the list still has is left alone, one of an association's no longer on offer too.
+    const held = [{ name: 'Youth', association_code: 'AQHA' }, { name: 'Small Fry' }];
+    const again = parseListCsv('division', divisions, held, ['APHA']);
+    expect(again.rows).toEqual([paint]);
+    expect(again.existing).toEqual(['Youth (AQHA)', 'Small Fry']);
+    expect(again.problems).toEqual([]);
+  });
+
+  it('takes a row marked with anybody else’s as your own', () => {
+    const result = parseListCsv('division', divisions, [], ['aqha']);
+    expect(result.rows).toEqual([
+      row('Youth', null, 18),
+      { ...row('Youth', null, 18), association: 'aqha' },
+      row('Small Fry', null, 9),
+    ]);
+    expect(parseListCsv('event', 'Association,Event\nWSCA,Trail\n,trail\n', []).problems).toEqual([
+      'Line 3: “trail” is in the file twice — the first is used.',
+    ]);
+  });
+
+  it('finds an exported list’s columns by their headings, and refuses the other list’s', () => {
+    expect(parseListCsv('event', events, []).rows).toEqual([row('Trail')]);
+    expect(parseListCsv('event', divisions, []).refused).toBe(
+      'This file is headed “Division” — upload it under Divisions.',
+    );
+    expect(parseListCsv('division', events, []).refused).toBe('This file is headed “Event” — upload it under Events.');
+    // One with a column of each, as the exported classes have, is read for its own.
+    expect(parseListCsv('event', 'Class,Division,Event\nTrail Open,Open,Trail\n', []).rows).toEqual([row('Trail')]);
+  });
+
   it('refuses a file with nothing in it', () => {
     expect(parseListCsv('division', '', []).refused).toBe('This file has no divisions in it.');
     expect(parseListCsv('event', 'Event\r\n# One event per row.\r\n\r\n', []).refused).toBe(
@@ -127,7 +170,7 @@ describe('parseListCsv', () => {
   });
 
   it('refuses a file that would take the list past its limit', () => {
-    const existing = Array.from({ length: MAX_LIST_ROWS - 1 }, (_, i) => `Event ${i + 1}`);
+    const existing = Array.from({ length: MAX_LIST_ROWS - 1 }, (_, i) => ({ name: `Event ${i + 1}` }));
     expect(parseListCsv('event', 'Halter\n', existing).rows).toEqual([row('Halter')]);
     const result = parseListCsv('event', 'Halter\nTrail\n', existing);
     expect(result.rows).toEqual([]);

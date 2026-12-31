@@ -18,14 +18,16 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from association_names import OFFERED
+from company_list_sources import taken, whose_on_show
 from company_show_rules import company_lists
 from database import get_db
 from dependencies import require_admin_or_show_admin
 from division_names import division_label
-from horse_rider_rules import UNASSIGNED
 from models import Division, Show
 from routers.company_show_rules import MAX_LIST, DivisionRequirementsIn, age_rule_out, set_age_rule
 from routers.shows import _assert_show_access
+from whose import associations_on, codes_of, is_unassigned_sql
 
 router = APIRouter(tags=["Show Rules"])
 
@@ -44,7 +46,7 @@ async def _out(db: AsyncSession, show_id: UUID) -> dict:
     divisions = (
         await db.execute(
             select(Division)
-            .where(Division.show_id == show_id, Division.name != UNASSIGNED)
+            .where(Division.show_id == show_id, ~is_unassigned_sql(Division.name))
             .order_by(Division.sort_order.nullslast(), Division.name)
             .execution_options(populate_existing=True)
         )
@@ -124,22 +126,47 @@ async def get_organization_lists(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """The names on the show's organization's own division and event lists, in
-    the organization's order, for the show's Divisions & Events step to offer.
-    GaitDesk offers no ready-made names (2026-12-15): these are the
-    organization's, set on its Divisions & Events page. Empty for a show with
-    no organization.
+    """What the show's organization's division and event lists have for this show
+    (`company_list_sources`), in the organization's order, for its Divisions & Events
+    step to offer those it has not got. GaitDesk offers no ready-made names
+    (2026-12-15): these are the organization's, set on its Divisions & Events
+    page. Empty for a show with no organization. Each says whose it is here: APHA's
+    *Amateur* and AQHA's are two, and an open one has no association.
+
+    `left_out` is whose names, by code, the lists have that are not for this show,
+    for the step to say why it has none: an Open show takes none of APHA's.
+
+    `picked_from` is the show's associations whose own lists the step offers to pick
+    from as well (the owner, 2026-12-30), by code: every division and event of APHA's
+    at an APHA show, whether its organization has it or not
+    (`GET /class-catalogs/by-code/{code}/names`).
 
     Names only. A division added from them picks up the organization's ages and
-    rules by its name, as any division added there does (`adopt_for_show_id`)."""
+    rules by its name, as any division added there does (`adopt_company_rules`)."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
     show = await db.get(Show, show_id)
     if show is None:
         raise HTTPException(404, "Show not found")
+    codes = associations_on(show)
+    picked_from = [code for code in codes.values() if code in OFFERED]
     if show.company_id is None:
-        return {"divisions": [], "disciplines": []}
-    divisions, disciplines = await company_lists(db, show.company_id)
+        none = {"divisions": [], "disciplines": []}
+        return {**none, "left_out": none, "picked_from": picked_from}
+    lists = dict(zip(("divisions", "disciplines"), await company_lists(db, show.company_id)))
+    whose = whose_on_show(show, *lists.values())
+    others = {row.association_id for rows in lists.values() for row in rows} - set(whose)
+    left_out = await codes_of(db, others)
     return {
-        "divisions": [d.name for d in divisions],
-        "disciplines": [d.name for d in disciplines],
+        "picked_from": picked_from,
+        **{
+            axis: [
+                {"name": record.name, "association_code": codes.get(association_id)}
+                for record, association_id, _ in taken(show, records, whose)
+            ]
+            for axis, records in lists.items()
+        },
+        "left_out": {
+            axis: sorted({left_out[row.association_id] for row in rows if row.association_id in others})
+            for axis, rows in lists.items()
+        },
     }

@@ -19,10 +19,14 @@ type InvitePayload = {
   company_name?: string | null;
   expires_at: string;
   status: string;
+  /** Migration 258: a show office made the account already, and this confirms it. */
+  confirms?: boolean;
   // Migration 218: an invite from My Organizations, and whoever opened it.
   company_id?: string | null;
   kind?: 'staff' | 'crew' | null;
   has_account?: boolean;
+  /** That account is one a show office made, waiting to be confirmed. */
+  confirm_first?: boolean;
   signed_in?: boolean;
   email_matches?: boolean;
   already_joined?: boolean;
@@ -95,7 +99,8 @@ function Notice({ title, children }: { title: string; children: ReactNode }) {
  * and then on to the shows they now work.
  *
  * **An invite from a show's staff page** carries the name the office typed,
- * and asks only for a password.
+ * and asks only for a password. Since 2026-12-30 it confirms an account the office
+ * has made already (`confirms`, `backend/account_setup.py`).
  */
 export default async function AcceptInvitePage({
   params,
@@ -126,7 +131,9 @@ export default async function AcceptInvitePage({
       result.status === 'accepted'
         ? company
           ? `This invite has already been accepted. Sign in to work for ${company}.`
-          : 'This invite has already been accepted. Sign in with the password you set.'
+          : result.confirms
+            ? 'Your account is confirmed already. Sign in with the password you set.'
+            : 'This invite has already been accepted. Sign in with the password you set.'
         : result.status === 'expired'
           ? `This invite has expired. Ask ${company ?? 'the show secretary'} to send a new one.`
           : result.status === 'cancelled'
@@ -149,6 +156,16 @@ export default async function AcceptInvitePage({
     const where = result.kind === 'crew' ? `${company}'s crew` : `${company}'s staff`;
 
     if (!result.signed_in) {
+      if (result.confirm_first) {
+        return (
+          <Notice title="Confirm your account first">
+            <p>
+              A show office has already made you a GaitDesk account under {result.email}. Open the email we sent there
+              asking you to confirm it, and choose a password. Then open this link again to join {where}.
+            </p>
+          </Notice>
+        );
+      }
       if (result.has_account) {
         redirect(`/login?${new URLSearchParams({ next: here, email: result.email })}`);
       }
@@ -240,8 +257,18 @@ export default async function AcceptInvitePage({
         Welcome, {result.first_name}.
       </h1>
       <p className="text-sm" style={{ color: COLORS.muted }}>
-        You&apos;ve been invited to {INVITE_JOB[result.role] ?? 'join GaitDesk'}
-        {result.show_name ? ` for ${result.show_name}` : ''}. Set a password to finish creating your account.
+        {result.confirms ? (
+          <>
+            {result.company_name ?? result.show_name ?? 'A show office'} made you a GaitDesk account as{' '}
+            {withArticle(INVITE_ROLE_NAMES[result.role] ?? 'member of staff')}
+            {result.company_name ? ', and you work every show it runs' : ''}. Choose a password to confirm it.
+          </>
+        ) : (
+          <>
+            You&apos;ve been invited to {INVITE_JOB[result.role] ?? 'join GaitDesk'}
+            {result.show_name ? ` for ${result.show_name}` : ''}. Set a password to finish creating your account.
+          </>
+        )}
       </p>
       <div
         className="rounded border p-3 text-sm space-y-1"
@@ -255,10 +282,10 @@ export default async function AcceptInvitePage({
           <span style={{ color: COLORS.muted }}>Email:</span> {result.email}
         </p>
         <p>
-          <span style={{ color: COLORS.muted }}>Role:</span> {result.role}
+          <span style={{ color: COLORS.muted }}>Role:</span> {INVITE_ROLE_NAMES[result.role] ?? result.role}
         </p>
       </div>
-      <AcceptInviteClient token={token} />
+      <AcceptInviteClient token={token} confirms={result.confirms} />
     </main>
   );
 }

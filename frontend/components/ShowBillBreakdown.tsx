@@ -3,6 +3,9 @@
 import { useState } from 'react';
 import {
   chargeArithmetic,
+  classLinePrice,
+  classPriceArithmetic,
+  classPriceName,
   formatMoney,
   sanctionArithmetic,
   type Bill,
@@ -10,6 +13,7 @@ import {
   type BillAllDayLine,
   type BillChargeLine,
   type BillClassLine,
+  type BillClassPriceLine,
   type BillFuturityLine,
   type BillReservationLine,
   type BillSanctionLine,
@@ -109,6 +113,11 @@ export default function ShowBillBreakdown({
         {(bill.all_day_lines ?? []).map((line) => (
           <AllDayLine key={`${line.show_fee_id}-${line.horse_id}-${line.class_date}`} line={line} />
         ))}
+        {/* The class prices charged once, however many of their classes were
+            entered: those read "charged once" on their lines above. */}
+        {(bill.class_price_lines ?? []).map((line, i) => (
+          <ClassPriceLine key={i} line={line} />
+        ))}
         {/* A club charging per horse or per exhibitor, with its arithmetic.
             A club charging per class is already inside the class lines above. */}
         {(bill.sanction_lines ?? []).map((line) => (
@@ -117,8 +126,10 @@ export default function ShowBillBreakdown({
         {bill.reservation_lines.map((line) => (
           <ReservationLine key={line.show_fee_id} line={line} />
         ))}
-        {otherCharges.map((line) => (
-          <ChargeLine key={line.show_fee_id} line={line} />
+        {/* Not by fee: a per-judge one has a line for each breed association's
+            judges at a show under several. */}
+        {otherCharges.map((line, i) => (
+          <ChargeLine key={i} line={line} />
         ))}
         {(bill.futurity_lines ?? []).map((line) => (
           <FuturityLine key={line.futurity_entry_id} line={line} />
@@ -169,11 +180,9 @@ function ClassSubLine({ line }: { line: BillClassLine }) {
   // against, and a class with nothing on top says nothing extra.
   const allDay = line.all_day_fee_id != null;
   const parts =
-    allDay || line.sanction_cents > 0 || charges.length > 0
+    allDay || line.priced_once || line.price_judge_count != null || line.sanction_cents > 0 || charges.length > 0
       ? [
-          allDay
-            ? `Entry ${formatMoney(line.list_fee_cents ?? 0)} — in ${line.all_day_label ?? 'the All Day fee'}`
-            : `Entry ${formatMoney(line.fee_cents)}`,
+          `Entry ${classLinePrice(line)}${allDay ? ` — in ${line.all_day_label ?? 'the All Day fee'}` : ''}`,
           ...(line.sanction_cents > 0 ? [`club sanction ${formatMoney(line.sanction_cents)}`] : []),
           ...charges.map((charge) => `${charge.label} ${formatMoney(charge.cents)}`),
         ]
@@ -205,6 +214,21 @@ function ClassSubLine({ line }: { line: BillClassLine }) {
             also what an unpriced class reads. */}
         {line.is_free ? 'Free' : formatMoney(total)}
       </dd>
+    </>
+  );
+}
+
+/** One class price paid once: what it is, and what it was multiplied by. */
+function ClassPriceLine({ line }: { line: BillClassPriceLine }) {
+  return (
+    <>
+      <dt>
+        {classPriceName(line)}
+        <span className="text-xs" style={{ color: 'var(--muted)' }}>
+          {' '}({classPriceArithmetic(line)})
+        </span>
+      </dt>
+      <dd className="text-right">{formatMoney(line.line_total_cents)}</dd>
     </>
   );
 }
@@ -314,7 +338,9 @@ function ChargeLine({ line }: { line: BillChargeLine }) {
       <dt
         title={`Charged ${unitLabel(
           line.unit,
-        )}, counted only against horses/entries in the breed association's own classes — not ones a club like WSCA or MNSPHC sanctions outright.`}
+        )}, counted only against horses/entries in ${
+          line.whose ? `${line.whose} classes` : "the breed association's own classes"
+        } — not ones a club like WSCA or MNSPHC sanctions outright.`}
       >
         {line.label}
         <span className="text-xs" style={{ color: 'var(--muted)' }}>

@@ -104,6 +104,8 @@ export type FinancialTotals = {
   class_fee_total_cents: number;
   /** What All Day fees charged in place of class entry fees (migration 186). */
   all_day_total_cents?: number;
+  /** The class prices charged once over several classes (migration 259). */
+  class_price_total_cents?: number;
   sanction_total_cents: number;
   reservation_total_cents: number;
   charge_total_cents: number;

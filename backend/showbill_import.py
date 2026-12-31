@@ -4,8 +4,11 @@
 
 * **`prepare_draft`** matches what the bill *names* -- a judge, a venue, a club,
   the breed body -- against what the app already *holds*, and routes every
-  class to a discipline the way the Class Builder would. Every match is a
+  class to a discipline the way the show's setup would. Every match is a
   suggestion, and every one carries the reason it was made.
+* **`settle_lines`** says whose each class on the bill is, and its code there, by
+  the rules in `showbill_classes.py`. The confirm page asks it as the show's
+  associations are checked, and Create asks it again.
 * **`create_show_from_read`** creates the show as a DRAFT from the read and
   what a person settled on the confirm page -- name, type, dates, who each
   judge is, which venue -- filled in as far as the bill allows, futurities and
@@ -26,7 +29,7 @@ Three rules worth stating, because each was a real mistake before this existed:
   by every show that judge ever worked and editing it is admin-only
   (`routers/judges.py`); the bill's "APHA/WSCA" beside a judge is used only
   when the judge is being created.
-* **One class of a name per show day**, the Class Builder's own rule
+* **One class of a name per show day**, the schedule's own rule
   (`routers/classes.py::_assert_name_free`). `apply_import` refuses a payload
   that breaks it; `create_show_from_read` creates the first and says so in
   the office notes, since the bill printing a class twice is not the office's
@@ -43,19 +46,19 @@ import logging
 import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
-from typing import Any, Iterable, Optional
+from types import MappingProxyType
+from typing import Any, Iterable, Mapping, Optional
 from uuid import UUID
 
 from fastapi import HTTPException
 from sqlalchemy import func, select, update
 
-from division_names import division_key
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from breed_associations import require_breed
+from billing import AUTOMATIC_FEE_UNITS
+from breed_associations import breeds_asked_for, require_breeds, set_breeds
 from models import (
     Association,
-    ClassSanctioning,
     Discipline,
     Division,
     Futurity,
@@ -69,7 +72,6 @@ from models import (
     ShowFee,
     ShowJudge,
     ShowManager,
-    ShowSanctioning,
     ShowSecretary,
     ShowStallPeriod,
     SidePot,
@@ -78,12 +80,16 @@ from models import (
 )
 from schemas import DEFAULT_SIDE_POT_PAYOUT_SCHEDULE, ShowBillImportApply, default_d_percents
 from class_names.disciplines import DISCIPLINE_KEYWORDS, classify_class_name, entered_by_qualification
-from company_show_defaults import apply_to_new_show, load_defaults
+from company_show_defaults import BILL_READS, apply_to_new_show, load_defaults
 from company_show_rules import adopt_company_rules
 from company_venues import keep_venue, refuse_same_address
-from show_companies import show_setup_company_for
+from plan_moves import on_pro
+from show_clubs import require_clubs, set_clubs
+from show_companies import SHOWBILL_IMPORT, show_setup_company_for
 from class_numbers import number_in_order
+from showbill_classes import Line, lists_of, matches_by_list, require_choices, settle, with_older_codes
 from stabling import EARLY_MOVE_IN_PREFIX, stalls_open_from
+from whose import named_in, names_on
 
 logger = logging.getLogger(__name__)
 
@@ -220,7 +226,7 @@ def match_association(code: Optional[str], name: Optional[str], associations: It
 
 def _infer_score_type(name: str) -> str:
     """Same heuristic as `routers/disciplines._infer_score_type`, which the
-    Class Builder uses for a discipline name no standard row matches."""
+    show's setup uses for a discipline name no standard row matches."""
     from routers.disciplines import _infer_score_type as infer
 
     return infer(name)
@@ -308,15 +314,8 @@ def prepare_draft(
 
     # The breed association the bill names, matched on its code; none is Open
     # (migration 236).
-    breed = show.get("breed_association")
-    breed_association_id = next(
-        (
-            a.id
-            for a in assoc_rows
-            if breed and a.association_type == "breed" and a.code.upper() == breed.upper()
-        ),
-        None,
-    )
+    breed_id_by_code = {a.code.upper(): a.id for a in assoc_rows if a.association_type == "breed"}
+    breed_association_id = breed_id_by_code.get((show.get("breed_association") or "").upper())
 
     resolved_judges = []
     for judge in extracted.get("judges") or []:
@@ -328,13 +327,16 @@ def prepare_draft(
         ]
         resolved_judges.append(match)
 
-    # Only clubs. A bill that lists "APHA" among its sanctioning bodies is
-    # naming the breed body again, which the show runs under, not an overlay.
+    # Only clubs. A breed association among them is one the show runs under too:
+    # the bill's own named again, or the second of an APHA and AQHA show.
     resolved_clubs = []
     club_id_by_code: dict[str, Any] = {}
+    breed_association_ids = [breed_association_id] if breed_association_id else []
     for club in extracted.get("clubs") or []:
         aid = match_association(club["code"], club.get("name"), assoc_rows)
         is_club = aid in clubs_by_id
+        if aid in breed_id_by_code.values() and aid not in breed_association_ids:
+            breed_association_ids.append(aid)
         resolved_clubs.append(
             {
                 "association_id": aid if is_club else None,
@@ -359,13 +361,17 @@ def prepare_draft(
                     if code.upper() in club_id_by_code
                 ],
                 "unknown_club_codes": [
-                    code for code in cls.get("club_codes") or [] if code.upper() not in club_id_by_code
+                    code
+                    for code in cls.get("club_codes") or []
+                    if code.upper() not in club_id_by_code and code.upper() not in breed_id_by_code
                 ],
             }
         )
 
     return {
+        # The one the bill is under, whose number it prints, and every one it names.
         "breed_association_id": breed_association_id,
+        "breed_association_ids": breed_association_ids,
         "venue_id": match_venue(show.get("venue_name"), show.get("venue_city"), venues),
         "judges": resolved_judges,
         "clubs": resolved_clubs,
@@ -738,24 +744,10 @@ async def apply_import(
     _reject(apply_problems(body) + fee_problems(body))
 
     # None is an Open show (migration 236).
-    breed_association = await require_breed(db, body.show.breed_association_id)
+    breeds = await breeds_asked_for(db, body.show.breed_associations)
+    clubs = await require_clubs(db, [club.association_id for club in body.clubs])
 
     problems: list[str] = []
-
-    club_ids = [club.association_id for club in body.clubs]
-    if club_ids:
-        found = (
-            await db.execute(
-                select(Association.id).where(
-                    Association.id.in_(club_ids),
-                    Association.association_type == "club",
-                    Association.is_active.is_(True),
-                )
-            )
-        ).scalars().all()
-        if len(set(found)) != len(set(club_ids)):
-            problems.append("A sanctioning club is not an active club in the registry.")
-
     venue_id = None
     if body.venue is not None:
         if body.venue.venue_id is not None:
@@ -830,38 +822,40 @@ async def apply_import(
 
     # --- The show, its company, and the caller's staff row (as `POST /shows` does) ---
     s = body.show
-    # Refuses a caller whose companies are all on Free (migration 169).
-    company_id = await show_setup_company_for(db, user_id, user_role, s.company_id)
+    # What the bill says of the settings an organization has answers of its own to.
+    said = {name: value for name in BILL_READS if (value := getattr(s, name)) not in (None, "")}
+    # Refuses a caller whose companies are all on Free (migration 169), and a
+    # company whose own plan doesn't read show bills, whichever one this bill
+    # was uploaded for.
+    company_id = await show_setup_company_for(db, user_id, user_role, s.company_id, feature=SHOWBILL_IMPORT)
     show = Show(
         name=s.name.strip(),
         venue_id=venue_id,
-        breed_association_id=s.breed_association_id,
         start_date=s.start_date,
         end_date=s.end_date,
         entry_deadline=s.entry_deadline,
         status="DRAFT",
         show_number=(s.show_number or "").strip() or None,
         region=(s.region or "").strip() or None,
-        shavings_ban_outside=s.shavings_ban_outside,
-        requires_coggins=s.requires_coggins,
-        requires_health_certificate=s.requires_health_certificate,
-        health_certificate_valid_days=s.health_certificate_valid_days,
-        requires_vaccination=s.requires_vaccination,
-        vaccination_notes=(s.vaccination_notes or "").strip() or None,
+        **said,
         stalling_notes=(s.stalling_notes or "").strip() or None,
         public_notes=s.public_notes,
         office_notes=s.office_notes,
         created_by_user_id=user_id,
         company_id=company_id,
+        made_on_pro=await on_pro(db, company_id),
+        # None yet, said here because reading a new show's would ask the database.
+        sanctioning=[],
         # The bill's class numbers are kept as printed (migration 191) when it
         # printed any. A bill that numbers nothing is numbered down the running
         # order instead, as a show built by hand is.
         class_numbers_as_printed=any((c.class_number or "").strip() for c in body.classes),
     )
+    set_breeds(show, breeds)
     # Migration 217: the company's defaults fill what a bill never says (its
-    # desk checks, stalling rules, back numbers) and what this one left blank;
-    # what the bill read stands.
-    apply_to_new_show(show, await load_defaults(db, company_id), from_bill=True)
+    # desk checks, stalling rules, back numbers) and what this one left out;
+    # what the bill says stands.
+    apply_to_new_show(show, await load_defaults(db, company_id), said_on_bill=said)
     # The first period's move-in is the show's "stalls open", as
     # `PUT /shows/{id}/stall-periods` keeps it.
     show.stalls_open_date, show.stalls_open_time = stalls_open_from(body.stall_periods)
@@ -915,84 +909,66 @@ async def apply_import(
         db.add(ShowJudge(show_id=show.id, judge_id=judge_id, sort_order=order))
 
     # --- Club sanctioning ---
-    for club in body.clubs:
-        db.add(
-            ShowSanctioning(
-                show_id=show.id,
-                association_id=club.association_id,
-                fee_amount_cents=club.fee_amount_cents,
-                fee_unit=club.fee_unit,
-            )
-        )
+    await set_clubs(db, show, clubs)
+    printed = {club.association_id: club for club in body.clubs}
+    for row in show.sanctioning:
+        club = printed[row.association_id]
+        row.fee_amount_cents, row.fee_unit = club.fee_amount_cents, club.fee_unit
     await db.flush()
 
-    # --- Classes: the Class Builder's own importer, a day at a time ---
+    # --- Classes: the schedule's own importer ---
     from routers.classes import _create_classes_auto_routed
 
-    # A class code is the breed body's catalog identifier (`class_associations`
-    # keys it on the breed association). An Open show has no breed body to hold
-    # one against, so a code printed on an Open bill is left off rather than
-    # filed where nothing would ever read it.
-    keeps_codes = breed_association is not None
-    by_day: dict[date, list[Any]] = {}
-    for cls in body.classes:
-        by_day.setdefault(cls.class_date, []).append(cls)
-    # Created a day at a time, so the ids come back in that order; put them
-    # back in payload order for the futurities and side pots, which name their
-    # classes by payload index.
-    made_classes: list[Any] = []
-    payload_order = [i for day in sorted(by_day) for i, c in enumerate(body.classes) if c.class_date == day]
-    for day in sorted(by_day):
-        reviewed = by_day[day]
-        items = []
-        for cls in reviewed:
-            discipline, score_type = resolve_discipline(cls.discipline, cls.class_name)
-            items.append(
-                {
-                    "name": cls.class_name.strip(),
-                    "bracket": (cls.bracket or "").strip() or None,
-                    "association_code": (
-                        (cls.association_class_code or "").strip() or None if keeps_codes else None
-                    ),
-                    "explicit_discipline": discipline,
-                    "explicit_score_type": score_type,
-                }
-            )
-        # Created in date order, program order within a day, so the running
-        # sort order the importer assigns is already the schedule's numbering.
-        created = await _create_classes_auto_routed(
-            show_id=show.id,
-            items=items,
-            breed_association_id=show.breed_association_id,
-            class_date=day,
-            db=db,
+    # In date order, program order within a day, so the running sort order the
+    # importer assigns is already the schedule's numbering. All at once, so that a
+    # division or an event two associations have is told apart by whose it is
+    # whichever day each comes to it.
+    payload_order = sorted(range(len(body.classes)), key=lambda i: body.classes[i].class_date)
+    items = []
+    for i in payload_order:
+        cls = body.classes[i]
+        discipline, score_type = resolve_discipline(cls.discipline, cls.class_name)
+        items.append(
+            {
+                "name": cls.class_name.strip(),
+                "bracket": (cls.bracket or "").strip() or None,
+                "class_date": cls.class_date,
+                "association_id": cls.association_id,
+                "class_code": cls.class_code,
+                "approved_by": cls.club_association_ids,
+                "explicit_discipline": discipline,
+                "explicit_score_type": score_type,
+            }
         )
-        made_classes.extend(created)
-        for cls, made in zip(reviewed, created):
-            made.entry_fee_cents = cls.entry_fee_cents
-            made.entered_by_qualification = cls.entered_by_qualification
-            if show.class_numbers_as_printed:
-                # Verbatim, blank included: a Grand & Reserve class the bill
-                # printed no number for has none here either.
-                made.class_number = (cls.class_number or "").strip()
-            for aid in dict.fromkeys(cls.club_association_ids):
-                db.add(ClassSanctioning(class_id=made.id, association_id=aid))
+    made_classes = await _create_classes_auto_routed(
+        show_id=show.id, items=items, class_date=s.start_date, db=db
+    )
+    for i, made in zip(payload_order, made_classes):
+        cls = body.classes[i]
+        made.entry_fee_cents = cls.entry_fee_cents
+        made.entered_by_qualification = cls.entered_by_qualification
+        if show.class_numbers_as_printed:
+            # Verbatim, blank included: a Grand & Reserve class the bill
+            # printed no number for has none here either.
+            made.class_number = (cls.class_number or "").strip()
     # Otherwise 1..N down the schedule, which `made_classes` already is, with
     # the qualifying classes left unnumbered -- set above, after the create.
     number_in_order(made_classes, as_printed=show.class_numbers_as_printed)
 
     # The riders' ages the bill states for its divisions (migration 212), put
-    # on the divisions the classes just made -- matched as the importer
-    # matched them, so a legend's "Jr" finds the "Jr." the classes filed under.
+    # on the divisions the classes just made, whoever's each is -- matched as the
+    # importer matched them, so a legend's "Jr" finds the "Jr." the classes filed
+    # under.
     if body.divisions:
         made_divisions = (
             await db.execute(select(Division).where(Division.show_id == show.id))
         ).scalars().all()
-        by_key = {division_key(d.name): d for d in made_divisions}
+        names = await names_on(db, show, made_divisions)
         for stated in body.divisions:
-            division = by_key.get(division_key(stated.name))
-            if division is not None and division.age_min is None and division.age_max is None:
-                division.age_min, division.age_max = stated.age_min, stated.age_max
+            for association_id in {d.association_id for d in made_divisions}:
+                division = names.row(association_id, stated.name)
+                if division is not None and division.age_min is None and division.age_max is None:
+                    division.age_min, division.age_max = stated.age_min, stated.age_max
 
     # The company's Show Rules (migration 225), on whichever of the bill's
     # divisions and events share a name with its own lists -- and its Horses &
@@ -1014,6 +990,7 @@ async def apply_import(
     codes = fee_codes(((f.label, f.unit) for f in body.fees), stalls_priced=stalls_priced)
     stall_rows = _stall_lines(show.id, body.stall_periods, period_ids, taken=set(codes))
     fee_rows.extend(stall_rows)
+    breed_codes = {breed.association.id: breed.association.code for breed in breeds}
     for order, (fee, code) in enumerate(zip(body.fees, codes), start=len(stall_rows) + 1):
         fee_rows.append(
             ShowFee(
@@ -1027,6 +1004,8 @@ async def apply_import(
                 early_amount_cents=fee.early_amount_cents,
                 early_deadline=fee.early_deadline,
                 min_quantity=fee.min_quantity,
+                # "AQHA fee" is for AQHA's classes, and *Other Fees* shows that it is.
+                association_id=named_in(fee.label, breed_codes) if fee.unit in AUTOMATIC_FEE_UNITS else None,
             )
         )
     db.add_all(fee_rows)
@@ -1127,12 +1106,33 @@ async def apply_import(
     return show.id
 
 
+async def _associations(db: AsyncSession) -> list[Any]:
+    return list((await db.execute(select(Association).where(Association.is_active.is_(True)))).scalars().all())
+
+
+async def settle_lines(
+    db: AsyncSession,
+    extracted: dict[str, Any],
+    breeds: list[Any],
+    clubs: list[Any],
+    *,
+    chosen: Mapping[int, Any] = MappingProxyType({}),
+    older_codes: Mapping[UUID, Any] = MappingProxyType({}),
+) -> list[Line]:
+    """Whose each class on a bill is at a show under these breed associations and clubs,
+    and its code (`showbill_classes`), as GaitDesk's lists are now. `chosen` is what the
+    office changed on the confirm page."""
+    on_show = {a.id: a.code for a in [*breeds, *clubs]}
+    lists = await lists_of(db, [*breeds, *clubs])
+    choices = require_choices(chosen, extracted, on_show, lists)
+    lines = settle(extracted, await _associations(db), breeds, clubs, lists, choices)
+    return with_older_codes(lines, older_codes, extracted, on_show, lists) if older_codes else lines
+
+
 async def resolve_read(db: AsyncSession, extracted: dict[str, Any]) -> dict[str, Any]:
     """`prepare_draft` against what the app holds now, with each class matched
-    to every breed association's list of codes (`catalog_matches`)."""
-    associations = (
-        await db.execute(select(Association).where(Association.is_active.is_(True)))
-    ).scalars().all()
+    to every breed association's list of codes (`matches_by_list`)."""
+    associations = await _associations(db)
     judges = (await db.execute(select(Judge).where(Judge.is_active.is_(True)))).scalars().all()
     venues = (await db.execute(select(Venue))).scalars().all()
     resolved = prepare_draft(
@@ -1141,75 +1141,9 @@ async def resolve_read(db: AsyncSession, extracted: dict[str, Any]) -> dict[str,
         judges=judges,
         venues=venues,
     )
-    resolved["class_codes"] = await catalog_matches(
-        db, extracted, [a for a in associations if a.association_type == "breed"]
-    )
+    lists = await lists_of(db, [a for a in associations if a.association_type == "breed"])
+    resolved["class_codes"] = matches_by_list(extracted, associations, lists)
     return resolved
-
-
-async def catalog_matches(
-    db: AsyncSession, extracted: dict[str, Any], breed_associations: list[Any]
-) -> dict[str, list[Optional[dict[str, Any]]]]:
-    """For each breed association whose list gives codes, the row each class
-    on the bill is, in the bill's order: `{"code", "name", "division"}`, or
-    None where nothing matched (`class_catalog_match`). Every such list, not
-    only the one the bill names, because the confirm page may change the breed
-    association the show runs under (2026-12-23, "match codes, keep the bill").
-    """
-    import class_catalog_match
-    import standard_classes
-
-    classes = extracted.get("classes") or []
-    if not classes:
-        return {}
-    out: dict[str, list[Optional[dict[str, Any]]]] = {}
-    for association in breed_associations:
-        rows = await standard_classes.list_classes(db, association.id)
-        if not any(row.code for row in rows):
-            continue
-        out[str(association.id)] = [
-            {"code": row.code, "name": row.name, "division": row.division} if row else None
-            for row in class_catalog_match.match_codes(classes, rows)
-        ]
-    return out
-
-
-def settled_class_codes(
-    extracted: dict[str, Any],
-    resolved: dict[str, Any],
-    breed_association_id: Optional[UUID],
-    chosen: Optional[list[Optional[str]]],
-    listed: set[str],
-) -> Optional[list[Optional[str]]]:
-    """The code each class on the bill is created with, in the bill's order.
-
-    The office's choice from the confirm page where it sent one (`chosen`, None
-    for no code); otherwise the code the bill printed, then the match on the
-    breed association's list. An Open show keeps no code (`apply_import`). A
-    code the office chose must be on the list, or be the one the bill printed:
-    the confirm page offers nothing else, and a typed code would go out on the
-    association's results unchecked.
-    """
-    classes = extracted.get("classes") or []
-    if breed_association_id is None:
-        return None
-    matches = (resolved.get("class_codes") or {}).get(str(breed_association_id)) or []
-    out: list[Optional[str]] = []
-    for i, cls in enumerate(classes):
-        printed = (cls.get("association_class_code") or "").strip() or None
-        if chosen is not None and i < len(chosen):
-            code = (chosen[i] or "").strip() or None
-            if code and code != printed and code.upper() not in listed:
-                raise HTTPException(
-                    400,
-                    f"{code} is not a code on the list this show runs under. Pick one from the list, "
-                    "or leave the class without a code.",
-                )
-            out.append(code)
-            continue
-        match = matches[i] if i < len(matches) else None
-        out.append(printed or (match or {}).get("code"))
-    return out
 
 
 def drafted_notes(extracted: dict[str, Any]) -> dict[str, Optional[str]]:
@@ -1279,29 +1213,24 @@ async def create_show_from_read(
         raise HTTPException(409, "This show bill has not been read successfully, so there is nothing to create.")
 
     _reject(start_problems(start, row.extracted, user_role))
-    resolved = await resolve_read(db, row.extracted)
-    listed: set[str] = set()
-    if start.breed_association_id is not None and start.class_codes is not None:
-        import standard_classes
-
-        listed = {
-            r.code.strip().upper()
-            for r in await standard_classes.list_classes(db, start.breed_association_id)
-            if r.code
-        }
-    class_codes = settled_class_codes(
-        row.extracted, resolved, start.breed_association_id, start.class_codes, listed
-    )
+    # The judges and the venue are the page's to say.
+    resolved = prepare_draft(row.extracted, associations=await _associations(db), judges=[], venues=[])
+    breeds = await require_breeds(db, start.breed_association_ids)
+    on_bill = [club["association_id"] for club in resolved["clubs"] if club["association_id"]]
+    clubs = await require_clubs(db, on_bill if start.club_ids is None else start.club_ids)
     draft = draft_from_read(
         row.extracted,
         resolved,
         name=start.name,
-        breed_association_id=start.breed_association_id,
+        breeds=breeds,
+        clubs=clubs,
+        lines=await settle_lines(
+            db, row.extracted, breeds, clubs, chosen=start.classes, older_codes=start.class_codes
+        ),
         start_date=start.start_date,
         end_date=start.end_date,
         judge_choices=[c.model_dump(exclude_none=True) for c in start.judges],
         venue_choice=start.venue.model_dump(exclude_none=True) if start.venue else None,
-        class_codes=class_codes,
     )
     payload = ShowBillImportApply.model_validate(
         draft.payload(

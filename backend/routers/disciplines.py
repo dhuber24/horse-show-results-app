@@ -1,3 +1,5 @@
+from typing import Sequence
+
 from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func
@@ -10,7 +12,8 @@ from schemas import DisciplineCreate, DisciplineUpdate, DisciplineOut, Disciplin
 from routers.shows import _assert_show_access
 from routers.classes import _renumber_classes
 from grid_names import axis_delete_blocker, rename_grid_classes
-from company_show_rules import adopt_for_show_id
+from company_show_rules import adopt_company_rules
+from whose import asked_for, codes_of, names_on
 
 
 def _infer_score_type(name: str) -> str:
@@ -46,18 +49,37 @@ async def _get_show_or_404(show_id: UUID, db: AsyncSession):
     return show
 
 
-async def _discipline_with_count(discipline: Discipline, db: AsyncSession) -> DisciplineOut:
-    count = await db.execute(
-        select(func.count()).select_from(Class).where(Class.discipline_id == discipline.id)
+async def _show_events(show_id: UUID, db: AsyncSession) -> Sequence[Discipline]:
+    rows = await db.execute(
+        select(Discipline).where(Discipline.show_id == show_id).order_by(Discipline.sort_order.nulls_last(), Discipline.name)
     )
-    return DisciplineOut(
-        id=discipline.id,
-        show_id=discipline.show_id,
-        name=discipline.name,
-        sort_order=discipline.sort_order,
-        default_score_type=discipline.default_score_type,
-        class_count=count.scalar_one(),
+    return rows.scalars().all()
+
+
+async def _out(events: Sequence[Discipline], db: AsyncSession) -> list[DisciplineOut]:
+    """These events, each with its classes counted and the code of whose it is."""
+    if not events:
+        return []
+    counts = await db.execute(
+        select(Class.discipline_id, func.count())
+        .where(Class.discipline_id.in_([e.id for e in events]))
+        .group_by(Class.discipline_id)
     )
+    counted = dict(counts.all())
+    codes = await codes_of(db, {e.association_id for e in events})
+    return [
+        DisciplineOut(
+            id=e.id,
+            show_id=e.show_id,
+            name=e.name,
+            sort_order=e.sort_order,
+            default_score_type=e.default_score_type,
+            class_count=counted.get(e.id, 0),
+            association_id=e.association_id,
+            association_code=codes.get(e.association_id),
+        )
+        for e in events
+    ]
 
 
 async def _next_sort_order(show_id: UUID, db: AsyncSession) -> int:
@@ -70,27 +92,7 @@ async def _next_sort_order(show_id: UUID, db: AsyncSession) -> int:
 @router.get("/", response_model=list[DisciplineOut])
 async def list_disciplines(show_id: UUID, db: AsyncSession = Depends(get_db)):
     await _get_show_or_404(show_id, db)
-    discs_res = await db.execute(
-        select(Discipline).where(Discipline.show_id == show_id).order_by(Discipline.sort_order.nulls_last(), Discipline.name)
-    )
-    discs = discs_res.scalars().all()
-    counts_res = await db.execute(
-        select(Class.discipline_id, func.count())
-        .where(Class.show_id == show_id, Class.discipline_id.is_not(None))
-        .group_by(Class.discipline_id)
-    )
-    counts = {row[0]: row[1] for row in counts_res.all()}
-    return [
-        DisciplineOut(
-            id=d.id,
-            show_id=d.show_id,
-            name=d.name,
-            sort_order=d.sort_order,
-            default_score_type=d.default_score_type,
-            class_count=counts.get(d.id, 0),
-        )
-        for d in discs
-    ]
+    return await _out(await _show_events(show_id, db), db)
 
 
 @router.post("/", response_model=DisciplineOut, status_code=201)
@@ -103,21 +105,26 @@ async def create_discipline(
     db: AsyncSession = Depends(get_db),
 ):
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    await _get_show_or_404(show_id, db)
+    show = await _get_show_or_404(show_id, db)
+    association_id = asked_for(show, body)
+    names = await names_on(db, show, await _show_events(show_id, db))
+    held = names.row(association_id, body.name)
+    if held is not None:
+        raise HTTPException(409, f"“{held.name}” is already on this show.")
     sort_order = body.sort_order if body.sort_order is not None else await _next_sort_order(show_id, db)
     discipline = Discipline(
         show_id=show_id,
-        name=body.name,
+        name=names(association_id, body.name.strip()),
+        association_id=association_id,
         sort_order=sort_order,
         default_score_type=body.default_score_type,
     )
     db.add(discipline)
     await db.flush()
-    # The company's Show Rules for an event of this name (migration 225).
-    await adopt_for_show_id(db, show_id, discipline_ids=[discipline.id])
+    # The company's Show Rules for that association's event of this name (migration 225).
+    await adopt_company_rules(db, show, discipline_ids=[discipline.id])
     await db.commit()
-    await db.refresh(discipline)
-    return await _discipline_with_count(discipline, db)
+    return (await _out([discipline], db))[0]
 
 
 @router.post("/bulk", response_model=list[DisciplineOut], status_code=201)
@@ -129,12 +136,16 @@ async def bulk_create_disciplines(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
+    """Add these events, each told apart from another association's of its name
+    (`whose.py`). One that association has already is left as it is."""
     await _assert_show_access(show_id, x_api_key, x_user_id, x_user_role, db)
-    await _get_show_or_404(show_id, db)
-    existing_res = await db.execute(select(Discipline.name).where(Discipline.show_id == show_id))
-    existing = {row[0] for row in existing_res.all()}
+    show = await _get_show_or_404(show_id, db)
+    association_id = asked_for(show, body)
+    names = await names_on(db, show, await _show_events(show_id, db))
 
-    cleaned = [raw.strip() for raw in body.names if raw.strip()]
+    # An association's own list says how each of its events is scored.
+    scored = {row.name.strip(): row.default_score_type for row in body.rows}
+    cleaned = [name for raw in [*body.names, *scored] if (name := raw.strip())]
     std_lookup: dict[str, str] = {}
     if cleaned:
         std_res = await db.execute(
@@ -146,27 +157,24 @@ async def bulk_create_disciplines(
     sort_order = await _next_sort_order(show_id, db)
     created: list[Discipline] = []
     for name in cleaned:
-        if name in existing:
+        if names.row(association_id, name) is not None:
             continue
-        existing.add(name)
-        score_type = std_lookup.get(name) or _infer_score_type(name)
+        score_type = scored.get(name) or std_lookup.get(name) or _infer_score_type(name)
         discipline = Discipline(
             show_id=show_id,
-            name=name,
+            name=names(association_id, name),
+            association_id=association_id,
             sort_order=sort_order,
             default_score_type=score_type,
         )
         sort_order += 10
         db.add(discipline)
+        names.add(discipline)
         created.append(discipline)
     await db.flush()
-    await adopt_for_show_id(db, show_id, discipline_ids=[d.id for d in created])
+    await adopt_company_rules(db, show, discipline_ids=[d.id for d in created])
     await db.commit()
-    out: list[DisciplineOut] = []
-    for d in created:
-        await db.refresh(d)
-        out.append(await _discipline_with_count(d, db))
-    return out
+    return await _out(created, db)
 
 
 @router.patch("/{discipline_id}", response_model=DisciplineOut)
@@ -187,13 +195,9 @@ async def update_discipline(
         name = body.name.strip()
         if not name:
             raise HTTPException(422, "An event needs a name.")
-        # Matched on case and surrounding space, as the Class Builder matches.
-        others = await db.execute(
-            select(Discipline.name).where(Discipline.show_id == show_id, Discipline.id != discipline_id)
-        )
-        held = next((n for (n,) in others.all() if n.strip().lower() == name.lower()), None)
-        if held is not None:
-            raise HTTPException(409, f"“{held}” is already on this show.")
+        show = await _get_show_or_404(show_id, db)
+        others = [e for e in await _show_events(show_id, db) if e.id != discipline_id]
+        name = (await names_on(db, show, others)).typed(discipline.association_id, name)
         await rename_grid_classes(db, show_id, old_name=discipline.name, new_name=name, discipline_id=discipline_id)
         discipline.name = name
     if body.sort_order is not None:
@@ -201,8 +205,7 @@ async def update_discipline(
     if body.default_score_type is not None:
         discipline.default_score_type = body.default_score_type
     await db.commit()
-    await db.refresh(discipline)
-    return await _discipline_with_count(discipline, db)
+    return (await _out([discipline], db))[0]
 
 
 @router.delete("/{discipline_id}", status_code=204)

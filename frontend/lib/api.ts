@@ -1,3 +1,4 @@
+import type { AssociationOption } from '@/components/AssociationSelect';
 import type { CardPhoto } from './card-photos';
 import type { ShowPattern } from './patterns';
 import { NO_MAPS, type ShowMaps } from './show-maps';
@@ -300,6 +301,18 @@ export async function fetchAssociations(
   const res = await fetch(`${API_URL}/associations/${qs}`, headers ? { headers } : {});
   if (!res.ok) throw new Error('Failed to fetch associations');
   return res.json();
+}
+
+/** What `AssociationChecklist` lists: the breed associations, then the clubs.
+ *  Null where either could not be read, which the page then says, rather than
+ *  offering half of them. */
+export async function fetchBreedsAndClubs(headers: HeadersInit | null): Promise<AssociationOption[] | null> {
+  if (!headers) return null;
+  const lists: AssociationOption[][] | null = await Promise.all([
+    fetchAssociations(headers, 'breed'),
+    fetchAssociations(headers, 'club'),
+  ]).catch(() => null);
+  return lists && lists.flat().map(({ id, code, name, association_type }) => ({ id, code, name, association_type }));
 }
 
 export async function fetchUsers(headers?: HeadersInit) {

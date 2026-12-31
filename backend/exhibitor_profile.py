@@ -44,6 +44,8 @@ function reads attributes only, and cannot tell the two apart.
 from datetime import date, datetime
 from typing import Iterable, Optional
 
+from show_associations import not_held
+
 #: The wizard steps these rows are asked across, in order. `details` is the
 #: exhibitor themselves; `horses` is what they are bringing. A caller that does
 #: not care about the split can ignore the field entirely -- nothing about
@@ -95,6 +97,14 @@ def is_minor(date_of_birth, as_of: Optional[date] = None) -> bool:
     return age is not None and age < ADULT_AGE
 
 
+def _listed(names: list[str]) -> str:
+    """"APHA", "APHA and NSBA" or "APHA, AQHA, and NSBA"."""
+    *most, last = names
+    if not most:
+        return last
+    return f"{', '.join(most)}{',' if len(most) > 1 else ''} and {last}"
+
+
 def profile_checklist(
     exhibitor,
     horse_count: int,
@@ -105,7 +115,8 @@ def profile_checklist(
     """One row per thing the exhibitor is asked for.
 
     `associations` is `(association_id, code)` pairs for the bodies this show
-    runs under -- the breed body it is approved by and any clubs sanctioning it.
+    runs under -- the breed bodies it is approved by and any clubs sanctioning it.
+    A membership with each of them is asked for (`show_associations.not_held`).
     Empty means the membership row is not shown at all.
 
     `as_of` is the day a minor is judged on: the show's first day on every
@@ -226,7 +237,7 @@ def profile_checklist(
     assoc_list = [(aid, code) for aid, code in associations if code]
     if assoc_list:
         held = registered_association_ids or set()
-        outstanding = [code for aid, code in assoc_list if aid not in held]
+        outstanding = not_held(assoc_list, held)
         items.append(
             {
                 "key": "memberships",
@@ -245,7 +256,7 @@ def profile_checklist(
                     # runs a sentence on after it, and without one the line
                     # read "...APHA, WSCA, MNSPHC Optional - cards are checked".
                     # "Membership" and not "number": WSCA and MNSPHC give none.
-                    "Add your membership with " + ", ".join(outstanding) + "."
+                    f"Add your membership with {_listed(outstanding)}."
                     if outstanding
                     else "On file for every association this show runs under."
                 ),

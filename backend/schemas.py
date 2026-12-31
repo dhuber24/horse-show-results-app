@@ -242,11 +242,36 @@ CLASS_CHANGES_DATE_AFTER_END = (
     "The last day for exhibitors' own class changes can be no later than the show's last day."
 )
 
+class ShowBreedIn(BaseModel):
+    """A breed association a show runs under (migration 256), with the number and
+    the region or zone that association gave it (migration 225)."""
+    association_id: UUID
+    show_number: Optional[str] = Field(default=None, max_length=50)
+    region: Optional[str] = Field(default=None, max_length=50)
+
+    @field_validator("show_number", "region")
+    @classmethod
+    def blank_is_none(cls, value: Optional[str]) -> Optional[str]:
+        return (value or "").strip() or None
+
+
+class ShowBreedOut(BaseModel):
+    association_id: UUID
+    code: str
+    name: str
+    show_number: Optional[str] = None
+    region: Optional[str] = None
+
+
 class ShowCreate(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     venue_id: Optional[UUID] = None
-    # The breed association it runs under; None is an Open show (migration 236).
+    # The breed associations it runs under; none is an Open show (migrations 236,
+    # 256). `breed_association_id` is one alone, from a page built before 256.
+    breed_associations: Optional[list[ShowBreedIn]] = Field(default=None, max_length=50)
     breed_association_id: Optional[UUID] = None
+    # The clubs that sanction it (`show_clubs`), each with no fee and no class yet.
+    club_ids: list[UUID] = Field(default_factory=list, max_length=50)
     start_date: date
     end_date: date
     # The last day to sign up online (migration 123; closes sign-up since 159).
@@ -266,14 +291,17 @@ class ShowCreate(BaseModel):
     # else one per exhibitor.
     back_number_per: Optional[Literal["exhibitor", "horse", "pair"]] = None
     status: Literal["DRAFT", "PUBLISHED", "ACTIVE"] = "DRAFT"
-    # The number the association the show runs under gave it, and its region
-    # or zone as that body writes it (migration 225).
+    # An Open show's own number and region (migration 225); under a breed
+    # association, the one that association gave it, above.
     show_number: Optional[str] = Field(default=None, max_length=50)
     region: Optional[str] = Field(default=None, max_length=50)
     # The company it is for, New Show's first question
     # (`show_companies.show_organizations`). Left out, the creator's default
     # company runs it.
     company_id: Optional[UUID] = None
+    # Whether it takes payments online as its company does, or no cards at all
+    # (`ShowOnlinePaymentsIn`).
+    online_payments: Literal["organization", "off"] = "organization"
 
     @model_validator(mode="after")
     def validate_date_range(self):
@@ -294,7 +322,12 @@ class ShowCreate(BaseModel):
 class ShowUpdate(BaseModel):
     name: Optional[str] = Field(default=None, max_length=200)
     venue_id: Optional[UUID] = None
-    # Sent as null, the show becomes Open; left out, it is unchanged.
+    # The breed associations and the clubs, each list whole: left out, it is
+    # unchanged, and an empty one is none (Open, or no clubs). A club taken off
+    # takes its approval off the show's classes (`show_clubs.set_clubs`).
+    breed_associations: Optional[list[ShowBreedIn]] = Field(default=None, max_length=50)
+    club_ids: Optional[list[UUID]] = Field(default=None, max_length=50)
+    # One alone, from a page built before migration 256: null is an Open show.
     breed_association_id: Optional[UUID] = None
     start_date: Optional[date] = None
     end_date: Optional[date] = None
@@ -398,8 +431,10 @@ class ShowOut(BaseModel):
     # maps app. Built in `routers/shows._venue_address` -- `_serialize` builds
     # this payload by hand, so it is set there too.
     venue_address: Optional[str] = None
-    # The breed association the show runs under; all three None for an Open show
-    # (migration 236). Serialized in `routers/shows._serialize` as well.
+    # The breed associations the show runs under, in order; none at an Open show
+    # (migration 256). Serialized in `routers/shows._serialize` as well.
+    breed_associations: list[ShowBreedOut] = Field(default_factory=list)
+    # The first of them (migration 236), for a page built before 256.
     breed_association_id: Optional[UUID] = None
     breed_association_code: Optional[str] = None
     breed_association_name: Optional[str] = None
@@ -688,6 +723,9 @@ ClubSanctionUnit = Literal[
     'per_judge_per_exhibitor',
 ]
 
+# How a class's own price is charged (migration 259). `billing.CLASS_PRICE_UNITS`.
+ClassPriceUnit = Literal[ClubSanctionUnit, 'per_judge_per_entry']
+
 
 class ShowSanctioningItem(BaseModel):
     association_id: UUID
@@ -713,12 +751,15 @@ class ShowSanctioningOut(BaseModel):
 # ── User Invites ───────────────────────────────────────────────────────────────
 
 class UserInviteCreate(BaseModel):
+    """Somebody new for a show's staff (`account_setup.py`)."""
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     email: EmailStr
-    # A show secretary invited from a show is a guest on that show alone.
     role: Literal["SCRIBE", "GATE_STEWARD", "SHOW_SECRETARY"] = "SCRIBE"
     show_id: Optional[UUID] = None
+    # A show secretary, onto the staff of the organization that runs the show too, and so
+    # every show it runs. Not ticked, they are a guest on this show alone.
+    join_organization: bool = False
 
 class UserInviteOut(BaseModel):
     id: UUID
@@ -736,22 +777,37 @@ class UserInviteOut(BaseModel):
     invited_by_user_id: Optional[UUID]
     created_at: datetime
     accepted_at: Optional[datetime]
+    # Migration 258: whose account it confirms, one that is on the show's staff already.
+    confirms_user_id: Optional[UUID] = None
 
     class Config:
         from_attributes = True
 
-class UserInviteCreateResult(UserInviteOut):
-    """Includes the accept URL so the issuer can share it manually until
-    SMTP email delivery is configured."""
-    accept_url: str
-    token: str
-
-class UserInviteAddedOut(BaseModel):
-    """A show manager or secretary invited to a show who already had an account:
-    they work it now, and there is no link to send."""
+class StaffAddedOut(BaseModel):
+    """Somebody the office put on a show by name and email, who works it now."""
+    user_id: UUID
     added_name: str
+    email: str
+    role: str
+    # The organization whose staff they joined, when that was asked for.
+    joined: Optional[str] = None
+    # Their account waits to be confirmed: whether the email went (None where email is
+    # not set up), and its link, for the office to share when it did not -- left out when
+    # the account also works somewhere this office does not (`account_setup.reach`).
+    unconfirmed: bool = False
+    email_sent: Optional[bool] = None
+    accept_url: Optional[str] = None
+
+class ConfirmSentOut(BaseModel):
+    """The email that confirms an account, sent again."""
+    email: str
+    unconfirmed: bool = True
+    email_sent: Optional[bool] = None
+    accept_url: Optional[str] = None
 
 class UserInviteByTokenOut(BaseModel):
+    # Migration 258: the account is made already, and choosing a password confirms it.
+    confirms: bool = False
     first_name: Optional[str] = None
     last_name: Optional[str] = None
     email: str
@@ -769,6 +825,9 @@ class UserInviteByTokenOut(BaseModel):
     company_id: Optional[UUID] = None
     kind: Optional[Literal["staff", "crew"]] = None
     has_account: bool = False
+    # Migration 258: that account is one a show office made, waiting to be confirmed, so
+    # there is nothing to sign in to until its own email is answered.
+    confirm_first: bool = False
     signed_in: bool = False
     email_matches: bool = False
     already_joined: bool = False
@@ -845,6 +904,10 @@ class DisciplineCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     sort_order: Optional[int] = None
     default_score_type: ScoreType = "placement"
+    # Whose event it is (migration 257, `whose.py`): a breed association or a club the
+    # show runs under, or null for an open one. Left out, the breed association's at a
+    # show under one, and open at any other.
+    association_id: Optional[UUID] = None
 
 class DisciplineUpdate(BaseModel):
     name: Optional[str] = Field(default=None, min_length=1, max_length=100)
@@ -858,12 +921,31 @@ class DisciplineOut(BaseModel):
     sort_order: Optional[int] = None
     default_score_type: ScoreType = "placement"
     class_count: Optional[int] = None
+    # Whose it is, and that one's code; None for an open one.
+    association_id: Optional[UUID] = None
+    association_code: Optional[str] = None
 
     class Config:
         from_attributes = True
 
+class DisciplineRowIn(BaseModel):
+    """An event picked off an association's list, with how the list scores it."""
+    name: str = Field(min_length=1, max_length=100)
+    default_score_type: Optional[ScoreType] = None
+
+
 class DisciplineBulkCreate(BaseModel):
-    names: list[str] = Field(min_length=1)
+    names: list[str] = Field(default_factory=list)
+    # The same, picked off an association's list (2026-12-30).
+    rows: list[DisciplineRowIn] = Field(default_factory=list)
+    # As on `DisciplineCreate`, for all of them.
+    association_id: Optional[UUID] = None
+
+    @model_validator(mode="after")
+    def _some(self):
+        if not (self.names or self.rows):
+            raise ValueError("Name at least one event.")
+        return self
 
 
 # ── Divisions ──────────────────────────────────────────────────────────────────
@@ -887,6 +969,8 @@ class DivisionCreate(_DivisionAges):
     name: str = Field(min_length=1, max_length=100)
     sort_order: Optional[int] = None
     discipline_ids: list[UUID] = Field(default_factory=list)
+    # Whose division it is, as on `DisciplineCreate`.
+    association_id: Optional[UUID] = None
 
 class DivisionUpdate(_DivisionAges):
     # `age_min` / `age_max` sent as null clear that side; left out, they stay.
@@ -905,6 +989,9 @@ class DivisionOut(BaseModel):
     age_max: Optional[int] = None
     # The name with its ages, for a division shown on its own: "Jr. (11-13)".
     label: Optional[str] = None
+    # Whose it is, and that one's code; None for an open one.
+    association_id: Optional[UUID] = None
+    association_code: Optional[str] = None
 
     @model_validator(mode='before')
     @classmethod
@@ -922,14 +1009,32 @@ class DivisionOut(BaseModel):
             'age_min': getattr(v, 'age_min', None),
             'age_max': getattr(v, 'age_max', None),
             'label': division_label(v.name, getattr(v, 'age_min', None), getattr(v, 'age_max', None)),
+            'association_id': getattr(v, 'association_id', None),
         }
 
     class Config:
         from_attributes = True
 
+class DivisionRowIn(_DivisionAges):
+    """A division picked off an association's list: the riders' ages it is for, and how
+    that association counts them, left out for on January 1."""
+    name: str = Field(min_length=1, max_length=100)
+    age_as_of: Optional[Literal["date", "calendar_year", "show_day"]] = None
+
+
 class DivisionBulkCreate(BaseModel):
-    names: list[str] = Field(min_length=1)
+    names: list[str] = Field(default_factory=list)
+    # The same, picked off an association's list (2026-12-30).
+    rows: list[DivisionRowIn] = Field(default_factory=list)
     discipline_ids: list[UUID] = Field(default_factory=list)
+    # Whose they are, as on `DisciplineCreate`, for all of them.
+    association_id: Optional[UUID] = None
+
+    @model_validator(mode="after")
+    def _some(self):
+        if not (self.names or self.rows):
+            raise ValueError("Name at least one division.")
+        return self
 
 
 # ── Standard rings, disciplines, divisions (lookup) ───────────────────────────
@@ -1076,6 +1181,7 @@ class ClassUpdate(BaseModel):
     status: Optional[Literal["OPEN", "CLOSED"]] = None
     score_type: Optional[ScoreType] = None
     entry_fee_cents: Optional[int] = Field(default=None, ge=0)
+    entry_fee_unit: Optional[ClassPriceUnit] = None
     # Entered by placing rather than by signing up (migration 129). Derived
     # from the class name at creation; this is how it is corrected.
     entered_by_qualification: Optional[bool] = None
@@ -1143,9 +1249,48 @@ class ClassBulkDay(BaseModel):
     class_date: date
 
 
+class ClassBulkRepeat(BaseModel):
+    """The ticked classes, and the show day they run on again."""
+    class_ids: list[UUID] = Field(min_length=1, max_length=1000)
+    class_date: date
+
+
+class ClassesRepeatedOut(BaseModel):
+    class_date: date
+    #: The new classes.
+    class_ids: list[UUID] = Field(default_factory=list)
+    #: The names left out: that day already runs a class of each.
+    already: list[str] = Field(default_factory=list)
+
+
+class CustomClassCreate(BaseModel):
+    """*Add your own class* on a show's Classes tab: a division, an event and a class name the
+    office types, on one or more of the show's days. Whose it is, is one of the show's
+    associations, or nobody's for an open class."""
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    division: str = Field(min_length=1, max_length=100)
+    event: str = Field(min_length=1, max_length=100)
+    class_name: str = Field(min_length=1, max_length=200)
+    class_dates: list[date] = Field(min_length=1, max_length=60)
+    association_id: Optional[UUID] = None
+    #: Must qualify: exhibitors cannot enter it themselves.
+    entered_by_qualification: bool = False
+
+
+class ClassBulkAssociation(BaseModel):
+    """Whose the ticked classes are (`class_association.give_to`): a breed association or
+    a club the show runs under, or null for open classes. Each takes the code its
+    association's list has for it. Sent for one class, `association_class_code` is that
+    class's code on the list, or null for none."""
+    class_ids: list[UUID] = Field(min_length=1, max_length=1000)
+    association_id: Optional[UUID]
+    association_class_code: Optional[str] = Field(default=None, max_length=50)
+
+
 class ClassBulkRing(BaseModel):
-    """Classes to run in one ring, set in one go from the Class Builder's
-    ticked list. Capped like `ClassBulkDelete`."""
+    """Classes to run in one ring, set in one go from the schedule's
+    ticked rows. Capped like `ClassBulkDelete`."""
 
     class_ids: list[UUID] = Field(min_length=1, max_length=1000)
     ring_id: UUID
@@ -1153,7 +1298,7 @@ class ClassBulkRing(BaseModel):
 
 class ClassBulkTeamSize(BaseModel):
     """Classes to ride with one number of riders (migration 192), set in one go
-    from the Class Builder's ticked list. Null is one rider, as on a class.
+    from the schedule's ticked rows. Null is one rider, as on a class.
     Capped like `ClassBulkDelete`."""
 
     class_ids: list[UUID] = Field(min_length=1, max_length=1000)
@@ -1162,10 +1307,13 @@ class ClassBulkTeamSize(BaseModel):
 
 class ClassBulkEntryFee(BaseModel):
     """One price for a group of classes, set from the Show Fees step's class
-    prices ("every $20 class is now $22"). Capped like `ClassBulkDelete`."""
+    prices ("every $20 class is now $22"), and how it is charged. Without
+    `entry_fee_unit` each class keeps the one it has. Capped like
+    `ClassBulkDelete`."""
 
     class_ids: list[UUID] = Field(min_length=1, max_length=1000)
     entry_fee_cents: int = Field(ge=0, le=10_000_000)
+    entry_fee_unit: Optional[ClassPriceUnit] = None
 
 
 class ClassScoringApply(BaseModel):
@@ -1185,9 +1333,15 @@ class ClassSanctioningReplace(BaseModel):
     Replace rather than add/remove for the same reason `ShowSanctioningReplace`
     is: the screen holds a set of ticked boxes, and sending the set it now holds
     cannot leave a stale row behind the way a stream of deltas can.
+
+    What the club charges comes with it (2026-12-29), so the Club Fees & Classes
+    step saves one club at a time and never says which clubs the show has, which
+    is Step 1's to say. A fee or a unit left out stays as it is.
     """
 
     class_ids: list[UUID] = Field(default_factory=list)
+    fee_amount_cents: Optional[int] = Field(default=None, ge=0)
+    fee_unit: Optional[ClubSanctionUnit] = None
 
 
 class ClassSanctioningOut(BaseModel):
@@ -1245,6 +1399,8 @@ class ClassOut(BaseModel):
     status: str
     score_type: str = "placement"
     entry_fee_cents: int = 0
+    # How that price is charged (migration 259): `billing.CLASS_PRICE_UNITS`.
+    entry_fee_unit: str = "per_entry"
     # Entered by placing in a qualifying class rather than by signing up
     # (migration 129). The exhibitor picker drops these; the desk keeps them.
     entered_by_qualification: bool = False
@@ -1365,6 +1521,9 @@ class ShowFeeCreate(BaseModel):
     # Booked at most once and priced per exhibitor (migration 196); an add-on
     # such as the pass only.
     one_per_exhibitor: bool = False
+    # Whose classes it counts (migration 261), on an automatic unit: one of the breed
+    # associations the show runs under. None is every class.
+    association_id: Optional[UUID] = None
 
 
 class ShowFeeUpdate(BaseModel):
@@ -1396,6 +1555,8 @@ class ShowFeeUpdate(BaseModel):
     move_in_end_date: Optional[date] = None
     move_in_end_time: Optional[time] = None
     one_per_exhibitor: Optional[bool] = None
+    # Omitted leaves it alone; null is back to every class.
+    association_id: Optional[UUID] = None
 
 
 class ShowFeeOut(BaseModel):
@@ -1436,6 +1597,9 @@ class ShowFeeOut(BaseModel):
     move_in_end_time: Optional[time] = None
     # Priced and booked once per exhibitor rather than per stall (migration 196).
     one_per_exhibitor: bool = False
+    # Whose classes it counts (migration 261); null is every class.
+    association_id: Optional[UUID] = None
+    association_code: Optional[str] = None
 
     @field_validator("one_per_exhibitor", mode="before")
     @classmethod
@@ -1872,18 +2036,20 @@ class ShowBillImportOut(BaseModel):
 
 class ShowBillImportShow(BaseModel):
     name: str = Field(min_length=1, max_length=200)
-    # None is an Open show (migration 236).
-    breed_association_id: Optional[UUID] = None
+    # None is an Open show, whose number and region are its own (as `ShowCreate`).
+    breed_associations: list[ShowBreedIn] = Field(default_factory=list, max_length=50)
     start_date: date
     end_date: date
     entry_deadline: Optional[date] = None
     show_number: Optional[str] = Field(default=None, max_length=50)
     region: Optional[str] = Field(default=None, max_length=50)
-    shavings_ban_outside: bool = False
-    requires_coggins: bool = True
-    requires_health_certificate: bool = False
-    health_certificate_valid_days: int = Field(default=30, ge=1, le=365)
-    requires_vaccination: bool = False
+    # None for what the bill does not say, where the organization's own answer
+    # stands (`company_show_defaults`).
+    shavings_ban_outside: Optional[bool] = None
+    requires_coggins: Optional[bool] = None
+    requires_health_certificate: Optional[bool] = None
+    health_certificate_valid_days: Optional[int] = Field(default=None, ge=1, le=365)
+    requires_vaccination: Optional[bool] = None
     # Which vaccinations, as the bill words it -- the Paperwork step's notes.
     vaccination_notes: Optional[str] = Field(default=None, max_length=2000)
     # The stall rules every period shares, as the bill words them -- the
@@ -1940,7 +2106,10 @@ class ShowBillImportClass(BaseModel):
     class_name: str = Field(min_length=1, max_length=200)
     discipline: Optional[str] = Field(default=None, max_length=100)
     bracket: Optional[str] = Field(default=None, max_length=100)
-    association_class_code: Optional[str] = Field(default=None, max_length=50)
+    # Whose class it is, None for an open one, and its code on that association's
+    # list (`showbill_classes`).
+    association_id: Optional[UUID] = None
+    class_code: Optional[str] = Field(default=None, max_length=50)
     entry_fee_cents: int = Field(default=0, ge=0)
     club_association_ids: list[UUID] = Field(default_factory=list)
     entered_by_qualification: bool = False
@@ -2132,15 +2301,37 @@ class ShowBillVenueChoice(BaseModel):
         return self
 
 
+class ShowBillClassIs(BaseModel):
+    """Whose a class is, None for an open one, and its code there."""
+    association_id: Optional[UUID] = None
+    code: Optional[str] = Field(default=None, max_length=50)
+
+
+class ShowBillLinesIn(BaseModel):
+    """The breed associations and clubs checked on the confirm page."""
+    breed_association_ids: list[UUID] = Field(default_factory=list, max_length=50)
+    club_ids: list[UUID] = Field(default_factory=list, max_length=50)
+
+
+class ShowBillLineOut(BaseModel):
+    """What one class on the bill makes at a show under those, and what on the bill
+    says so (`showbill_classes.Line`). Nearly always one class; one for each breed
+    association where the bill runs it for two."""
+    classes: list[ShowBillClassIs]
+    why: str
+
+
 class ShowBillImportStart(BaseModel):
     """What a person settles on the confirm page before a show is created from
-    its read: the show's name, dates and breed association, who each judge
-    the bill names is, which venue it is held at, and the two notes drafted
+    its read: the show's name, dates, breed associations and clubs, who each
+    judge the bill names is, which venue it is held at, and the two notes drafted
     from the read. Everything else is the read, created as a DRAFT -- see
     `showbill_draft.py`."""
     name: str = Field(min_length=1, max_length=200)
-    # None is an Open show (migration 236).
-    breed_association_id: Optional[UUID] = None
+    # The breed associations it runs under; none is an Open show (migration 256).
+    breed_association_ids: list[UUID] = Field(default_factory=list, max_length=50)
+    # The clubs that sanction it; left out, the ones the bill names.
+    club_ids: Optional[list[UUID]] = Field(default=None, max_length=50)
     start_date: date
     end_date: date
     attach_showbill: bool = True
@@ -2151,10 +2342,31 @@ class ShowBillImportStart(BaseModel):
     # The company the show is for; left out, the one the bill was uploaded for
     # (migration 253), else the caller's default.
     company_id: Optional[UUID] = None
-    # The code each class on the bill is created with, in the bill's order,
-    # None for none: the matches the confirm page showed, as the office left
-    # them (2026-12-23). Left out, the bill's own codes and the matches stand.
-    class_codes: Optional[list[Optional[str]]] = Field(default=None, max_length=2000)
+    # Whose each class is and its code, for the ones the office changed on the confirm
+    # page, by the class's place on the bill. The rest are as `showbill_classes` settles
+    # them, which is what the page showed.
+    classes: dict[int, Annotated[list[ShowBillClassIs], Field(min_length=1, max_length=50)]] = Field(
+        default_factory=dict
+    )
+    # From a page built before 2026-12-30: each breed association's code for each
+    # class on the bill, in the bill's order, None for none.
+    class_codes: dict[UUID, Annotated[list[Optional[str]], Field(max_length=2000)]] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def one_breed_association(cls, data: Any) -> Any:
+        """A page built before migration 256 sends one breed association, and
+        class codes for that one alone."""
+        if not isinstance(data, dict) or "breed_association_ids" in data:
+            return data
+        one, codes = data.get("breed_association_id"), data.get("class_codes")
+        if isinstance(codes, dict):
+            return data
+        return {
+            **data,
+            "breed_association_ids": [one] if one else [],
+            "class_codes": {one: codes} if one and codes is not None else {},
+        }
 
     @model_validator(mode="after")
     def validate_date_range(self):
@@ -2181,6 +2393,8 @@ class ShowCompanyUpdate(BaseModel):
     # Migration 168: GaitDesk Basic or GaitDesk Pro; 169 adds Free. Pro+ is a
     # paid year, recorded with `ProPlusRecordIn`, not a value here.
     plan: Optional[Literal["free", "basic", "pro"]] = None
+    # The draft shows moving down from Pro deletes, as it named them (`plan_moves.py`).
+    delete_shows: list[UUID] = Field(default_factory=list, max_length=500)
 
 
 class ShowCompanyMemberAdd(BaseModel):
@@ -2378,6 +2592,9 @@ class ShowPlanOut(BaseModel):
     # Migration 175: set while the show is frozen by its company's unpaid Pro+
     # renewal -- what the show's pages say in place of the page.
     frozen_message: Optional[str] = None
+    # That is because it is a draft made on Pro and its company isn't on Pro any more:
+    # it can be deleted (`show_companies.draft_needs_pro`).
+    draft_needs_pro: bool = False
 
 
 class UsageShowOut(BaseModel):
@@ -2600,11 +2817,13 @@ class OnlinePaymentsSettingsIn(BaseModel):
 
 class ShowOnlinePaymentsIn(BaseModel):
     """One show's answer to taking payments online (migration 222):
-    `organization` follows its company's switch, `on` and `off` override it."""
+    `organization` follows its company's switch, and `off` takes no cards."""
+    choice: Literal["organization", "off"]
+
+
+class ShowOnlinePaymentsOut(BaseModel):
+    # `on` is a show switched on by itself before 2026-12-30, when that was an answer.
     choice: Literal["organization", "on", "off"]
-
-
-class ShowOnlinePaymentsOut(ShowOnlinePaymentsIn):
     organization_id: Optional[UUID] = None
     organization_name: Optional[str] = None
     # What `organization` comes to today.
@@ -2655,11 +2874,13 @@ class PendingCompanyRequestsOut(BaseModel):
 
 
 class MyFeaturesOut(BaseModel):
-    """What the caller may use, the companies they belong to, and every paid
-    feature with the plan that includes it -- so a locked button can name the
-    subscription and *whose* company is not on it, without a second copy of
-    the plan name in the frontend. `upgrade_requests` are the ones already
-    made for those companies, so the button says so rather than asking twice."""
+    """What the caller's companies have between them, the companies, and every
+    paid feature with the plan that includes it -- so a locked button can name
+    the subscription and *whose* company is not on it, without a second copy
+    of the plan name in the frontend. A screen that knows whose show it is
+    asks that company instead (`ShowOrganizationOut.features`, `GET
+    /shows/{id}/plan`). `upgrade_requests` are the ones already made for those
+    companies, so the button says so rather than asking twice."""
     features: list[str]
     companies: list[ShowCompanyRef]
     catalog: list[FeatureInfoOut]
@@ -2675,6 +2896,13 @@ class MyFeaturesOut(BaseModel):
     can_pay_online: bool = False
 
 
+class OrganizationSecretaryOut(BaseModel):
+    """A show secretary on an organization's staff, who works every show it runs."""
+    id: UUID
+    full_name: str
+    email: str
+
+
 class ShowOrganizationOut(BaseModel):
     """A company a new show can be for, as New Show's first question offers it
     (`show_companies.ShowOrganization`), and what Step 1 fills in from it."""
@@ -2684,12 +2912,24 @@ class ShowOrganizationOut(BaseModel):
     # Why it can't set up a show yet, and the words for it. None when it can.
     blocked_by: Optional[Literal["free", "pro_plus_lapsed", "settle_up"]] = None
     blocked_message: Optional[str] = None
+    # The paid features its own plan includes, such as reading a show bill:
+    # what the caller's other companies have is no use to this one's shows.
+    features: list[str] = Field(default_factory=list)
     # Its Show Settings for the two questions Step 1 asks (migration 217).
     entry_deadline_days_before: Optional[int] = None
     self_entry_closes: Optional[str] = None
     self_entry_days_before: Optional[int] = None
     # The venues on its own list (migration 223), which Step 1 offers first.
     venue_ids: list[UUID] = Field(default_factory=list)
+    # The breed associations and clubs whose shows it puts on (migration 251),
+    # which Step 1 starts with (the owner's request, 2026-12-29).
+    association_ids: list[UUID] = Field(default_factory=list)
+    # Its show secretaries, on every show it runs without being picked for one.
+    secretaries: list[OrganizationSecretaryOut] = Field(default_factory=list)
+    # What following its payment settings comes to: its switch (migration 222), and why
+    # its shows can take nothing online whatever that says, or None.
+    online_payments_on: bool = False
+    online_payments_unavailable: Optional[str] = None
 
 
 class ShowOrganizationsOut(BaseModel):
@@ -5078,7 +5318,7 @@ class BulkClassCreate(BaseModel):
     classes: list[BulkClassItem] = Field(min_length=1)
 
 
-# ── A body's class list, offered in the Class Builder (2026-12-23) ─────────────
+# ── A body's class list, offered to a show (2026-12-23) ───────────────────────
 
 class ClassCatalogRowOut(BaseModel):
     """One class on an association's list."""
@@ -5092,6 +5332,13 @@ class ClassCatalogRowOut(BaseModel):
     #: What the class is called on the show's schedule when picked
     #: (`standard_classes.show_class_names`).
     class_name: str
+    #: The division and the event it goes in on this show, by their own names, and the
+    #: show's record of each: None for one it would be given with the class. No event
+    #: for a class whose name reads as none.
+    goes_in: str
+    event: Optional[str] = None
+    division_id: Optional[UUID] = None
+    discipline_id: Optional[UUID] = None
 
 
 class ClassCatalogOut(BaseModel):
@@ -5120,14 +5367,21 @@ class ShowStandardClassOut(BaseModel):
     name: str
     division: str
     event: str
-    #: Its association's code, where the show runs under that association.
+    #: The show's record of each; None for one it would be given with the class.
+    division_id: Optional[UUID] = None
+    discipline_id: Optional[UUID] = None
+    #: Whose class it is on this show; None for an open one.
+    association_id: Optional[UUID] = None
+    association_code: Optional[str] = None
+    #: Its association's code, where that association's list gives one.
     class_code: Optional[str] = None
 
 
 class ShowStandardClassesOut(BaseModel):
     classes: list[ShowStandardClassOut] = Field(default_factory=list)
-    #: Standard classes in a division or an event this show does not have.
-    not_on_show: int = 0
+    #: Whose classes, by code, are on the list and not for this show: APHA's, at an
+    #: Open one.
+    left_out: list[str] = Field(default_factory=list)
 
 
 class StandardClassesOnDay(BaseModel):
@@ -5916,6 +6170,10 @@ class BillClassChargeOut(BaseModel):
     """One per-class charge, as it lands on one class entry."""
 
     show_fee_id: UUID
+    #: Which of the fee's lines (`BillChargeLineOut`) it is on, where the show's
+    #: breed associations have different judges and it has more than one.
+    judge_count: int
+    judge_association_code: Optional[str] = None
     label: str
     cents: int
 
@@ -5935,6 +6193,15 @@ class BillClassLineOut(BaseModel):
     #: `class_fee_total_cents`. `list_fee_cents` is the class's own price.
     fee_cents: int
     list_fee_cents: int = 0
+    #: The price the show set, and how it is charged (migration 259):
+    #: `billing.CLASS_PRICE_UNITS`. `price_judge_count` is set where the line is
+    #: so much for each judge, and `priced_once` where the price is charged over
+    #: several classes, on `class_price_lines`, and this line charges nothing.
+    price_unit: ClassPriceUnit = "per_entry"
+    price_cents: int = 0
+    price_judge_count: Optional[int] = None
+    price_judge_association_code: Optional[str] = None
+    priced_once: bool = False
     all_day_fee_id: Optional[UUID] = None
     all_day_label: Optional[str] = None
     sanction_cents: int
@@ -5985,9 +6252,13 @@ class BillChargeLineOut(BaseModel):
     amount_cents: int
     horse_count: int
     judge_count: int
-    # The breed body whose carded judges `judge_count` counts, or None when it
-    # is the whole panel. See `billing.carded_judge_count`.
+    # The association whose carded judges `judge_count` counts, or None when it
+    # is the whole panel. See `billing.judges_counted`.
     judge_association_code: Optional[str] = None
+    # The entries counted, for the arithmetic of a charge per class.
+    entry_count: int = 0
+    # Whose classes the fee is for, where it is one association's (migration 261).
+    whose: Optional[str] = None
     #: True when the charge is levied per class entry and its money is also on
     #: the class lines (`BillClassLineOut.charges`), so a screen listing class
     #: fees knows not to list this line a second time.
@@ -6015,6 +6286,26 @@ class BillAllDayLineOut(BaseModel):
     class_date: Optional[date] = None
     class_count: int
     class_fee_cents: int
+    line_total_cents: int
+
+
+class BillClassPriceLineOut(BaseModel):
+    """One class price an exhibitor pays once, however many of the classes at that
+    price they enter (migration 259): "$50.00 per horse" on APHA's classes. The
+    counts travel with it, as they do on `BillChargeLineOut`. See
+    `billing.class_price_lines`.
+    """
+
+    #: Whose classes, "APHA" or "MNSPHC, WSCA"; None for open ones.
+    whose: Optional[str] = None
+    unit: ClassPriceUnit
+    amount_cents: int
+    horse_count: int
+    judge_count: int
+    judge_association_code: Optional[str] = None
+    class_count: int
+    entry_ids: list[UUID] = Field(default_factory=list)
+    quantity: int
     line_total_cents: int
 
 
@@ -6117,10 +6408,13 @@ class BillOut(BaseModel):
     futurity_lines: list[BillFuturityLineOut] = Field(default_factory=list)
     side_pot_lines: list[BillSidePotLineOut] = Field(default_factory=list)
     all_day_lines: list[BillAllDayLineOut] = Field(default_factory=list)
+    class_price_lines: list[BillClassPriceLineOut] = Field(default_factory=list)
     class_fee_total_cents: int
     #: What the All Day fees charged in place of the class entry fees they
     #: covered, which `class_fee_total_cents` leaves out.
     all_day_total_cents: int = 0
+    #: The class prices charged once (`class_price_lines`), left out of it too.
+    class_price_total_cents: int = 0
     #: The per-class portion of the sanction money — what the class lines above
     #: already carry. `sanction_total_cents` is that plus `sanction_lines`, so a
     #: screen prints this one beside those and foots without summing anything
@@ -6206,6 +6500,7 @@ class FinancialTotalsOut(BaseModel):
     accounts: int = 0
     class_fee_total_cents: int = 0
     all_day_total_cents: int = 0
+    class_price_total_cents: int = 0
     sanction_total_cents: int = 0
     reservation_total_cents: int = 0
     charge_total_cents: int = 0
@@ -6366,6 +6661,7 @@ class ShowDeskClassOut(BaseModel):
     status: str
     score_type: str
     entry_fee_cents: int = 0
+    entry_fee_unit: str = "per_entry"
     # The office made it free (migration 166); the picker says so.
     is_free: bool = False
     # Riding style and age/skill bracket — the two axes the picker groups by.

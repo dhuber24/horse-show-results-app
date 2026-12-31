@@ -1,6 +1,8 @@
 'use client';
 
 import { useState } from 'react';
+import { unitLabel } from '@/lib/fee-units';
+import { plainName } from '@/lib/whose';
 import type { ShowbillClassRow } from './ShowbillDocument';
 
 /**
@@ -32,7 +34,7 @@ export default function ClassListCsvButton({
       return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
     };
     const header = [
-      'Date', 'Class #', 'Class', 'Discipline', 'Division', 'Ring', 'Entry fee', 'Sanctioned by',
+      'Date', 'Class #', 'Class', 'Discipline', 'Division', 'Ring', 'Entry fee', 'Charged', 'Association', 'Sanctioned by',
     ];
     const lines = [
       header.join(','),
@@ -41,10 +43,13 @@ export default function ClassListCsvButton({
           c.class_date,
           c.class_number,
           c.class_name,
-          c.discipline_name ?? '',
-          c.division_name ?? '',
+          c.event_name ?? c.discipline_name ?? '',
+          c.division_name ? plainName({ name: c.division_name, association_code: c.association_code }) : '',
           c.ring_name ?? '',
           (c.entry_fee_cents / 100).toFixed(2),
+          c.is_free ? 'free' : unitLabel(c.entry_fee_unit ?? 'per_entry'),
+          // Whose class it is; empty for an open one.
+          c.association_code ?? '',
           // The sheet has to say which classes carry a club's per-class fee;
           // without it the spreadsheet cannot reproduce the printed bill.
           (c.sanctioning_codes ?? []).join(' '),

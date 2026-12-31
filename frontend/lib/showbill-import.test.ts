@@ -1,16 +1,19 @@
 /**
  * The page between a show bill's read and the show made from it.
  *
- * The person settles the show's name, dates and breed association, who each judge the bill
- * names is, the venue, and the two notes drafted from the read; the backend
+ * The person settles the show's name, dates, breed associations and clubs, who each judge
+ * the bill names is, the venue, and the two notes drafted from the read; the backend
  * builds the rest (`tests/test_showbill_draft.py`). Pinned here: where the form
  * starts, what it refuses to send, what it sends, and the directory searches.
  */
 import { describe, expect, it } from '@jest/globals';
 
+import type { AssociationOption } from '@/components/AssociationSelect';
+import { pickedAssociations } from './show-breed-association';
 import {
-  classCodeSummary,
-  defaultClassCodes,
+  associationsOnBill,
+  billNames,
+  clubLines,
   MAX_SUPPORTING_DOCUMENTS,
   MAX_UPLOAD_TOTAL_BYTES,
   newJudgeFromBill,
@@ -104,6 +107,24 @@ function anImport(overrides: Partial<ShowBillImport> = {}): ShowBillImport {
   };
 }
 
+const association = (
+  id: string,
+  code: string,
+  association_type: AssociationOption['association_type'],
+): AssociationOption => ({
+  id,
+  code,
+  name: code,
+  association_type,
+});
+const OPTIONS = [
+  association('a-apha', 'APHA', 'breed'),
+  association('a-aqha', 'AQHA', 'breed'),
+  association('a-nsba', 'NSBA', 'club'),
+  association('a-wsca', 'WSCA', 'club'),
+];
+const under = (...ids: string[]) => pickedAssociations(OPTIONS, ids);
+
 function settled(form: StartForm): StartForm {
   return {
     ...form,
@@ -116,7 +137,7 @@ describe('where the confirm page starts', () => {
   it('starts from what the bill said, with only exact matches settled', () => {
     expect(startDefaults(anImport())).toEqual({
       name: 'Splash of Color',
-      breed_association_id: 'a-apha',
+      association_ids: null,
       start_date: '2027-08-21',
       end_date: '2027-08-22',
       attach_showbill: true,
@@ -124,14 +145,8 @@ describe('where the confirm page starts', () => {
       venue: { kind: 'none' },
       public_notes: 'No dogs.',
       office_notes: 'To check, from the show bill:',
-      class_codes: null,
+      classes: {},
     });
-  });
-
-  it('starts an unnamed breed association on Open', () => {
-    const imp = anImport();
-    imp.resolved!.breed_association_id = null;
-    expect(startDefaults(imp).breed_association_id).toBe('');
   });
 
   it('fills a new judge and a new venue in from the bill', () => {
@@ -141,6 +156,65 @@ describe('where the confirm page starts', () => {
     expect(newVenueFromBill(anImport())).toEqual({
       name: 'Double F Arena', address: '1 Arena Rd', city: 'Hinckley', state: 'MN', zip: '',
     });
+  });
+});
+
+describe('the breed associations and clubs a bill names', () => {
+  /** The bill's own breed association, or that it gives none; and its clubs, by id. */
+  function bill(breed: string | null, breedIds: string[], clubs: [code: string, id: string | null][] = []) {
+    const imp = anImport();
+    imp.extracted!.show.breed_association = breed;
+    imp.extracted!.clubs = clubs.map(([code]) => ({
+      code, name: null, fee_amount_cents: null, fee_unit: null, fee_text: null,
+    }));
+    imp.resolved!.breed_association_id = breedIds[0] ?? null;
+    imp.resolved!.breed_association_ids = breedIds;
+    imp.resolved!.clubs = clubs.map(([, association_id]) => ({ association_id, is_breed_association: false }));
+    return imp;
+  }
+
+  it('checks every one of them, not only the first', () => {
+    const imp = bill('APHA', ['a-apha', 'a-aqha'], [['NSBA', 'a-nsba']]);
+    expect(associationsOnBill(imp)).toEqual(['a-apha', 'a-aqha', 'a-nsba']);
+    expect(billNames(imp, OPTIONS)).toBe('The bill names APHA, AQHA and NSBA.');
+  });
+
+  it('leaves it to the organization where the bill does not say', () => {
+    expect(associationsOnBill(bill(null, []))).toBeNull();
+    expect(billNames(bill(null, []), OPTIONS)).toBe('The bill names no breed association or club.');
+  });
+
+  it('checks none where the bill says it is an Open show, and its clubs all the same', () => {
+    expect(associationsOnBill(bill('OPEN', []))).toEqual([]);
+    expect(billNames(bill('OPEN', []), OPTIONS)).toBe('The bill says it is an Open show.');
+    const withClub = bill('OPEN', [], [['WSCA', 'a-wsca']]);
+    expect(associationsOnBill(withClub)).toEqual(['a-wsca']);
+    expect(billNames(withClub, OPTIONS)).toBe('The bill says it is an Open show, and names WSCA.');
+  });
+
+  it('says which it names that GaitDesk does not list', () => {
+    const imp = bill('IBHA', [], [['MNSPHC', null], ['WSCA', 'a-wsca']]);
+    expect(associationsOnBill(imp)).toEqual(['a-wsca']);
+    expect(billNames(imp, OPTIONS)).toBe('The bill names WSCA, IBHA and MNSPHC. GaitDesk does not list IBHA and MNSPHC.');
+  });
+
+  it('says what Create does with each club, on the bill or not', () => {
+    const [nsba, wsca] = ['a-nsba', 'a-wsca'].map((id) => OPTIONS.find((a) => a.id === id)!);
+    const imp = bill('APHA', ['a-apha'], [['NSBA', 'a-nsba']]);
+    expect(clubLines(imp, [])).toEqual([]);
+    expect(clubLines(imp, [nsba, wsca])).toEqual([
+      'NSBA as a club that sanctions it, with the fees and classes the bill gives it',
+      'WSCA as a club that sanctions it, with no fee or classes yet, because the bill doesn’t name it',
+    ]);
+    expect(clubLines(bill(null, []), [nsba, wsca])).toEqual([
+      'NSBA and WSCA as clubs that sanction it, with no fee or classes yet, because the bill doesn’t name them',
+    ]);
+  });
+
+  it('reads a bill matched before a show could run under two', () => {
+    const imp = anImport();
+    expect(imp.resolved).not.toHaveProperty('breed_association_ids');
+    expect(associationsOnBill(imp)).toEqual(['a-apha', 'a-wsca']);
   });
 });
 
@@ -200,7 +274,7 @@ describe('what Create sends', () => {
       venue: { kind: 'new', ...newVenueFromBill(anImport()), zip: '55037' },
       public_notes: '  ',
     };
-    const body = startBody(form);
+    const body = startBody(form, under('a-apha', 'a-aqha', 'a-nsba'));
     expect(body.judges).toEqual([
       { judge_id: 'j-1' },
       { new: { first_name: 'Bob', last_name: 'Lee', email: null, phone: '555-0100', association_ids: ['a-apha', 'a-wsca'] } },
@@ -209,11 +283,13 @@ describe('what Create sends', () => {
       new: { name: 'Double F Arena', address: '1 Arena Rd', city: 'Hinckley', state: 'MN', zip: '55037' },
     });
     expect(body.public_notes).toBeNull();
-    expect(body.breed_association_id).toBe('a-apha');
-    expect(startBody({ ...form, breed_association_id: '' }).breed_association_id).toBeNull();
-    expect(startBody({ ...form, judges: [{ kind: 'leave_off' }], venue: { kind: 'none' } })).toMatchObject({
+    expect(body).toMatchObject({ breed_association_ids: ['a-apha', 'a-aqha'], club_ids: ['a-nsba'] });
+    expect(startBody({ ...form, judges: [{ kind: 'leave_off' }], venue: { kind: 'none' } }, under())).toMatchObject({
       judges: [{ leave_off: true }],
       venue: null,
+      // An Open show with no clubs, said rather than left out.
+      breed_association_ids: [],
+      club_ids: [],
     });
   });
 
@@ -224,41 +300,14 @@ describe('what Create sends', () => {
   });
 });
 
-describe('the class codes (2026-12-23, "match codes, keep the bill")', () => {
-  function withMatches(): ShowBillImport {
-    const imp = anImport();
-    imp.extracted!.classes[1].association_class_code = 'HLT1';
-    imp.resolved!.class_codes = {
-      'a-apha': [
-        { code: 'TRL1', name: 'Trail All Ages', division: 'Open' },
-        { code: 'HLT9', name: 'Halter Mares', division: 'Open' },
-      ],
-      'a-ptha': [null, null],
-    };
-    return imp;
-  }
-
-  it('starts each class on the code the bill printed, else on its match', () => {
-    expect(defaultClassCodes(withMatches(), 'a-apha')).toEqual(['TRL1', 'HLT1']);
-    expect(defaultClassCodes(withMatches(), 'a-ptha')).toEqual([null, 'HLT1']);
-  });
-
-  it('offers no codes for an Open show or a list with no codes', () => {
-    expect(defaultClassCodes(withMatches(), '')).toBeNull();
-    expect(defaultClassCodes(withMatches(), 'a-aphc')).toBeNull();
-  });
-
-  it('says how many classes will carry a code, and how many the bill printed', () => {
-    expect(classCodeSummary(withMatches(), ['TRL1', 'HLT1'], 'APHA')).toBe(
-      'APHA codes on 2 of 2 classes, 1 printed on the bill',
-    );
-    expect(classCodeSummary(anImport(), [null, null], 'APHA')).toBe('APHA codes on 0 of 2 classes');
-  });
-
-  it('sends the codes only once the office has a set of them', () => {
+describe('the classes the office changed on the confirm page', () => {
+  it('are sent by their place on the bill, but for one given to an association unchecked since', () => {
     const form = settled(startDefaults(anImport()));
-    expect(startBody(form)).not.toHaveProperty('class_codes');
-    expect(startBody({ ...form, class_codes: ['TRL1', null] }).class_codes).toEqual(['TRL1', null]);
+    expect(startBody(form, under('a-apha')).classes).toEqual({});
+    const open = [{ association_id: null, code: null }];
+    const aphas = [{ association_id: 'a-apha', code: 'TRL1' }];
+    const changed = { ...form, classes: { 0: aphas, 1: open, 2: [{ association_id: 'a-aqha', code: '4400' }] } };
+    expect(startBody(changed, under('a-apha')).classes).toEqual({ 0: aphas, 1: open });
   });
 });
 
@@ -286,14 +335,11 @@ describe('searching the directories', () => {
 });
 
 describe('what Create will make', () => {
-  it('counts the classes, judges, clubs, futurities and side pots read', () => {
+  it('counts the classes, judges, futurities and side pots read', () => {
     expect(readSummary(anImport())).toEqual({
       classes: 2,
       days: 2,
       judges: 2,
-      // The breed body listed among the clubs is the show type, not a club.
-      clubs: 2,
-      clubsUnknown: 1,
       fees: 0,
       futurities: 1,
       sidePots: 1,

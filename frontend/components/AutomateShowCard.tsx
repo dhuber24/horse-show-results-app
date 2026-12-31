@@ -1,5 +1,6 @@
 import Link from 'next/link';
-import { SHOWBILL_IMPORT, hasFeature, planFor, upgradeText, type MyFeatures } from '@/lib/show-companies';
+import { SHOWBILL_IMPORT, planFor, upgradeText, type MyFeatures } from '@/lib/show-companies';
+import { showBillLock, type ShowOrganization } from '@/lib/show-organizations';
 import UpgradeToProLink from './UpgradeToProLink';
 
 /**
@@ -8,25 +9,31 @@ import UpgradeToProLink from './UpgradeToProLink';
  * Shown on New Show to everybody who can create a show, because a feature nobody can see
  * is one nobody asks to buy. The pitch is identical either way, so the locked
  * strip tells somebody exactly what they are missing; only the action differs.
- * A company that has it (migration 142) gets the upload button. One that does
- * not gets a lock line naming whose company it is, and the way out of it: an
- * Upgrade link to the plan chooser on My Organizations, since the company picks Pro
- * itself (migration 170) and is billed after each show.
+ * A show for a company that has it (migration 142) gets the upload button. One
+ * for a company that does not gets a lock line naming it, and the way out of it:
+ * an Upgrade link to the plan chooser on My Organizations, since the company picks
+ * Pro itself (migration 170) and is billed after each show.
  *
  * A strip, not a panel: it sits above Step 1's form on New Show, the one place
  * a show starts, so it is one row on a desk screen and the pitch is one sentence.
  *
- * The button is an offer, never the enforcement: every show-bill endpoint
- * checks the feature for itself.
+ * The button is an offer, never the enforcement: the upload and Create check
+ * the show's company for themselves.
  *
- * `companyId` is the organization the show is for, once New Show knows. The
- * upload page opens on it, and a lock line names it alone.
+ * `organization` is the one the show is for. Its own plan decides, whatever the
+ * person's others are on; the upload page opens on it, and a lock line names it
+ * alone. There is none only for an admin on a GaitDesk with no organizations.
  */
-export default function AutomateShowCard({ mine, companyId }: { mine: MyFeatures; companyId?: string }) {
-  const unlocked = hasFeature(mine, SHOWBILL_IMPORT);
+export default function AutomateShowCard({
+  mine,
+  organization,
+}: {
+  mine: MyFeatures;
+  organization?: ShowOrganization;
+}) {
   const plan = planFor(mine, SHOWBILL_IMPORT);
-  const whose = companyId ? { ...mine, companies: mine.companies.filter((c) => c.id === companyId) } : mine;
-  const locked = unlocked ? null : upgradeText(whose, SHOWBILL_IMPORT);
+  const lock = showBillLock(organization, mine);
+  const locked = lock && upgradeText(lock, SHOWBILL_IMPORT);
 
   return (
     <section
@@ -69,17 +76,17 @@ export default function AutomateShowCard({ mine, companyId }: { mine: MyFeatures
       </div>
 
       <div className="sm:shrink-0">
-        {unlocked ? (
+        {lock ? (
+          <UpgradeToProLink mine={lock} feature={SHOWBILL_IMPORT} compact />
+        ) : (
           <Link
-            href={`/admin/shows/new/from-showbill${companyId ? `?company=${companyId}` : ''}`}
+            href={`/admin/shows/new/from-showbill${organization ? `?company=${organization.id}` : ''}`}
             className="inline-flex items-center justify-center gap-2 w-full sm:w-auto px-4 py-2 rounded-lg text-sm font-semibold"
             style={{ backgroundColor: 'var(--accent)', color: 'var(--accent-foreground)' }}
           >
             <UploadIcon />
             Upload show bill
           </Link>
-        ) : (
-          <UpgradeToProLink mine={whose} feature={SHOWBILL_IMPORT} compact />
         )}
       </div>
     </section>

@@ -14,7 +14,9 @@ from uuid import uuid4
 import pytest
 
 import billing
+from schemas import BillChargeLineOut, BillClassChargeOut
 from tests.factories import (
+    make_association,
     make_class_sanction,
     make_class,
     make_entry,
@@ -28,6 +30,7 @@ from tests.factories import (
     make_show,
     make_show_judge,
     make_side_pot,
+    show_under,
 )
 
 # ── The early rate is a pair ──────────────────────────────────────────────────
@@ -268,24 +271,23 @@ def test_a_per_judge_club_fee_counts_only_the_judges_carded_with_that_club():
     assert lines[0]["judge_association_code"] == "WSCA"
 
 
-def test_the_show_own_per_judge_charge_counts_the_breed_body_judges():
+def test_the_show_own_per_judge_charge_counts_the_judges_of_the_classs_association():
     """A WSCA-only judge brought in for the All Breed classes does not judge an
-    APHA entry, so the show's own per-judge charge does not count them."""
+    APHA entry, so the show's own per-judge charge does not count them. In an All
+    Breed class, which is an open one, everybody on the panel judges."""
     fee = make_fee(unit="per_judge_per_horse", amount_cents=400, code="office", label="Office")
-    show = make_show(
-        fees=[fee],
-        breed_association=SimpleNamespace(id=uuid4(), code="APHA"),
-        judges=[
-            make_show_judge(codes=("APHA",)),
-            make_show_judge(codes=("APHA", "WSCA")),
-            make_show_judge(codes=("WSCA",)),
-        ],
-    )
+    judges = [make_show_judge(codes=codes) for codes in (("APHA",), ("APHA", "WSCA"), ("WSCA",))]
+    show = show_under(PAINT, fees=[fee], judges=judges)
 
-    bill = billing.build_bill(show, [make_entry()], [])
+    bill = billing.build_bill(show, [make_entry(cls=_class_of(PAINT))], [])
 
     assert bill["charge_total_cents"] == 800, "$4.00 x 2 APHA judges x 1 horse"
     assert bill["charge_lines"][0]["judge_association_code"] == "APHA"
+
+    bill = billing.build_bill(show, [make_entry(cls=_class_of(None))], [])
+
+    assert bill["charge_total_cents"] == 1200, "$4.00 x the 3 judges on the panel x 1 horse"
+    assert bill["charge_lines"][0]["judge_association_code"] is None
 
 
 def test_an_open_show_per_judge_charge_counts_the_whole_panel():
@@ -301,6 +303,166 @@ def test_an_open_show_per_judge_charge_counts_the_whole_panel():
 
     assert bill["charge_total_cents"] == 800
     assert bill["charge_lines"][0]["judge_association_code"] is None
+
+
+# ── A show under two breed associations (migration 256) ──────────────────────
+
+PAINT, QUARTER = make_association("APHA"), make_association("AQHA")
+
+
+def _two_breed_show(fee, *codes_of_each_judge):
+    judges = [make_show_judge(codes=codes) for codes in codes_of_each_judge]
+    return show_under(PAINT, QUARTER, fees=[fee], judges=judges)
+
+
+def _class_of(association):
+    """One of this association's classes, or an open one: whose a class is, its division is."""
+    return make_class(division_association_id=association.id if association else None)
+
+
+def _lines(show, entries):
+    bill = billing.build_bill(show, entries, [])
+    lines = [(l["judge_association_code"], l["judge_count"], l["quantity"]) for l in bill["charge_lines"]]
+    assert bill["charge_total_cents"] == sum(l["line_total_cents"] for l in bill["charge_lines"])
+    return lines
+
+
+def test_a_per_judge_fee_counts_each_classs_own_associations_judges():
+    """Two APHA judges and one AQHA one: an AQHA class is judged by one, and each
+    line still says a number of judges times a number of entries."""
+    fee = make_fee(unit="per_judge_per_entry", amount_cents=500, code="assessment", label="Assessment")
+    show = _two_breed_show(fee, ("APHA",), ("APHA",), ("AQHA",))
+    entries = [make_entry(cls=_class_of(PAINT)), make_entry(cls=_class_of(PAINT)), make_entry(cls=_class_of(QUARTER))]
+    assert _lines(show, entries) == [("APHA", 2, 4), ("AQHA", 1, 1)]
+
+
+def test_an_open_class_is_judged_by_the_whole_panel():
+    """It is neither association's, so it has neither one's judges in particular; and so
+    has a class whose association the show has since left."""
+    fee = make_fee(unit="per_judge_per_entry", amount_cents=500, code="assessment", label="Assessment")
+    show = _two_breed_show(fee, ("APHA",), ("APHA", "AQHA"), ("AQHA",), ("WSCA",))
+    assert _lines(show, [make_entry(cls=_class_of(None))]) == [(None, 4, 4)]
+    assert _lines(show, [make_entry(cls=_class_of(make_association("PtHA")))]) == [(None, 4, 4)]
+
+
+def test_a_horse_shown_in_both_is_charged_once_for_all_the_judges_it_showed_to():
+    fee = make_fee(unit="per_judge_per_horse", amount_cents=500, code="office", label="Office")
+    show = _two_breed_show(fee, ("APHA",), ("APHA",), ("AQHA",))
+    both, paint_only = uuid4(), uuid4()
+    entries = [
+        make_entry(cls=_class_of(PAINT), horse_id=both),
+        make_entry(cls=_class_of(QUARTER), horse_id=both),
+        make_entry(cls=_class_of(PAINT), horse_id=paint_only),
+    ]
+    assert _lines(show, entries) == [(None, 3, 3), ("APHA", 2, 2)]
+
+
+def test_classes_with_as_many_judges_are_one_line_even_where_they_are_not_the_same_ones():
+    """Under three, a horse shown to the first two's judges and one shown to the last
+    two's are charged for two each: one line of two, never one of all three."""
+    spotted = make_association("ApHC")
+    fee = make_fee(unit="per_judge_per_horse", amount_cents=500, code="office", label="Office")
+    judges = [make_show_judge(codes=(code,)) for code in ("APHA", "AQHA", "ApHC")]
+    show = show_under(PAINT, QUARTER, spotted, fees=[fee], judges=judges)
+    one, other = uuid4(), uuid4()
+    entries = [
+        make_entry(cls=_class_of(association), horse_id=horse)
+        for horse, association in ((one, PAINT), (one, QUARTER), (other, QUARTER), (other, spotted))
+    ]
+    assert _lines(show, entries) == [(None, 2, 4)]
+
+
+def test_each_classs_charge_says_which_of_the_fees_lines_it_is_on():
+    fee = make_fee(unit="per_judge_per_entry", amount_cents=500, code="assessment", label="Assessment")
+    show = _two_breed_show(fee, ("APHA",), ("APHA",), ("AQHA",))
+    bill = billing.build_bill(show, [make_entry(cls=_class_of(PAINT)), make_entry(cls=_class_of(QUARTER))], [])
+    charges = [charge for line in bill["class_lines"] for charge in line["charges"]]
+    # As a screen is sent them: a field the response format lacks is dropped in silence.
+    assert [BillClassChargeOut.model_validate(charge).model_dump() for charge in charges] == charges
+    assert [(charge["judge_association_code"], charge["judge_count"], charge["cents"]) for charge in charges] == [
+        ("APHA", 2, 1000),
+        ("AQHA", 1, 500),
+    ]
+
+
+def test_a_fee_with_no_judge_in_it_is_one_line_there():
+    fee = make_fee(unit="per_horse", amount_cents=500, code="drug", label="Drug fee")
+    show = _two_breed_show(fee, ("APHA",), ("AQHA",))
+    entries = [make_entry(cls=_class_of(PAINT)), make_entry(cls=_class_of(QUARTER))]
+    (line,) = billing.build_bill(show, entries, [])["charge_lines"]
+    assert (line["quantity"], line["line_total_cents"]) == (2, 1000)
+
+
+def test_the_rollup_counts_an_exhibitor_once_for_a_fee_with_two_lines():
+    fee = make_fee(unit="per_judge_per_entry", amount_cents=500, code="assessment", label="Assessment")
+    show = _two_breed_show(fee, ("APHA",), ("APHA",), ("AQHA",))
+    entries = [make_entry(cls=_class_of(PAINT)), make_entry(cls=_class_of(QUARTER))]
+    totals = billing.summarize_accounts([billing.build_account(show, entries, [], [])])
+    (charge,) = totals["charge_lines"]
+    assert (charge["exhibitors"], charge["quantity"], charge["line_total_cents"]) == (1, 3, 1500)
+
+
+# ── A fee that is one association's (migration 261) ──────────────────────────
+
+
+def _fee_of(association, **over):
+    fee = dict(unit="per_horse", amount_cents=500, code="breed", label=f"{association.code} fee")
+    return make_fee(association_id=association.id, association_code=association.code, **{**fee, **over})
+
+
+def _fees_charged(fees, entries):
+    judges = [make_show_judge(codes=(code,)) for code in ("APHA", "APHA", "AQHA")]
+    bill = billing.build_bill(show_under(PAINT, QUARTER, fees=fees, judges=judges), entries, [])
+    # As a screen is sent it.
+    lines = [BillChargeLineOut.model_validate(line) for line in bill["charge_lines"]]
+    assert bill["charge_total_cents"] == sum(line.line_total_cents for line in lines)
+    return [(line.label, line.whose, line.quantity) for line in lines]
+
+
+def test_each_associations_fee_counts_the_horses_in_its_own_classes():
+    """An AQHA fee and an APHA fee at a show for both, and an office fee for everybody."""
+    paint, quarter, both, neither = uuid4(), uuid4(), uuid4(), uuid4()
+    entries = [
+        make_entry(cls=_class_of(PAINT), horse_id=paint),
+        make_entry(cls=_class_of(QUARTER), horse_id=quarter),
+        make_entry(cls=_class_of(PAINT), horse_id=both),
+        make_entry(cls=_class_of(QUARTER), horse_id=both),
+        make_entry(cls=_class_of(QUARTER), horse_id=both),
+        make_entry(cls=_class_of(None), horse_id=neither),
+    ]
+    fees = [_fee_of(QUARTER), _fee_of(PAINT, amount_cents=800), make_fee(unit="per_horse", label="Office fee")]
+    assert _fees_charged(fees, entries) == [("AQHA fee", "AQHA", 2), ("APHA fee", "APHA", 2), ("Office fee", None, 4)]
+
+
+@pytest.mark.parametrize("unit", sorted(billing.AUTOMATIC_FEE_UNITS))
+def test_somebody_in_none_of_its_classes_owes_an_associations_fee_nothing(unit):
+    elsewhere = [make_entry(cls=_class_of(PAINT)), make_entry(cls=_class_of(None))]
+    assert _fees_charged([_fee_of(QUARTER, unit=unit)], elsewhere) == []
+    assert _fees_charged([_fee_of(QUARTER, unit=unit)], [*elsewhere, make_entry(cls=_class_of(QUARTER))]) != []
+
+
+def test_an_associations_fee_for_each_judge_counts_its_own_judges():
+    """A horse in both associations' classes showed to all three, and AQHA's fee is for one."""
+    horse = uuid4()
+    entries = [make_entry(cls=_class_of(PAINT), horse_id=horse), make_entry(cls=_class_of(QUARTER), horse_id=horse)]
+    fees = [_fee_of(of, unit="per_judge_per_horse") for of in (QUARTER, PAINT)]
+    assert _fees_charged(fees, entries) == [("AQHA fee", "AQHA", 1), ("APHA fee", "APHA", 2)]
+
+
+def test_an_associations_fee_never_counts_a_class_a_club_approves():
+    approved = _class_of(QUARTER)
+    approved.sanctioning = [make_class_sanction(make_sanctioning(code="NSBA"))]
+    assert _fees_charged([_fee_of(QUARTER)], [make_entry(cls=approved)]) == []
+
+
+def test_a_fee_for_each_class_says_how_many_it_counted():
+    """`entry_count` was missing from what a screen is sent, which printed "x undefined"."""
+    bill = billing.build_bill(
+        make_show(fees=[make_fee(unit="per_entry", amount_cents=500, label="Arena fee")]),
+        [make_entry(cls=_class_of(None)), make_entry(cls=_class_of(None))],
+        [],
+    )
+    assert [BillChargeLineOut.model_validate(line).entry_count for line in bill["charge_lines"]] == [2]
 
 
 def test_a_club_with_a_unit_but_no_amount_bills_nothing():
@@ -954,7 +1116,8 @@ def test_a_per_class_charge_is_put_against_the_class_lines_it_counted():
     by_class = {line["class_number"]: line for line in bill["class_lines"]}
     assert by_class[7]["charge_cents"] == 500
     assert by_class[8]["charge_cents"] == 500
-    assert by_class[7]["charges"] == [{"show_fee_id": fee.id, "label": "APHA Fee", "cents": 500}]
+    [charge] = by_class[7]["charges"]
+    assert (charge["show_fee_id"], charge["label"], charge["cents"]) == (fee.id, "APHA Fee", 500)
     assert bill["class_charge_total_cents"] == bill["charge_total_cents"] == 1000
     assert bill["total_cents"] == 1000 + 1000, "attributed, not charged a second time"
     assert bill["charge_lines"][0]["per_class"] is True

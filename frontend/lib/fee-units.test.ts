@@ -14,10 +14,12 @@
 // `@types/jest` to the dependency tree.
 import { describe, expect, it } from '@jest/globals';
 
+import type { ShowBreed } from './show-breed-association';
 import {
   ALL_DAY_FEE_UNITS,
   AUTOMATIC_FEE_UNITS,
   CLASS_FEE_EDITOR_UNITS,
+  CLASS_PRICE_UNITS,
   CLUB_SANCTION_UNITS,
   FEE_GROUPS,
   RESERVABLE_FEE_UNITS,
@@ -25,8 +27,11 @@ import {
   canHaveEarlyRate,
   canHaveMinimumQuantity,
   chargesNobody,
+  classPrice,
+  classPriceJudges,
   groupFees,
   isClubSanctionUnit,
+  judgesOfClasses,
   offersClassList,
 } from './fee-units';
 
@@ -197,7 +202,7 @@ describe('chargesNobody', () => {
     }
   });
 
-  it('splits the Class Fees box into charges and show-bill text, with nothing in between', () => {
+  it('splits the Show Fees step into charges and show-bill text, with nothing in between', () => {
     const shown = CLASS_FEE_EDITOR_UNITS.filter(chargesNobody).sort();
     expect(shown).toEqual(['per_class_per_horse']);
   });
@@ -216,7 +221,7 @@ describe('All Day fees (migration 186)', () => {
     }
   });
 
-  it('is offered in the Class Fees box', () => {
+  it('is offered in the Show Fees step', () => {
     for (const unit of ALL_DAY_FEE_UNITS) {
       expect(CLASS_FEE_EDITOR_UNITS as readonly string[]).toContain(unit);
     }
@@ -226,5 +231,112 @@ describe('All Day fees (migration 186)', () => {
     for (const unit of ALL_DAY_FEE_UNITS) {
       expect(headingOf(unit)).toBe('All Day fees');
     }
+  });
+});
+
+describe("a class's own price", () => {
+  it('has every unit a club’s fee has, and so much for each judge', () => {
+    expect([...CLASS_PRICE_UNITS].sort()).toEqual([...CLUB_SANCTION_UNITS, 'per_judge_per_entry'].sort());
+  });
+
+  it('says what it is charged per, except where every entry pays it', () => {
+    expect(classPrice(3600)).toBe('$36.00');
+    expect(classPrice(3600, 'per_entry')).toBe('$36.00');
+    expect(classPrice(900, 'per_judge_per_entry')).toBe('$9.00 per judge, per class');
+    expect(classPrice(120000, 'per_horse')).toBe('$1,200.00 per horse');
+  });
+});
+
+describe("the judges a show's own per-judge fee counts", () => {
+  const under = (...codes: string[]) => ({
+    breed_associations: codes.map(
+      (code): ShowBreed => ({ association_id: code, code, name: null, show_number: null, region: null }),
+    ),
+  });
+  const judge = (...codes: string[]) => ({ associations: codes.map((code) => ({ id: code, code })) });
+
+  const cls = (association_code: string | null, more = {}) => ({ association_code, ...more });
+  const EVERY = (count: number) => [{ whose: null, count, code: null }];
+
+  it('is the ones carded with its association, or the whole panel at an Open show', () => {
+    const panel = [judge('APHA'), judge('APHA', 'WSCA'), judge('WSCA')];
+    expect(judgesOfClasses(panel, under('APHA'), [cls('APHA')])).toEqual(EVERY(2));
+    expect(judgesOfClasses(panel, under(), [cls(null)])).toEqual(EVERY(3));
+    // Nobody carded with it: the whole panel, rather than a fee that charges nobody.
+    expect(judgesOfClasses(panel, under('PtHA'), [cls('PtHA')])).toEqual(EVERY(3));
+    expect(judgesOfClasses([], under('APHA', 'AQHA'), [cls('APHA'), cls('AQHA')])).toEqual(EVERY(0));
+  });
+
+  it("are its association's for a class's own price, or those of a club that approves an open one", () => {
+    const show = { ...under('APHA', 'AQHA'), sanctioning: [{ association_id: 'WSCA', code: 'WSCA' }] };
+    const panel = [judge('APHA'), judge('APHA', 'WSCA'), judge('AQHA')];
+    const approved = (association_code: string | null, ...sanctioning_codes: string[]) =>
+      cls(association_code, { sanctioning_codes });
+    expect(
+      classPriceJudges(panel, show, [
+        cls('APHA'),
+        // Approved by a club as well, it is still AQHA's class.
+        approved('AQHA', 'WSCA'),
+        cls(null),
+        approved(null, 'WSCA'),
+        // A club that cards nobody: every judge judges its classes.
+        approved(null, 'WSCA', 'MNSPHC'),
+        // The show no longer runs under it.
+        cls('PtHA'),
+      ]),
+    ).toEqual({
+      APHA: { count: 2, code: 'APHA' },
+      AQHA: { count: 1, code: 'AQHA' },
+      '': { count: 3, code: null },
+      WSCA: { count: 1, code: 'WSCA' },
+      'MNSPHC, WSCA': { count: 3, code: null },
+      PtHA: { count: 3, code: null },
+    });
+  });
+
+  it("is each association's own for its classes, and the whole panel for an open one", () => {
+    const panel = [judge('APHA'), judge('APHA'), judge('AQHA')];
+    const [apha, aqha, open] = [
+      { whose: 'APHA', count: 2, code: 'APHA' },
+      { whose: 'AQHA', count: 1, code: 'AQHA' },
+      { whose: 'open', count: 3, code: null },
+    ];
+    const of = (...codes: (string | null)[]) =>
+      judgesOfClasses(
+        panel,
+        under('APHA', 'AQHA'),
+        codes.map((code) => cls(code)),
+      );
+    expect(of('AQHA', 'APHA')).toEqual([apha, aqha]);
+    expect(of(null, 'APHA', 'AQHA')).toEqual([apha, aqha, open]);
+    expect(of('APHA', null)).toEqual([apha, open]);
+    expect(of('AQHA')).toEqual(EVERY(1));
+    // As many of each, and not the same ones: still two.
+    expect(judgesOfClasses([judge('APHA'), judge('AQHA')], under('APHA', 'AQHA'), [])).toHaveLength(2);
+  });
+
+  it('goes by the breed associations until there are classes', () => {
+    const panel = [judge('APHA'), judge()];
+    expect(judgesOfClasses(panel, under('APHA', 'AQHA'), [])).toEqual([
+      { whose: 'APHA', count: 1, code: 'APHA' },
+      { whose: 'AQHA', count: 2, code: null },
+    ]);
+    expect(judgesOfClasses(panel, under(), [])).toEqual(EVERY(2));
+  });
+
+  it('leaves out the classes its fees do not reach', () => {
+    const panel = [judge('APHA'), judge('NSBA')];
+    const show = { ...under('APHA'), sanctioning: [{ association_id: 'NSBA', code: 'NSBA' }] };
+    const others = [
+      cls('NSBA', { sanctioning_codes: ['NSBA'] }),
+      cls(null, { is_futurity_class: true }),
+      cls(null, { is_free: true }),
+    ];
+    expect(judgesOfClasses(panel, show, [cls('APHA'), ...others])).toEqual(EVERY(1));
+  });
+
+  it('is one count where every association has the same judges', () => {
+    const both = [judge('APHA', 'AQHA'), judge('APHA', 'AQHA')];
+    expect(judgesOfClasses(both, under('APHA', 'AQHA'), [cls('APHA'), cls('AQHA'), cls(null)])).toEqual(EVERY(2));
   });
 });

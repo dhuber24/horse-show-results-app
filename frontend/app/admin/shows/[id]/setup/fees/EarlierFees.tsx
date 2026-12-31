@@ -32,13 +32,13 @@ const COLORS = {
 /**
  * What the two steps before this one already charge, read-only.
  *
- * Sanctioning and Futurities come ahead of Fees so that arriving here shows the
+ * Club Fees & Classes and Futurities come ahead of Fees so that arriving here shows the
  * whole of what an exhibitor will be billed rather than a third of it. Those
  * fees are still *set* where they are decided — a club's rate beside the
  * classes it approves, a futurity's categories beside its deadline — so this
  * quotes them and links back rather than offering a second place to edit the
  * same number. The links leave through `AutosaveNavLink`, so anything unsaved
- * in the Class Fees box above is written first, the same as the footer's.
+ * in the show's own fees above is written first, the same as the footer's.
  */
 export default function EarlierFees({
   showId,
@@ -68,7 +68,7 @@ export default function EarlierFees({
         <Heading
           title="Club sanction fees"
           href={`/admin/shows/${showId}/setup/sanctioning`}
-          linkLabel="Edit in Sanctioning"
+          linkLabel="Edit in Club Fees & Classes"
         />
         {clubs.length === 0 ? (
           <p className="text-sm" style={{ color: COLORS.muted }}>

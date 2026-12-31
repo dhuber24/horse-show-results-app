@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { breedCode } from '@/lib/show-breed-association';
+import { breedCode, type ShowBreedFields } from '@/lib/show-breed-association';
 import { getAuthHeaders } from '@/lib/backend-fetch';
 import { fetchShows } from '@/lib/api';
 import { signUpLink } from '@/lib/show-signup';
@@ -12,7 +12,7 @@ function formatDate(dateStr: string): string {
   });
 }
 
-interface Show {
+interface Show extends ShowBreedFields {
   id: string;
   name: string;
   venue?: string | null;
@@ -21,8 +21,6 @@ interface Show {
   end_date: string;
   status: string;
   signup_open?: boolean;
-  /** Null for an Open show (migration 236). */
-  breed_association_code?: string | null;
 }
 
 export default async function ActiveShowsPage() {

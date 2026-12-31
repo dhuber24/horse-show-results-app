@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { fetchShow } from '@/lib/api';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
+import type { OrganizationSettings } from '@/lib/organization-settings';
 import PaperworkClient, {
   type Waiver,
 } from '../../desk/paperwork/PaperworkClient';
@@ -30,7 +31,7 @@ async function fetchAuthed<T>(url: string, fallback: T): Promise<T> {
  * disagree with the first.
  *
  * It sits before the Show Bill because the bill prints these requirements, the
- * same reason Sanctioning and Futurities come before Fees.
+ * same reason Club Fees & Classes and Futurities come before Fees.
  */
 export default async function SetupPaperworkPage({
   params,
@@ -39,9 +40,10 @@ export default async function SetupPaperworkPage({
 }) {
   const { id } = await params;
   const show = await fetchShow(id);
-  const [waivers, stepsInput] = await Promise.all([
+  const [waivers, stepsInput, organization] = await Promise.all([
     fetchAuthed<Waiver[]>(`${API_URL}/shows/${id}/waivers`, []),
     fetchStepCounts(id),
+    fetchAuthed<OrganizationSettings | null>(`${API_URL}/shows/${id}/organization-settings`, null),
   ]);
 
   return (
@@ -55,6 +57,7 @@ export default async function SetupPaperworkPage({
     >
       <PaperworkClient
         folding
+        organization={organization}
         showId={id}
         initialRequirements={{
           requires_coggins: show.requires_coggins ?? true,

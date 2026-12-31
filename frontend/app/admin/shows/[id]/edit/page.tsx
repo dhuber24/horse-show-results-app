@@ -1,7 +1,9 @@
-import { fetchShow, fetchVenues } from '@/lib/api';
-import type { BreedAssociationOption } from '@/lib/show-breed-association';
+import { fetchBreedsAndClubs, fetchShow, fetchVenues } from '@/lib/api';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
+import type { OrganizationSettings } from '@/lib/organization-settings';
+import type { ShowClub } from '@/lib/show-clubs';
 import EditShowForm from '../EditShowForm';
+import OnlinePaymentsCard, { type ShowOnlinePayments } from '../OnlinePaymentsCard';
 import RingsSection, { type ShowRing, type VenueRing } from '../RingsSection';
 import ShowCompanyStaff, { type PendingInvite, type ShowCompanyStaffPayload } from '../ShowCompanyStaff';
 import FoldingSection from '@/components/FoldingSection';
@@ -32,7 +34,8 @@ export default async function EditShowDetailsPage({
   const show = await fetchShow(id);
   const [
     venues,
-    breedAssociations,
+    associations,
+    clubs,
     companyStaff,
     availableManagers,
     availableSecretaries,
@@ -45,10 +48,14 @@ export default async function EditShowDetailsPage({
     officeNotes,
     rings,
     venueRings,
+    organization,
+    onlinePayments,
   ] = await Promise.all([
     fetchVenues(),
-    // What the show may run under (migration 236); none is Open.
-    fetchAuthed<BreedAssociationOption[]>(`${API_URL}/associations/?type=breed`, []),
+    // The breed associations and clubs a show may be put on for, and what each
+    // club it has charges and approves. Null is "could not be read".
+    getAuthHeaders().then(fetchBreedsAndClubs),
+    fetchAuthed<ShowClub[] | null>(`${API_URL}/shows/${id}/classes/sanctioning`, null),
     fetchAuthed<ShowCompanyStaffPayload | null>(`${API_URL}/shows/${id}/company-staff`, null),
     fetchAuthed<StaffUser[]>(`${API_URL}/users/by-role?role=SHOW_MANAGER`, []),
     fetchAuthed<StaffUser[]>(`${API_URL}/users/by-role?role=SHOW_SECRETARY`, []),
@@ -68,6 +75,10 @@ export default async function EditShowDetailsPage({
     show.venue_id
       ? fetchAuthed<VenueRing[]>(`${API_URL}/shows/${id}/rings/venue`, [])
       : Promise.resolve([] as VenueRing[]),
+    // What its organization has set, for the form to highlight what is different.
+    fetchAuthed<OrganizationSettings | null>(`${API_URL}/shows/${id}/organization-settings`, null),
+    // Whether exhibitors can pay online: its own route, because the show payload is public.
+    fetchAuthed<ShowOnlinePayments | null>(`${API_URL}/shows/${id}/online-payments`, null),
   ]);
   // The company's own venues (migration 223), offered first. Somebody outside
   // the company can't read its list, and gets the plain one.
@@ -82,7 +93,7 @@ export default async function EditShowDetailsPage({
       showName={show.name}
       current="basic"
       title="Basics & Staff"
-      subtitle="Name, dates, venue and its rings, show type, show notes, and who runs the show."
+      subtitle="Name, dates, venue and its rings, the show’s breed associations and clubs, show notes, who runs the show, and whether exhibitors can pay online."
       stepsInput={stepsInput}
     >
       <div className="space-y-6">
@@ -90,8 +101,10 @@ export default async function EditShowDetailsPage({
           show={show}
           venues={venues}
           ownVenueIds={ownVenues.map((v) => v.id)}
-          breedAssociations={breedAssociations}
+          associations={associations}
+          clubs={clubs}
           officeNotes={officeNotes ? officeNotes.office_notes : undefined}
+          organization={organization}
         />
 
         {/* Keyed on the saved venue: saving a different one above refreshes
@@ -126,6 +139,11 @@ export default async function EditShowDetailsPage({
               The show&apos;s staff could not be loaded. Reload the page to try again.
             </p>
           </FoldingSection>
+        )}
+
+        {/* Keyed on the organization: the show moved to another above is asked of that one. */}
+        {onlinePayments && (
+          <OnlinePaymentsCard key={onlinePayments.organization_id ?? 'none'} showId={id} initial={onlinePayments} />
         )}
       </div>
     </StepLayout>

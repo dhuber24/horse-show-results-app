@@ -1,4 +1,5 @@
 import type { AssociationOption } from '@/components/AssociationSelect';
+import type { ProDrafts } from '@/lib/plan-move';
 import type { PlanKey } from '@/lib/show-companies';
 
 /** Shared by My Organizations' tabs, and by setup Step 1's staff section. */
@@ -9,6 +10,8 @@ export type StaffMember = {
   email: string;
   role: string;
   added_at: string | null;
+  /** An account a show's office made that they have not confirmed (migration 258). */
+  unconfirmed?: boolean;
   is_me: boolean;
   is_owner: boolean;
 };
@@ -34,6 +37,7 @@ export type CrewMember = {
   email: string;
   role: string;
   added_at: string | null;
+  unconfirmed?: boolean;
 };
 
 /** An invite waiting (migration 169): an address and a role since 218, so no
@@ -68,7 +72,13 @@ export type MyPlan = {
   renews_pro_plus?: boolean;
   /** While that renewal is unpaid: the last day of the year that ended. */
   pro_plus_ended_on?: string | null;
+  /** Drafts made on Pro that it can't keep once its Pro has ended on its own. */
+  pro_drafts?: ProDrafts | null;
 };
+
+/** Whether drafts of theirs are locked now, until they are on Pro or delete them. */
+export const hasLockedDrafts = (plan: MyPlan | null | undefined): boolean =>
+  Boolean(plan?.pro_drafts && !plan.pro_drafts.locked_after);
 
 /** The company's own details (migration 217), from the Details tab. */
 export type CompanyDetails = {

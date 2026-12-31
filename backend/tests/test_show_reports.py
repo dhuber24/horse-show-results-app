@@ -85,7 +85,11 @@ def a_record(*, classes=None, entries=None, results=None, cards=None, exhibitors
     record = {
         "show_id": uuid4(),
         "show_name": "Paint-O-Rama",
-        "association_code": "APHA",
+        # Every breed association's code; every association's, clubs too; and those
+        # that number their members and their horses.
+        "association_codes": ["APHA"],
+        "membership_codes": ["APHA"],
+        "numbering_codes": ["APHA"],
         "show_number": "12345",
         "start_date": date(2026, 6, 12),
         "end_date": date(2026, 6, 14),
@@ -240,9 +244,9 @@ def test_an_unattributed_card_is_named_rather_than_left_blank():
 
 
 def test_an_open_show_says_why_the_registration_columns_are_empty():
-    record = a_record(association_code=None)
+    record = a_record(association_codes=[], membership_codes=[], numbering_codes=[])
 
-    assert "no breed association" in notes("results", record)
+    assert "no association that gives numbers" in notes("results", record)
 
 
 # ── Entry cards ───────────────────────────────────────────────────────────────
@@ -358,10 +362,11 @@ def a_person(**over):
         "back_number": 42,
         "member_number": "M-900",
         "member_expires_at": date(2026, 12, 31),
+        "memberships_missing": [],
         "membership_lapsed": False,
         "entry_count": 3,
         "horse_count": 1,
-        "horses_without_registration": 0,
+        "papers_missing": {},
         "divisions": ["Amateur"],
         "attestation_count": 0,
         "entries_needing_relationship": 0,
@@ -376,9 +381,37 @@ def test_a_complete_exhibitor_has_nothing_outstanding():
 
 
 def test_a_missing_membership_number_is_named():
-    record = a_record(exhibitors=[a_person(member_number=None)])
+    record = a_record(exhibitors=[a_person(member_number=None, memberships_missing=["APHA"])])
 
-    assert "APHA membership number" in rows("compliance", record)[0]["missing"]
+    assert rows("compliance", record)[0]["missing"] == "APHA membership number"
+
+
+def test_a_show_under_several_needs_every_ones_membership_and_papers():
+    """The owner, 2026-12-30: "horses and riders both need papers and memberships for
+    all breeds/clubs, not just one". `_load_record` works out what each is short of,
+    whichever classes they entered. A club that gives no numbers has no papers either."""
+    record = a_record(
+        association_codes=["APHA", "AQHA"],
+        membership_codes=["APHA", "AQHA", "WSCA"],
+        numbering_codes=["APHA", "AQHA"],
+        exhibitors=[
+            a_person(member_number=None, memberships_missing=["APHA", "AQHA", "WSCA"], papers_missing={"AQHA": 2}),
+            a_person(member_number="APHA M-900", memberships_missing=["AQHA"]),
+        ],
+    )
+
+    assert [r["missing"].split("; ") for r in rows("compliance", record)] == [
+        ["APHA membership number", "AQHA membership number", "WSCA membership",
+         "2 horse(s) with no AQHA registration number"],
+        ["AQHA membership number"],
+    ]
+
+
+def test_horses_short_of_papers_are_counted():
+    """Under one association there is only the one's to be short of."""
+    record = a_record(exhibitors=[a_person(papers_missing={"APHA": 1})])
+
+    assert rows("compliance", record)[0]["missing"] == "1 horse(s) with no registration number"
 
 
 def test_a_membership_lapsing_during_the_show_is_reported():
@@ -390,7 +423,7 @@ def test_a_membership_lapsing_during_the_show_is_reported():
 def test_exhibitors_with_something_outstanding_come_first():
     record = a_record(exhibitors=[
         a_person(name="Complete", back_number=1),
-        a_person(name="Incomplete", back_number=99, member_number=None),
+        a_person(name="Incomplete", back_number=99, member_number=None, memberships_missing=["APHA"]),
     ])
 
     assert [r["exhibitor"] for r in rows("compliance", record)] == ["Incomplete", "Complete"]
@@ -406,7 +439,9 @@ def test_the_compliance_sheet_says_it_never_changes_a_placing():
 
 
 def test_an_open_show_has_no_membership_to_report_against():
-    record = a_record(association_code=None, exhibitors=[a_person(member_number=None)])
+    record = a_record(
+        association_codes=[], membership_codes=[], numbering_codes=[], exhibitors=[a_person(member_number=None)]
+    )
 
     assert "no membership or registration requirement" in notes("compliance", record)
     assert rows("compliance", record)[0]["missing"] == "Nothing outstanding"

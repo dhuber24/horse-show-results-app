@@ -20,11 +20,11 @@ Every rule left unset is off -- managed outside GaitDesk.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Annotated, Literal, Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import AfterValidator, BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -32,7 +32,6 @@ from association_names import NameWithAges
 from company_associations import associations_of
 from company_classes import (
     MAX_CLASSES,
-    OFFERED,
     OrganizationLists,
     beside_their_event,
     catalogs_of,
@@ -51,7 +50,6 @@ from division_ages import valid_day
 from division_names import division_key, division_label
 from horse_rider_rules import BY_SHOW, MAX_COUNT, MIN_COUNT, NONE
 from models import (
-    Association,
     CompanyClass,
     CompanyClassConflictMember,
     CompanyClassConflictRule,
@@ -75,6 +73,7 @@ from routers.horse_rider_rules import (
 )
 from routers.my_company import _caller, _commit, _my_company, _name_of
 from schemas import ScoreType
+from whose import codes_of
 
 router = APIRouter(
     prefix="/my-company",
@@ -116,24 +115,24 @@ def set_age_rule(division, item) -> None:
 # ── Bodies ──────────────────────────────────────────────────────────────────
 
 
-def _offered_code(value: Optional[str]) -> Optional[str]:
-    if value is not None and value not in OFFERED:
-        raise ValueError(f"GaitDesk has no list of {value}'s to add from.")
-    return value
+#: Whose a row new to the organization's lists is, by code: one whose shows it puts on.
+#: Left out, it is the organization's own, for open classes. Not read for a row it has.
+WHOSE = Field(default=None, max_length=50)
 
-
-#: The association whose list a row new to the organization's was added from, by
-#: code: one whose shows it puts on. Not read for a row it has already.
-FromList = Annotated[Optional[str], AfterValidator(_offered_code)]
+#: How a division counts a rider's age against its ages -- `division_ages.py`.
+AgeBasis = Literal["date", "calendar_year", "show_day"]
 
 
 class ListDivisionIn(BaseModel):
     # None: a division new to the list.
     id: Optional[UUID] = None
-    association: FromList = None
+    association: Optional[str] = WHOSE
     name: str = Field(min_length=1, max_length=200)
     age_min: Optional[int] = Field(default=None, ge=1, le=120)
     age_max: Optional[int] = Field(default=None, ge=1, le=120)
+    # How a new one counts those ages, as the association it came from does. Not
+    # read for one on the list already: Entry Requirements changes that.
+    age_as_of: Optional[AgeBasis] = None
 
     @field_validator("name")
     @classmethod
@@ -152,7 +151,7 @@ class ListDivisionIn(BaseModel):
 
 class ListDisciplineIn(BaseModel):
     id: Optional[UUID] = None
-    association: FromList = None
+    association: Optional[str] = WHOSE
     name: str = Field(min_length=1, max_length=200)
     # None: an event already on the list keeps its own; a new one takes the
     # standard list's, or a guess from its name -- as a show's own events do
@@ -178,10 +177,12 @@ class ListsIn(BaseModel):
 class ClassItemIn(BaseModel):
     """One class on the organization's list: one it has (`id`, with a new name
     or none to keep its own), one off an association's list (`catalog_id`, whose
-    name, code, division and event are read off that list), or one of its own, in
-    a division and an event of its own or new ones by name."""
+    name, code, division and event are read off that list), or one typed, in a
+    division and an event on its lists or new ones by name. A typed one is whose they
+    are, or `association`'s where both are new."""
     id: Optional[UUID] = None
     catalog_id: Optional[UUID] = None
+    association: Optional[str] = WHOSE
     name: Optional[str] = Field(default=None, max_length=200)
     division_id: Optional[UUID] = None
     discipline_id: Optional[UUID] = None
@@ -237,10 +238,6 @@ class HorsesRidersIn(BaseModel):
     classes_per_horse_day: Optional[int] = Field(default=None, ge=MIN_COUNT, le=MAX_COUNT)
     classes_per_horse_show: Optional[int] = Field(default=None, ge=MIN_COUNT, le=MAX_COUNT)
     conflicts: Optional[list[ConflictIn]] = Field(default=None, max_length=MAX_CONFLICTS)
-
-
-#: How a division counts a rider's age against its ages -- `division_ages.py`.
-AgeBasis = Literal["date", "calendar_year", "show_day"]
 
 
 class DivisionRequirementsIn(BaseModel):
@@ -321,10 +318,7 @@ async def _page(db: AsyncSession, company_id: UUID) -> dict:
     associations = await associations_of(db, company_id)
     catalogs = {catalog.code: catalog for catalog in await catalogs_of(db, associations)}
     listed = await codes_still_listed(db, classes)
-    association_ids = {c.association_id for c in classes if c.association_id is not None}
-    association_codes = dict(
-        (await db.execute(select(Association.id, Association.code).where(Association.id.in_(association_ids)))).all()
-    ) if association_ids else {}
+    codes = await codes_of(db, {r.association_id for r in [*divisions, *disciplines, *classes]})
 
     def label(d):
         return division_label(d.name, d.age_min, d.age_max)
@@ -351,6 +345,8 @@ async def _page(db: AsyncSession, company_id: UUID) -> dict:
             {
                 "id": str(d.id),
                 "name": d.name,
+                # Whose it is; None for one of the organization's own.
+                "association_code": codes.get(d.association_id),
                 "label": label(d),
                 "age_min": d.age_min,
                 "age_max": d.age_max,
@@ -361,7 +357,12 @@ async def _page(db: AsyncSession, company_id: UUID) -> dict:
             for d in divisions
         ],
         "disciplines": [
-            {"id": str(d.id), "name": d.name, "default_score_type": d.default_score_type}
+            {
+                "id": str(d.id),
+                "name": d.name,
+                "association_code": codes.get(d.association_id),
+                "default_score_type": d.default_score_type,
+            }
             for d in disciplines
         ],
         "classes": [
@@ -370,7 +371,7 @@ async def _page(db: AsyncSession, company_id: UUID) -> dict:
                 "name": c.name,
                 "division_id": str(c.company_division_id),
                 "discipline_id": str(c.company_discipline_id),
-                "association_code": association_codes.get(c.association_id),
+                "association_code": codes.get(c.association_id),
                 "class_code": c.association_class_code,
                 # False: the association's list has dropped it, so a new show
                 # gets the class without it.
@@ -453,28 +454,23 @@ async def put_lists(
     """Replace the organization's division and event lists. Rows keep their ids
     by `id`, so a renamed division keeps its rules; a row left out is removed
     with its numbers and its classes. A new one creates no class (the owner,
-    2026-12-28). Changes no show that exists."""
+    2026-12-28). A name may be there once for each association, and once as the
+    organization's own (`company_list_sources`). Changes no show that exists."""
     await _mine(company_id, x_user_id, x_user_role, db)
     divisions, disciplines = await company_lists(db, company_id)
 
-    for kind, rows, sent in (("division", divisions, body.divisions), ("event", disciplines, body.disciplines)):
-        known = {r.id for r in rows}
-        names: set[str] = set()
-        for item in sent:
-            if item.id is not None and item.id not in known:
-                raise _refuse(422, "UNKNOWN_ROW", f"That {kind} is not on this organization's list. Reload the page.")
-            key = division_key(item.name)
-            if key in names:
-                raise _refuse(422, "DUPLICATE_NAME", f"Two {kind}s are named {item.name}.")
-            names.add(key)
+    sources = await _whose(db, company_id, [i for i in [*body.divisions, *body.disciplines] if i.id is None])
 
-    from_lists = {i.association for i in [*body.divisions, *body.disciplines] if i.id is None and i.association}
-    sources = {a.code: a.id for a in await associations_of(db, company_id) if a.code in from_lists}
-    if missing := sorted(from_lists - sources.keys()):
-        raise _refuse(
-            422, "NOT_OFFERED",
-            f"{missing[0]} is not one of the shows this organization puts on any more. Reload the page.",
-        )
+    for kind, rows, sent in (("division", divisions, body.divisions), ("event", disciplines, body.disciplines)):
+        whose = {r.id: r.association_id for r in rows}
+        named: set[tuple] = set()
+        for item in sent:
+            if item.id is not None and item.id not in whose:
+                raise _refuse(422, "UNKNOWN_ROW", f"That {kind} is not on this organization's list. Reload the page.")
+            name = (sources.get(item.association) if item.id is None else whose[item.id], division_key(item.name))
+            if name in named:
+                raise _refuse(422, "DUPLICATE_NAME", f"Two {kind}s are named {item.name}.")
+            named.add(name)
 
     async def replace(model, rows, sent, fields):
         by_id = {r.id: r for r in rows}
@@ -492,6 +488,8 @@ async def put_lists(
             row = by_id.get(item.id) if item.id is not None else None
             if row is None:
                 row = model(company_id=company_id, association_id=sources.get(item.association))
+                if getattr(item, "age_as_of", None):
+                    row.age_as_of = item.age_as_of
                 db.add(row)
             row.sort_order = order * 10
             for field in fields:
@@ -515,6 +513,19 @@ async def put_lists(
     await replace(CompanyDiscipline, disciplines, body.disciplines, ("name", "default_score_type"))
     await _commit(db, RACE)
     return await _page(db, company_id)
+
+
+async def _whose(db: AsyncSession, company_id: UUID, new: list) -> dict[str, UUID]:
+    """The associations the rows new to an organization's lists are for, by code. Each is
+    one whose shows it puts on."""
+    asked = {item.association for item in new if item.association}
+    sources = {a.code: a.id for a in await associations_of(db, company_id) if a.code in asked}
+    if missing := sorted(asked - sources.keys()):
+        raise _refuse(
+            422, "NOT_OFFERED",
+            f"{missing[0]} is not one of the shows this organization puts on any more. Reload the page.",
+        )
+    return sources
 
 
 async def _name_classes(db: AsyncSession, classes: list[CompanyClass], names: dict[UUID, str]) -> None:
@@ -574,21 +585,29 @@ async def put_classes(
     x_user_role: str = Header(...),
     db: AsyncSession = Depends(get_db),
 ):
-    """Replace the organization's class list: what every new show starts from.
+    """Replace the organization's class list: what its new shows start from.
     A class off an association's list is named by its row there, and its name
     and code are read off it. One in a division or an event the organization has
     not got adds that to its lists, and creates no other class
-    (`company_classes.OrganizationLists`). Changes no show that exists."""
+    (`company_classes.OrganizationLists`). One typed is whose its division and its event
+    are, and those are never two different ones'; where that association's list has it,
+    it takes the code. A name may be there once for each association, and once as the
+    organization's own. Changes no show that exists."""
     await _mine(company_id, x_user_id, x_user_role, db)
     lists = OrganizationLists(db, company_id, *await company_lists(db, company_id))
-    division_ids, discipline_ids = {d.id for d in lists.divisions}, {d.id for d in lists.disciplines}
+    whose_division, whose_event = [
+        {row.id: row.association_id for row in rows} for rows in (lists.divisions, lists.disciplines)
+    ]
     held = {c.id: c for c in await company_classes(db, company_id)}
+    sources = await _whose(db, company_id, body.classes)
 
     # Each class off an association's list, by its row there: whose, its name and
     # code, and where it goes.
     listed: dict = {}
     wanted = {item.catalog_id for item in body.classes if item.catalog_id is not None}
-    for catalog in await catalogs_of(db, await associations_of(db, company_id)) if wanted else ():
+    new = any(item.id is None for item in body.classes)
+    catalogs = {c.association_id: c for c in await catalogs_of(db, await associations_of(db, company_id)) if new}
+    for catalog in catalogs.values() if wanted else ():
         places = places_for(catalog, wanted, lists)
         for row in catalog.rows:
             if row.id in places:
@@ -603,7 +622,7 @@ async def put_classes(
 
     # What each class will be: its row (None for a new one), name, and the rest.
     planned: list[tuple[Optional[CompanyClass], str, dict]] = []
-    names: set[str] = set()
+    names: set[tuple] = set()
     codes: set[tuple] = set()
     for item in body.classes:
         if item.id is not None:
@@ -627,24 +646,47 @@ async def put_classes(
                 "association_class_code": class_code,
             }
         else:
-            if (item.division_id and item.division_id not in division_ids) or (
-                item.discipline_id and item.discipline_id not in discipline_ids
+            if (item.division_id and item.division_id not in whose_division) or (
+                item.discipline_id and item.discipline_id not in whose_event
             ):
                 raise _refuse(
                     422, "UNKNOWN_SCOPE",
                     "That division or event is not on this organization's lists. Reload the page.",
                 )
-            row, name, code_key = None, item.name, (None, None)
+            named = {sources[item.association]} if item.association else set()
+            if item.division_id:
+                named.add(whose_division[item.division_id])
+            if item.discipline_id:
+                named.add(whose_event[item.discipline_id])
+            if len(named) > 1:
+                raise _refuse(
+                    422, "TWO_ASSOCIATIONS",
+                    f"{item.name} goes in a division and an event of the same association, or in two of your own.",
+                )
+            association_id = named.pop() if named else None
             event = typed.get(division_key(item.discipline_name or ""))
+            division = item.division_id or lists.division(NameWithAges(item.division_name), association_id).id
+            event_id = item.discipline_id or lists.event(
+                item.discipline_name, event.default_score_type, association_id
+            ).id
+            catalog = catalogs.get(association_id)
+            called = next(d.name for d in lists.divisions if d.id == division)
+            row, name = None, item.name
+            code_key = (association_id, catalog.code_of(name, called) if catalog else None)
+            if code_key in codes and code_key[1] is not None:
+                raise _refuse(
+                    422, "DUPLICATE_CODE",
+                    f"{name} is {catalog.code}'s class {code_key[1]}, which is on your list already.",
+                )
             rest = {
-                "company_division_id": item.division_id or lists.division(NameWithAges(item.division_name)).id,
-                "company_discipline_id": (
-                    item.discipline_id or lists.event(item.discipline_name, event.default_score_type).id
-                ),
+                "company_division_id": division,
+                "company_discipline_id": event_id,
+                "association_id": association_id,
+                "association_class_code": code_key[1],
             }
-        if name_key(name) in names:
+        if (code_key[0], name_key(name)) in names:
             raise _refuse(422, "DUPLICATE_NAME", f"Two classes are named {name}.")
-        names.add(name_key(name))
+        names.add((code_key[0], name_key(name)))
         if code_key[1] is not None:
             if code_key in codes:
                 raise _refuse(422, "DUPLICATE_CODE", f"{code_key[1]} is on your list twice.")
@@ -661,9 +703,9 @@ async def put_classes(
         await db.execute(delete(CompanyClass).where(CompanyClass.id.in_(gone)))
     renamed = {row.id: name for row, name, _ in planned if row is not None and name != row.name}
     await _name_classes(db, [held[i] for i in renamed], renamed)
-    new = [CompanyClass(company_id=company_id, name=name, **rest) for row, name, rest in planned if row is None]
-    db.add_all(new)
-    number_list(beside_their_event([row for row, _, _ in planned if row is not None], new))
+    made = [CompanyClass(company_id=company_id, name=name, **rest) for row, name, rest in planned if row is None]
+    db.add_all(made)
+    number_list(beside_their_event([row for row, _, _ in planned if row is not None], made))
     await db.flush()
     await _commit(db, RACE)
     return await _page(db, company_id)

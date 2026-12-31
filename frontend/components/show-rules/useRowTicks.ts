@@ -22,15 +22,24 @@ export function useRowTicks<T extends { id: string }>(shown: T[]) {
     });
   }
 
-  /** Ticks every row shown, or once they all are, unticks them. */
-  function toggleAll() {
+  /** Ticks every one of these rows, or once they all are, unticks them. */
+  function toggleRows(rows: T[]) {
+    const every = rows.every(({ id }) => ticked.has(id));
     const next = new Set(ticked);
-    for (const { id } of shown) {
-      if (all) next.delete(id);
+    for (const { id } of rows) {
+      if (every) next.delete(id);
       else next.add(id);
     }
     setTicked(next);
   }
 
-  return { picked, all, has: (id: string) => ticked.has(id), toggle, toggleAll };
+  return {
+    picked,
+    all,
+    has: (id: string) => ticked.has(id),
+    toggle,
+    toggleRows,
+    toggleAll: () => toggleRows(shown),
+    clear: () => setTicked(new Set()),
+  };
 }

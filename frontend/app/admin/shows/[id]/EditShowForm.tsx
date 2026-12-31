@@ -4,13 +4,25 @@ import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { errorMessage } from '@/lib/api-error';
+import { UNANSWERED, saidNow, useDefaultsCheck } from '@/lib/association-defaults';
 import { useRegisterStepAutosave } from './setup/_lib/StepAutosave';
+import type { AssociationOption } from '@/components/AssociationSelect';
 import VenueOptions from '@/components/VenueOptions';
 import FoldingSection from '@/components/FoldingSection';
+import OrganizationSetting, { OrganizationNote } from '@/components/OrganizationSetting';
 import RegistrationQuestions from '@/components/RegistrationQuestions';
+import ShowAssociationsQuestion from '@/components/ShowAssociationsQuestion';
 import { formatDateRange } from '@/lib/my-shows';
+import { countDifferences, stepOneDifferences, type OrganizationSettings } from '@/lib/organization-settings';
 import type { SelfEntryCloses } from '@/lib/registration-window';
-import { OPEN_LABEL, type BreedAssociationOption } from '@/lib/show-breed-association';
+import {
+  breedCode,
+  pickedAssociations,
+  pickedLine,
+  showBreeds,
+  type ShowBreedFields,
+} from '@/lib/show-breed-association';
+import { goesWithClub, type ShowClub } from '@/lib/show-clubs';
 
 interface Venue {
   id: string;
@@ -19,26 +31,19 @@ interface Venue {
   state: string | null;
 }
 
-interface Show {
+interface Show extends ShowBreedFields {
   id: string;
   name: string;
   venue: string | null;
   venue_id: string | null;
-  /** The breed association it runs under; null for an Open show (migration 236). */
-  breed_association_id: string | null;
-  breed_association_code: string | null;
-  breed_association_name?: string | null;
+  /** The clubs that sanction it. */
+  sanctioning?: { association_id: string; code: string; name: string }[] | null;
   start_date: string;
   end_date: string;
   entry_deadline: string | null;
   self_entry_closes: SelfEntryCloses | null;
   /** Migration 206: the last day of an `on_date` answer. */
   self_entry_closes_on?: string | null;
-  /** The association's number for the show, and its region or zone, as the
-   *  show bill prints them (migration 225). Generic: the office knows which
-   *  body it runs under. */
-  show_number?: string | null;
-  region?: string | null;
   /** Migration 184. For exhibitors: the show page and the show bill. */
   public_notes?: string | null;
 }
@@ -51,6 +56,17 @@ const COLORS = {
   warnSoft: 'var(--warning-bg)',
 } as const;
 
+/** A breed association's own number for the show, and its region or zone, as the
+ *  show bill prints them (migration 225). */
+type ShowNumber = { show_number: string; region: string };
+const NO_NUMBER: ShowNumber = { show_number: '', region: '' };
+const numberOf = (row: { show_number?: string | null; region?: string | null }): ShowNumber => ({
+  show_number: row.show_number ?? '',
+  region: row.region ?? '',
+});
+/** Whose number an Open show's is, in `form.numbers`: nobody's. */
+const OPEN = '';
+
 // Who runs the show is not a detail of the show record — it is the staff roster:
 // the company that runs it and its managers and secretaries, then everybody
 // hired for this show alone -- guest managers and secretaries, scribes, gate
@@ -58,17 +74,24 @@ const COLORS = {
 export default function EditShowForm({
   show,
   venues,
-  breedAssociations,
+  associations,
+  clubs,
   officeNotes,
   ownVenueIds = [],
+  organization = null,
 }: {
   show: Show;
   venues: Venue[];
   /** The venues on the show's company's own list (migration 223), offered first. */
   ownVenueIds?: string[];
-  /** The active breed associations; the show's own is kept on the list even
-   *  once retired, so saving never turns it Open by accident. */
-  breedAssociations: BreedAssociationOption[];
+  /** Its organization's settings, to highlight what is different; null for a show of none. */
+  organization?: OrganizationSettings | null;
+  /** The breed associations and clubs in use. Null is "could not be read": the
+   *  show's own are then left out of the save, and stay as they are. */
+  associations: AssociationOption[] | null;
+  /** What each of the show's clubs charges and approves, for the page to say what
+   *  goes when one is unchecked. Null is "could not be read". */
+  clubs: ShowClub[] | null;
   /**
    * The office's own notes (migration 184), read from their own endpoint
    * because the show payload is public. `undefined` is "could not be read":
@@ -79,18 +102,22 @@ export default function EditShowForm({
 }) {
   const router = useRouter();
   const officeNotesLoaded = officeNotes !== undefined;
+  const itsBreeds = showBreeds(show);
+  const itsClubs = show.sanctioning ?? [];
 
   const [form, setForm] = useState({
     name: show.name,
     venue_id: show.venue_id ?? '',
-    breed_association_id: show.breed_association_id ?? '',
+    association_ids: [...itsBreeds, ...itsClubs].map((a) => a.association_id),
+    // By breed association, and kept when one is unchecked, for checking it again.
+    numbers: Object.fromEntries(
+      itsBreeds.length > 0 ? itsBreeds.map((b) => [b.association_id, numberOf(b)]) : [[OPEN, numberOf(show)]],
+    ) as Record<string, ShowNumber>,
     start_date: show.start_date,
     end_date: show.end_date,
     entry_deadline: show.entry_deadline ?? '',
     self_entry_closes: (show.self_entry_closes ?? '') as SelfEntryCloses | '',
     self_entry_closes_on: show.self_entry_closes_on ?? '',
-    show_number: show.show_number ?? '',
-    region: show.region ?? '',
     public_notes: show.public_notes ?? '',
     office_notes: officeNotes ?? '',
   });
@@ -110,7 +137,81 @@ export default function EditShowForm({
     setForm((prev) => ({ ...prev, [e.target.name]: e.target.value }));
   };
 
-  const isDirty = () => JSON.stringify(form) !== JSON.stringify(savedForm.current);
+  // What there is to check: the ones in use, and the show's own even once
+  // retired, so that saving never takes one off by accident.
+  const inUse = new Set(associations?.map((a) => a.id));
+  const itsOwn = (rows: { association_id: string; code: string; name: string | null }[], type: 'breed' | 'club') =>
+    rows
+      .filter((a) => !inUse.has(a.association_id))
+      .map((a) => ({ id: a.association_id, code: a.code, name: a.name ?? a.code, association_type: type }));
+  const options: AssociationOption[] = [
+    ...(associations ?? []),
+    ...itsOwn(itsBreeds, 'breed'),
+    ...itsOwn(itsClubs, 'club'),
+  ];
+  const picked = pickedAssociations(options, form.association_ids);
+  const defaultsCheck = useDefaultsCheck({
+    defaults: organization?.settings.association_ids,
+    picked: form.association_ids,
+    options,
+    onBill: organization?.bill?.association_ids,
+    // The ones it is saved with were confirmed then.
+    settled: savedForm.current.association_ids,
+  });
+  const said = saidNow(error, defaultsCheck);
+
+  const pickAssociations = (association_ids: string[]) =>
+    setForm((prev) => {
+      const [first] = pickedAssociations(options, association_ids).breeds;
+      const wasOpen = pickedAssociations(options, prev.association_ids).breeds.length === 0;
+      // An Open show's number and region are its association's once it has one.
+      const numbers =
+        first && wasOpen && !prev.numbers[first.id]
+          ? { ...prev.numbers, [first.id]: prev.numbers[OPEN] ?? NO_NUMBER }
+          : prev.numbers;
+      return { ...prev, association_ids, numbers };
+    });
+  // What goes with each club unchecked, while it can still be checked again.
+  const going = itsClubs
+    .filter((club) => !form.association_ids.includes(club.association_id))
+    .flatMap(({ association_id, code }) => {
+      const club = clubs?.find((c) => c.association_id === association_id);
+      if (!club) return clubs ? [] : [`Saving without ${code} takes its fee and its approval of classes off the show.`];
+      return goesWithClub(club) ?? [];
+    });
+  const setNumber = (whose: string, key: keyof ShowNumber, value: string) =>
+    setForm((prev) => ({
+      ...prev,
+      numbers: { ...prev.numbers, [whose]: { ...(prev.numbers[whose] ?? NO_NUMBER), [key]: value } },
+    }));
+
+  /** What the form saves. */
+  const detailsOf = (f: typeof form) => {
+    const { breeds, clubs: sanctionedBy } = pickedAssociations(options, f.association_ids);
+    const numbered = (whose: string) => {
+      const { show_number, region } = f.numbers[whose] ?? NO_NUMBER;
+      return { show_number: show_number.trim() || null, region: region.trim() || null };
+    };
+    return {
+      name: f.name,
+      venue_id: f.venue_id || null,
+      ...(associations
+        ? {
+            breed_associations: breeds.map((a) => ({ association_id: a.id, ...numbered(a.id) })),
+            club_ids: sanctionedBy.map((a) => a.id),
+            ...(breeds.length === 0 ? numbered(OPEN) : {}),
+          }
+        : {}),
+      start_date: f.start_date,
+      end_date: f.end_date,
+      entry_deadline: f.entry_deadline || null,
+      self_entry_closes: f.self_entry_closes || null,
+      self_entry_closes_on: f.self_entry_closes === 'on_date' ? f.self_entry_closes_on : null,
+      public_notes: f.public_notes.trim() || null,
+      ...(officeNotesLoaded ? { office_notes: f.office_notes.trim() || null } : {}),
+    };
+  };
+  const isDirty = () => JSON.stringify(detailsOf(form)) !== JSON.stringify(detailsOf(savedForm.current));
 
   // Back, Next, the tabs and the sidebar save the form on the way out, as every
   // other step does; the Save button stays for saving without leaving. A save
@@ -121,23 +222,15 @@ export default function EditShowForm({
     if (!(await handleSave())) throw new Error('Show details could not be saved.');
   }, isDirty);
 
-  const breedChoices: BreedAssociationOption[] =
-    show.breed_association_id && !breedAssociations.some((a) => a.id === show.breed_association_id)
-      ? [
-          ...breedAssociations,
-          {
-            id: show.breed_association_id,
-            code: show.breed_association_code ?? '',
-            name: show.breed_association_name ?? '',
-          },
-        ]
-      : breedAssociations;
-  const selectedBreed = breedChoices.find((a) => a.id === form.breed_association_id);
-
   /** True once saved; false with the reason on screen. */
   const handleSave = async (): Promise<boolean> => {
     if (!form.name || !form.start_date || !form.end_date) {
       setError('Name, start date, and end date are required.');
+      setOpen(true);
+      return false;
+    }
+    if (defaultsCheck.unanswered) {
+      setError(UNANSWERED);
       setOpen(true);
       return false;
     }
@@ -160,20 +253,7 @@ export default function EditShowForm({
     const res = await fetch(`/api/shows/${show.id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: form.name,
-        venue_id: form.venue_id || null,
-        breed_association_id: form.breed_association_id || null,
-        start_date: form.start_date,
-        end_date: form.end_date,
-        entry_deadline: form.entry_deadline || null,
-        self_entry_closes: form.self_entry_closes || null,
-        self_entry_closes_on: form.self_entry_closes === 'on_date' ? form.self_entry_closes_on : null,
-        show_number: form.show_number.trim() || null,
-        region: form.region.trim() || null,
-        public_notes: form.public_notes.trim() || null,
-        ...(officeNotesLoaded ? { office_notes: form.office_notes.trim() || null } : {}),
-      }),
+      body: JSON.stringify(detailsOf(form)),
     });
     setSaving(false);
     if (res.ok) {
@@ -192,12 +272,14 @@ export default function EditShowForm({
     return false;
   };
 
+  const different = organization ? stepOneDifferences(organization.settings, form, options, organization.bill) : {};
+
   // Folded, the show in one line: what the page is about, and enough to see a
   // wrong date or venue without opening it.
   const venue = venues.find((v) => v.id === form.venue_id);
   const summary = [
     form.name || 'No name yet',
-    selectedBreed?.code ?? OPEN_LABEL,
+    associations ? pickedLine(picked) : breedCode(show),
     form.start_date && form.end_date ? formatDateRange(form.start_date, form.end_date) : null,
     venue?.name ?? 'No venue',
   ]
@@ -218,13 +300,14 @@ export default function EditShowForm({
 
   return (
     <div className="space-y-6">
-      {error && (
+      <OrganizationNote organization={organization?.organization} count={countDifferences(different)} />
+      {said && (
         <div
           className="rounded border px-3 py-2 text-sm"
           style={{ borderColor: 'var(--error)', backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}
           role="alert"
         >
-          {error}
+          {said}
         </div>
       )}
       {success && (
@@ -238,48 +321,39 @@ export default function EditShowForm({
 
       <FoldingSection
         title="Show details"
+        different={countDifferences(different)}
         summary={`${summary}${isDirty() ? ' (not saved yet)' : ''}`}
         open={open}
         onToggle={() => setOpen((prev) => !prev)}
       >
-        <input
-          name="name"
-          value={form.name}
-          onChange={handleChange}
-          className="w-full border rounded px-3 py-2"
-          style={{ borderColor: COLORS.border }}
-          placeholder="Show name *"
-        />
         <label className="block">
           <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
-            Breed association
+            Show name *
+          </span>
+          <input
+            name="name"
+            value={form.name}
+            onChange={handleChange}
+            className="w-full border rounded px-3 py-2"
+            style={{ borderColor: COLORS.border }}
+          />
+        </label>
+        <label className="block">
+          <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
+            Venue (optional)
           </span>
           <select
-            name="breed_association_id"
-            value={form.breed_association_id}
+            name="venue_id"
+            value={form.venue_id}
             onChange={handleChange}
             className="w-full border rounded px-3 py-2"
             style={{ borderColor: COLORS.border }}
           >
-            <option value="">{OPEN_LABEL} (no breed association)</option>
-            {breedChoices.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.code} — {a.name}
-              </option>
-            ))}
+            <option value="">No venue selected</option>
+            <VenueOptions venues={venues} ownIds={ownVenueIds} />
           </select>
         </label>
-        <select
-          name="venue_id"
-          value={form.venue_id}
-          onChange={handleChange}
-          className="w-full border rounded px-3 py-2"
-          style={{ borderColor: COLORS.border }}
-        >
-          <option value="">Select a venue (optional)</option>
-          <VenueOptions venues={venues} ownIds={ownVenueIds} />
-        </select>
-        <div className="grid sm:grid-cols-2 gap-3">
+        <div className="flex flex-wrap gap-x-4 gap-y-3">
           <label className="block">
             <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
               Start date *
@@ -289,7 +363,7 @@ export default function EditShowForm({
               type="date"
               value={form.start_date}
               onChange={handleChange}
-              className="w-full border rounded px-3 py-2"
+              className="w-44 border rounded px-3 py-2"
               style={{ borderColor: COLORS.border }}
             />
           </label>
@@ -302,48 +376,79 @@ export default function EditShowForm({
               type="date"
               value={form.end_date}
               onChange={handleChange}
-              className="w-full border rounded px-3 py-2"
+              className="w-44 border rounded px-3 py-2"
               style={{ borderColor: COLORS.border }}
             />
           </label>
         </div>
 
-        {/* The association's own identifiers (migration 225), under generic
-            names: the office knows which body it runs under. Read by the
-            association export and the show's records. */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <label className="block">
-            <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
-              Show number
-            </span>
-            <input
-              name="show_number"
-              value={form.show_number}
-              onChange={handleChange}
-              maxLength={50}
-              className="w-full border rounded px-3 py-2"
-              style={{ borderColor: COLORS.border }}
-              placeholder={
-                selectedBreed
-                  ? `The ${selectedBreed.code} number, as on the show bill`
-                  : 'As printed on the show bill, if any'
-              }
-            />
-          </label>
-          <label className="block">
-            <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
-              Region or zone
-            </span>
-            <input
-              name="region"
-              value={form.region}
-              onChange={handleChange}
-              maxLength={50}
-              className="w-full border rounded px-3 py-2"
-              style={{ borderColor: COLORS.border }}
-              placeholder="If the association numbers them"
-            />
-          </label>
+        <div className="border-t pt-3" style={{ borderColor: 'var(--border-subtle)' }}>
+          {associations ? (
+            <OrganizationSetting difference={different.association_ids} saysSo>
+              <ShowAssociationsQuestion
+                options={options}
+                picked={form.association_ids}
+                onChange={pickAssociations}
+                hint="This decides which of your organization’s divisions, events and classes the later steps offer. Unchecking one takes nothing off the schedule."
+                showId={show.id}
+                check={defaultsCheck}
+              >
+                {/* A number and a region or zone from each breed association
+                    (migration 225), or the ones an Open show's bill prints. Its
+                    results and reports go out under them. */}
+                {(picked.breeds.length > 0 ? picked.breeds : [null]).map((breed) => {
+                  const whose = breed?.id ?? OPEN;
+                  const { show_number, region } = form.numbers[whose] ?? NO_NUMBER;
+                  return (
+                    <div key={whose} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <label className="block">
+                        <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
+                          {breed ? `${breed.code} show number` : 'Show number'}
+                        </span>
+                        <input
+                          value={show_number}
+                          onChange={(e) => setNumber(whose, 'show_number', e.target.value)}
+                          maxLength={50}
+                          className="w-full border rounded px-3 py-2"
+                          style={{ borderColor: COLORS.border }}
+                          placeholder="As printed on the show bill, if any"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
+                          {breed ? `${breed.code} region or zone` : 'Region or zone'}
+                        </span>
+                        <input
+                          value={region}
+                          onChange={(e) => setNumber(whose, 'region', e.target.value)}
+                          maxLength={50}
+                          className="w-full border rounded px-3 py-2"
+                          style={{ borderColor: COLORS.border }}
+                          placeholder={`If ${breed?.code ?? 'the association'} numbers them`}
+                        />
+                      </label>
+                    </div>
+                  );
+                })}
+                {going.length > 0 && (
+                  <div
+                    className="rounded border px-3 py-2 text-sm space-y-1"
+                    role="status"
+                    style={{ borderColor: 'var(--warning-border)', backgroundColor: COLORS.warnSoft, color: COLORS.warn }}
+                  >
+                    {going.map((line) => (
+                      <p key={line}>{line}</p>
+                    ))}
+                  </div>
+                )}
+              </ShowAssociationsQuestion>
+            </OrganizationSetting>
+          ) : (
+            <p className="text-sm" role="alert" style={{ color: 'var(--error)' }}>
+              The breed associations and clubs could not be loaded. Reload the page to change them, or the show number.
+              Saving leaves them as they are.
+            </p>
+          )}
         </div>
 
         {/* Its own block rather than a date among the dates: the entry deadline
@@ -358,6 +463,7 @@ export default function EditShowForm({
             onSelfEntryClosesOn={(value) => setForm((prev) => ({ ...prev, self_entry_closes_on: value }))}
             onEntryDeadline={(value) => setForm((prev) => ({ ...prev, entry_deadline: value }))}
             onSelfEntryCloses={(value) => setForm((prev) => ({ ...prev, self_entry_closes: value }))}
+            different={different}
           />
         </div>
 
@@ -373,21 +479,23 @@ export default function EditShowForm({
               Optional.
             </p>
           </div>
-          <label className="block">
-            <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
-              Notes for exhibitors — printed on the show page and the show bill
-            </span>
-            <textarea
-              name="public_notes"
-              value={form.public_notes}
-              onChange={(e) => setForm((prev) => ({ ...prev, public_notes: e.target.value }))}
-              rows={4}
-              maxLength={5000}
-              className="w-full border rounded px-3 py-2 text-sm"
-              style={{ borderColor: COLORS.border }}
-              placeholder="Office hours, parking and trailers, dogs on a leash, golf carts…"
-            />
-          </label>
+          <OrganizationSetting difference={different.public_notes}>
+            <label className="block">
+              <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
+                Notes for exhibitors — printed on the show page and the show bill
+              </span>
+              <textarea
+                name="public_notes"
+                value={form.public_notes}
+                onChange={(e) => setForm((prev) => ({ ...prev, public_notes: e.target.value }))}
+                rows={4}
+                maxLength={5000}
+                className="w-full border rounded px-3 py-2 text-sm"
+                style={{ borderColor: COLORS.border }}
+                placeholder="Office hours, parking and trailers, dogs on a leash, golf carts…"
+              />
+            </label>
+          </OrganizationSetting>
           <label className="block">
             <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
               Office notes — only this show&apos;s office staff see these

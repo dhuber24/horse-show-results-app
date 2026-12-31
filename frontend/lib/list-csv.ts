@@ -4,14 +4,15 @@
  *
  * **One file per list.** A division's row is its name and, if wanted, the
  * riders' ages; an event's row is its name. The names are the organization's
- * own; an association's are picked instead (`lib/association-names.ts`).
+ * own: an association's are picked instead (`lib/association-names.ts`), except
+ * in an exported list, whose *Association* column says whose each one is.
  *
  * Read forgivingly, since the file is usually a spreadsheet saved as CSV:
  *
  * - The template's heading row is recognised and skipped, and its columns
- *   found by their headings. A file with no heading, or with a heading over
- *   the names alone, is read as names in the first column and ages in the next
- *   two.
+ *   found by their headings, so an exported list is read too. A file with no
+ *   heading, or with a heading over the names alone, is read as names in the
+ *   first column and ages in the next two.
  * - Excel's byte-order mark and Windows line endings are allowed for, and a
  *   quoted cell may hold commas, line breaks and doubled quotes.
  * - Blank rows are skipped, and so is a row whose first cell starts with `#`:
@@ -23,7 +24,9 @@
  * again.
  */
 import { UNASSIGNED_LABEL } from '@/lib/class-order';
+import { withWhose, type ListRow } from '@/lib/company-lists';
 import { divisionKey } from '@/lib/division-label';
+import type { AgeBasis } from '@/lib/show-rules';
 
 export type ListAxis = 'division' | 'event';
 
@@ -34,14 +37,17 @@ export type ListCsvRow = {
   age_min: number | null;
   age_max: number | null;
   default_score_type?: string;
-  /** Whose list it was picked from, by code: left out of a file's. */
+  /** Whose list it is from, by code: left out for one of the organization's own. */
   association?: string;
+  /** How that association counts these ages, where not on January 1. */
+  age_as_of?: AgeBasis | null;
 };
 
 export type ListCsvResult = {
   /** The names to add, in file order, each once. */
   rows: ListCsvRow[];
-  /** Names the list already has, as the file spells them: left alone. */
+  /** Names the list already has, as the file spells them, an association's with
+   *  whose it is: left alone. */
   existing: string[];
   /** Each line not taken, with why: "Line 4: …". */
   problems: string[];
@@ -79,6 +85,7 @@ const NAME_HEADINGS: Record<ListAxis, string[]> = {
   event: ['Event', 'Events', 'Event Name', 'Discipline', 'Disciplines', 'Event Type'],
 };
 const ANY_NAME_HEADINGS = ['Name', 'Names'];
+const ASSOCIATION_HEADINGS = ['Association'];
 const AGE_FROM_HEADINGS = ['Rider Age From', 'Age From', 'From', 'Min Age', 'Minimum Age', 'Youngest'];
 const AGE_TO_HEADINGS = ['Rider Age To', 'Age To', 'To', 'Max Age', 'Maximum Age', 'Oldest'];
 
@@ -91,6 +98,7 @@ const OTHER_LIST_KEYS: Record<ListAxis, Set<string>> = {
   division: keys(NAME_HEADINGS.event),
   event: keys(NAME_HEADINGS.division),
 };
+const ASSOCIATION_KEYS = keys(ASSOCIATION_HEADINGS);
 const AGE_FROM_KEYS = keys(AGE_FROM_HEADINGS);
 const AGE_TO_KEYS = keys(AGE_TO_HEADINGS);
 
@@ -153,9 +161,16 @@ function ageCell(value: string | undefined): number | null {
 
 /**
  * Reads one list's file. `existing` is the list as it stands, so a name it
- * already has is left alone rather than offered again.
+ * already has is left alone rather than offered again; `associations` are the
+ * codes of those whose names the organization may add. A row marked with anybody
+ * else's is the organization's own.
  */
-export function parseListCsv(axis: ListAxis, text: string, existing: string[]): ListCsvResult {
+export function parseListCsv(
+  axis: ListAxis,
+  text: string,
+  existing: Pick<ListRow, 'name' | 'association_code'>[],
+  associations: string[] = [],
+): ListCsvResult {
   const words = WORDS[axis];
   const result: ListCsvResult = { rows: [], existing: [], problems: [], refused: null };
   const records = csvRecords(text).filter(({ cells }) => {
@@ -164,26 +179,32 @@ export function parseListCsv(axis: ListAxis, text: string, existing: string[]): 
   });
 
   // The heading row, if the file has one, says which column is which.
-  let columns = { name: 0, from: 1, to: 2 };
+  let columns = { name: 0, from: 1, to: 2, association: -1 };
   if (records.length > 0) {
     const heading = records[0].cells.map((c) => headingKey(c));
-    if (OTHER_LIST_KEYS[axis].has(heading[0] ?? '')) {
-      result.refused = `This file is headed “${records[0].cells[0].trim()}” — upload it under ${words.other}.`;
+    const nameAt = heading.findIndex((h) => NAME_KEYS[axis].has(h));
+    const otherAt = heading.findIndex((h) => OTHER_LIST_KEYS[axis].has(h));
+    if (otherAt === 0 || (otherAt > 0 && nameAt < 0)) {
+      result.refused = `This file is headed “${records[0].cells[otherAt].trim()}” — upload it under ${words.other}.`;
       return result;
     }
-    const nameAt = heading.findIndex((h) => NAME_KEYS[axis].has(h));
     if (nameAt >= 0) {
       const at = (wanted: Set<string>) => heading.findIndex((h) => wanted.has(h));
       // Headed over the names alone ("Division", the age columns left
       // unlabelled): the ages are where the template has them, not dropped.
       const nameOnly = nameAt === 0 && heading.every((h, i) => i === 0 || h === '');
-      columns = nameOnly ? { name: 0, from: 1, to: 2 } : { name: nameAt, from: at(AGE_FROM_KEYS), to: at(AGE_TO_KEYS) };
+      if (!nameOnly) {
+        columns = { name: nameAt, from: at(AGE_FROM_KEYS), to: at(AGE_TO_KEYS), association: at(ASSOCIATION_KEYS) };
+      }
       records.shift();
     }
   }
 
-  const held = new Set(existing.map(listNameKey));
-  const taken = new Map<string, string>();
+  // A name is on the list once for each association, and once as its own.
+  const keyOf = (name: string, association?: string | null) => `${association ?? ''}|${listNameKey(name)}`;
+  const held = new Set(existing.map((row) => keyOf(row.name, row.association_code)));
+  const codes = [...associations, ...existing.flatMap((row) => row.association_code ?? [])];
+  const taken = new Set<string>();
   for (const { line, cells } of records) {
     const name = tidy(cells[columns.name] ?? '');
     if (!name) {
@@ -194,19 +215,22 @@ export function parseListCsv(axis: ListAxis, text: string, existing: string[]): 
       result.problems.push(`Line ${line}: “${name.slice(0, 40)}…” is longer than ${MAX_LIST_NAME_LENGTH} characters.`);
       continue;
     }
-    const key = listNameKey(name);
-    if (key === listNameKey(UNASSIGNED_LABEL)) {
+    if (listNameKey(name) === listNameKey(UNASSIGNED_LABEL)) {
       result.problems.push(
         `Line ${line}: “${UNASSIGNED_LABEL}” is kept for classes a show bill gave no ${words.singular} — pick another name.`,
       );
       continue;
     }
+    const said = (cells[columns.association] ?? '').trim().toLowerCase();
+    const listed = codes.find((code) => code.toLowerCase() === said);
+    // One of an association's that is not on offer any more can only be there already.
+    const association = listed && (associations.includes(listed) || held.has(keyOf(name, listed))) ? listed : undefined;
+    const key = keyOf(name, association);
     if (held.has(key)) {
-      result.existing.push(name);
+      result.existing.push(withWhose(name, association ?? null));
       continue;
     }
-    const twin = taken.get(key);
-    if (twin !== undefined) {
+    if (taken.has(key)) {
       result.problems.push(`Line ${line}: “${name}” is in the file twice — the first is used.`);
       continue;
     }
@@ -224,8 +248,8 @@ export function parseListCsv(axis: ListAxis, text: string, existing: string[]): 
         continue;
       }
     }
-    taken.set(key, name);
-    result.rows.push({ name, age_min: ageMin, age_max: ageMax });
+    taken.add(key);
+    result.rows.push({ name, age_min: ageMin, age_max: ageMax, ...(association && { association }) });
   }
 
   if (records.length === 0) {

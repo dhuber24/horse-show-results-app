@@ -102,6 +102,9 @@ export interface UpgradeRequest {
 }
 
 export interface MyFeatures {
+  /** What the caller's organizations have between them. Whether one show may
+   *  use a feature is its own organization's plan to say (`showBillLock`,
+   *  `fetchShowPlan`). */
   features: string[];
   companies: CompanyRef[];
   /** Every paid feature, whether or not the caller has it — so a locked
@@ -135,6 +138,9 @@ export interface ShowPlan {
   /** Set while the show is frozen by its company's unpaid Pro+ renewal
    *  (migration 175): what its pages say in place of the page. */
   frozen_message?: string | null;
+  /** That is because it is a draft made on Pro, at an organization that isn't on Pro any
+   *  more: it can be deleted. */
+  draft_needs_pro?: boolean;
 }
 
 /** One show's line on a company's GaitDesk usage statement. */

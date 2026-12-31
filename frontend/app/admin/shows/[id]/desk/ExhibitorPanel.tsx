@@ -36,7 +36,8 @@ import RiderClubs from '@/components/RiderClubs';
 import { errorMessage } from '@/lib/api-error';
 import { formatMoney } from '@/lib/financials';
 import { isTeamClass, riderLabel, teamShortLabel, teamSizeLabel, type TeamSeat } from '@/lib/teams';
-import type { BillClassLine } from '@/lib/my-shows';
+import { classPrice } from '@/lib/fee-units';
+import { classLinePrice, classPriceArithmetic, classPriceName, type BillClassLine } from '@/lib/my-shows';
 import { stallCheckText } from '@/lib/stall-periods';
 import { answerLine, type ShowLevelAnswer } from '@/lib/levels';
 import { eligibilityName } from '@/lib/membership-cards';
@@ -100,16 +101,16 @@ function classFeeBreakdown(line: BillClassLine): string | undefined {
   // own; the tooltip says what it would have been and where it went.
   if (line.all_day_fee_id != null) {
     const parts = [
-      `${formatMoney(line.list_fee_cents ?? 0)} class fee, covered by ${line.all_day_label ?? 'the All Day fee'}`,
+      `${classLinePrice(line)} class fee, covered by ${line.all_day_label ?? 'the All Day fee'}`,
     ];
     if (line.sanction_cents > 0) parts.push(`${formatMoney(line.sanction_cents)} club sanction`);
     for (const charge of line.charges ?? []) parts.push(`${formatMoney(charge.cents)} ${charge.label}`);
     return parts.join(' + ');
   }
-  const parts = [`${formatMoney(line.fee_cents)} class fee`];
+  const parts = [`${classLinePrice(line)} class fee`];
   if (line.sanction_cents > 0) parts.push(`${formatMoney(line.sanction_cents)} club sanction`);
   for (const charge of line.charges ?? []) parts.push(`${formatMoney(charge.cents)} ${charge.label}`);
-  return parts.length > 1 ? parts.join(' + ') : undefined;
+  return parts.length > 1 || line.priced_once || line.price_judge_count != null ? parts.join(' + ') : undefined;
 }
 
 /** Which panel sections staff have folded away. Remembered in this browser
@@ -803,9 +804,12 @@ export default function ExhibitorPanel({
   // An All Day fee is class money too: it is charged in place of the class
   // entry fees it covered, which read $0 on their rows (migration 186).
   const allDayLines = bill?.all_day_lines ?? [];
+  // And so is a class price charged once for several classes (migration 259).
+  const classPriceLines = bill?.class_price_lines ?? [];
   const classFeesCents = bill
     ? bill.class_fee_total_cents +
       (bill.all_day_total_cents ?? 0) +
+      (bill.class_price_total_cents ?? 0) +
       bill.class_sanction_total_cents +
       classChargeCents
     : 0;
@@ -1282,9 +1286,10 @@ export default function ExhibitorPanel({
                             {line.all_day_fee_id != null && (
                               <span className="block text-xs">All Day</span>
                             )}
+                            {line.priced_once && <span className="block text-xs">charged once</span>}
                           </span>
                         ) : cls ? (
-                          formatMoney(cls.entry_fee_cents)
+                          classPrice(cls.entry_fee_cents, cls.entry_fee_unit)
                         ) : (
                           '—'
                         )}
@@ -1371,6 +1376,18 @@ export default function ExhibitorPanel({
                   })}`}
                 : {formatMoney(l.line_total_cents)} instead of {l.class_count}{' '}
                 {l.class_count === 1 ? 'class' : 'classes'} at {formatMoney(l.class_fee_cents)}
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {/* Each class price charged once, with what it was multiplied by. */}
+        {classPriceLines.length > 0 && (
+          <ul className="space-y-1 mb-3 text-xs" style={{ color: COLORS.muted }}>
+            {classPriceLines.map((l, i) => (
+              <li key={i}>
+                <span style={{ color: COLORS.text }}>{classPriceName(l)}</span>: {formatMoney(l.line_total_cents)} (
+                {classPriceArithmetic(l)})
               </li>
             ))}
           </ul>

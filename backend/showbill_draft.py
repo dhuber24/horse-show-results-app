@@ -22,17 +22,23 @@ anything else the person searches the directory, or adds the judge (with an
 email or a phone, which is what tells two people of one name apart) or the
 venue (with its full address). See `ShowBillImportStart`.
 
-`draft_from_read` is pure, and is what the tests exercise.
+**What the bill does not say is left unsaid** (None): `apply_import` gives the show its
+organization's own answer there (`company_show_defaults`), and the bill's everywhere else.
+
+`draft_from_read` is pure, and is what the tests exercise. Whose each class is comes to
+it settled (`showbill_classes.py`).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field as dc_field
 from datetime import date, time, timedelta
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 from uuid import UUID
 
 from billing import CLUB_SANCTION_UNITS
+from showbill_classes import Line, bills_own
+from whose import told_apart
 
 # The setup topic an older read's `not_imported` line was about, as the office
 # notes name it.
@@ -240,17 +246,19 @@ def _first_set(*values: Optional[int]) -> int:
     return next((v for v in values if v is not None), 0)
 
 
-def per_judge_count(rate: dict[str, Any], bill_judges: list[dict[str, Any]]) -> int:
+def per_judge_count(
+    rate: dict[str, Any], bill_judges: list[dict[str, Any]], class_association: Optional[str] = None
+) -> int:
     """How many of the panel a per-judge rate is multiplied by.
 
-    The rule billing uses for a per-judge fee (`billing.carded_judge_count`),
-    on the cards the bill prints beside each judge: the judges carded with the
-    rate's association, or the whole panel when none is, or when the rate names
-    no association. The panel is the bill's judges the confirm page kept --
-    worked out before the show exists, so a price does not follow a panel
-    changed later.
+    The rule billing uses for a per-judge fee (`billing.judges_counted`), on the
+    cards the bill prints beside each judge: the judges carded with the
+    association the rate names, or with the class's own where it names none, and
+    the whole panel for an open class or where nobody has that card. The panel
+    is the bill's judges the confirm page kept -- worked out before the show
+    exists, so a price does not follow a panel changed later.
     """
-    code = (rate.get("association_code") or "").upper()
+    code = (rate.get("association_code") or class_association or "").upper()
     if code:
         carded = [j for j in bill_judges if code in {c.upper() for c in j.get("associations") or []}]
         if carded:
@@ -274,12 +282,13 @@ def draft_from_read(
     resolved: dict[str, Any],
     *,
     name: str,
-    breed_association_id: Optional[UUID],
+    breeds: Sequence[Any],
+    clubs: Sequence[Any],
+    lines: Sequence[Line],
     start_date: date,
     end_date: date,
     judge_choices: list[dict[str, Any]],
     venue_choice: Optional[dict[str, Any]],
-    class_codes: Optional[list[Optional[str]]] = None,
 ) -> Draft:
     """The show a read becomes.
 
@@ -287,9 +296,9 @@ def draft_from_read(
     for a registry judge, `{"new": {...}}` for one to add, `{"leave_off": True}`,
     or `{}` -- not settled yet, which the confirm page's preview allows and the
     create refuses before it gets here. `venue_choice` is `{"venue_id"}`,
-    `{"new": {...}}` or None. `class_codes`, one per class on the bill, is
-    the code each is created with (`showbill_import.settled_class_codes`);
-    None keeps the codes the bill printed.
+    `{"new": {...}}` or None. `breeds` and `clubs` are the breed associations and
+    the clubs picked there. `lines`, one per class on the bill, is whose each is and
+    its code (`showbill_classes.settle`).
     """
     from routers.show_fees import _assert_early_rate_valid, _assert_min_quantity_valid
     from fastapi import HTTPException
@@ -301,29 +310,35 @@ def draft_from_read(
     # After the show is over is not allowed: left blank for the office to set.
     if entry_deadline and entry_deadline > end_date:
         entry_deadline = None
-    cvi_days = show_x.get("health_certificate_valid_days") or 30
-    show = {
-        "name": _cut(name.strip(), 200),
-        # None is an Open show (migration 236).
-        "breed_association_id": breed_association_id,
-        "start_date": start_date,
-        "end_date": end_date,
-        "entry_deadline": entry_deadline,
-        # Generic names since migration 225; a read stored before then carries
-        # APHA's and AQHA's.
+    cvi_days = show_x.get("health_certificate_valid_days")
+    # Generic names since migration 225; a read stored before then carries
+    # APHA's and AQHA's.
+    numbered = {
         "show_number": _cut(
             show_x.get("show_number") or show_x.get("apha_show_number") or show_x.get("aqha_show_number"), 50
         ),
         "region": _cut(
             show_x.get("region") or (str(show_x["apha_zone"]) if show_x.get("apha_zone") else None), 50
         ),
-        "shavings_ban_outside": bool(show_x.get("shavings_ban_outside")),
-        # A bill that says nothing about a Coggins is not saying "no": the
-        # column's own default, and every show's, is that one is required.
-        "requires_coggins": show_x.get("requires_coggins") is not False,
-        "requires_health_certificate": bool(show_x.get("requires_health_certificate")),
-        "health_certificate_valid_days": cvi_days if 1 <= cvi_days <= 365 else 30,
-        "requires_vaccination": bool(show_x.get("requires_vaccination")),
+    }
+    own = bills_own(extracted, breeds)
+    show = {
+        "name": _cut(name.strip(), 200),
+        # None is an Open show (migration 236), and the number and region its own.
+        "breed_associations": [
+            {"association_id": breed.id, **(numbered if breed is own else {})} for breed in breeds
+        ],
+        "start_date": start_date,
+        "end_date": end_date,
+        "entry_deadline": entry_deadline,
+        **numbered,
+        # None where the bill does not say: a bill that says nothing about a Coggins
+        # is not saying "no".
+        "shavings_ban_outside": show_x.get("shavings_ban_outside"),
+        "requires_coggins": show_x.get("requires_coggins"),
+        "requires_health_certificate": show_x.get("requires_health_certificate"),
+        "health_certificate_valid_days": cvi_days if cvi_days and 1 <= cvi_days <= 365 else None,
+        "requires_vaccination": show_x.get("requires_vaccination"),
         "vaccination_notes": _cut(show_x.get("vaccination_notes"), 2000),
         # The stall rules every period shares: the Lodging step's General
         # stalling notes (migration 207), never the first period's.
@@ -352,30 +367,33 @@ def draft_from_read(
             judges_payload.append({**choice["new"]})
         # `{}`: unsettled, which only the preview builds.
 
-    # --- Clubs: registry clubs only ---
-    clubs_payload: list[dict[str, Any]] = []
+    # --- Clubs: registry clubs only, with the fee the bill prints ---
     extracted_classes = extracted.get("classes") or []
     resolved_classes = resolved.get("classes") or []
     resolved_clubs = resolved.get("clubs") or []
+    club_fees: dict[UUID, dict[str, Any]] = {}
     for i, c in enumerate(extracted.get("clubs") or []):
-        match = resolved_clubs[i] if i < len(resolved_clubs) else {}
-        if match.get("is_breed_association"):
-            continue
-        aid = match.get("association_id")
-        # A club the registry lacks is left for the office to request.
-        if aid is None:
+        # None for a club the registry lacks, left for the office to request, and
+        # for a breed association, which is what the show runs under.
+        aid = (resolved_clubs[i] if i < len(resolved_clubs) else {}).get("association_id")
+        if aid is None or aid in club_fees:
             continue
         unit = c.get("fee_unit") if c.get("fee_unit") in CLUB_SANCTION_UNITS else "per_entry"
-        cents = c.get("fee_amount_cents") or 0
-        clubs_payload.append({"association_id": aid, "fee_amount_cents": cents, "fee_unit": unit})
-    sanctioned = {c["association_id"] for c in clubs_payload}
+        club_fees[aid] = {"fee_amount_cents": c.get("fee_amount_cents") or 0, "fee_unit": unit}
+    clubs_payload = [{"association_id": club.id, **club_fees.get(club.id, {})} for club in clubs]
+    sanctioned = {club.id for club in clubs}
 
     # --- Classes, priced from the bill's rates over the panel kept ---
+    codes = {a.id: a.code for a in [*breeds, *clubs]}
     rates = {r["key"]: r for r in extracted.get("class_rates") or []}
-    rate_totals: dict[str, int] = {}
-    for key, r in rates.items():
-        n = per_judge_count(r, panel)
-        rate_totals[key] = r["amount_cents"] * n if r["per_judge"] else r["amount_cents"]
+
+    def price(cls: dict[str, Any], association_id: Optional[UUID]) -> int:
+        """Nothing for a class entered through its futurity, or not entered at all."""
+        rate = rates.get(cls.get("rate_key"))
+        if rate is None or cls.get("is_futurity") or cls.get("is_championship"):
+            return 0
+        count = per_judge_count(rate, panel, codes.get(association_id)) if rate["per_judge"] else 1
+        return rate["amount_cents"] * count
 
     # A start date moved on the confirm page (the year the reader guessed, say)
     # moves the schedule with it, day for day, rather than stranding every class.
@@ -385,66 +403,72 @@ def draft_from_read(
     stall_periods = _stall_periods(extracted, start_date, end_date, shift)
 
     classes_payload: list[dict[str, Any]] = []
-    # Index into the bill's classes -> index into the payload, for the
+    # What each of the bill's classes became, as indexes into the payload, for the
     # futurities and side pots, which name their classes on the bill's.
-    payload_index: dict[int, int] = {}
-    seen: set[tuple[date, str]] = set()
-    for i, cls in enumerate(extracted_classes):
+    made_of: dict[int, list[int]] = {}
+    # Whose class has each name on each day.
+    named: dict[tuple[date, str], Optional[UUID]] = {}
+    for i, (cls, line) in enumerate(zip(extracted_classes, lines, strict=True)):
         routed = resolved_classes[i] if i < len(resolved_classes) else {}
         day = _as_date(cls.get("date"))
         day = day + shift if day else None
         # No day, or one outside the show's dates: the first day.
         if day is None or not (start_date <= day <= end_date):
             day = start_date
-        name = cls["name"]
-        key = (day, " ".join(name.lower().split()))
-        clubs = [c.upper() for c in cls.get("club_codes") or [] if c]
-        if key in seen and clubs:
-            # A club's class judged concurrently with the breed class of the
-            # same name: the same horses in the ring, but its own entry fee,
-            # its own judges' cards and its own placings, so its own class. Named
-            # for the club, since a show runs one class of a name a day.
-            name = f"{cls['name']} ({clubs[0]})"
-            key = (day, " ".join(name.lower().split()))
-        # A show runs one class of a name a day: only the first is created.
-        if key in seen:
-            continue
-        seen.add(key)
-        payload_index[i] = len(classes_payload)
-        rate_key = None if cls.get("is_futurity") or cls.get("is_championship") else cls.get("rate_key")
-        cents = rate_totals.get(rate_key, 0) if rate_key else 0
         # Kept as printed (migration 191); blank where the bill printed none.
         # Longer than a number can be is a misread, not a number.
         printed_number = (cls.get("number") or "").strip()
         if len(printed_number) > 20:
             printed_number = ""
-        classes_payload.append(
-            {
-                "class_date": day,
-                "class_number": printed_number,
-                "class_name": _cut(name, 200),
-                "discipline": _cut(routed.get("discipline") or cls.get("discipline"), 100),
-                "bracket": _cut(cls.get("bracket"), 100),
-                "association_class_code": _cut(
-                    class_codes[i] if class_codes is not None and i < len(class_codes)
-                    else cls.get("association_class_code"),
-                    50,
-                ),
-                "entry_fee_cents": cents,
-                "club_association_ids": [a for a in routed.get("club_association_ids") or [] if a in sanctioned],
-                "entered_by_qualification": bool(
-                    routed.get("entered_by_qualification", cls.get("is_championship"))
-                ),
-            }
-        )
+        printed_clubs = [c.upper() for c in cls.get("club_codes") or [] if c]
+        approving = [a for a in routed.get("club_association_ids") or [] if a in sanctioned]
+        for place, its in enumerate(line.classes):
+            # A line that is a class for each of two breed associations: *Amateur
+            # Trail (APHA)* and *Amateur Trail (AQHA)*.
+            split = len(line.classes) > 1
+            name = told_apart(line.name or cls["name"], codes.get(its.association_id)) if split else cls["name"]
+            key = (day, " ".join(name.lower().split()))
+            if key in named and (named[key] != its.association_id or printed_clubs):
+                # A class judged at the same time as another's of the same name: the
+                # same horses in the ring, but its own entry fee, its own judges'
+                # cards and its own placings, so its own class. Named for whose it
+                # is, since a show runs one class of a name a day.
+                whose = codes.get(its.association_id) or next(iter(printed_clubs), None)
+                name = told_apart(cls["name"], whose)
+                key = (day, " ".join(name.lower().split()))
+            # A show runs one class of a name a day: only the first is created.
+            if key in named:
+                continue
+            named[key] = its.association_id
+            made_of.setdefault(i, []).append(len(classes_payload))
+            its_club = [its.association_id] if its.association_id in sanctioned else []
+            classes_payload.append(
+                {
+                    "class_date": day,
+                    # No two classes share a number (`class_numbers`), so of the
+                    # classes one line makes the first has the bill's.
+                    "class_number": "" if place else printed_number,
+                    "class_name": _cut(name, 200),
+                    "discipline": _cut(routed.get("discipline") or cls.get("discipline"), 100),
+                    "bracket": _cut(cls.get("bracket"), 100),
+                    "association_id": its.association_id,
+                    "class_code": _cut(its.code, 50),
+                    "entry_fee_cents": price(cls, its.association_id),
+                    "club_association_ids": list(dict.fromkeys([*approving, *its_club])),
+                    "entered_by_qualification": bool(
+                        routed.get("entered_by_qualification", cls.get("is_championship"))
+                    ),
+                }
+            )
 
     # --- Futurities, each with the classes the bill marked for it ---
     futurities_payload: list[dict[str, Any]] = []
     for f in extracted.get("futurities") or []:
         members = [
-            payload_index[i]
+            made
             for i, cls in enumerate(extracted_classes)
-            if i in payload_index and (cls.get("futurity") or "").lower() == f["name"].lower()
+            if (cls.get("futurity") or "").lower() == f["name"].lower()
+            for made in made_of.get(i, [])
         ]
         late_fee = f.get("late_fee_cents") or 0
         deadline = _as_date(f.get("entry_deadline"))
@@ -478,9 +502,10 @@ def draft_from_read(
     side_pots_payload: list[dict[str, Any]] = []
     for p in extracted.get("side_pots") or []:
         members = [
-            payload_index[i]
+            made
             for i, cls in enumerate(extracted_classes)
-            if i in payload_index and p["name"].lower() in {s.lower() for s in cls.get("side_pots") or []}
+            if p["name"].lower() in {s.lower() for s in cls.get("side_pots") or []}
+            for made in made_of.get(i, [])
         ]
         if not members:
             # A side pot is a pot over classes; with none it cannot exist.

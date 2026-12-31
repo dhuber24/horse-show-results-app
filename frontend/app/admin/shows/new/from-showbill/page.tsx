@@ -21,8 +21,10 @@ import UploadClient from './UploadClient';
  * Which organization the show is for is asked first, as on New Show, and
  * `?company=` answers it: New Show's card passes on what was picked there.
  *
- * A paid feature (migration 142): a caller whose show company has not paid for
- * it is told so, and offered the ordinary setup, instead of an upload form.
+ * A paid feature (migration 142) of the organization the show is for: one that
+ * has not paid for it is told so, and offered the ordinary setup, instead of an
+ * upload form (`showBillLock`). Somebody none of whose organizations has it is
+ * told that first, and asked nothing.
  */
 export default async function FromShowbillPage({ searchParams }: { searchParams: Promise<{ company?: string }> }) {
   const { company: companyParam } = await searchParams;

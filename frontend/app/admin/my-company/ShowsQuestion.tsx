@@ -1,13 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import type { AssociationOption, AssociationType } from '@/components/AssociationSelect';
+import AssociationChecklist from '@/components/AssociationChecklist';
+import type { AssociationOption } from '@/components/AssociationSelect';
 import { SHOWS_QUESTION } from '@/lib/company-associations';
-
-const GROUPS: [AssociationType, string][] = [
-  ['breed', 'Breed Associations'],
-  ['club', 'Clubs'],
-];
 
 /**
  * *What type of Breed/Club shows does your organization put on?* (migration 251,
@@ -15,8 +11,10 @@ const GROUPS: [AssociationType, string][] = [
  * associations and clubs as apply, from the ones GaitDesk knows.
  *
  * The answers decide whose divisions, events and classes the organization's
- * Divisions & Events page offers (`lib/company-associations.ts`). They add
- * nothing to its lists, and taking one back removes nothing from them.
+ * Divisions & Events page offers (`lib/company-associations.ts`), and are what
+ * Step 1 of each new show starts with (`ShowAssociationsQuestion`), where the
+ * office changes them for that show. They add nothing to its lists, and taking
+ * one back removes nothing from them, nor from its shows.
  */
 export default function ShowsQuestion({
   companyId,
@@ -32,8 +30,6 @@ export default function ShowsQuestion({
   /** The new answers, in the order of `options`. */
   onChange: (picked: string[]) => void;
 }) {
-  const toggle = (id: string) =>
-    onChange(options.map((a) => a.id).filter((other) => picked.includes(other) !== (other === id)));
   return (
     <fieldset className="space-y-3 pt-4 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
       <legend className="text-sm font-semibold mb-1 pt-4" style={{ color: 'var(--foreground)' }}>
@@ -48,35 +44,11 @@ export default function ShowsQuestion({
         >
           Divisions &amp; Events
         </Link>{' '}
-        page offers the divisions, events and classes GaitDesk has for the ones you check, and no others. Unchecking one
-        takes nothing off your lists.
+        page offers the divisions, events and classes GaitDesk has for the ones you check, and no others. Each new show
+        starts with them checked too, for you to change on its Step 1. Unchecking one takes nothing off your lists or
+        your shows.
       </p>
-      <div className="grid sm:grid-cols-2 gap-x-6 gap-y-4">
-        {GROUPS.map(([type, heading]) => {
-          const rows = options.filter((a) => a.association_type === type);
-          if (rows.length === 0) return null;
-          return (
-            <div key={type} role="group" aria-label={heading} className="space-y-1.5">
-              <p className="text-sm font-medium" style={{ color: 'var(--foreground)' }}>
-                {heading}
-              </p>
-              {rows.map((a) => (
-                <label key={a.id} className="flex items-start gap-2 text-sm" style={{ color: 'var(--text-deep)' }}>
-                  <input
-                    type="checkbox"
-                    checked={picked.includes(a.id)}
-                    onChange={() => toggle(a.id)}
-                    className="mt-1 shrink-0"
-                  />
-                  <span>
-                    <span className="font-medium">{a.code}</span> — {a.name}
-                  </span>
-                </label>
-              ))}
-            </div>
-          );
-        })}
-      </div>
+      <AssociationChecklist options={options} picked={picked} onChange={onChange} />
     </fieldset>
   );
 }

@@ -19,14 +19,15 @@
  * section carrying the club sanction rates, which are money the app charges.
  */
 
-import { groupFees, unitLabel } from '@/lib/fee-units';
+import { classPrice, groupFees, unitLabel } from '@/lib/fee-units';
 import { runsOf } from '@/lib/class-order';
+import { marksIn, printedDivision } from '@/lib/class-whose';
 import { formatWallClock, isEarlyMoveInPass, passBasisLabel, passMoveIn } from '@/lib/stalls-open';
 import MoveInSummary, { hasMoveInSummary } from './MoveInSummary';
 import { periodWindow, type StallPeriod } from '@/lib/stall-periods';
 import { classEntryText, signupDeadlineText } from '@/lib/registration-window';
 import { hashOrName } from '@/lib/class-number';
-import { breedCode, breedLabel } from '@/lib/show-breed-association';
+import { breedCode, breedLabel, showBreeds, showNumbers } from '@/lib/show-breed-association';
 
 export type ShowbillClassRow = {
   /** Optional so a caller building rows by hand still type-checks; without it
@@ -36,12 +37,21 @@ export type ShowbillClassRow = {
   class_name: string;
   class_date: string;
   discipline_name: string | null;
+  /** The event without what tells it apart from another association's of the same
+   *  name (migration 257): what the bill prints, since the row is marked with its
+   *  association. Optional for a caller building rows by hand. */
+  event_name?: string | null;
+  /** Whose class it is, by code: a breed association's or a club's. None for an
+   *  open class. */
+  association_code?: string | null;
   division_name: string | null;
   /** The division with its riders' ages, "Jr. (11-13)" (migration 212) —
    *  what the row prints. Optional for a caller building rows by hand. */
   division_label?: string | null;
   ring_name: string | null;
   entry_fee_cents: number;
+  /** How that is charged (migration 259); every entry pays it unless it says. */
+  entry_fee_unit?: string;
   /** Free to enter (migration 166) — printed as "Free", where a blank price
    *  would read as one the show has not set. */
   is_free?: boolean;
@@ -78,6 +88,8 @@ type Fee = {
   /** The classes the fee is narrowed to (migration 137). Empty is every class,
    *  and prints nothing; a narrowed list is where an exhibitor reads which. */
   class_ids?: string[];
+  /** The association whose classes the fee is for (migration 261); null is every class. */
+  association_code?: string | null;
   /** The stall period a stall line is sold for (migration 194); null is the
    *  whole show. */
   stall_period_id?: string | null;
@@ -344,8 +356,14 @@ export default function ShowbillDocument({
   }
   const days = Array.from(byDay.keys()).sort();
 
+  /** Whose each class is, where they are not all the same association's, and the
+   *  clubs that sanction it. */
+  const marks = marksIn(classes);
+  const eventOf = (cls: ShowbillClassRow) => cls.event_name ?? cls.discipline_name;
+
   /**
-   * The day's classes under the discipline each one runs in.
+   * The day's classes under the discipline each one runs in: the event's own name,
+   * so that AQHA's Trail and the open Trail beside it are under one heading.
    *
    * Runs of the printed order, never buckets. The bill prints `class_number`
    * beside every row and those numbers are how the gate, the entry form and
@@ -359,9 +377,9 @@ export default function ShowbillDocument({
    * say nothing the class names do not.
    */
   const disciplineRuns = (rows: ShowbillClassRow[]) => {
-    const distinct = new Set(rows.map((c) => c.discipline_name ?? ''));
+    const distinct = new Set(rows.map((c) => eventOf(c) ?? ''));
     if (distinct.size < 2) return null;
-    return runsOf(rows, (c) => c.discipline_name ?? 'Other');
+    return runsOf(rows, (c) => eventOf(c) ?? 'Other');
   };
 
   const clubs: Club[] = show.sanctioning ?? [];
@@ -445,7 +463,7 @@ export default function ShowbillDocument({
             </Fact>
           )}
           {show.venue && <Fact label="Location">{show.venue}</Fact>}
-          <Fact label="Breed association">{breedLabel(show)}</Fact>
+          <Fact label={showBreeds(show).length > 1 ? 'Breed associations' : 'Breed association'}>{breedLabel(show)}</Fact>
           {clubs.length > 0 && (
             <Fact label="Sanctioned by">
               <ul className="space-y-0.5">
@@ -464,7 +482,7 @@ export default function ShowbillDocument({
               </ul>
             </Fact>
           )}
-          {show.show_number && <Fact label="Show #">{show.show_number}</Fact>}
+          {showNumbers(show) && <Fact label="Show #">{showNumbers(show)}</Fact>}
         </div>
       </Section>
 
@@ -515,7 +533,7 @@ export default function ShowbillDocument({
                         </td>
                         <td className="py-1.5 pr-2 align-top w-full">
                           {cls.class_name}
-                          {(cls.sanctioning_codes ?? []).map((code) => (
+                          {marks(cls).map((code) => (
                             <span
                               key={code}
                               className="text-xs ml-1.5 px-1.5 py-0.5 rounded whitespace-nowrap"
@@ -527,17 +545,21 @@ export default function ShowbillDocument({
                           {/* The discipline is the heading above when the day
                               runs more than one, so printing it again on every
                               row would be the same word twice. */}
-                          {[runs ? null : cls.discipline_name, cls.division_label ?? cls.division_name, cls.ring_name]
+                          {[runs ? null : eventOf(cls), printedDivision(cls), cls.ring_name]
                             .filter(Boolean).length > 0 && (
                             <div className="text-xs" style={{ color: 'var(--muted)' }}>
-                              {[runs ? null : cls.discipline_name, cls.division_label ?? cls.division_name, cls.ring_name]
+                              {[runs ? null : eventOf(cls), printedDivision(cls), cls.ring_name]
                                 .filter(Boolean)
                                 .join(' · ')}
                             </div>
                           )}
                         </td>
-                        <td className="py-1.5 align-top text-right whitespace-nowrap">
-                          {cls.is_free ? 'Free' : cls.entry_fee_cents > 0 ? formatMoney(cls.entry_fee_cents) : '—'}
+                        <td className="py-1.5 align-top text-right">
+                          {cls.is_free
+                            ? 'Free'
+                            : cls.entry_fee_cents > 0
+                              ? classPrice(cls.entry_fee_cents, cls.entry_fee_unit)
+                              : '—'}
                         </td>
                       </tr>
                     ))}
@@ -574,7 +596,10 @@ export default function ShowbillDocument({
                   unitText={isEarlyMoveInPass(fee) ? passBasisLabel(fee) : unitLabel(fee.unit)}
                   amountCents={fee.amount_cents}
                   notes={fee.notes}
-                  classesText={feeClassesText(fee.class_ids, classes)}
+                  classesText={
+                    feeClassesText(fee.class_ids, classes) ??
+                    (fee.association_code ? `${fee.association_code} classes` : null)
+                  }
                   whenText={
                     isEarlyMoveInPass(fee)
                       ? passWhenText(fee, stallPeriods)

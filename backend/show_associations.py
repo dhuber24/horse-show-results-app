@@ -1,6 +1,6 @@
 """The bodies a show runs under, in one place.
 
-The breed body the show is approved by and every club sanctioning it. Three
+The breed bodies the show is approved by and every club sanctioning it. Three
 screens ask this question and they must not answer it differently:
 
   * **The exhibitor's registration screen** decides whether to prompt for a
@@ -21,10 +21,16 @@ show cannot ask somebody to produce a card for a body it does not run under, and
 a check nobody can ever clear is one staff learn to scroll past -- which spends
 the credibility of the checks that do matter.
 
-The breed body is the show's own `breed_association` (migration 236), and an
+The breed bodies are the show's own (`breed_associations.show_breeds`), and an
 Open show has none, so **an Open show with no clubs returns an empty list**,
 and every caller treats that as "nothing to ask about" rather than as "ask
 about everything".
+
+**Every one of them is asked for** (`not_held`; the owner, 2026-12-30: "Horses and
+Riders both need papers and memberships for ALL breeds/clubs, not just one"). At a
+show under APHA and AQHA that NSBA sanctions, a rider is asked for a membership
+with each of the three and a horse is flagged without each one's papers, whichever
+classes they enter. None stands in for another.
 """
 from __future__ import annotations
 
@@ -33,20 +39,19 @@ from typing import Iterable
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from breed_associations import show_breeds
 from membership_terms import numbers_members
 from models import Association
 
 
 async def _bodies(show, db: AsyncSession) -> list[Association]:
-    """The breed body and every sanctioning club, each once.
+    """The breed bodies and every sanctioning club, each once.
 
-    `show` needs `breed_association` and `sanctioning` loaded; both are
+    `show` needs its breed associations and `sanctioning` loaded; all are
     `lazy="selectin"` on the model, so an ordinary read of the Show row carries
-    them. An Open show has no breed association (migration 236).
+    them. An Open show has no breed association.
     """
-    rows: list[Association] = []
-    if getattr(show, "breed_association", None) is not None:
-        rows.append(show.breed_association)
+    rows: list[Association] = [breed.association for breed in show_breeds(show)]
     club_ids = [row.association_id for row in (show.sanctioning or [])]
     if club_ids:
         clubs = await db.execute(select(Association).where(Association.id.in_(club_ids)))
@@ -56,14 +61,20 @@ async def _bodies(show, db: AsyncSession) -> list[Association]:
 
 
 async def show_bodies(show, db: AsyncSession) -> list[Association]:
-    """The `associations` rows themselves, the breed body first: whose class
-    lists the Class Builder offers (`standard_classes.lists_for_show`)."""
+    """The `associations` rows themselves, the breed bodies first: whose class
+    lists its Classes tab offers (`standard_classes.lists_for_show`)."""
     return await _bodies(show, db)
 
 
 async def show_associations(show, db: AsyncSession) -> list[tuple]:
-    """`(association_id, code)` for the breed body and every sanctioning club."""
+    """`(association_id, code)` for the breed bodies and every sanctioning club."""
     return [(body.id, body.code) for body in await _bodies(show, db)]
+
+
+def not_held(associations: Iterable[tuple], held: set) -> list[str]:
+    """Whose card or number somebody is short of: the code of each of the
+    `(association_id, code)` pairs a show asks for that is not among `held`."""
+    return [code for association_id, code in associations if association_id not in held]
 
 
 def asked_of(records: Iterable, association_ids: set) -> list:

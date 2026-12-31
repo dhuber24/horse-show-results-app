@@ -645,8 +645,7 @@ export function OnlinePaymentsPanel({
           <label className="flex items-start gap-2">
             <input type="radio" name={`fees-${companyId}`} checked={passFees} onChange={() => setPassFees(true)} className="mt-1" />
             <span>
-              Credit card payers pay a fee you set, added to their total. Debit cards and bank transfers are never charged
-              a fee.
+              Exhibitors pay a fee you set, added to their total. Debit cards and bank transfers are never charged a fee.
             </span>
           </label>
           {passFees && (

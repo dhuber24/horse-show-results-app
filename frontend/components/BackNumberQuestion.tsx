@@ -1,31 +1,31 @@
 'use client';
 
 import { useId } from 'react';
-import type { BackNumberPer } from '@/lib/back-numbers';
+import { BACK_NUMBER_LABELS, type BackNumberPer } from '@/lib/back-numbers';
 
 export type { BackNumberPer };
 
 const OPTIONS: { value: BackNumberPer; label: string; hint: string }[] = [
   {
     value: 'exhibitor',
-    label: 'One per exhibitor',
+    label: BACK_NUMBER_LABELS.exhibitor,
     hint: 'Back number is only assigned to the exhibitor, never the horse. A rider, showing two different horses, keeps the same back number for each horse.',
   },
   {
     value: 'horse',
-    label: 'One per horse',
+    label: BACK_NUMBER_LABELS.horse,
     hint: 'Only the horse carries the back number, never the exhibitor. Two riders of the same horse would use the same back number.',
   },
   {
     value: 'pair',
-    label: 'One per exhibitor and horse',
+    label: BACK_NUMBER_LABELS.pair,
     hint: 'Every back number is a rider and horse combo. One rider, showing multiple horses, needs a different back number for each horse.',
   },
 ];
 
 /** An answer's name, "One per horse" — for a line that says what is chosen. */
 export function backNumberLabel(value: BackNumberPer): string {
-  return OPTIONS.find((option) => option.value === value)?.label ?? value;
+  return BACK_NUMBER_LABELS[value] ?? value;
 }
 
 /** What saving a switch hands out, and what it keeps, by kind. */

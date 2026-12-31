@@ -140,6 +140,24 @@ def test_a_club_the_exhibitor_has_not_joined_is_named_alongside_the_breed_body()
     assert "NSBA" in hint and "APHA" not in hint
 
 
+def test_a_membership_with_every_one_of_them_is_asked_for():
+    """The owner, 2026-12-30: with all of them, not one or another."""
+    apha, aqha, nsba = uuid4(), uuid4(), uuid4()
+
+    def memberships(*held):
+        checklist = profile_checklist(
+            make_exhibitor(), horse_count=1, associations=[(apha, "APHA"), (aqha, "AQHA"), (nsba, "NSBA")],
+            registered_association_ids=set(held),
+        )
+        row = item(checklist, "memberships")
+        return row["complete"], row["hint"]
+
+    assert memberships() == (False, "Add your membership with APHA, AQHA, and NSBA.")
+    assert memberships(aqha) == (False, "Add your membership with APHA and NSBA.")
+    assert memberships(aqha, nsba) == (False, "Add your membership with APHA.")
+    assert memberships(apha, aqha, nsba) == (True, "On file for every association this show runs under.")
+
+
 def test_a_show_with_no_affiliation_is_not_asked_about_memberships():
     """An Open show with no clubs is not waiting on anybody's card, and a row
     that can never be ticked is one people learn to scroll past."""

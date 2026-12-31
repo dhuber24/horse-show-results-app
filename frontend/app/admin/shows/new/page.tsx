@@ -1,8 +1,7 @@
 import { auth } from '@/auth';
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
-import { fetchVenues, fetchAssociations } from '@/lib/api';
-import type { BreedAssociationOption } from '@/lib/show-breed-association';
+import { fetchVenues, fetchBreedsAndClubs } from '@/lib/api';
 import { API_URL, getAuthHeaders } from '@/lib/backend-fetch';
 import Breadcrumbs from '@/components/Breadcrumbs';
 import { fetchMyFeatures } from '@/lib/show-companies';
@@ -10,7 +9,8 @@ import { fetchShowOrganizations, opensOn } from '@/lib/show-organizations';
 import WizardStepper from '../_wizard/WizardStepper';
 import { buildSteps } from '../_wizard/steps';
 import { OrganizationBlocked } from './ShowOrganization';
-import Step1Client, { type ExistingSecretary } from './Step1Client';
+import type { ExistingSecretary } from './SecretaryQuestion';
+import Step1Client from './Step1Client';
 
 async function fetchSecretaries(): Promise<ExistingSecretary[]> {
   const headers = await getAuthHeaders();
@@ -42,10 +42,9 @@ export default async function NewShowPage({ searchParams }: { searchParams: Prom
   }
 
   const headers = await getAuthHeaders();
-  const [venues, breedAssociations, secretaries, myFeatures, choice] = await Promise.all([
+  const [venues, associations, secretaries, myFeatures, choice] = await Promise.all([
     fetchVenues(),
-    // What the show may run under (migration 236); it starts Open, which is none.
-    fetchAssociations(headers ?? undefined, 'breed').catch(() => []) as Promise<BreedAssociationOption[]>,
+    fetchBreedsAndClubs(headers),
     fetchSecretaries(),
     fetchMyFeatures(headers),
     fetchShowOrganizations(headers),
@@ -71,14 +70,17 @@ export default async function NewShowPage({ searchParams }: { searchParams: Prom
   // where they choose a plan or settle up, and the page then becomes Step 1.
   // `POST /shows` refuses it either way; this only decides what to offer.
   const only = choice?.organizations.length === 1 ? choice.organizations[0] : null;
-  const instead = !choice ? (
+  const notLoaded = (what: string) => (
     <p
       className="text-sm rounded border p-3"
       role="alert"
       style={{ borderColor: 'var(--error-border)', backgroundColor: 'var(--error-bg)', color: 'var(--error-strong)' }}
     >
-      Your organizations could not be loaded. Refresh in a moment.
+      {what} could not be loaded. Refresh in a moment.
     </p>
+  );
+  const instead = !choice ? (
+    notLoaded('Your organizations')
   ) : only?.blocked_by ? (
     <OrganizationBlocked organization={only} mine={myFeatures} />
   ) : choice.organizations.length === 0 && role !== 'ADMIN' ? (
@@ -89,8 +91,11 @@ export default async function NewShowPage({ searchParams }: { searchParams: Prom
       </Link>{' '}
       to set up a show.
     </p>
+  ) : !associations ? (
+    // Not an empty list: a show made off that would be an Open one by accident.
+    notLoaded('The breed associations and clubs')
   ) : null;
-  if (!choice || instead) {
+  if (!choice || !associations || instead) {
     return (
       <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
         <div>
@@ -105,11 +110,13 @@ export default async function NewShowPage({ searchParams }: { searchParams: Prom
   // The same list every setup step and the hub draw, read from `buildSteps`
   // rather than typed out here — a hand-written copy fell behind the wizard
   // twice and showed a five-step order that no longer existed. Nothing is
-  // linkable or done yet, because the show does not exist until this step saves.
+  // linkable, done or set aside yet, because the show does not exist until this
+  // step saves.
   const steps = buildSteps({
     showId: '',
     judgeCount: 0,
-    sanctioningCount: 0,
+    clubCount: 0,
+    approvingClubCount: 0,
     lodgingFeeCount: 0,
     feesCount: 0,
     divisionCount: 0,
@@ -124,7 +131,7 @@ export default async function NewShowPage({ searchParams }: { searchParams: Prom
     highPointChosen: false,
     healthPaperCount: 0,
     showbillReady: false,
-  }).map((step) => ({ ...step, href: null, done: false }));
+  }).map((step) => ({ ...step, href: null, done: false, skipped: false }));
 
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
@@ -132,7 +139,7 @@ export default async function NewShowPage({ searchParams }: { searchParams: Prom
         {heading}
         {title}
         <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-          Step 1 of {steps.length}: basic show information and Show Secretary.
+          Step 1 of {steps.length}: basic show information, its breed associations and clubs, and Show Secretary.
         </p>
       </div>
 
@@ -144,7 +151,7 @@ export default async function NewShowPage({ searchParams }: { searchParams: Prom
         callerRole={role}
         callerUserId={callerUserId}
         venues={venues}
-        breedAssociations={breedAssociations}
+        associations={associations}
         secretaries={secretaries}
         organizations={choice.organizations}
         initialCompanyId={opensOn(choice, companyParam)}

@@ -1,15 +1,18 @@
 """A show's events and divisions after they have classes (2026-12-02).
 
-The Divisions & Events setup step renames and removes the rows the Class
-Builder's grid is drawn from. Both reach the classes already built from them:
+The Divisions, Events & Classes setup step renames and removes the rows a show's classes
+are in. Both reach the classes already built in them:
 
-* **A rename carries to the classes the grid named.** A square of the grid
-  names its class "{event} {division}", so renaming the division "Open" to
-  "Open All Ages" would leave "Halter Open" on the schedule, under a division
-  nobody can find any more. A class whose name is exactly the grid's for its
-  square takes the new name; one typed by hand, or a show bill's, keeps its own,
+* **A rename carries to the classes called just their event and division.** *Add your
+  own class*, like the grid there was until 2026-12-30, calls a class
+  "{event} {division}" until somebody types a name, so renaming the division
+  "Open" to "Open All Ages" would leave "Halter Open" on the schedule, under a
+  division nobody can find any more. A class with exactly that name takes the new
+  one; one of any other name, typed by hand or a show bill's, keeps its own,
   as does one whose new name another class already has that day (the same-day
-  rule in `routers/classes.py`).
+  rule in `routers/classes.py`). Where the event or the division is told apart by
+  whose it is ("Trail (AQHA)"), its class says so once, at the end: "Trail Amateur
+  (AQHA)".
 
 * **A removal can take its classes with it, but never an entry.** A class
   cascades to its entries and placings, so a row whose classes anybody has
@@ -22,12 +25,19 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from class_numbers import hash_label
-from models import Class, Discipline, Division
+from models import Association, Class, Discipline, Division
+from whose import OPEN, plain_name, told_apart
 
 
-def grid_class_name(event: str, division: str) -> str:
-    """What a square of the Class Builder's grid names its class."""
-    return f"{event.strip()} {division.strip()}"
+def grid_class_name(event: str, division: str, code: Optional[str] = None) -> str:
+    """What a class in this event and division is called until somebody types a name.
+    `code` is what tells apart whose it is on a show ("AQHA", or "Open" for an open
+    one); an organization's lists tell nothing apart, and leave it out."""
+    event, division = event.strip(), division.strip()
+    if code is None:
+        return f"{event} {division}"
+    plain = f"{plain_name(event, code)} {plain_name(division, code)}"
+    return plain if plain == f"{event} {division}" else told_apart(plain, code)
 
 
 def _key(name: str) -> str:
@@ -51,23 +61,25 @@ async def rename_grid_classes(
     discipline_id: Optional[UUID] = None,
     division_id: Optional[UUID] = None,
 ) -> int:
-    """Renames the classes the grid named after an event or a division that is
+    """Renames the classes named after an event or a division that is
     being renamed — call it before the row's own name changes. Returns how many."""
     rows = (
         await db.execute(
-            select(Class, Discipline.name, Division.name)
+            select(Class, Discipline.name, Division.name, Association.code)
             .join(Discipline, Class.discipline_id == Discipline.id)
             .join(Division, Class.division_id == Division.id)
+            .outerjoin(Association, Association.id == Division.association_id)
             .where(Class.show_id == show_id)
         )
     ).all()
-    taken = {(cls.class_date, _key(cls.class_name)) for cls, _, _ in rows}
+    taken = {(cls.class_date, _key(cls.class_name)) for cls, *_ in rows}
     renamed = 0
-    for cls, event, division in rows:
+    for cls, event, division, code in rows:
+        code = code or OPEN
         if discipline_id is not None and cls.discipline_id == discipline_id:
-            old, new = grid_class_name(old_name, division), grid_class_name(new_name, division)
+            old, new = grid_class_name(old_name, division, code), grid_class_name(new_name, division, code)
         elif division_id is not None and cls.division_id == division_id:
-            old, new = grid_class_name(event, old_name), grid_class_name(event, new_name)
+            old, new = grid_class_name(event, old_name, code), grid_class_name(event, new_name, code)
         else:
             continue
         name = grid_rename(cls.class_name, old, new)
@@ -94,6 +106,6 @@ def axis_delete_blocker(noun: str, name: str, classes: list[Any]) -> Optional[st
     more = len(blocked) - 3
     return (
         f"Nothing was removed. Classes in the {noun} “{name}” have entries or placings: "
-        f"{named}{f', and {more} more' if more > 0 else ''}. Move or delete those "
-        f"classes in the Class Builder first, or rename the {noun} instead."
+        f"{named}{f', and {more} more' if more > 0 else ''}. Remove those "
+        f"classes on the Classes tab first, or rename the {noun} instead."
     )

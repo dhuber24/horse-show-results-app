@@ -236,8 +236,8 @@ def test_an_admin_is_offered_every_company_and_none_is_picked_for_them(monkeypat
 
     organizations, default = _offered(sc, "ADMIN", Every())
     assert [o.id for o in organizations] == [CLUB, OTHER_CLUB, MY_OWN]
-    # An admin is never refused, whatever plan it is on.
-    assert all(o.blocked_by is None for o in organizations)
+    # An admin is never refused, whatever plan it is on, and has every feature.
+    assert all(o.blocked_by is None and set(o.features) == set(sc.FEATURES) for o in organizations)
     assert default is None
 
 
@@ -251,6 +251,39 @@ def test_the_company_step_1_picked_runs_the_show(monkeypatch):
     assert asyncio.run(sc.show_setup_company_for(None, ME, "SHOW_MANAGER", MY_OWN)) == MY_OWN
     # Nothing picked: the default, as before.
     assert asyncio.run(sc.show_setup_company_for(None, ME, "SHOW_MANAGER")) == CLUB
+
+
+def test_each_company_says_what_its_own_plan_includes(monkeypatch):
+    """What the pages lock by: not what the person's companies have between them."""
+    sc = _companies(monkeypatch, {CLUB: "basic", OTHER_CLUB: "pro", MY_OWN: "pro_plus"})
+    reads_bills = {o.id: sc.SHOWBILL_IMPORT in o.features for o in _offered(sc)[0]}
+    assert reads_bills == {CLUB: False, OTHER_CLUB: True, MY_OWN: True}
+
+
+def test_a_paid_feature_is_the_plan_of_the_company_the_show_is_for(monkeypatch):
+    """Reported 2026-12-29: a Basic club's show bill was read, because the
+    person uploading it also worked for a club on Pro."""
+    from fastapi import HTTPException
+
+    def gate(chosen=None, role="SHOW_MANAGER"):
+        return asyncio.run(sc.show_setup_company_for(None, ME, role, chosen, feature=sc.SHOWBILL_IMPORT))
+
+    sc = _companies(monkeypatch, {CLUB: "basic", OTHER_CLUB: "pro", MY_OWN: "basic"})
+    assert gate(OTHER_CLUB) == OTHER_CLUB
+    for company, whose in ((CLUB, "Dan's Show Staff"), (MY_OWN, "your account")):
+        with pytest.raises(HTTPException) as refused:
+            gate(company)
+        assert refused.value.status_code == 403
+        assert f"{whose} isn't on it yet" in refused.value.detail and "GaitDesk Pro" in refused.value.detail
+
+    # Two clubs and none named: one is on the plan, and it is not guessed.
+    with pytest.raises(HTTPException) as unsaid:
+        gate()
+    assert (unsaid.value.status_code, unsaid.value.detail) == (422, "Say which organization this show is for.")
+
+    # A show set up by hand needs no paid feature, and an admin has every one.
+    assert asyncio.run(sc.show_setup_company_for(None, ME, "SHOW_MANAGER", CLUB)) == CLUB
+    assert gate(role="ADMIN") is None
 
 
 @pytest.mark.parametrize("pick", [OTHER_CLUB, uuid4()], ids=["on Free", "not theirs"])

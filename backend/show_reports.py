@@ -28,6 +28,8 @@ from __future__ import annotations
 
 from typing import Callable, Optional
 
+from financial_reports import UNIT_LABEL
+
 # ── Column helpers ─────────────────────────────────────────────────────────────
 
 
@@ -181,10 +183,10 @@ def _results(record: dict) -> dict:
         "per card — the app does not combine cards into a single official "
         "placing, because that is a rules decision rather than a display one."
     )
-    if not record["association_code"]:
+    if not record["numbering_codes"]:
         notes.append(
-            "This show has no breed association, so the registration and "
-            "membership columns are empty by definition rather than missing."
+            "This show runs under no association that gives numbers, so the registration "
+            "and membership columns are empty by definition rather than missing."
         )
     return {
         "columns": [
@@ -225,6 +227,9 @@ def _entry_cards(record: dict) -> dict:
     disagree with the money.
     """
     rows = []
+    # "Per horse", "per judge, per class": said where the show prices any class by more
+    # than the entry (migration 259), or the fee beside an entry reads as what it paid.
+    by_unit = any(cls.get("entry_fee_unit", "per_entry") != "per_entry" for cls in record["classes"])
     for entry in record["entries"]:
         cls = record["classes_by_id"].get(entry["class_id"], {})
         rows.append({
@@ -243,6 +248,7 @@ def _entry_cards(record: dict) -> dict:
             "division": _dash(entry["division_label"]),
             "relationship": _dash(entry["relationship_to_owner"]),
             "fee_cents": cls.get("entry_fee_cents", 0),
+            "fee_unit": UNIT_LABEL.get(cls.get("entry_fee_unit", "per_entry"), "—"),
             "status": "Withdrawn" if entry["status"] == "WITHDRAWN" else "Entered",
         })
     rows.sort(key=lambda r: r["_sort"])
@@ -261,6 +267,7 @@ def _entry_cards(record: dict) -> dict:
             _col("division", "Division"),
             _col("relationship", "Relationship to owner"),
             _col("fee_cents", "Fee", money=True),
+            *([_col("fee_unit", "Charged")] if by_unit else []),
             _col("status", "Status"),
         ],
         "rows": rows,
@@ -416,15 +423,16 @@ def _compliance(record: dict) -> dict:
     """
     rows = []
     for person in record["exhibitors"]:
-        missing = []
-        if record["association_code"] and not person["member_number"]:
-            missing.append(f"{record['association_code']} membership number")
+        numbering = record["numbering_codes"]
+        missing = [
+            f"{code} membership number" if code in numbering else f"{code} membership"
+            for code in person["memberships_missing"]
+        ]
         if person["membership_lapsed"]:
             missing.append("membership lapses before the show ends")
-        if person["horses_without_registration"]:
-            missing.append(
-                f"{person['horses_without_registration']} horse(s) with no registration number"
-            )
+        for code, horses in person["papers_missing"].items():
+            whose = f"{code} " if len(numbering) > 1 else ""
+            missing.append(f"{horses} horse(s) with no {whose}registration number")
         if person["entries_needing_relationship"]:
             missing.append(
                 f"{person['entries_needing_relationship']} entry(s) with no relationship to owner"
@@ -463,10 +471,10 @@ def _compliance(record: dict) -> dict:
         "card that lapses on the Saturday of a three-day show is exactly what "
         "the office needs to chase.",
     ]
-    if not record["association_code"]:
+    if not record["membership_codes"]:
         notes.insert(
             0,
-            "This show has no breed association, so there is no membership or "
+            "This show runs under no association, so there is no membership or "
             "registration requirement to report against.",
         )
     return {

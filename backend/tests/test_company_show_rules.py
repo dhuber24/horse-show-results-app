@@ -1,16 +1,16 @@
 """An organization's Show Rules reaching its shows (migration 225).
 
 Copied, never read live: these pin what `apply_company_rules` puts on a show's
-divisions and events that were just made, matched by name -- and what it leaves
-alone.
+divisions and events that were just made, matched by name and whose each is -- and
+what it leaves alone.
 """
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
-from company_show_rules import apply_company_rules, blank_to_none
-from models import HorseRiderLimit, HorseRiderRules
+from company_show_rules import blank_to_none
+from models import ClassConflictRule, HorseRiderLimit, HorseRiderRules
 from routers.company_show_rules import (
     CompanyLimitIn,
     DivisionRequirementsIn,
@@ -22,13 +22,18 @@ from routers.company_show_rules import (
     set_age_rule,
 )
 
-SHOW = uuid4()
+from tests.factories import adopt_rules as adopt
+from tests.factories import make_association, show_under
+
+PAINT, QUARTER = make_association("APHA"), make_association("AQHA")
+APHA, AQHA = PAINT.id, QUARTER.id
 
 
 def company_division(name, **over):
     values = dict(
         id=uuid4(),
         name=name,
+        association_id=None,
         age_min=None,
         age_max=None,
         age_as_of="date",
@@ -43,14 +48,15 @@ def company_division(name, **over):
     return SimpleNamespace(**values)
 
 
-def company_discipline(name):
-    return SimpleNamespace(id=uuid4(), name=name)
+def company_discipline(name, association_id=None):
+    return SimpleNamespace(id=uuid4(), name=name, association_id=association_id)
 
 
 def show_division(name, **over):
     values = dict(
         id=uuid4(),
         name=name,
+        association_id=None,
         age_min=None,
         age_max=None,
         age_as_of="date",
@@ -65,8 +71,8 @@ def show_division(name, **over):
     return SimpleNamespace(**values)
 
 
-def show_discipline(name):
-    return SimpleNamespace(id=uuid4(), name=name)
+def show_discipline(name, association_id=None):
+    return SimpleNamespace(id=uuid4(), name=name, association_id=association_id)
 
 
 def company_limit(rule, division=None, discipline=None, max_count=2):
@@ -92,25 +98,6 @@ def company_rules(**over):
     )
     values.update(over)
     return SimpleNamespace(**values)
-
-
-def adopt(**over):
-    values = dict(
-        show_id=SHOW,
-        company_divisions=[],
-        company_disciplines=[],
-        company_rules=None,
-        company_limits=[],
-        show_divisions=[],
-        show_disciplines=[],
-        show_has_rules=False,
-        existing_limits=[],
-        new_division_ids=(),
-        new_discipline_ids=(),
-        rules_too=False,
-    )
-    values.update(over)
-    return apply_company_rules(**values)
 
 
 # ── A division just made takes the organization's requirements ──────────────
@@ -177,9 +164,10 @@ def test_a_division_with_no_namesake_gets_nothing():
 # ── Horses & Riders ──────────────────────────────────────────────────────────
 
 def test_the_answers_are_copied_onto_a_show_with_none():
-    [rules] = adopt(company_rules=company_rules(), rules_too=True)
+    show = show_under()
+    [rules] = adopt(show, company_rules=company_rules(), rules_too=True)
     assert isinstance(rules, HorseRiderRules)
-    assert rules.show_id == SHOW
+    assert rules.show_id == show.id
     assert rules.horses_per_rider == "discipline"
     assert rules.horses_per_rider_each is True
     assert rules.horse_more_than_once is True
@@ -212,7 +200,7 @@ def test_numbers_follow_the_id_map_onto_the_shows_own_rows():
         new_discipline_ids=[trail.id, pleasure.id],
     )
     limits = {(l.rule, l.division_id, l.discipline_id): l.max_count for l in added}
-    assert all(isinstance(l, HorseRiderLimit) and l.show_id == SHOW for l in added)
+    assert all(isinstance(l, HorseRiderLimit) for l in added)
     assert limits == {
         ("horses_per_rider", None, trail.id): 2,
         ("horses_per_rider", None, pleasure.id): 3,
@@ -258,7 +246,88 @@ def test_a_pair_is_numbered_once_either_half_is_new():
     assert [(l.division_id, l.discipline_id) for l in added] == [(amateur.id, trail.id)]
 
 
+# ── Each one's rules on its own rows (the owner, 2026-12-30) ────────────────
+
+
+def test_a_rule_for_a_division_that_is_not_for_the_show_is_left():
+    """APHA's Amateur and AQHA's are two records. An AQHA show has AQHA's, and the
+    rules of the other are not lent to it."""
+    paint = company_division("Amateur", association_id=APHA, age_min=19)
+    quarter = company_division("Amateur", association_id=AQHA, age_as_of="show_day")
+    paint_trail, quarter_trail = company_discipline("Trail", APHA), company_discipline("Trail", AQHA)
+    amateur, trail = show_division("Amateur", association_id=AQHA), show_discipline("Trail", AQHA)
+    added = adopt(
+        show=show_under(QUARTER),
+        company_divisions=[paint, quarter],
+        company_disciplines=[paint_trail, quarter_trail],
+        company_limits=[
+            company_limit("horses_per_rider", division=paint, max_count=1),
+            company_limit("horses_per_rider", division=quarter, max_count=2),
+            company_limit("riders_per_horse", division=paint, discipline=paint_trail, max_count=3),
+            company_limit("riders_per_horse", division=quarter, discipline=paint_trail, max_count=4),
+        ],
+        show_divisions=[amateur],
+        show_disciplines=[trail],
+        new_division_ids=[amateur.id],
+        new_discipline_ids=[trail.id],
+    )
+    assert (amateur.age_min, amateur.age_as_of) == (None, "show_day")
+    assert [(l.rule, l.discipline_id, l.max_count) for l in added] == [("horses_per_rider", None, 2)]
+
+
+def _apart(make, name):
+    """A show's rows of one name: APHA's, AQHA's and the open one."""
+    return [make(f"{name} ({code})", association_id=a) for code, a in (("APHA", APHA), ("AQHA", AQHA))] + [make(name)]
+
+
+def test_each_ones_division_and_event_of_a_name_takes_its_own_rules():
+    """APHA's Amateur starts at 19, AQHA's at 18 and the open one at 16; and "no events
+    are shared", so neither are the numbers on them."""
+    three = (APHA, AQHA, None)
+    amateurs = [company_division("Amateur", association_id=a, age_min=age) for a, age in zip(three, (19, 18, 16))]
+    trails = [company_discipline("Trail", a) for a in three]
+    divisions, events = _apart(show_division, "Amateur"), _apart(show_discipline, "Trail")
+    limits = [company_limit("horses_per_rider", discipline=t, max_count=n) for n, t in enumerate(trails, start=1)]
+    limits += [
+        company_limit("riders_per_horse", division=amateurs[1], discipline=trails[1], max_count=4),
+        # A number on a pair no class can be in.
+        company_limit("riders_per_horse", division=amateurs[1], discipline=trails[2], max_count=5),
+    ]
+    added = adopt(
+        show=show_under(PAINT, QUARTER),
+        company_divisions=amateurs, company_disciplines=trails, company_limits=limits,
+        show_divisions=divisions, show_disciplines=events,
+        new_division_ids=[d.id for d in divisions], new_discipline_ids=[e.id for e in events],
+    )
+    assert [d.age_min for d in divisions] == [19, 18, 16]
+    assert [(l.division_id, l.discipline_id, l.max_count) for l in added] == [
+        *((None, e.id, n) for n, e in enumerate(events, start=1)), (divisions[1].id, events[1].id, 4),
+    ]
+
+
+def test_a_conflict_names_each_event_as_its_own_on_the_show():
+    trails = [company_discipline("Trail", a) for a in (APHA, AQHA, None)]
+    halter, events, shown = company_discipline("Halter"), _apart(show_discipline, "Trail"), show_discipline("Halter")
+
+    def member(side, event):
+        return SimpleNamespace(side=side, company_division_id=None, company_discipline_id=event.id)
+
+    conflict = SimpleNamespace(
+        applies_to="rider", b_every_other=False, members=[*(member("a", t) for t in trails[:2]), member("b", halter)]
+    )
+    added = adopt(
+        show=show_under(PAINT, QUARTER),
+        company_disciplines=[*trails, halter], show_disciplines=[*events, shown],
+        company_conflicts=[conflict], rules_too=True,
+    )
+    (rule,) = [row for row in added if isinstance(row, ClassConflictRule)]
+    assert [(m.side, m.discipline_id) for m in rule.members] == [
+        ("a", events[0].id), ("a", events[1].id), ("b", shown.id),
+    ]
+
+
 # ── The page's own checks ────────────────────────────────────────────────────
+
 
 def test_every_division_needs_its_number_when_numbered_each():
     a, b = uuid4(), uuid4()
@@ -391,13 +460,21 @@ def test_no_query_when_every_event_is_known():
 
 
 class _OneShow:
-    """Answers `db.get(Show, id)` for one show."""
+    """Answers `db.get(Show, id)` for one show, and the associations' codes."""
 
     def __init__(self, show):
         self.show = show
 
     async def get(self, _model, ident):
         return self.show if ident == self.show.id else None
+
+    async def execute(self, _query):
+        return SimpleNamespace(all=lambda: [(APHA, "APHA"), (AQHA, "AQHA")])
+
+
+def _offers(*names):
+    """What the step is offered, from (name, whose code) pairs."""
+    return [{"name": name, "association_code": code} for name, code in names]
 
 
 def _organization_lists(monkeypatch, show, lists):
@@ -422,23 +499,77 @@ def _organization_lists(monkeypatch, show, lists):
     return out, asked
 
 
-def test_a_show_is_offered_its_own_organizations_names_in_the_organizations_order(monkeypatch):
+def test_a_show_is_offered_the_names_that_are_for_it_in_the_organizations_order(monkeypatch):
     company = uuid4()
-    show = SimpleNamespace(id=uuid4(), company_id=company)
+    show = show_under(PAINT, company_id=company)
     lists = (
-        [SimpleNamespace(name="Open"), SimpleNamespace(name="Jr.")],
-        [SimpleNamespace(name="Trail"), SimpleNamespace(name="Halter")],
+        [company_division("Open", association_id=APHA), company_division("Jr.")],
+        [company_discipline("Trail", AQHA), company_discipline("Halter"), company_discipline("Trail", APHA)],
     )
     out, asked = _organization_lists(monkeypatch, show, lists)
-    assert out == {"divisions": ["Open", "Jr."], "disciplines": ["Trail", "Halter"]}
+    assert out == {
+        "divisions": _offers(("Open", "APHA"), ("Jr.", None)),
+        "disciplines": _offers(("Halter", None), ("Trail", "APHA")),
+        "left_out": {"divisions": [], "disciplines": ["AQHA"]},
+        "picked_from": ["APHA"],
+    }
     assert asked == [company]
 
 
-def test_a_show_with_no_organization_is_offered_nothing(monkeypatch):
-    show = SimpleNamespace(id=uuid4(), company_id=None)
-    out, asked = _organization_lists(monkeypatch, show, ([], []))
-    assert out == {"divisions": [], "disciplines": []}
+def test_an_open_show_is_told_whose_names_are_left_out(monkeypatch):
+    show = show_under(company_id=uuid4())
+    lists = (
+        [company_division("Level 1 Amateur", association_id=AQHA), company_division("Open", association_id=APHA)],
+        [company_discipline("Halter")],
+    )
+    out, _ = _organization_lists(monkeypatch, show, lists)
+    assert out == {
+        "divisions": [],
+        "disciplines": _offers(("Halter", None)),
+        "left_out": {"divisions": ["APHA", "AQHA"], "disciplines": []},
+        # An Open show picks from nobody's list, and adds its own.
+        "picked_from": [],
+    }
+
+
+def test_a_show_under_two_is_offered_each_ones_division_and_event_of_a_name(monkeypatch):
+    both = ((APHA, "APHA"), (AQHA, "AQHA"))
+    lists = (
+        [company_division("Amateur", association_id=a) for a, _ in both],
+        [company_discipline("Trail", a) for a, _ in both],
+    )
+    show = show_under(PAINT, QUARTER, company_id=uuid4())
+    out, _ = _organization_lists(monkeypatch, show, lists)
+    assert out["divisions"] == _offers(("Amateur", "APHA"), ("Amateur", "AQHA"))
+    assert out["disciplines"] == _offers(("Trail", "APHA"), ("Trail", "AQHA"))
+    # And everything else either association has (the owner, 2026-12-30).
+    assert out["picked_from"] == ["APHA", "AQHA"]
+
+
+def test_a_show_with_no_organization_still_picks_from_its_associations(monkeypatch):
+    out, asked = _organization_lists(monkeypatch, show_under(PAINT, company_id=None), ([], []))
+    assert out == {
+        "divisions": [],
+        "disciplines": [],
+        "left_out": {"divisions": [], "disciplines": []},
+        "picked_from": ["APHA"],
+    }
     assert asked == []
+
+
+def test_a_name_picked_off_an_associations_list_brings_its_ages():
+    from pydantic import ValidationError
+
+    from schemas import DisciplineBulkCreate, DivisionBulkCreate
+
+    picked = DivisionBulkCreate(rows=[{"name": "Amateur Select", "age_min": 50, "age_as_of": "calendar_year"}])
+    assert (picked.rows[0].age_min, picked.rows[0].age_max, picked.rows[0].age_as_of) == (50, None, "calendar_year")
+    assert DisciplineBulkCreate(rows=[{"name": "Trail", "default_score_type": "pattern"}]).names == []
+    # A page from before the pickers still sends names alone.
+    assert DivisionBulkCreate(names=["Open"]).rows == []
+    for model in (DivisionBulkCreate, DisciplineBulkCreate):
+        with pytest.raises(ValidationError):
+            model()
 
 
 def test_organization_lists_for_a_show_that_is_gone(monkeypatch):

@@ -87,7 +87,7 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 async def _get_association(db: AsyncSession, association_id: UUID) -> Association:
     """The association whose class list this is: a breed association, or a
-    club with a list of its own (NRHA, migration 239). The Class Builder offers
+    club with a list of its own (NRHA, migration 239). A show is offered
     a club's list when the club sanctions the show; only a breed association's
     code is ever written onto a class."""
     association = await db.get(Association, association_id)

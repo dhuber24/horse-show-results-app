@@ -28,6 +28,8 @@ GaitDesk invoices a company from: each of its shows' exhibitors at the plan's
 rate, priced by `billing.platform_usage`.
 """
 import logging
+from collections.abc import Sequence
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, HTTPException, Query
@@ -70,6 +72,8 @@ from schemas import (
     ProPlusRecordIn,
     SubscriptionOut,
 )
+from account_setup import discard_unconfirmed
+from plan_moves import PlanMoveOut, move_down, plan_move_out
 from show_companies import (
     FEATURES,
     PLANS,
@@ -321,6 +325,12 @@ async def get_company(company_id: UUID, db: AsyncSession = Depends(get_db)):
     return await _respond(db, await _load(db, company_id))
 
 
+@router.get("/{company_id}/plan-move", response_model=PlanMoveOut)
+async def get_plan_move(company_id: UUID, plan: Literal["free", "basic", "pro"], db: AsyncSession = Depends(get_db)):
+    """What putting the organization on this plan would do to its shows."""
+    return await plan_move_out(db, await _load(db, company_id), plan)
+
+
 @router.patch("/{company_id}", response_model=ShowCompanyOut)
 async def update_company(
     company_id: UUID,
@@ -344,9 +354,12 @@ async def update_company(
             raise HTTPException(422, "Say how many days before the show, or 0 for until it starts.")
         company.self_cancel_days_before = body.self_cancel_days_before
     plan_changed = False
+    deleted: list[str] = []
     if "plan" in fields:
         if body.plan is None:
             raise HTTPException(422, "Choose GaitDesk Free, Basic or Pro.")
+        # Moving down from Pro waits for shows and deletes drafts (`plan_moves.py`).
+        deleted = await move_down(db, company, body.plan, body.delete_shows)
         # Logged, and answers every request for what it now includes, in the
         # same commit.
         plan_changed = set_company_plan(company, body.plan, safe_uuid(x_user_id), db)
@@ -357,11 +370,13 @@ async def update_company(
         raise HTTPException(409, "There is already a show management organization with that name.")
     company = await _load(db, company_id)
     if plan_changed:
-        await _mail_plan(background, db, company)
+        await _mail_plan(background, db, company, deleted=deleted)
     return await _respond(db, company)
 
 
-async def _mail_plan(background: BackgroundTasks, db: AsyncSession, company: ShowCompany, term=None) -> None:
+async def _mail_plan(
+    background: BackgroundTasks, db: AsyncSession, company: ShowCompany, term=None, deleted: Sequence[str] = ()
+) -> None:
     """Tell the company's show managers the plan it is now on, after the
     response. Best-effort, like every email here; the plan is on My Organizations
     whether or not this arrives."""
@@ -376,6 +391,7 @@ async def _mail_plan(background: BackgroundTasks, db: AsyncSession, company: Sho
         term=(term.starts_on, term.ends_on) if term is not None else None,
         returns_to=company.plan,
         renews=bool(company.renews_pro_plus),
+        deleted=deleted,
     )
     background.add_task(email_admins, recipients, subject, body)
 
@@ -627,6 +643,7 @@ async def add_member(
 async def remove_member(company_id: UUID, user_id: UUID, db: AsyncSession = Depends(get_db)):
     company = await _load(db, company_id)
     await remove_company_member(company, user_id, db)
+    await discard_unconfirmed(db, user_id)
     await db.commit()
     return await _respond(db, await _load(db, company_id))
 

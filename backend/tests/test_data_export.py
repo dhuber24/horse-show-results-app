@@ -121,7 +121,9 @@ def a_record(*, classes=None, entries=None, results=None, people=None, horses=No
     return {
         "show_id": uuid4(),
         "show_name": "Paint-O-Rama",
-        "association_code": "APHA",
+        "association_codes": ["APHA"],
+        "membership_codes": ["APHA", "MNSPHC", "WSCA"],
+        "numbering_codes": ["APHA"],
         "show_number": "12345",
         "start_date": date(2026, 6, 12),
         "end_date": date(2026, 6, 14),
@@ -232,6 +234,14 @@ def test_an_empty_body_column_is_offered_but_off():
     assert not fields["registration:WSCA"]["default"]
     assert fields["member:APHA"]["default"]
     assert fields["registration:APHA"]["default"]
+
+
+def test_the_breed_association_column_says_every_one_the_show_runs_under():
+    def says(codes):
+        return build_data_export({**a_record(), "association_codes": codes})[PLACINGS][0]["breed_association"]
+
+    assert says(["APHA"]) == "APHA" and says([]) == "Open"
+    assert says(["APHA", "AQHA"]) == "APHA; AQHA"
 
 
 def test_breed_bodies_come_before_clubs():

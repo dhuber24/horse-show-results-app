@@ -8,6 +8,12 @@ import JudgingEditor from '@/components/show-rules/JudgingEditor';
 import RulesTabs from '@/components/show-rules/RulesTabs';
 import { errorMessage } from '@/lib/api-error';
 import {
+  countDifferences,
+  entryDifferences,
+  judgingDifferences,
+  type OrganizationSettings,
+} from '@/lib/organization-settings';
+import {
   RULE_TAB_LABELS,
   RULE_TABS,
   type EntryRequirements,
@@ -16,6 +22,7 @@ import {
 } from '@/lib/show-rules';
 import {
   HorseRiderRulesEditor,
+  horseRiderDifferences,
   showHorseRiderPersist,
   type HorseRiderPersist,
   type HorseRiderRules,
@@ -47,6 +54,7 @@ export default function ShowRulesStepClient({
   showStatus,
   entry: initialEntry,
   judging: initialJudging,
+  organization = null,
 }: {
   showId: string;
   initialTab: RuleTab;
@@ -55,6 +63,8 @@ export default function ShowRulesStepClient({
   showStatus?: string;
   entry: EntryRequirements;
   judging: Judging;
+  /** Its organization's settings, to highlight what is different; null for a show of none. */
+  organization?: OrganizationSettings | null;
 }) {
   const router = useRouter();
   const [tab, setTab] = useState<RuleTab>(initialTab);
@@ -79,6 +89,15 @@ export default function ShowRulesStepClient({
     };
   }, [showId, router]);
 
+  // Each tab's as it was last saved: its editor counts what is typed.
+  const different = organization
+    ? {
+        horses: countDifferences(horseRiderDifferences(organization, rules, backNumber)),
+        entry: countDifferences(entryDifferences(organization, entry)),
+        judging: countDifferences(judgingDifferences(organization, judging)),
+      }
+    : undefined;
+
   let panel: ReactNode;
   if (tab === 'horses') {
     panel = (
@@ -88,12 +107,14 @@ export default function ShowRulesStepClient({
         backNumberPer={backNumber}
         showStatus={showStatus}
         persist={persist}
+        organization={organization}
       />
     );
   } else if (tab === 'entry') {
     panel = (
       <EntryRequirementsEditor
         owner="show"
+        organization={organization}
         initial={entry}
         onSave={async (body) => {
           const next = (await send(
@@ -111,6 +132,7 @@ export default function ShowRulesStepClient({
     panel = (
       <JudgingEditor
         owner="show"
+        organization={organization}
         initial={judging}
         onSave={async (body) => {
           const show = (await send(`/api/shows/${showId}`, 'PATCH', body, 'Could not save these rules.')) as Partial<Judging> | null;
@@ -131,6 +153,7 @@ export default function ShowRulesStepClient({
     <RulesTabs
       tabs={RULE_TABS}
       labels={RULE_TAB_LABELS}
+      different={different}
       current={tab}
       onPick={setTab}
       idPrefix="show-rules"

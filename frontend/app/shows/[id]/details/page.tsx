@@ -9,7 +9,7 @@ import { showHubBack } from '../_components/showHubBack';
 import BackToShow from '../_components/BackToShow';
 import VenueMapLink from '@/components/VenueMapLink';
 import MoveInSummary, { hasMoveInSummary, type MoveInFee } from '../_components/MoveInSummary';
-import { breedLabel } from '@/lib/show-breed-association';
+import { breedLabel, showBreeds, showNumbers } from '@/lib/show-breed-association';
 
 /**
  * The show, described.
@@ -160,7 +160,7 @@ export default async function ShowDetailsPage({ params }: { params: Promise<{ id
             {classEntryText(show.self_entry_closes, show.self_entry_closes_on)}
           </Row>
         )}
-        <Row label="Breed association">{breedLabel(show)}</Row>
+        <Row label={showBreeds(show).length > 1 ? 'Breed associations' : 'Breed association'}>{breedLabel(show)}</Row>
         {/* Clubs are a separate question from the breed approval above: an
             NSBA- or WSCA-sanctioned show is usually an Open or breed show
             carrying the club overlay, and which of your memberships earn
@@ -193,7 +193,7 @@ export default async function ShowDetailsPage({ params }: { params: Promise<{ id
               : 'Outside shavings are allowed. Bags can also be ordered from the show.'}
           </Row>
         )}
-        {show.show_number && <Row label="Show #">{show.show_number}</Row>}
+        {showNumbers(show) && <Row label="Show #">{showNumbers(show)}</Row>}
       </div>
 
       {/* The show office's general notes for exhibitors (migration 184), as

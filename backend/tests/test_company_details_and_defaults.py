@@ -97,30 +97,24 @@ def test_what_step_1_sent_wins():
     assert show.self_entry_closes == "class_start"
 
 
-def test_what_a_bill_read_stands_and_what_it_never_says_is_filled():
-    show = _show(
-        shavings_ban_outside=False,
-        requires_coggins=True,
-        requires_health_certificate=False,
-        health_certificate_valid_days=30,
-        requires_vaccination=False,
-        vaccination_notes=None,
-        public_notes="Read off the bill.",
-    )
+def test_what_a_bill_says_stands_and_the_rest_is_the_organizations():
+    """The owner, 2026-12-30: "the uploaded bill supersedes what is on the
+    organization's global settings". What a bill is silent on is not a "no"."""
+    said = {"shavings_ban_outside": False, "requires_coggins": True}
+    show = _show(**said, public_notes="Read off the bill.")
     defaults = _defaults()
-    apply_to_new_show(show, defaults, from_bill=True)
-    # The bill's own word.
-    assert show.requires_coggins is True and show.requires_health_certificate is False
-    assert show.shavings_ban_outside is False and show.public_notes == "Read off the bill."
-    # What no bill says.
-    for name in NEVER_READ_OFF_A_BILL:
+    assert (defaults.shavings_ban_outside, defaults.requires_coggins) == (True, False)
+    apply_to_new_show(show, defaults, said_on_bill=said)
+    assert {name: getattr(show, name) for name in said} == said
+    assert show.public_notes == "Read off the bill."
+    for name in {*BILL_READS, *NEVER_READ_OFF_A_BILL} - said.keys():
         assert getattr(show, name) == getattr(defaults, name), name
     assert show.back_number_per == "horse"
 
 
 def test_a_bill_with_no_notes_takes_the_company_notes():
     show = _show(public_notes=None)
-    apply_to_new_show(show, _defaults(), from_bill=True)
+    apply_to_new_show(show, _defaults(), said_on_bill=BILL_READS)
     assert show.public_notes == "No dogs off leash."
 
 

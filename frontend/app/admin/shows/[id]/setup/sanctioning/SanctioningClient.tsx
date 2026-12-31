@@ -6,72 +6,43 @@ import Link from 'next/link';
 import {
   CLUB_SANCTION_UNITS,
   cardedJudgeCount,
+  classPrice,
   judgesLabel,
   unitLabel,
   usesJudgeCount,
   type ClubSanctionUnit,
   type PanelJudge,
 } from '@/lib/fee-units';
-import { useRegisterStepAutosave } from '../_lib/StepAutosave';
+import { AutosaveNavLink, useRegisterStepAutosave } from '../_lib/StepAutosave';
 import FoldingSection from '@/components/FoldingSection';
-import { listSummary } from '@/lib/fold-summary';
+import { errorMessage } from '@/lib/api-error';
 import { hashNumber } from '@/lib/class-number';
+import { formatMoney } from '@/lib/my-shows';
+import type { ShowClub } from '@/lib/show-clubs';
 
 /**
- * Club sanctioning, whole.
+ * Club Fees & Classes: what each of the show's clubs charges, and which of its
+ * classes it approves.
  *
- * A club sanction is three facts and they were on three screens: *which clubs*
- * (this step), *what each charges per class* (a box on the fees step) and
- * *which classes each one approves* (a screen hanging off the class list). None
- * of the three charges anybody on its own — a $3 per-class fee against zero
- * approved classes is indistinguishable from a working sanction — and a manager
- * had to visit all three, in an order nothing told them, to end up with money
- * that bills.
+ * Neither charges anybody on its own (a $3 per-class fee against zero approved
+ * classes is indistinguishable from a working sanction), so a club's two answers
+ * are in one section. The step sits after the classes' because there is
+ * nothing for a club to approve before there is a schedule. *Which* clubs was its
+ * first question until 2026-12-29, and is Step 1's now, beside the breed
+ * associations (`ShowAssociationsQuestion`).
  *
- * So they are one step, in the order the answers come: pick the clubs, price
- * each one, tick its classes. It sits after the Class Builder because two of
- * the three questions cannot be answered before there is a schedule.
- *
- * Pricing a club is an amount *and* a unit (migration 133), the same pair Step
- * 4 asks for on the show's own class fees and drawn from the same vocabulary.
- * Per class was the only thing a club could charge until then, so an all-day
- * fee per horse or a per-judge assessment had to be worked out by hand into a
- * flat number — or left off the app. Whichever unit is picked, the charge is
- * counted over the classes ticked below and nowhere else, which is why the two
- * questions stay on one screen.
+ * Pricing a club is an amount *and* a unit (migration 133), the same pair the
+ * Fees step asks for on the show's own class fees and drawn from the same
+ * vocabulary. Per class was the only thing a club could charge until then, so an
+ * all-day fee per horse or a per-judge assessment had to be worked out by hand
+ * into a flat number — or left off the app. Whichever unit is picked, the charge
+ * is counted over the classes ticked below it and nowhere else.
  *
  * One Save button for the step, and leaving the step saves it too — see
- * `setup/_lib/StepAutosave.tsx`. Membership and fees go first (`PUT
- * /shows/{id}/sanctioning` replaces the whole set), then each club's class
- * list: designating a class for a club the show does not carry is a 404, so
- * the enrolment has to land first.
+ * `setup/_lib/StepAutosave.tsx`. Each club is saved on its own (`PUT
+ * /shows/{id}/classes/sanctioning/{club}`), and the list of them never: a club
+ * picked on Step 1 in another tab since this page was opened would go.
  */
-
-export type AssociationOption = {
-  id: string;
-  code: string;
-  name: string;
-  is_active: boolean;
-};
-
-export type ShowSanctioningRow = {
-  association_id: string;
-  code: string;
-  name: string;
-  fee_amount_cents: number;
-  /** What that amount counts. `per_entry` — per class entered — is what every
-   *  club charged before migration 133 and is still the default. */
-  fee_unit: ClubSanctionUnit;
-};
-
-export type ClassSanctioningRow = {
-  association_id: string;
-  code: string;
-  name: string;
-  fee_amount_cents: number;
-  fee_unit: ClubSanctionUnit;
-  class_ids: string[];
-};
 
 export type SanctionedClass = {
   id: string;
@@ -79,6 +50,8 @@ export type SanctionedClass = {
   class_name: string;
   class_date: string;
   entry_fee_cents: number;
+  /** How that is charged (migration 259); every entry pays it unless it says. */
+  entry_fee_unit?: string;
 };
 
 const COLORS = {
@@ -101,10 +74,6 @@ function dollarsToCents(input: string): number {
   return Math.round(n * 100);
 }
 
-function formatMoney(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
-}
-
 function formatDay(iso: string): string {
   const d = new Date(`${iso}T00:00:00`);
   if (Number.isNaN(d.getTime())) return iso;
@@ -118,7 +87,7 @@ function formatDay(iso: string): string {
 /**
  * What this club's fee will actually charge, spelled out.
  *
- * The same job `chargeExplanation` does in the Class Fees box, and for the same
+ * The same job `chargeExplanation` does for the show's own fees, and for the same
  * reason: a rate and a unit do not tell a manager what they just set up, and
  * the number they are checking against a paper show bill is the product. The
  * approved-class count is in every sentence because it is the other half of
@@ -163,25 +132,35 @@ function sanctionExplanation(
   }
 }
 
-function sameSet(a: Set<string>, b: Set<string>): boolean {
-  if (a.size !== b.size) return false;
-  for (const id of a) if (!b.has(id)) return false;
-  return true;
-}
+/** One club's answers as the page holds them until they are saved. */
+type Draft = {
+  /** As typed, in dollars; '' charges nothing. */
+  fee: string;
+  unit: ClubSanctionUnit;
+  classIds: Set<string>;
+};
+
+const draftOf = (club: ShowClub): Draft => ({
+  fee: club.fee_amount_cents > 0 ? centsToDollars(club.fee_amount_cents) : '',
+  unit: club.fee_unit,
+  classIds: new Set(club.class_ids),
+});
+
+const sameAnswers = (a: Draft, b: Draft): boolean =>
+  dollarsToCents(a.fee) === dollarsToCents(b.fee) &&
+  a.unit === b.unit &&
+  a.classIds.size === b.classIds.size &&
+  [...a.classIds].every((id) => b.classIds.has(id));
 
 export default function SanctioningClient({
   showId,
-  associations,
-  current,
-  classSanctioning,
+  clubs,
   classes,
   judges,
 }: {
   showId: string;
-  associations: AssociationOption[];
-  current: ShowSanctioningRow[];
-  /** Which classes each enrolled club already approves. */
-  classSanctioning: ClassSanctioningRow[];
+  /** The clubs Step 1 picked, with what each charges and approves. */
+  clubs: ShowClub[];
   classes: SanctionedClass[];
   /** This show's judge panel, with what each judge is carded with. A club
    *  charging per judge multiplies by the judges carded with *that club* — or
@@ -195,90 +174,18 @@ export default function SanctioningClient({
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  const [pickedIds, setPickedIds] = useState<Set<string>>(
-    () => new Set(current.map((c) => c.association_id)),
-  );
-  const [savedPicked, setSavedPicked] = useState<Set<string>>(
-    () => new Set(current.map((c) => c.association_id)),
-  );
+  // By club. One saved here is `saved` as it was sent, until the page is read again.
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [saved, setSaved] = useState<Record<string, Draft>>({});
+  const savedOf = (club: ShowClub) => saved[club.association_id] ?? draftOf(club);
+  const answersOf = (club: ShowClub) => drafts[club.association_id] ?? savedOf(club);
+  const unsaved = clubs.filter((club) => !sameAnswers(answersOf(club), savedOf(club)));
+  const dirty = unsaved.length > 0;
 
-  const [fees, setFees] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      current.map((c) => [c.association_id, centsToDollars(c.fee_amount_cents)]),
-    ),
-  );
-  const [savedFees, setSavedFees] = useState<Record<string, number>>(() =>
-    Object.fromEntries(current.map((c) => [c.association_id, c.fee_amount_cents])),
-  );
-
-  const [units, setUnits] = useState<Record<string, ClubSanctionUnit>>(() =>
-    Object.fromEntries(current.map((c) => [c.association_id, c.fee_unit])),
-  );
-  const [savedUnits, setSavedUnits] = useState<Record<string, ClubSanctionUnit>>(() =>
-    Object.fromEntries(current.map((c) => [c.association_id, c.fee_unit])),
-  );
-
-  /** A club the show has just ticked has no row yet, so it charges per class —
-   *  the pre-133 behaviour, and the answer for most clubs. */
-  function unitFor(id: string): ClubSanctionUnit {
-    return units[id] ?? 'per_entry';
-  }
-
-  const [classPicks, setClassPicks] = useState<Record<string, Set<string>>>(() =>
-    Object.fromEntries(
-      classSanctioning.map((c) => [c.association_id, new Set(c.class_ids)]),
-    ),
-  );
-  const [savedClassPicks, setSavedClassPicks] = useState<Record<string, Set<string>>>(
-    () =>
-      Object.fromEntries(
-        classSanctioning.map((c) => [c.association_id, new Set(c.class_ids)]),
-      ),
-  );
-
-  const [requestOpen, setRequestOpen] = useState(false);
-  const [requestName, setRequestName] = useState('');
-  const [requestNotes, setRequestNotes] = useState('');
-  const [requestSent, setRequestSent] = useState(false);
-
-  const byId = useMemo(
-    () => new Map(associations.map((a) => [a.id, a])),
-    [associations],
-  );
-  const picked = useMemo(
-    () => associations.filter((a) => pickedIds.has(a.id)),
-    [associations, pickedIds],
-  );
-
-  function togglePick(id: string) {
+  function change(club: ShowClub, changes: Partial<Draft>) {
     setSuccessMsg(null);
-    setPickedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    setDrafts((prev) => ({ ...prev, [club.association_id]: { ...answersOf(club), ...changes } }));
   }
-
-  function classPicksFor(id: string): Set<string> {
-    return classPicks[id] ?? new Set<string>();
-  }
-
-  function setClassPicksFor(id: string, next: Set<string>) {
-    setSuccessMsg(null);
-    setClassPicks((prev) => ({ ...prev, [id]: next }));
-  }
-
-  const membershipDirty = !sameSet(pickedIds, savedPicked);
-  const feesDirty = Array.from(pickedIds).some(
-    (id) =>
-      dollarsToCents(fees[id] ?? '0') !== (savedFees[id] ?? 0) ||
-      unitFor(id) !== (savedUnits[id] ?? 'per_entry'),
-  );
-  const dirtyClubs = Array.from(pickedIds).filter(
-    (id) => !sameSet(classPicksFor(id), savedClassPicks[id] ?? new Set()),
-  );
-  const dirty = membershipDirty || feesDirty || dirtyClubs.length > 0;
 
   /**
    * Write whatever has changed. Throws on a failure so the step's autosave
@@ -286,125 +193,83 @@ export default function SanctioningClient({
    * forward from it; the Save button catches and shows the same message.
    */
   async function persist(): Promise<void> {
-    // The clubs and their rates first — `PUT .../sanctioning` replaces the full
-    // set, so an unticked club is dropped by its absence.
-    if (membershipDirty || feesDirty) {
-      const res = await fetch(`/api/shows/${showId}/sanctioning`, {
+    for (const club of unsaved) {
+      const answers = answersOf(club);
+      const res = await fetch(`/api/shows/${showId}/classes/sanctioning/${club.association_id}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: Array.from(pickedIds).map((id) => ({
-            association_id: id,
-            fee_amount_cents: dollarsToCents(fees[id] ?? '0'),
-            fee_unit: unitFor(id),
-          })),
+          class_ids: [...answers.classIds],
+          fee_amount_cents: dollarsToCents(answers.fee),
+          fee_unit: answers.unit,
         }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok) throw new Error(json?.detail || 'Failed to save sanctioning.');
-      setSavedPicked(new Set(pickedIds));
-      setSavedFees(
-        Object.fromEntries(
-          Array.from(pickedIds).map((id) => [id, dollarsToCents(fees[id] ?? '0')]),
-        ),
-      );
-      setSavedUnits(
-        Object.fromEntries(Array.from(pickedIds).map((id) => [id, unitFor(id)])),
-      );
-    }
-
-    // Then each club's class list. Only clubs still ticked: a club being
-    // dropped has just lost its `show_sanctioning` row, and the class endpoint
-    // would 404 on it.
-    for (const id of dirtyClubs) {
-      if (!pickedIds.has(id)) continue;
-      const res = await fetch(`/api/shows/${showId}/classes/sanctioning/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ class_ids: Array.from(classPicksFor(id)) }),
       });
       if (!res.ok) {
         const json = await res.json().catch(() => null);
-        throw new Error(
-          json?.detail ||
-            `Could not save which classes ${byId.get(id)?.code ?? 'that club'} approves.`,
-        );
+        throw new Error(errorMessage(json, `Could not save what ${club.code} charges and approves.`));
       }
-      setSavedClassPicks((prev) => ({ ...prev, [id]: new Set(classPicksFor(id)) }));
+      setSaved((prev) => ({ ...prev, [club.association_id]: answers }));
     }
   }
 
-  // Every card here is saved by *Save sanctioning*, so they start open and
+  // Every club's section is saved by the one Save button, so they start open and
   // fold once it saves (`FoldingSection`); a save that fails opens them again.
-  // A card is in here once it is folded: `clubs`, or a club's id for its classes.
   const [folded, setFolded] = useState<Record<string, boolean>>({});
-  const fold = (key: string) => ({
-    open: !folded[key],
-    onToggle: () => setFolded((prev) => ({ ...prev, [key]: !prev[key] })),
-  });
-  const foldAll = (saved: boolean) =>
-    setFolded(saved ? Object.fromEntries(['clubs', ...picked.map((c) => c.id)].map((k) => [k, true])) : {});
+  const foldAll = (after: boolean) =>
+    setFolded(after ? Object.fromEntries(clubs.map((club) => [club.association_id, true])) : {});
+
+  async function saveAll(): Promise<void> {
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      await persist();
+      foldAll(true);
+      router.refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save what the clubs charge and approve.');
+      foldAll(false);
+      throw e;
+    }
+  }
 
   useRegisterStepAutosave(
     async () => {
-      if (!dirty) return;
-      setError(null);
-      try {
-        await persist();
-        foldAll(true);
-        router.refresh();
-      } catch (e) {
-        setError(e instanceof Error ? e.message : 'Failed to save sanctioning.');
-        foldAll(false);
-        throw e;
-      }
+      if (dirty) await saveAll();
     },
     () => dirty,
   );
 
   async function save() {
-    setError(null);
-    setSuccessMsg(null);
     setBusy(true);
     try {
-      await persist();
-      setSuccessMsg('Sanctioning saved.');
-      foldAll(true);
-      router.refresh();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to save sanctioning.');
-      foldAll(false);
+      await saveAll();
+      setSuccessMsg('Club fees and classes saved.');
+    } catch {
+      // `saveAll` says why.
     } finally {
       setBusy(false);
     }
   }
 
-  async function submitRequest() {
-    if (!requestName.trim()) return;
-    setError(null);
-    setBusy(true);
-    try {
-      const res = await fetch('/api/sanctioned-association-requests', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          requested_name: requestName.trim(),
-          show_id: showId,
-          notes: requestNotes.trim() || null,
-        }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        setError(json?.detail || 'Failed to submit request.');
-        return;
-      }
-      setRequestSent(true);
-      setRequestOpen(false);
-      setRequestName('');
-      setRequestNotes('');
-    } finally {
-      setBusy(false);
-    }
+  const step1 = (
+    <AutosaveNavLink
+      href={`/admin/shows/${showId}/edit`}
+      className="underline"
+      style={{ color: 'var(--accent)' }}
+    >
+      Step 1, Basics &amp; Staff
+    </AutosaveNavLink>
+  );
+
+  if (clubs.length === 0) {
+    return (
+      <p
+        className="rounded border p-4 text-sm"
+        style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg, color: COLORS.text }}
+      >
+        No club sanctions this show, so there is nothing to set here. Clubs are picked on {step1}.
+      </p>
+    );
   }
 
   return (
@@ -427,176 +292,40 @@ export default function SanctioningClient({
         </div>
       )}
 
-      <FoldingSection
-        title="Clubs that sanction this show"
-        hint={
-          <>
-            A club&apos;s points apply to the classes it approves, and its fee is
-            charged on those classes and nowhere else — per class entered, per
-            horse, per exhibitor, or either of those multiplied by the judge
-            panel. Tick a club to price it; tick its classes below.
-          </>
-        }
-        summary={listSummary(
-          picked.map((c) => c.name),
-          'club',
-        )}
-        {...fold('clubs')}
-      >
+      <p className="text-sm" style={{ color: COLORS.muted }}>
+        A club&apos;s points apply to the classes it approves, and its fee is charged on those classes and nowhere else.
+        Clubs are picked on {step1}.
+      </p>
 
-        {associations.length === 0 ? (
-          <p className="text-sm" style={{ color: COLORS.muted }}>
-            No sanctioning associations are configured. Request one below.
-          </p>
-        ) : (
-          <ul className="space-y-2">
-            {associations.map((a) => {
-              const isPicked = pickedIds.has(a.id);
-              const feeCents = dollarsToCents(fees[a.id] ?? '0');
-              const approved = classPicksFor(a.id).size;
-              const clubJudges = cardedJudgeCount(judges, a);
-              return (
-                <li
-                  key={a.id}
-                  className="rounded border p-3 space-y-2"
-                  style={{
-                    borderColor: isPicked ? COLORS.warn : COLORS.border,
-                    backgroundColor: isPicked ? COLORS.warnSoft : COLORS.bg,
-                  }}
-                >
-                  <label className="flex items-center gap-2 text-sm">
-                    <input
-                      type="checkbox"
-                      checked={isPicked}
-                      onChange={() => togglePick(a.id)}
-                    />
-                    <span style={{ color: COLORS.text }}>
-                      <span
-                        className="font-mono mr-2 font-semibold"
-                        style={{ color: 'var(--accent)' }}
-                      >
-                        {a.code}
-                      </span>
-                      {a.name}
-                    </span>
-                  </label>
-
-                  {isPicked && (
-                    <div className="pl-6 flex items-end gap-3 flex-wrap">
-                      <label className="block">
-                        <span
-                          className="block text-xs mb-1"
-                          style={{ color: COLORS.muted }}
-                        >
-                          Fee ($)
-                        </span>
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          value={fees[a.id] ?? ''}
-                          onChange={(e) => {
-                            setSuccessMsg(null);
-                            setFees((prev) => ({ ...prev, [a.id]: e.target.value }));
-                          }}
-                          className="w-32 border rounded px-3 py-2 text-sm"
-                          style={{ borderColor: COLORS.border }}
-                          placeholder="e.g. 3.00"
-                        />
-                      </label>
-                      <label className="block">
-                        <span
-                          className="block text-xs mb-1"
-                          style={{ color: COLORS.muted }}
-                        >
-                          Charged
-                        </span>
-                        <select
-                          value={unitFor(a.id)}
-                          onChange={(e) => {
-                            setSuccessMsg(null);
-                            setUnits((prev) => ({
-                              ...prev,
-                              [a.id]: e.target.value as ClubSanctionUnit,
-                            }));
-                          }}
-                          /* The sentence beside the row says the same thing;
-                             on the control itself it answers the question at
-                             the moment the unit is being chosen. */
-                          title={sanctionExplanation(
-                            unitFor(a.id),
-                            feeCents,
-                            approved,
-                            clubJudges.count,
-                            clubJudges.code,
-                          )}
-                          className="border rounded px-2 py-2 text-sm"
-                          style={{ borderColor: COLORS.border, color: COLORS.text }}
-                        >
-                          {CLUB_SANCTION_UNITS.map((unit) => (
-                            <option key={unit} value={unit}>
-                              {unitLabel(unit)}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <p className="text-xs pb-2" style={{ color: COLORS.muted }}>
-                        {sanctionExplanation(
-                          unitFor(a.id),
-                          feeCents,
-                          approved,
-                          clubJudges.count,
-                          clubJudges.code,
-                        )}
-                      </p>
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </FoldingSection>
-
-      {/* Which classes each club approves. Nothing to show until a club is
-          ticked, and nothing to tick until the schedule exists. */}
-      {picked.length > 0 &&
-        (classes.length === 0 ? (
-          <div
-            className="rounded border p-4 text-sm"
-            style={{
-              borderColor: COLORS.border,
-              backgroundColor: COLORS.warnSoft,
-              color: COLORS.warn,
-            }}
+      {classes.length === 0 && (
+        <div
+          className="rounded border p-4 text-sm"
+          style={{ borderColor: COLORS.border, backgroundColor: COLORS.warnSoft, color: COLORS.warn }}
+        >
+          This show has no classes yet, so there is nothing for a club to approve. Add them on the{' '}
+          <Link
+            href={`/admin/shows/${showId}/setup/divisions-events?tab=classes`}
+            className="underline"
+            style={{ color: 'var(--accent)' }}
           >
-            This show has no classes yet, so there is nothing for a club to approve.
-            Build the schedule in{' '}
-            <Link
-              href={`/admin/shows/${showId}/classes`}
-              className="underline"
-              style={{ color: 'var(--accent)' }}
-            >
-              the Class Builder step
-            </Link>{' '}
-            and come back — the clubs and their rates above save either way.
-          </div>
-        ) : (
-          picked.map((club) => (
-            <ClubClassPicker
-              key={club.id}
-              code={club.code}
-              name={club.name}
-              feeCents={dollarsToCents(fees[club.id] ?? '0')}
-              unit={unitFor(club.id)}
-              judgeCount={cardedJudgeCount(judges, club).count}
-              judgeCode={cardedJudgeCount(judges, club).code}
-              classes={classes}
-              selected={classPicksFor(club.id)}
-              onChange={(next) => setClassPicksFor(club.id, next)}
-              {...fold(club.id)}
-            />
-          ))
-        ))}
+            Divisions, Events &amp; Classes step
+          </Link>{' '}
+          and come back. What each club charges can be set now.
+        </div>
+      )}
+
+      {clubs.map((club) => (
+        <ClubSection
+          key={club.association_id}
+          club={club}
+          answers={answersOf(club)}
+          judges={judges}
+          classes={classes}
+          onChange={(changes) => change(club, changes)}
+          open={!folded[club.association_id]}
+          onToggle={() => setFolded((prev) => ({ ...prev, [club.association_id]: !prev[club.association_id] }))}
+        />
+      ))}
 
       <div className="flex items-center justify-end gap-3">
         <span className="text-xs" style={{ color: COLORS.muted }}>
@@ -610,103 +339,102 @@ export default function SanctioningClient({
           className="text-sm rounded px-4 py-2 disabled:opacity-50"
           style={{ backgroundColor: COLORS.warn, color: 'var(--surface)' }}
         >
-          {busy ? 'Saving…' : 'Save sanctioning'}
+          {busy ? 'Saving…' : 'Save club fees & classes'}
         </button>
-      </div>
-
-      {/* Requesting a club is the rare case — it stays a single line until
-          someone asks for it, so the common path owns the screen. */}
-      <div>
-        {requestSent ? (
-          <div
-            className="rounded border px-3 py-2 text-sm"
-            style={{ borderColor: 'var(--success-border)', backgroundColor: 'var(--success-bg)', color: 'var(--success-strong)' }}
-          >
-            Request submitted. An admin will review.
-          </div>
-        ) : !requestOpen ? (
-          <button
-            type="button"
-            onClick={() => setRequestOpen(true)}
-            className="text-sm hover:underline"
-            style={{ color: 'var(--accent)' }}
-          >
-            + Request new sanctioned club
-          </button>
-        ) : (
-          <section
-            className="p-4 rounded-lg border space-y-3"
-            style={{ borderColor: COLORS.border, backgroundColor: COLORS.bg }}
-          >
-            <h2 className="text-base font-semibold" style={{ color: COLORS.text }}>
-              Request a new sanctioned club
-            </h2>
-            <p className="text-xs" style={{ color: COLORS.muted }}>
-              Don&apos;t see the sanctioning body you need? Submit a request and an
-              admin will review.
-            </p>
-            <input
-              type="text"
-              autoFocus
-              placeholder="Association name (e.g. International Buckskin Horse Assoc.)"
-              value={requestName}
-              onChange={(e) => setRequestName(e.target.value)}
-              className="w-full border rounded px-3 py-2 text-sm"
-              style={{ borderColor: COLORS.border }}
-            />
-            <textarea
-              placeholder="Notes (optional) — link to association, context, etc."
-              value={requestNotes}
-              onChange={(e) => setRequestNotes(e.target.value)}
-              className="w-full border rounded px-3 py-2 text-sm"
-              style={{ borderColor: COLORS.border, minHeight: 60 }}
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setRequestOpen(false);
-                  setRequestName('');
-                  setRequestNotes('');
-                }}
-                className="text-sm rounded px-3 py-2 border"
-                style={{ borderColor: COLORS.border, color: COLORS.text, backgroundColor: 'var(--surface)' }}
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={submitRequest}
-                disabled={busy || !requestName.trim()}
-                title={requestName.trim() ? undefined : 'Enter the association name first'}
-                className="text-sm rounded px-3 py-2 disabled:opacity-50"
-                style={{ backgroundColor: COLORS.warn, color: 'var(--surface)' }}
-              >
-                Submit request
-              </button>
-            </div>
-          </section>
-        )}
       </div>
     </div>
   );
 }
 
-/**
- * One club's class list. Controlled — it holds no draft of its own and has no
- * Save button, because the step saves as a whole. Day-grouped with a filter,
- * and select/clear scoped to what the filter is showing: somebody who typed
- * "Pleasure" to find the eleven pleasure classes means those eleven, and a
- * 172-class show is not worked one checkbox at a time.
- *
- * Two views, because ticking the list and checking the list are different jobs.
- * **All** is where the work is done; **Ticked** is the answer on its own — the
- * twenty-one classes this club approves, without scrolling a 172-row schedule
- * hunting for ticks. That review is what somebody does before leaving the step,
- * and against a paper show bill it is the only view that can be read straight
- * down. The text filter narrows whichever view is showing, so "Ticked" plus
- * "Pleasure" answers "which pleasure classes did I give this club?".
- */
+/** One club: its fee, what the fee counts, and the classes it approves. */
+function ClubSection({
+  club,
+  answers,
+  judges,
+  classes,
+  onChange,
+  open,
+  onToggle,
+}: {
+  club: ShowClub;
+  answers: Draft;
+  judges: PanelJudge[];
+  classes: SanctionedClass[];
+  onChange: (changes: Partial<Draft>) => void;
+  /** The step folds it (`FoldingSection`) once it saves. */
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const cents = dollarsToCents(answers.fee);
+  const approved = answers.classIds.size;
+  const carded = cardedJudgeCount(judges, { id: club.association_id, code: club.code });
+  return (
+    <FoldingSection
+      title={
+        <>
+          {club.name}{' '}
+          <span className="font-mono text-xs normal-case" style={{ color: 'var(--accent)' }}>
+            {club.code}
+          </span>
+        </>
+      }
+      summary={[
+        cents > 0 ? `${formatMoney(cents)} ${unitLabel(answers.unit)}` : 'No fee',
+        classes.length > 0 ? `approves ${approved} of ${classes.length} classes` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')}
+      open={open}
+      onToggle={onToggle}
+    >
+      <div className="flex items-end gap-3 flex-wrap">
+        <label className="block">
+          <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
+            {club.code} fee ($)
+          </span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={answers.fee}
+            onChange={(e) => onChange({ fee: e.target.value })}
+            className="w-32 border rounded px-3 py-2 text-sm"
+            style={{ borderColor: COLORS.border }}
+            placeholder="e.g. 3.00"
+          />
+        </label>
+        <label className="block">
+          <span className="block text-xs mb-1" style={{ color: COLORS.muted }}>
+            Charged
+          </span>
+          <select
+            value={answers.unit}
+            onChange={(e) => onChange({ unit: e.target.value as ClubSanctionUnit })}
+            className="border rounded px-2 py-2 text-sm"
+            style={{ borderColor: COLORS.border, color: COLORS.text }}
+          >
+            {CLUB_SANCTION_UNITS.map((unit) => (
+              <option key={unit} value={unit}>
+                {unitLabel(unit)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="text-xs pb-2" style={{ color: COLORS.muted }}>
+          {sanctionExplanation(answers.unit, cents, approved, carded.count, carded.code)}
+        </p>
+      </div>
+      {classes.length > 0 && (
+        <ClubClassPicker
+          code={club.code}
+          classes={classes}
+          selected={answers.classIds}
+          onChange={(classIds) => onChange({ classIds })}
+        />
+      )}
+    </FoldingSection>
+  );
+}
+
 /**
  * One half of the All / Ticked pair. Filled when it is the view being shown,
  * because two outlined buttons side by side say which one you may press and
@@ -740,31 +468,31 @@ function ViewButton({
   );
 }
 
+/**
+ * One club's class list. Controlled — it holds no draft of its own and has no
+ * Save button, because the step saves as a whole. Day-grouped with a filter,
+ * and select/clear scoped to what the filter is showing: somebody who typed
+ * "Pleasure" to find the eleven pleasure classes means those eleven, and a
+ * 172-class show is not worked one checkbox at a time.
+ *
+ * Two views, because ticking the list and checking the list are different jobs.
+ * **All** is where the work is done; **Ticked** is the answer on its own — the
+ * twenty-one classes this club approves, without scrolling a 172-row schedule
+ * hunting for ticks. That review is what somebody does before leaving the step,
+ * and against a paper show bill it is the only view that can be read straight
+ * down. The text filter narrows whichever view is showing, so "Ticked" plus
+ * "Pleasure" answers "which pleasure classes did I give this club?".
+ */
 function ClubClassPicker({
   code,
-  name,
-  feeCents,
-  unit,
-  judgeCount,
-  judgeCode,
   classes,
   selected,
   onChange,
-  open,
-  onToggle,
 }: {
   code: string;
-  name: string;
-  feeCents: number;
-  unit: ClubSanctionUnit;
-  judgeCount: number;
-  judgeCode: string | null;
   classes: SanctionedClass[];
   selected: Set<string>;
   onChange: (next: Set<string>) => void;
-  /** The step folds it (`FoldingSection`) once it saves. */
-  open: boolean;
-  onToggle: () => void;
 }) {
   const [filter, setFilter] = useState('');
   const [view, setView] = useState<'all' | 'selected'>('all');
@@ -825,56 +553,11 @@ function ClubClassPicker({
       ? `the ${filtered.length} class${filtered.length === 1 ? '' : 'es'} ticked for this club`
       : 'every class in the show';
 
-  // How many classes and what they cost, under the title open or folded.
-  const tally = (
-    <span className="text-sm" style={{ color: COLORS.muted }}>
-      {selected.size} of {classes.length} classes
-      {feeCents > 0 &&
-        (unit === 'per_entry' ? (
-          <>
-            {' '}· {formatMoney(feeCents)} per class ={' '}
-            <strong style={{ color: COLORS.text }}>
-              {formatMoney(feeCents * selected.size)}
-            </strong>{' '}
-            on an entry in every one
-          </>
-        ) : (
-          /* Nothing to multiply the ticked classes by: these units count
-             horses or exhibitors across whichever of them somebody
-             entered, which is not known until they do. */
-          <>
-            {' '}·{' '}
-            <strong style={{ color: COLORS.text }}>
-              {formatMoney(
-                usesJudgeCount(unit) ? feeCents * judgeCount : feeCents,
-              )}
-            </strong>{' '}
-            {unitLabel(unit)}
-            {usesJudgeCount(unit) && judgeCount > 0
-              ? ` (${formatMoney(feeCents)} × ${judgesLabel(judgeCount, judgeCode)})`
-              : ''}
-            , to anyone who enters one of them
-          </>
-        ))}
-    </span>
-  );
-
   return (
-    <FoldingSection
-      title={
-        <>
-          Classes {name}{' '}
-          <span className="font-mono text-xs normal-case" style={{ color: 'var(--accent)' }}>
-            {code}
-          </span>{' '}
-          approves
-        </>
-      }
-      hint={tally}
-      summary={tally}
-      open={open}
-      onToggle={onToggle}
-    >
+    <div>
+      <p className="text-sm font-medium mb-2" style={{ color: COLORS.text }}>
+        Classes {code} approves
+      </p>
       {/* Edge to edge under the title, as the card had it before it folded. */}
       <div className="-mx-4 -mb-4 border-t" style={{ borderColor: COLORS.borderSoft }}>
         <div
@@ -910,6 +593,7 @@ function ClubClassPicker({
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
             placeholder="Filter by number or name"
+            aria-label={`Filter the classes ${code} approves by number or name`}
             className="text-sm border rounded px-2 py-1"
             style={{ borderColor: COLORS.border }}
           />
@@ -987,7 +671,7 @@ function ClubClassPicker({
                     </span>
                     <span style={{ color: COLORS.text }}>{c.class_name}</span>
                     <span className="ml-auto text-xs" style={{ color: COLORS.muted }}>
-                      {c.entry_fee_cents > 0 ? formatMoney(c.entry_fee_cents) : '—'}
+                      {c.entry_fee_cents > 0 ? classPrice(c.entry_fee_cents, c.entry_fee_unit) : '—'}
                     </span>
                   </label>
                 ))}
@@ -996,6 +680,6 @@ function ClubClassPicker({
           )}
         </div>
       </div>
-    </FoldingSection>
+    </div>
   );
 }

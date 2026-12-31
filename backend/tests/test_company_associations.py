@@ -22,7 +22,7 @@ def association(code, kind="breed"):
     return SimpleNamespace(id=uuid4(), code=code, name=f"{code} Association", association_type=kind)
 
 
-APHA, AQHA, NSBA, WSCA = association("APHA"), association("AQHA"), association("NSBA", "club"), association("WSCA", "club")
+APHA, PTHA, NSBA, WSCA = association("APHA"), association("PtHA"), association("NSBA", "club"), association("WSCA", "club")
 
 
 class FakeDb:
@@ -88,7 +88,7 @@ def test_one_retired_since_it_was_picked_may_stay():
 LISTS = {
     APHA.id: [("Open", "Trail All Ages", "TRL1")],
     NSBA.id: [("Amateur", "Amateur Trail", None)],
-    AQHA.id: [("Open", "Trail", "1000")],
+    PTHA.id: [("Open", "OP - Trail", "1000")],
 }
 
 
@@ -111,8 +111,8 @@ def class_lists(monkeypatch):
 def test_the_lists_offered_are_those_gaitdesk_has_ready_in_the_order_picked(class_lists):
     db = FakeDb()
     codes = lambda *picked: [c.code for c in asyncio.run(catalogs_of(db, picked))]  # noqa: E731
-    # AQHA has a list, and it is not ready to be offered; WSCA has none.
-    assert codes(APHA, AQHA, NSBA, WSCA) == ["APHA", "NSBA"]
+    # PtHA has a list, and it is not ready to be offered; WSCA has none.
+    assert codes(APHA, PTHA, NSBA, WSCA) == ["APHA", "NSBA"]
     assert codes(NSBA, APHA) == ["NSBA", "APHA"]
     assert codes() == []
     assert class_lists == [APHA.id, NSBA.id]
@@ -140,13 +140,13 @@ def an_organization_that_picked(monkeypatch, *picked):
 
 
 def test_an_organization_is_offered_the_classes_of_the_ones_it_picked_only(monkeypatch, class_lists):
-    an_organization_that_picked(monkeypatch, APHA, AQHA)
+    an_organization_that_picked(monkeypatch, APHA, PTHA)
 
     def classes(code):
         return asyncio.run(show_rules.get_association_classes(COMPANY, code, "me", "SHOW_MANAGER", FakeDb()))
 
     assert [c["code"] for c in classes("APHA")["classes"]] == ["TRL1"]
-    for code in ("NSBA", "AQHA", "nobody"):
+    for code in ("NSBA", "PtHA", "nobody"):
         with pytest.raises(HTTPException) as refused:
             classes(code)
         assert refused.value.status_code == 404

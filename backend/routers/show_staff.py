@@ -17,6 +17,7 @@ from models import (
     ShowGateSteward,
 )
 from schemas import UserOut
+from account_setup import discard_unconfirmed
 from show_access import works_show
 from show_companies import ALL_FEATURE_ROLES, show_freeze
 
@@ -168,6 +169,7 @@ async def remove_show_admin(
     if not entry:
         raise HTTPException(404, "Show admin assignment not found")
     await db.delete(entry)
+    await discard_unconfirmed(db, user_id)
     await db.commit()
 
 
@@ -260,6 +262,7 @@ async def remove_show_scribe(
     if not entry:
         raise HTTPException(404, "Scribe assignment not found")
     await db.delete(entry)
+    await discard_unconfirmed(db, user_id)
     await db.commit()
 
 
@@ -334,6 +337,7 @@ async def remove_show_gate_steward(
     if not entry:
         raise HTTPException(404, "Gate steward assignment not found")
     await db.delete(entry)
+    await discard_unconfirmed(db, user_id)
     await db.commit()
 
 

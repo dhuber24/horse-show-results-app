@@ -3,6 +3,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import ShowChargesEditor, { type ScopeClass, type ShowCharge } from '@/components/ShowChargesEditor';
+import type { ClassJudges } from '@/lib/fee-units';
+import type { OnShow } from '@/lib/whose';
 
 /** A raw `show_fees` row, the shape a legacy pre-107 futurity fee still needs
  *  (see `legacyFuturityFee` below) — everything else that used to read this
@@ -23,10 +25,10 @@ function centsToDollars(cents: number): string {
 }
 
 /**
- * The show's own class fees, and nothing else.
+ * *Other Fees*: the show's own fees that are not a class's, and nothing else.
  *
  * Two things left this screen. The **Club Sanctioned Fees** box went to the
- * Sanctioning step, where the clubs are picked and their classes designated:
+ * Club Fees & Classes step, where each club's classes are designated:
  * what a club charges per class is meaningless apart from which classes it
  * approves, and splitting the three questions across three screens is what made
  * a $3 fee against zero approved classes look like a working sanction.
@@ -40,21 +42,23 @@ function centsToDollars(cents: number): string {
 export default function FeesClient({
   showId,
   initialCharges,
-  judgeCount,
+  associations,
+  judges,
   classes,
   legacyFuturityFee = null,
   futurityCount = 0,
 }: {
   showId: string;
-  /** The show's own class fees — office fee, association assessment, all-day
-   *  pass, jackpot/sidepot fee, anything else a manager names. Saved by
+  /** The show's other fees — office fee, association fee, anything else a
+   *  manager names. Saved by
    *  `ShowChargesEditor` a row at a time; they are `show_fees` rows with their
    *  own endpoints, and folding them into a batch save here would mean
    *  re-implementing add, edit and remove. */
   initialCharges: ShowCharge[];
-  judgeCount: number;
-  /** The show's classes, for narrowing an automatic charge to some of them.
-   *  Built in Step 4, so a show set up in order has them by now. */
+  /** The breed associations the show runs under, for a fee that is one's. */
+  associations: OnShow[];
+  judges: ClassJudges[];
+  /** The show's classes, for a charge that is narrowed to some of them. */
   classes: ScopeClass[];
   /** A `futurity` fee row from before this screen stopped offering one. Shown
    *  so it can be removed deliberately — a show that also sets up a real
@@ -103,7 +107,8 @@ export default function FeesClient({
       <ShowChargesEditor
         showId={showId}
         initialCharges={initialCharges}
-        judgeCount={judgeCount}
+        associations={associations}
+        judges={judges}
         judgesHref={`/admin/shows/${showId}/setup/judges`}
         classes={classes}
       />
