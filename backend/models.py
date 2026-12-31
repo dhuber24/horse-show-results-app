@@ -34,6 +34,12 @@ judge_associations = Table(
     Base.metadata,
     Column("judge_id", UUID(as_uuid=True), ForeignKey("judges.id", ondelete="CASCADE"), primary_key=True),
     Column("association_id", UUID(as_uuid=True), ForeignKey("associations.id", ondelete="CASCADE"), primary_key=True),
+    # What the association's own list says of them (migration 265). `JudgeAssociationCard`.
+    Column("judge_number", Text, nullable=True),
+    Column("status", Text, nullable=True),
+    Column("year_approved", Integer, nullable=True),
+    Column("shows_judged", Integer, nullable=True),
+    Column("listed_on", Date, nullable=True),
 )
 
 
@@ -3792,6 +3798,10 @@ class Judge(Base):
     last_name = Column(Text, nullable=False)
     email = Column(Text, nullable=True)
     phone = Column(Text, nullable=True)
+    phone2 = Column(Text, nullable=True)
+    # Street address, which only a GaitDesk admin is sent (migration 265).
+    address = Column(Text, nullable=True)
+    postal_code = Column(Text, nullable=True)
     # Where the judge is based (migration 241).
     city = Column(Text, nullable=True)
     state = Column(Text, nullable=True)
@@ -3808,6 +3818,9 @@ class Judge(Base):
         lazy="selectin",
         order_by="Association.code",
     )
+    # The same cards with their details. Read here, and changed on the row itself:
+    # which cards there are is `associations` alone.
+    cards = relationship("JudgeAssociationCard", lazy="selectin", viewonly=True)
     # What a directory lists them as, and what they are certified in: two lists,
     # neither needing the other (migration 242). Never who they are carded with:
     # that is `associations`, which is what a per-judge fee counts by.
@@ -3848,6 +3861,15 @@ class Judge(Base):
         email is the contact address the show office holds for this judge; the
         account's is what they sign in with, and they are allowed to differ."""
         return self.user.email if self.user else None
+
+
+class JudgeAssociationCard(Base):
+    """One association card a judge holds, with what that association's own judges
+    list says of them (migration 265); a scored card is `JudgeCard`. `judge_number`
+    and `status` are free text in its words ("Provisional", "IJC-Europe"); no fee or
+    rule reads any of it.
+    `shows_judged` is a count as of `listed_on`, the date of the list."""
+    __table__ = judge_associations
 
 
 class JudgeType(Base):

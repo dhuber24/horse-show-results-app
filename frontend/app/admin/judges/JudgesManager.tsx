@@ -16,6 +16,15 @@ import {
 import { useRegistrySearch } from '@/components/registry/useRegistrySearch';
 import { errorMessage } from '@/lib/api-error';
 import {
+  EMPTY_JUDGE_CARD,
+  JUDGE_CARD_FIELDS,
+  judgeCardsPayload,
+  judgeCardsToForm,
+  judgeCardText,
+  type JudgeAssociationCard,
+  type JudgeCardForm,
+} from '@/lib/judge-association-cards';
+import {
   EMPTY_JUDGE_DETAILS,
   JUDGE_LISTS,
   JUDGE_LOCATION_FIELDS,
@@ -38,8 +47,12 @@ export interface Judge extends JudgeDetails {
   last_name: string;
   email: string | null;
   phone: string | null;
+  phone2: string | null;
+  address: string | null;
+  postal_code: string | null;
   is_active: boolean;
   associations: { id: string; code: string; name: string }[];
+  cards: JudgeAssociationCard[];
   user_id: string | null;
   user_email: string | null;
   created_at: string | null;
@@ -68,7 +81,26 @@ const labelStyle = { color: 'var(--text-deep)' } as const;
 /** The look of `FieldRow`'s label and this page's boxes. */
 const listLook = { nameClass: 'uppercase tracking-wide', boxClass: 'py-2 bg-[var(--background)]' };
 
-const emptyForm = { first_name: '', last_name: '', email: '', phone: '', ...EMPTY_JUDGE_DETAILS, association_ids: [] as string[] };
+/** The contact boxes after the phone. `max` matches `JudgeCreate`. */
+const CONTACT_FIELDS: { key: 'phone2' | 'address' | 'postal_code'; label: string; max: number; hint?: string }[] = [
+  { key: 'phone2', label: 'Second phone', max: 50 },
+  { key: 'address', label: 'Street address', max: 300, hint: 'Only GaitDesk admins see this' },
+  { key: 'postal_code', label: 'Postal code', max: 20, hint: 'Only GaitDesk admins see this' },
+];
+
+const emptyForm = {
+  first_name: '',
+  last_name: '',
+  email: '',
+  phone: '',
+  phone2: '',
+  address: '',
+  postal_code: '',
+  ...EMPTY_JUDGE_DETAILS,
+  association_ids: [] as string[],
+  /** By association; one unchecked keeps what was typed until the form closes. */
+  cards: {} as Record<string, JudgeCardForm>,
+};
 type FormState = typeof emptyForm;
 
 function fullName(judge: Judge): string {
@@ -101,40 +133,81 @@ function FieldRow({
   );
 }
 
+function contactPayload(form: FormState) {
+  return {
+    phone2: form.phone2.trim() || null,
+    address: form.address.trim() || null,
+    postal_code: form.postal_code.trim() || null,
+    cards: judgeCardsPayload(form.cards, form.association_ids),
+  };
+}
+
 /** The association cards a judge holds, from `associations`: what a person
- *  is affiliated with. */
+ *  is affiliated with. Each one checked opens what that association's own list
+ *  says of them. */
 function CardPicker({
   associations,
   selected,
   onToggle,
+  cards,
+  onCard,
   idPrefix,
 }: {
   associations: AssociationOption[];
   selected: string[];
   onToggle: (id: string) => void;
+  cards: Record<string, JudgeCardForm>;
+  onCard: (id: string, card: JudgeCardForm) => void;
   idPrefix: string;
 }) {
   if (associations.length === 0) {
     return <p className="text-xs" style={{ color: 'var(--muted)' }}>No associations are configured.</p>;
   }
   return (
-    <div className="flex flex-wrap gap-x-4 gap-y-2">
-      {associations.map((association) => (
-        <label
-          key={association.id}
-          htmlFor={`${idPrefix}-${association.id}`}
-          className="flex items-center gap-2 text-sm"
-          style={{ color: 'var(--text-deep)' }}
-        >
-          <input
-            id={`${idPrefix}-${association.id}`}
-            type="checkbox"
-            checked={selected.includes(association.id)}
-            onChange={() => onToggle(association.id)}
-          />
-          <span title={association.name}>{association.code}</span>
-        </label>
-      ))}
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-x-4 gap-y-2">
+        {associations.map((association) => (
+          <label
+            key={association.id}
+            htmlFor={`${idPrefix}-${association.id}`}
+            className="flex items-center gap-2 text-sm"
+            style={{ color: 'var(--text-deep)' }}
+          >
+            <input
+              id={`${idPrefix}-${association.id}`}
+              type="checkbox"
+              checked={selected.includes(association.id)}
+              onChange={() => onToggle(association.id)}
+            />
+            <span title={association.name}>{association.code}</span>
+          </label>
+        ))}
+      </div>
+      {associations
+        .filter((association) => selected.includes(association.id))
+        .map((association) => {
+          const card = cards[association.id] ?? EMPTY_JUDGE_CARD;
+          return (
+            <fieldset key={association.id} className="border rounded p-3" style={{ borderColor: 'var(--border)' }}>
+              <legend className="px-1 text-xs font-medium" style={labelStyle}>{association.code} card</legend>
+              <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                {JUDGE_CARD_FIELDS.map(({ key, label, input }) => (
+                  <FieldRow key={key} label={label} htmlFor={`${idPrefix}-${association.id}-${key}`}>
+                    <input
+                      {...input}
+                      id={`${idPrefix}-${association.id}-${key}`}
+                      aria-label={`${association.code} ${label}`}
+                      value={card[key]}
+                      onChange={(e) => onCard(association.id, { ...card, [key]: e.target.value })}
+                      className="border rounded px-3 py-2 text-sm w-full"
+                      style={inputStyle}
+                    />
+                  </FieldRow>
+                ))}
+              </div>
+            </fieldset>
+          );
+        })}
     </div>
   );
 }
@@ -174,6 +247,9 @@ export default function JudgesManager({ options, associations }: Props) {
         : [...prev.association_ids, id],
     }));
 
+  const cardIn = (setter: React.Dispatch<React.SetStateAction<FormState>>) => (id: string, card: JudgeCardForm) =>
+    setter((prev) => ({ ...prev, cards: { ...prev.cards, [id]: card } }));
+
   const handleCreate = async () => {
     if (!form.first_name.trim() || !form.last_name.trim()) return;
     setBusy(true);
@@ -188,6 +264,7 @@ export default function JudgesManager({ options, associations }: Props) {
         email: form.email.trim() || null,
         phone: form.phone.trim() || null,
         ...judgeDetailsPayload(form),
+        ...contactPayload(form),
         association_ids: form.association_ids,
       }),
     });
@@ -224,7 +301,11 @@ export default function JudgesManager({ options, associations }: Props) {
       email: judge.email ?? '',
       phone: judge.phone ?? '',
       ...judgeDetailsToForm(judge),
+      phone2: judge.phone2 ?? '',
+      address: judge.address ?? '',
+      postal_code: judge.postal_code ?? '',
       association_ids: judge.associations.map((a) => a.id),
+      cards: judgeCardsToForm(judge.cards),
     });
     setEditingId(judge.id);
   };
@@ -242,6 +323,7 @@ export default function JudgesManager({ options, associations }: Props) {
         email: editForm.email.trim() || null,
         phone: editForm.phone.trim() || null,
         ...judgeDetailsPayload(editForm),
+        ...contactPayload(editForm),
         association_ids: editForm.association_ids,
       }),
     });
@@ -386,8 +468,13 @@ export default function JudgesManager({ options, associations }: Props) {
                   style={inputStyle}
                 />
               </FieldRow>
-              {JUDGE_LOCATION_FIELDS.map((field) => (
-                <FieldRow key={field.key} label={field.label} htmlFor={`new-judge-${field.key}`}>
+              {[...CONTACT_FIELDS, ...JUDGE_LOCATION_FIELDS].map((field) => (
+                <FieldRow
+                  key={field.key}
+                  label={field.label}
+                  htmlFor={`new-judge-${field.key}`}
+                  hint={'hint' in field ? field.hint : undefined}
+                >
                   <input
                     id={`new-judge-${field.key}`}
                     value={form[field.key]}
@@ -414,6 +501,8 @@ export default function JudgesManager({ options, associations }: Props) {
                   associations={associations}
                   selected={form.association_ids}
                   onToggle={toggleIn(setForm)}
+                  cards={form.cards}
+                  onCard={cardIn(setForm)}
                   idPrefix="new-judge-card"
                 />
               </div>
@@ -454,7 +543,7 @@ export default function JudgesManager({ options, associations }: Props) {
           options &&
           `${options.total} in the registry${options.active !== options.total ? `, ${options.active} active` : ''}`
         }
-        placeholder="Search by name, email, phone, place or certification…"
+        placeholder="Search by name, email, phone, judge number, place or certification…"
         selects={selects}
         onChange={() => setError(null)}
         isDimmed={(judge) => !judge.is_active}
@@ -501,8 +590,13 @@ export default function JudgesManager({ options, associations }: Props) {
                       style={inputStyle}
                     />
                   </FieldRow>
-                  {JUDGE_LOCATION_FIELDS.map((field) => (
-                    <FieldRow key={field.key} label={field.label} htmlFor={`edit-${field.key}-${judge.id}`}>
+                  {[...CONTACT_FIELDS, ...JUDGE_LOCATION_FIELDS].map((field) => (
+                    <FieldRow
+                      key={field.key}
+                      label={field.label}
+                      htmlFor={`edit-${field.key}-${judge.id}`}
+                      hint={'hint' in field ? field.hint : undefined}
+                    >
                       <input
                         id={`edit-${field.key}-${judge.id}`}
                         value={editForm[field.key]}
@@ -525,6 +619,8 @@ export default function JudgesManager({ options, associations }: Props) {
                       associations={associations}
                       selected={editForm.association_ids}
                       onToggle={toggleIn(setEditForm)}
+                      cards={editForm.cards}
+                      onCard={cardIn(setEditForm)}
                       idPrefix={`edit-card-${judge.id}`}
                     />
                   </div>
@@ -585,7 +681,8 @@ export default function JudgesManager({ options, associations }: Props) {
               >
                 <RegistryFacts>
                   <Fact name="Email">{judge.email}</Fact>
-                  <Fact name="Phone">{judge.phone}</Fact>
+                  <Fact name="Phone">{[judge.phone, judge.phone2].filter(Boolean).join(' · ')}</Fact>
+                  <Fact name="Address">{[judge.address, judge.postal_code].filter(Boolean).join(', ')}</Fact>
                   <Fact name="Location">{judgeLocation(judge)}</Fact>
                   {JUDGE_LISTS.map(({ key, name }) => (
                     <Fact key={key} name={name} wide>{judgeListText(judge, key)}</Fact>
@@ -597,6 +694,10 @@ export default function JudgesManager({ options, associations }: Props) {
                   >
                     {judge.associations.map((a) => a.code).join(', ')}
                   </Fact>
+                  {judge.associations.map((a) => {
+                    const text = judgeCardText(judge.cards?.find((card) => card.association_id === a.id));
+                    return text && <Fact key={a.id} name={`${a.code} card`} wide>{text}</Fact>;
+                  })}
                   <Fact name="User account" none="None">
                     {judge.user_id && (
                       <Link href={`/admin/users/${judge.user_id}`} className="underline" style={{ color: 'var(--accent)' }}>

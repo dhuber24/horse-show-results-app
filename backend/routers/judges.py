@@ -19,9 +19,10 @@ from uuid import UUID
 
 from database import get_db
 from dependencies import require_admin, require_admin_or_show_admin, safe_uuid
-from models import Association, Judge, JudgeCertification, JudgeType, User
+from models import Association, Judge, JudgeAssociationCard, JudgeCertification, JudgeType, User
 from registry_search import has_phone, has_word, registry_db, search_words, spellings_on_file
 from schemas import (
+    JudgeCardDetails,
     JudgeCreate,
     JudgeOut,
     JudgeSearchOptions,
@@ -53,6 +54,7 @@ async def _fetch(db: AsyncSession, judge_id: UUID) -> Judge:
         .where(Judge.id == judge_id)
         .options(
             selectinload(Judge.associations),
+            selectinload(Judge.cards),
             selectinload(Judge.type_rows),
             selectinload(Judge.certification_rows),
             selectinload(Judge.user),
@@ -88,6 +90,26 @@ def _set_lists(judge: Judge, body: JudgeCreate | JudgeUpdate) -> None:
         )
 
 
+async def _set_cards(db: AsyncSession, judge: Judge, wanted: list[JudgeCardDetails] | None) -> None:
+    """The details on the cards named. The cards themselves are `judge.associations`,
+    flushed first so that each one has its row."""
+    if not wanted:
+        return
+    await db.flush()
+    rows = (await db.execute(select(JudgeAssociationCard).where(JudgeAssociationCard.judge_id == judge.id))).scalars().all()
+    on_file = {row.association_id: row for row in rows}
+    for card in wanted:
+        row = on_file.get(card.association_id)
+        if row is None:
+            raise HTTPException(422, "Card details were sent for an association this judge is not carded with")
+        for key, value in card.model_dump(exclude={"association_id"}).items():
+            setattr(row, key, value.strip() or None if isinstance(value, str) else value)
+
+
+#: What only a GaitDesk admin is sent of a judge.
+ADMIN_ONLY = {"user_id": None, "user_email": None, "address": None, "postal_code": None}
+
+
 def _identity_clause(first_name: str, last_name: str, email: str | None):
     """Same identity rule as the unique index in migration 085: name + email."""
     return (
@@ -105,8 +127,8 @@ async def list_judges(
 ):
     """Every judge on the registry, for the office to pick from, with the contact
     details on file for them: the registry is every office's to read, as the Trainer
-    Registry is everybody's. Whether a judge has a login, and the address they sign
-    in with, are an admin's."""
+    Registry is everybody's. Whether a judge has a login, the email they sign in
+    with and their street address are an admin's (`ADMIN_ONLY`)."""
     query = (
         select(Judge)
         .options(selectinload(Judge.associations))
@@ -117,20 +139,32 @@ async def list_judges(
     judges = (await db.execute(query)).scalars().all()
     if x_user_role == "ADMIN":
         return judges
-    return [JudgeOut.model_validate(j).model_copy(update={"user_id": None, "user_email": None}) for j in judges]
+    return [JudgeOut.model_validate(j).model_copy(update=ADMIN_ONLY) for j in judges]
 
 
 def _word_clause(word: str):
     """The word is somewhere on the judge's record."""
     return or_(
         has_word(
-            word, Judge.first_name, Judge.last_name, Judge.email, Judge.phone, Judge.city, Judge.state, Judge.country
+            word,
+            Judge.first_name,
+            Judge.last_name,
+            Judge.email,
+            Judge.phone,
+            Judge.phone2,
+            Judge.address,
+            Judge.city,
+            Judge.state,
+            Judge.postal_code,
+            Judge.country,
         ),
+        Judge.cards.any(has_word(word, JudgeAssociationCard.judge_number, JudgeAssociationCard.status)),
         Judge.type_rows.any(has_word(word, JudgeType.judge_type)),
         Judge.certification_rows.any(has_word(word, JudgeCertification.certification)),
         Judge.associations.any(has_word(word, Association.code, Association.name)),
         Judge.user.has(has_word(word, User.email)),
         *has_phone(word, Judge.phone),
+        *has_phone(word, Judge.phone2),
     )
 
 
@@ -217,11 +251,15 @@ async def create_judge(
         city=(body.city or "").strip() or None,
         state=(body.state or "").strip() or None,
         country=(body.country or "").strip() or None,
+        phone2=(body.phone2 or "").strip() or None,
+        address=(body.address or "").strip() or None,
+        postal_code=(body.postal_code or "").strip() or None,
         created_by_user_id=safe_uuid(x_user_id),
     )
     judge.associations = await _load_associations(db, body.association_ids)
     _set_lists(judge, body)
     db.add(judge)
+    await _set_cards(db, judge, body.cards)
     await db.commit()
     return await _fetch(db, judge.id)
 
@@ -239,6 +277,7 @@ async def update_judge(judge_id: UUID, body: JudgeUpdate, db: AsyncSession = Dep
     association_ids = data.pop("association_ids", None)
     data.pop("judge_types", None)
     data.pop("certifications", None)
+    data.pop("cards", None)
     for key, value in data.items():
         setattr(judge, key, value.strip() or None if isinstance(value, str) else value)
     if not judge.first_name or not judge.last_name:
@@ -256,6 +295,7 @@ async def update_judge(judge_id: UUID, body: JudgeUpdate, db: AsyncSession = Dep
     if association_ids is not None:
         judge.associations = await _load_associations(db, association_ids)
     _set_lists(judge, body)
+    await _set_cards(db, judge, body.cards)
     await db.commit()
     return await _fetch(db, judge_id)
 

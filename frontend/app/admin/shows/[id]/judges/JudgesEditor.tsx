@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useRegisterStepAutosave, useRegisterUnsavedChanges } from '../setup/_lib/StepAutosave';
+import type { JudgeAssociationCard } from '@/lib/judge-association-cards';
 import JudgeListsInput from '@/components/JudgeListsInput';
 import {
   EMPTY_JUDGE_DETAILS,
@@ -34,6 +35,7 @@ export interface RegistryJudge extends JudgeDetails {
   email: string | null;
   phone: string | null;
   associations: JudgeAssociation[];
+  cards?: Pick<JudgeAssociationCard, 'association_id' | 'status'>[];
 }
 
 /** A registry judge assigned to this show. Details are flattened for display. */
@@ -66,7 +68,19 @@ const COLORS = {
   link: 'var(--accent)',
 } as const;
 
-function AssociationBadges({ associations }: { associations: JudgeAssociation[] }) {
+/** `cards` adds where a judge stands with an association, unless it is plain
+ *  Active: "APHA Provisional". */
+function AssociationBadges({
+  associations,
+  cards = [],
+}: {
+  associations: JudgeAssociation[];
+  cards?: RegistryJudge['cards'];
+}) {
+  const standing = (id: string) => {
+    const status = cards.find((card) => card.association_id === id)?.status;
+    return status && status.toLowerCase() !== 'active' ? ` ${status}` : '';
+  };
   if (associations.length === 0) {
     return (
       <span className="text-xs italic" style={{ color: COLORS.muted }}>
@@ -82,7 +96,7 @@ function AssociationBadges({ associations }: { associations: JudgeAssociation[] 
           title={a.name}
           className="font-mono font-medium px-1.5 py-0.5 rounded bg-amber-100 text-amber-800"
         >
-          {a.code}
+          {a.code}{standing(a.id)}
         </span>
       ))}
     </>
@@ -407,7 +421,7 @@ export default function JudgesEditor({
                 {picked.first_name} {picked.last_name}
               </p>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs" style={{ color: COLORS.muted }}>
-                <AssociationBadges associations={picked.associations} />
+                <AssociationBadges associations={picked.associations} cards={picked.cards} />
                 <span>{picked.email || 'No email on file'}</span>
                 <span>{picked.phone || 'No phone on file'}</span>
                 {judgeLocation(picked) && <span>{judgeLocation(picked)}</span>}

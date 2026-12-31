@@ -19,6 +19,9 @@ const PAT: Judge = {
   last_name: 'Lane',
   email: 'pat@example.com',
   phone: '555-0100',
+  phone2: null,
+  address: null,
+  postal_code: null,
   city: 'Ocala',
   state: 'FL',
   country: 'US',
@@ -26,6 +29,7 @@ const PAT: Judge = {
   certifications: ['NSBA', 'Reining'],
   is_active: true,
   associations: [],
+  cards: [],
   user_id: null,
   user_email: null,
   created_at: null,
@@ -115,6 +119,45 @@ describe('JudgesManager', () => {
     fireEvent.click(screen.getByText('Add Judge'));
     await screen.findByText('Pat Lane');
     expect(sent()).toMatchObject(lists);
+  });
+
+  const AQHA_CARD = {
+    association_id: 'aqha',
+    judge_number: '8052027',
+    status: 'Provisional',
+    year_approved: 1981,
+    shows_judged: 257,
+    listed_on: '2026-08-20',
+  };
+
+  it("prints a card's details, and an edit sends them back", async () => {
+    const lee: Judge = { ...PAT, phone2: '555-0199', address: '9 Viking Ln', associations: CARDS, cards: [AQHA_CARD] };
+    const { sent } = serve([lee], lee);
+    show();
+    search('pat');
+    await screen.findByText('No. 8052027 · Provisional · approved 1981 · 257 shows as of 8/20/2026');
+    screen.getByText('555-0100 · 555-0199');
+    fireEvent.click(screen.getByText('Edit'));
+    fireEvent.change(screen.getByLabelText('AQHA Status'), { target: { value: 'Active' } });
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() =>
+      expect(sent()).toMatchObject({
+        phone2: '555-0199',
+        address: '9 Viking Ln',
+        association_ids: ['aqha'],
+        cards: [{ ...AQHA_CARD, status: 'Active' }],
+      }),
+    );
+  });
+
+  it('sends no details for a card that was unchecked', async () => {
+    const { sent } = serve([{ ...PAT, associations: CARDS, cards: [AQHA_CARD] }]);
+    show();
+    search('pat');
+    fireEvent.click(await screen.findByText('Edit'));
+    fireEvent.click(screen.getByLabelText('AQHA'));
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => expect(sent()).toMatchObject({ association_ids: [], cards: [] }));
   });
 
   it('adds a box to one list and not the other', () => {

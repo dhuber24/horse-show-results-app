@@ -1703,6 +1703,19 @@ JudgeTypeName = Annotated[str, StringConstraints(strip_whitespace=True, min_leng
 JudgeCertificationName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 
 
+class JudgeCardDetails(BaseModel):
+    """What an association's own list says of a judge it has carded (migration 265)."""
+    association_id: UUID
+    judge_number: Optional[str] = Field(default=None, max_length=50)
+    status: Optional[str] = Field(default=None, max_length=100)
+    year_approved: Optional[int] = Field(default=None, ge=1900, le=2100)
+    shows_judged: Optional[int] = Field(default=None, ge=0, le=100_000)
+    listed_on: Optional[date] = None
+
+    class Config:
+        from_attributes = True
+
+
 class JudgeCreate(BaseModel):
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
@@ -1714,6 +1727,10 @@ class JudgeCreate(BaseModel):
     judge_types: list[JudgeTypeName] = Field(default_factory=list, max_length=50)
     certifications: list[JudgeCertificationName] = Field(default_factory=list, max_length=50)
     association_ids: list[UUID] = []
+    phone2: Optional[str] = Field(default=None, max_length=50)
+    address: Optional[str] = Field(default=None, max_length=300)
+    postal_code: Optional[str] = Field(default=None, max_length=20)
+    cards: list[JudgeCardDetails] = Field(default_factory=list, max_length=50)
 
 
 class JudgeUpdate(BaseModel):
@@ -1728,6 +1745,11 @@ class JudgeUpdate(BaseModel):
     judge_types: Optional[list[JudgeTypeName]] = Field(default=None, max_length=50)
     certifications: Optional[list[JudgeCertificationName]] = Field(default=None, max_length=50)
     association_ids: Optional[list[UUID]] = None
+    phone2: Optional[str] = Field(default=None, max_length=50)
+    address: Optional[str] = Field(default=None, max_length=300)
+    postal_code: Optional[str] = Field(default=None, max_length=20)
+    # The details of the cards named; a card not named keeps its own.
+    cards: Optional[list[JudgeCardDetails]] = Field(default=None, max_length=50)
     is_active: Optional[bool] = None
 
 
@@ -1744,6 +1766,11 @@ class JudgeOut(BaseModel):
     certifications: list[str] = []
     is_active: bool = True
     associations: list[JudgeAssociationOut] = []
+    phone2: Optional[str] = None
+    # A GaitDesk admin's alone to read.
+    address: Optional[str] = None
+    postal_code: Optional[str] = None
+    cards: list[JudgeCardDetails] = []
     # The login, if this judge has one (migration 135). `user_email` is the
     # address they sign in with and is not `email` above, which is the contact
     # address the show office holds for them.
