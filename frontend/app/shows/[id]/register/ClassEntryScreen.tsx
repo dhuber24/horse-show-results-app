@@ -6,7 +6,7 @@ import Link from 'next/link';
 import BackNumberRequest from './BackNumberRequest';
 import AddClassEntry from './AddClassEntry';
 import ShowBillBreakdown from '@/components/ShowBillBreakdown';
-import { classEntryText, formatDeadline } from '@/lib/registration-window';
+import { SIGNUP_PAUSED, classEntryText, formatDeadline } from '@/lib/registration-window';
 import { signupIsOpen } from '@/lib/show-signup';
 import SignupClosedNotice from '../_components/SignupClosedNotice';
 import { formatMoney, healthWarnings, type HorseNumber, type PreviewData } from './types';
@@ -185,6 +185,9 @@ export default function ClassEntryScreen({
   // (`office_only`, migration 185); each class's own state still applies on
   // top while it is true.
   const classEntryOpen = preview.registration?.class_entry_open !== false;
+  // A locked show takes no new entry, while a class can still be scratched.
+  const paused = preview.registration?.signup_paused === true;
+  const addingOpen = classEntryOpen && !paused;
   const classEntryCloses = preview.registration?.class_entry_closes ?? 'class_start';
   const classEntryClosesOn = preview.registration?.class_entry_closes_on ?? null;
   const officeOnly = classEntryCloses === 'office_only';
@@ -316,7 +319,7 @@ export default function ClassEntryScreen({
     <div className="mt-6">
       <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>{show.name}</h1>
       <p className="text-sm mt-1" style={{ color: 'var(--muted)' }}>
-        {live || officeOnly || closedByDate ? 'My classes' : 'Class registration'} — {exhibitor.full_name}
+        {live || officeOnly || closedByDate || paused ? 'My classes' : 'Class registration'} — {exhibitor.full_name}
       </p>
 
       <div
@@ -327,6 +330,10 @@ export default function ClassEntryScreen({
           ? officeOnlyText
           : closedByDate
             ? closedByDateText
+          : paused && classEntryOpen
+            ? signedUp
+              ? `${SIGNUP_PAUSED} You can still scratch a class you’re in${live ? ' until it starts' : ''}.`
+              : 'Class entry is for exhibitors signed up for this show.'
           : live
             ? !classEntryOpen
               ? 'The show is under way, and the show office makes every class change now. Ask at the office to enter or scratch a class.'
@@ -460,7 +467,7 @@ export default function ClassEntryScreen({
               <>
                 {entered.length === 0 ? (
                   <p className="text-sm mb-3" style={{ color: 'var(--muted)' }}>
-                    {classEntryOpen
+                    {addingOpen
                       ? 'Nothing entered yet — pick a class below.'
                       : 'You’re not entered in any classes.'}
                   </p>
@@ -618,7 +625,7 @@ export default function ClassEntryScreen({
                   </div>
                 )}
 
-                {classEntryOpen && (
+                {addingOpen && (
                   <AddClassEntry
                     showId={showId}
                     classes={classes}
@@ -658,7 +665,9 @@ export default function ClassEntryScreen({
                 health records updated before the show
               </p>
               <p className="text-xs" style={{ color: 'var(--warning)' }}>
-                You can still enter — the office expects current paperwork when you ship in.
+                {paused
+                  ? 'The office expects current paperwork when you ship in.'
+                  : 'You can still enter — the office expects current paperwork when you ship in.'}
               </p>
               <ul className="space-y-1.5">
                 {horsesNeedingRecords.map((h) => {
@@ -690,7 +699,11 @@ export default function ClassEntryScreen({
       ) : !signupOpen ? (
         // Past the last day to sign up online (migration 159), the show running
         // or not: the wizard would turn them away, so the office is the way in.
-        <SignupClosedNotice showId={showId} deadline={preview.registration?.signup_deadline ?? null} />
+        <SignupClosedNotice
+          showId={showId}
+          deadline={preview.registration?.signup_deadline ?? null}
+          paused={paused}
+        />
       ) : (
         // A destination, not a locked box: the registration wizard opens on
         // whichever step is still outstanding, so one link covers every case.

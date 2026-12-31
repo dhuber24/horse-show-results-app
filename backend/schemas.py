@@ -460,6 +460,9 @@ class ShowOut(BaseModel):
     # (`self_entry.signup_open`). Derived, so every show list can send a Sign Up
     # link to the right place without opening the show.
     signup_open: bool = False
+    # Taking nobody new, and no new entries, for a reason that is not its deadline: the
+    # show is locked or frozen by its organization's plan (`show_companies.signup_paused`).
+    signup_paused: bool = False
     status: str
     # Migration 225. Serialized in `_serialize` too -- see `showbill_source`.
     show_number: Optional[str] = None
@@ -2532,6 +2535,8 @@ class SubscriptionOut(BaseModel):
     plan: str
     starts_on: date
     ends_on: date
+    # Migration 264: its own last day, where a GaitDesk admin has extended it.
+    extended_from: Optional[date] = None
     price_cents: int
     payment_method: Optional[str] = None
     payment_reference: Optional[str] = None
@@ -2560,6 +2565,11 @@ class ProPlusPaymentIn(BaseModel):
     payment_received_on: Optional[date] = None
     payment_method: Optional[str] = Field(default=None, max_length=100)
     payment_reference: Optional[str] = Field(default=None, max_length=200)
+
+
+class ProPlusExtendIn(BaseModel):
+    """How many days a GaitDesk admin adds to a Pro+ year (migration 264)."""
+    days: int = Field(ge=1, le=3650)
 
 
 class UsageSubscriptionOut(BaseModel):
@@ -2592,9 +2602,9 @@ class ShowPlanOut(BaseModel):
     # Migration 175: set while the show is frozen by its company's unpaid Pro+
     # renewal -- what the show's pages say in place of the page.
     frozen_message: Optional[str] = None
-    # That is because it is a draft made on Pro and its company isn't on Pro any more:
-    # it can be deleted (`show_companies.draft_needs_pro`).
-    draft_needs_pro: bool = False
+    # That is because it was made on Pro and its company isn't on Pro any more
+    # (`show_companies.show_needs_pro`). A draft can be deleted instead.
+    needs_pro: bool = False
 
 
 class UsageShowOut(BaseModel):

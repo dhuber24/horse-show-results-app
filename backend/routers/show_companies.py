@@ -68,6 +68,7 @@ from schemas import (
     ShowCompanyMemberOut,
     ShowCompanyOut,
     ShowCompanyUpdate,
+    ProPlusExtendIn,
     ProPlusPaymentIn,
     ProPlusRecordIn,
     SubscriptionOut,
@@ -84,6 +85,8 @@ from show_companies import (
     covering_grant,
     effective_label,
     email_admins,
+    extend_pro_plus,
+    extension_email,
     loaded_effective_plan,
     loaded_pro_plus_lapse,
     next_pro_plus_term,
@@ -91,6 +94,8 @@ from show_companies import (
     plan_features,
     record_pro_plus,
     set_company_plan,
+    shows_waiting_for_pro,
+    take_back_extension,
     utc_today,
     SHOW_OFFICE_ROLES,
     add_company_member,
@@ -464,6 +469,13 @@ async def start_pro_plus_year(
     return await _respond(db, company)
 
 
+def _year_of(company: ShowCompany, subscription_id: UUID):
+    term = next((t for t in company.subscriptions if t.id == subscription_id), None)
+    if term is None:
+        raise HTTPException(404, "That Pro+ year isn't on this organization.")
+    return term
+
+
 @router.patch("/{company_id}/subscriptions/{subscription_id}", response_model=ShowCompanyOut)
 async def mark_pro_plus_paid(
     company_id: UUID,
@@ -475,9 +487,7 @@ async def mark_pro_plus_paid(
     arrived (migration 171). Changes nothing the company can use: the year was
     already in force."""
     company = await _load(db, company_id)
-    term = next((t for t in company.subscriptions if t.id == subscription_id), None)
-    if term is None:
-        raise HTTPException(404, "That Pro+ year isn't on this organization.")
+    term = _year_of(company, subscription_id)
     term.payment_received_on = body.payment_received_on or utc_today()
     if body.payment_method is not None:
         term.payment_method = body.payment_method.strip() or None
@@ -498,6 +508,64 @@ async def mark_pro_plus_paid(
     return await _respond(db, await _load(db, company_id))
 
 
+@router.post("/{company_id}/subscriptions/{subscription_id}/extension", response_model=ShowCompanyOut)
+async def extend_pro_plus_year(
+    company_id: UUID,
+    subscription_id: UUID,
+    body: ProPlusExtendIn,
+    background: BackgroundTasks,
+    x_user_id: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Run a Pro+ year on for a number of days at no charge (migration 264), and tell the
+    company's show managers. Where its renewal is unpaid, its shows open again at once, to
+    its office and to sign-ups, for as long as the days last."""
+    company = await _load(db, company_id)
+    term = _year_of(company, subscription_id)
+    was_frozen = loaded_pro_plus_lapse(company) is not None
+    ended = term.ends_on
+    extend_pro_plus(company, term, body.days, utc_today())
+    await db.commit()
+    logger.info(
+        "Pro+ year extended: company=%s from %s by %d days to %s by user=%s",
+        company_id, ended, body.days, term.ends_on, x_user_id,
+    )
+    recipients = await company_manager_emails(db, company_id)
+    if recipients:
+        subject, mail = extension_email(
+            company.name,
+            body.days,
+            term.ends_on,
+            company.plan,
+            bool(company.renews_pro_plus),
+            was_frozen=was_frozen,
+            prices=await load_prices(db),
+            shows=[show.name for show in await shows_waiting_for_pro(db, company_id, term.ends_on)],
+        )
+        background.add_task(email_admins, recipients, subject, mail)
+    return await _respond(db, await _load(db, company_id))
+
+
+@router.delete("/{company_id}/subscriptions/{subscription_id}/extension", response_model=ShowCompanyOut)
+async def end_pro_plus_extension(
+    company_id: UUID,
+    subscription_id: UUID,
+    x_user_id: str = Header(...),
+    db: AsyncSession = Depends(get_db),
+):
+    """Take an extension back, so the year ends on its own last day again. Nobody is
+    emailed: it is for one given in error."""
+    company = await _load(db, company_id)
+    term = _year_of(company, subscription_id)
+    ended = term.ends_on
+    take_back_extension(company, term)
+    await db.commit()
+    logger.info(
+        "Pro+ extension taken back: company=%s from %s to %s by user=%s", company_id, ended, term.ends_on, x_user_id
+    )
+    return await _respond(db, await _load(db, company_id))
+
+
 @router.delete("/{company_id}/subscriptions/{subscription_id}", response_model=ShowCompanyOut)
 async def delete_pro_plus_year(
     company_id: UUID,
@@ -510,9 +578,7 @@ async def delete_pro_plus_year(
     goes, so the log keeps what it was -- above all a year paid online, whose
     Stripe payment is the only other trace of the money."""
     company = await _load(db, company_id)
-    term = next((t for t in company.subscriptions if t.id == subscription_id), None)
-    if term is None:
-        raise HTTPException(404, "That Pro+ year isn't on this organization.")
+    term = _year_of(company, subscription_id)
     paid = term.payment_received_on is not None and term.price_cents > 0
     (logger.warning if paid else logger.info)(
         "Pro+ year removed: company=%s %s to %s price_cents=%d paid_on=%s method=%s reference=%r "

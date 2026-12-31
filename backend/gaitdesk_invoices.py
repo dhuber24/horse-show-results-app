@@ -56,6 +56,7 @@ from show_companies import (
     PLANS,
     PRO_PLUS,
     UPGRADE,
+    comp_covers_show,
     covering_grant,
     covering_subscription,
     show_billing_plan,
@@ -307,7 +308,9 @@ async def usage_statement(
 
     **A show is priced on its first day** (migration 179): at the price in force
     that day, so a later change never touches it, and at nothing when a comp or
-    trial covers that day, as a Pro+ year does. **An upgrade covering it changes
+    trial covers that day, as a Pro+ year does -- unless the company had chosen a
+    plan above that comp or trial's by its last day (`comp_covers_show`; the owner,
+    2026-12-31), which is then the one it is billed at. **An upgrade covering it changes
     only the label** (migration 188): the show is still at its own plan's price.
     `company` must have `plan_changes` and `subscriptions` loaded. Pass `prices`
     when reading many."""
@@ -345,7 +348,7 @@ async def usage_statement(
             # Migration 188: Pro's features, and the company's own plan's price.
             if PLANS[grant.plan].rank > billed.rank:
                 billed_label = f"{billed.label} ({GRANT_KINDS[grant.kind]} to {PLANS[grant.plan].label})"
-        elif grant is not None:
+        elif grant is not None and comp_covers_show(grant, company.plan_changes, billed.key, show.end_date):
             billed = PLANS[grant.plan]
             rate = 0
             billed_label = f"{billed.label} ({GRANT_KINDS[grant.kind]})"

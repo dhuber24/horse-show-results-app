@@ -35,6 +35,7 @@ export default function ChoosePlanPanel({
   onChosen,
   heading = 'Choose a plan to set up your show',
   buyProPlusLabel,
+  freeBasic = false,
 }: {
   companies: CompanyRef[];
   plans: PlanInfo[];
@@ -49,6 +50,8 @@ export default function ChoosePlanPanel({
   /** The Pro+ button's words -- "Renew Pro+" for a company whose renewal is
    *  unpaid (migration 175). */
   buyProPlusLabel?: string;
+  /** GaitDesk has given it Basic for now, so its shows are free until it chooses Pro. */
+  freeBasic?: boolean;
 }) {
   const router = useRouter();
   const [companyId, setCompanyId] = useState(() => companies.find((c) => !c.personal)?.id ?? companies[0]?.id ?? '');
@@ -268,6 +271,7 @@ export default function ChoosePlanPanel({
       {agreeingTo && !held && (
         <PlanAgreementDialog
           plan={agreeingTo}
+          endsFreeShows={freeBasic && agreeingTo.key === 'pro'}
           move={move}
           organization={company && !company.personal ? company.name : null}
           busy={busy !== null}

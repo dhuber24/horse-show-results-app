@@ -28,7 +28,7 @@ class PastTheGate(Exception):
 
 
 def sign_up(monkeypatch, *, status, deadline, entry):
-    show = SimpleNamespace(id=uuid4(), status=status, entry_deadline=deadline)
+    show = SimpleNamespace(id=uuid4(), status=status, entry_deadline=deadline, company_id=None)
     asked_for = {}
 
     async def load_show(_show_id, _db, allowed=frozenset({"PUBLISHED"})):

@@ -46,12 +46,13 @@ beforeEach(() => {
   answer(true, { id: 'co-1' });
 });
 
-const draw = () =>
+const draw = (freeBasic = false) =>
   render(
     <ChoosePlanPanel
       companies={[{ id: 'co-1', name: 'Valley Saddle Club', personal: false }]}
       plans={PLANS}
       onChosen={onChosen}
+      freeBasic={freeBasic}
     />,
   );
 /** Basic is asked about before its pop-up opens. */
@@ -61,6 +62,18 @@ async function chooseBasic() {
 }
 
 describe('choosing a plan', () => {
+  it('says Pro is not free to one GaitDesk gave Basic to, before it accepts', async () => {
+    const { unmount } = draw(true);
+    await userEvent.click(screen.getByRole('button', { name: 'Choose Pro' }));
+    expect(screen.getByRole('dialog').textContent).toContain(
+      'You will be on Pro right away. GaitDesk gave you Basic free, not Pro',
+    );
+    unmount();
+    draw();
+    await userEvent.click(screen.getByRole('button', { name: 'Choose Pro' }));
+    expect(screen.getByRole('dialog').textContent).not.toContain('gave you Basic free');
+  });
+
   it('asks for the agreement in a pop-up, with no box to tick first', async () => {
     draw();
     expect(screen.queryByRole('checkbox')).toBeNull();

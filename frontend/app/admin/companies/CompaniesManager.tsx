@@ -305,7 +305,7 @@ export default function CompaniesManager({ initialCompanies: companies }: { init
                       <span
                         className="text-xs px-1.5 py-0.5 rounded font-medium"
                         style={{ backgroundColor: 'var(--warning-bg)', color: 'var(--warning-strong)' }}
-                        title="Sets up no show, and its unfinished shows are frozen, until it renews or moves to Basic or Pro"
+                        title="Sets up no show, and its unfinished shows are frozen, until it renews, moves to Basic or Pro, or you extend its year"
                       >
                         Pro+ renewal unpaid since {formatDay(company.pro_plus_lapsed_since)}
                       </span>

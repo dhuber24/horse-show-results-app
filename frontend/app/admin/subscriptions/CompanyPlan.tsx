@@ -8,7 +8,7 @@ import {
   type PlanInfo,
   type ShowCompany,
 } from '@/lib/show-companies';
-import { liftingUpgrade } from '@/lib/subscriptions';
+import { liftingGrant, liftingUpgrade } from '@/lib/subscriptions';
 import PlanPicker, { usePlanChange } from './PlanPicker';
 import CompanyGrants from './CompanyGrants';
 import ProPlusYears from './ProPlusYears';
@@ -62,7 +62,8 @@ export default function CompanyPlan({
   const yearEnds = [...(company.subscriptions ?? [])].sort((a, b) => b.ends_on.localeCompare(a.ends_on))[0]?.ends_on;
   const given = (company.grants ?? []).find((g) => g.id === company.active_grant_id);
   // A paid Pro+ year beats a comp or trial (`effective_plan`).
-  const onGrant = given && !onProPlus && given.kind !== 'upgrade' ? given : null;
+  // So does a plan it chose above a free one (`liftingGrant`).
+  const onGrant = given && !onProPlus && given.kind !== 'upgrade' && liftingGrant(company) ? given : null;
   // An upgrade leaves the company on the plan it pays for, which stays its
   // current card; Pro's card says it has Pro's features too (migration 188).
   const upgrade = liftingUpgrade(company) ?? null;
@@ -114,7 +115,7 @@ export default function CompanyPlan({
             : onGrant
             ? `On ${company.effective_plan_label}${onGrant.ends_on ? ` through ${formatDay(onGrant.ends_on)}; ${company.plan_label} after that` : ', with no end date'}. Shows that start while it runs cost nothing per exhibitor. `
             : lapsedSince
-            ? `Pro+ renewal unpaid since ${formatDay(lapsedSince)}: the organization sets up no show, and its shows that hadn't finished by then are frozen until it renews or moves to Basic or Pro. `
+            ? `Pro+ renewal unpaid since ${formatDay(lapsedSince)}: the organization sets up no show, and its shows that hadn't finished by then are frozen, with no sign-ups, until it renews, moves to Basic or Pro, or you extend its Pro+ year below. `
             : onProPlus && renews
               ? `On ${company.effective_plan_label} through ${formatDay(yearEnds)}. It renews as Pro+, and its shows freeze if the renewal isn't paid. `
             : onProPlus
@@ -161,7 +162,7 @@ export default function CompanyPlan({
                       : { backgroundColor: 'var(--background)' }),
                 }}
               >
-                <span className="flex items-start justify-between gap-2">
+                <span className="flex flex-wrap items-start justify-between gap-2">
                   <span className="text-sm font-semibold" style={{ color: 'var(--foreground)' }}>
                     {plan.label}
                     <span className="ml-2 font-normal" style={{ color: 'var(--muted)' }}>{priceText(plan)}</span>

@@ -1,5 +1,5 @@
 import type { AssociationOption } from '@/components/AssociationSelect';
-import type { ProDrafts } from '@/lib/plan-move';
+import type { ProShows } from '@/lib/plan-move';
 import type { PlanKey } from '@/lib/show-companies';
 
 /** Shared by My Organizations' tabs, and by setup Step 1's staff section. */
@@ -72,13 +72,13 @@ export type MyPlan = {
   renews_pro_plus?: boolean;
   /** While that renewal is unpaid: the last day of the year that ended. */
   pro_plus_ended_on?: string | null;
-  /** Drafts made on Pro that it can't keep once its Pro has ended on its own. */
-  pro_drafts?: ProDrafts | null;
+  /** Shows made on Pro that it can't go on with once its Pro has ended on its own. */
+  pro_shows?: ProShows | null;
 };
 
-/** Whether drafts of theirs are locked now, until they are on Pro or delete them. */
-export const hasLockedDrafts = (plan: MyPlan | null | undefined): boolean =>
-  Boolean(plan?.pro_drafts && !plan.pro_drafts.locked_after);
+/** Whether shows of theirs are locked now, until they are on Pro or delete a draft. */
+export const hasLockedShows = (plan: MyPlan | null | undefined): boolean =>
+  Boolean(plan?.pro_shows && !plan.pro_shows.locked_after);
 
 /** The company's own details (migration 217), from the Details tab. */
 export type CompanyDetails = {

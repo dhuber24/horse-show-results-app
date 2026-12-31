@@ -9,7 +9,7 @@
  * material change to Show Management Organizations and Pro Trainers.
  */
 
-export const TERMS_EFFECTIVE = 'December 30, 2026';
+export const TERMS_EFFECTIVE = 'December 31, 2026';
 
 export const TERMS_MARKDOWN = `
 # Part A: Terms of Use (everyone)
@@ -113,11 +113,11 @@ Prices are in US dollars and exclude any applicable taxes.
 
 **Choosing a plan.** A show manager or secretary of the Show Management Organization chooses Basic or Pro on the My Organization page. Choosing a plan is agreeing to its price and to these Terms. Nothing is charged at that moment; each show is invoiced after it ends.
 
-**Changing plans.** A Show Management Organization may move up from Basic to Pro at any time, and the change takes effect at once. It may move down from Pro to Basic only as the next paragraph says. A show is billed at the highest plan its Show Management Organization held on any day from the show's first day to its last day. A show run while the organization was on Free is billed as Basic. To move back to Free, ask us at danjhuber@hotmail.com.
+**Changing plans.** A Show Management Organization may move up at any time, including while a show is published or in progress. A move from Basic to Pro takes effect at once, and a Pro+ year starts as section 7 says. It may move down from Pro to Basic only as the next paragraph says. A show is billed at the highest plan its Show Management Organization held on any day from the show's first day to its last day. An organization using Basic at no charge, such as on a free trial, that moves to Pro is billed as Pro for its shows still running or still to come. A show run while the organization was on Free is billed as Basic. To move back to Free, ask us at danjhuber@hotmail.com.
 
 **A show created on Pro cannot be kept on Basic.** A Show Management Organization cannot move down from Pro while any of its shows is published or in progress; it can once those shows are over. When it moves down, every draft show it created on Pro is deleted with everything on it, and has to be set up again on Basic. My Organization names those shows and asks for confirmation first, and a deleted show cannot be brought back. Draft shows created on Basic, and finished shows and their results, are kept. A show created on Pro cannot be moved to an organization that is not on Pro. In this paragraph, Pro includes Pro+, and moving down includes moving to Free. An organization that chooses Basic to follow a Pro+ year or a trial of Pro is moving down for the shows that start after that year or trial ends.
 
-**When Pro ends on its own, the drafts created on it are locked.** A trial of Pro, a free upgrade to Pro, or a Pro+ year followed by another plan ends on its own date. From the next day, a draft show created on Pro is locked if the Show Management Organization is not on Pro or Pro+: its Show Staff cannot work on it or publish it. To keep it, the organization chooses Pro or Pro+. Otherwise the organization deletes it, or chooses Basic, which deletes it as the paragraph above says. We do not delete a draft because a date has passed. A show published before Pro ended is not locked.
+**When Pro ends on its own, the shows created on it that have not started are locked.** A trial of Pro, a free upgrade to Pro, or a Pro+ year followed by another plan ends on its own date. From the next day, if the Show Management Organization is not on Pro or Pro+, a show created on Pro is locked if it is still a draft, or if it is published and its first day is after that date. Its Show Staff, gate and scribes cannot work it. A published show keeps its entries and its public page, but nobody can sign up for it or enter a class. An Exhibitor who is already signed up can still scratch a class or cancel, as at any other show. To keep a locked show, the organization chooses Pro or Pro+. Otherwise a published show stays locked, and the organization deletes a draft, or chooses Basic, which deletes the draft as the paragraph above says. We do not delete a show because a date has passed. A published show whose first day is on or before that date is not locked.
 
 **A show uses its own organization's plan.** The features available at a show are the plan of the Show Management Organization that runs it, not the plan of any staff member's other organization.
 
@@ -139,9 +139,9 @@ Prices are in US dollars and exclude any applicable taxes.
 
 - the Show Management Organization cannot set up new shows and has no paid features;
 - every show of the organization that had not finished by that day is frozen, including a show already in progress, and its Show Staff, gate and scribes cannot work it;
-- Exhibitors can still sign up for its shows, and public show pages and published results stay up.
+- nobody can sign up for a frozen show or enter a class in it. An Exhibitor who is already signed up can still scratch a class or cancel, as at any other show. Public show pages and published results stay up.
 
-There is no grace period. When the organization pays the renewal, the new year is dated from the day after the old year ended, so every frozen show is covered. If a whole year has passed unpaid, a new year starts on the day of payment. If the organization moves to Pro or Basic instead, as section 6 allows, its shows unfreeze at once; a show that started inside the paid year stays covered, and a show starting after the year ended is billed at the chosen plan.
+There is no grace period. GaitDesk may choose to extend a Pro+ year by a number of days at no charge, before or after it ends. Until those days end the year is in force as before and no show is frozen, and the next year starts the day after them. When the organization pays the renewal, the new year is dated from the day after the old year ended, so every frozen show is covered. If a whole year has passed unpaid, a new year starts on the day of payment. If the organization moves to Pro or Basic instead, as section 6 allows, its shows unfreeze at once; a show that started inside the paid year stays covered, and a show starting after the year ended is billed at the chosen plan.
 
 **Taxes.** Prices exclude taxes. The Show Management Organization pays any sales, use or similar taxes on its fees, other than taxes on GaitDesk's income.
 

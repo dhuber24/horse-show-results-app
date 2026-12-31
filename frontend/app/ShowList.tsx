@@ -16,6 +16,8 @@ interface Show extends ShowBreedFields {
   status: string;
   /** Online sign-up still open today (`self_entry.signup_open`). */
   signup_open?: boolean;
+  /** Locked, so taking nobody new (`show_companies.signup_paused`). */
+  signup_paused?: boolean;
 }
 
 /** The filter's value for an Open show, which has no association id. */
@@ -171,7 +173,7 @@ export default function ShowList({ shows }: { shows: Show[] }) {
       ) : (
         <ul className="space-y-3">
           {filtered.map((show) => {
-            const signUp = signUpLink(show.id, show.status, show.signup_open);
+            const signUp = signUpLink(show.id, show.status, show.signup_open, show.signup_paused);
             const badge = badgeFor(show);
             return (
             <li key={show.id} className="rounded-lg border overflow-hidden transition hover:shadow-md"

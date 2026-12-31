@@ -52,6 +52,9 @@ export const SELF_ENTRY_OPTIONS: { value: SelfEntryCloses; label: string; hint: 
 export type RegistrationWindow = {
   /** Somebody not yet signed up may sign up online today. */
   signup_open: boolean;
+  /** A locked show (`show_companies.signup_paused`): nobody new, and no new class or
+   *  futurity entry, whatever its two answers say. Cancelling and scratching go on. */
+  signup_paused?: boolean;
   /** Details, memberships and horses can still be changed: until the show
    *  starts, and while it runs for as long as sign-up is open. Stalls already
    *  booked are the office's once it runs. Optional for a frontend deployed
@@ -105,8 +108,13 @@ export function classEntryText(closes: string | null | undefined, closesOn?: str
     : 'Classes can be entered and scratched online until each class starts.';
 }
 
+/** What a locked show says of itself (`signup_paused`). No day has gone by, and why is
+ *  between the organization and GaitDesk. */
+export const SIGNUP_PAUSED = 'This show isn’t taking sign-ups or new entries right now.';
+
 /** Why somebody not yet signed up is being sent to the office. */
-export function signupClosedText(deadline: string | null | undefined): string {
+export function signupClosedText(deadline: string | null | undefined, paused = false): string {
+  if (paused) return SIGNUP_PAUSED;
   return deadline
     ? `Online sign-up closed after ${formatDeadline(deadline)}.`
     : 'Online sign-up has closed.';

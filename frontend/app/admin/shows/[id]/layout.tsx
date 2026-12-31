@@ -8,8 +8,9 @@ import DeleteDraftShow from '@/components/DeleteDraftShow';
 
 /**
  * Every office screen of a show, frozen in one place while its company's
- * GaitDesk Pro+ renewal is unpaid (migration 175), and a draft made on Pro locked once
- * its company isn't on Pro any more (`plan_moves.py`), which may be deleted here.
+ * GaitDesk Pro+ renewal is unpaid (migration 175), and one made on Pro locked once its
+ * company isn't on Pro any more, if it hadn't started by then (`plan_moves.py`). A draft
+ * may be deleted here.
  *
  * A company on Pro+ renews Pro+; from the day after its year ends until it
  * pays or picks Basic or Pro, each of its shows that had not finished by then
@@ -33,7 +34,7 @@ export default async function ShowOfficeLayout({
 
   const session = await auth();
   const role = (session?.user as { role?: string } | undefined)?.role;
-  const locked = plan.draft_needs_pro === true;
+  const locked = plan.needs_pro === true;
   const notice = (
     <p
       role="status"
@@ -53,7 +54,7 @@ export default async function ShowOfficeLayout({
     );
   }
 
-  const draft: { name: string } | null = locked ? await fetchShow(id) : null;
+  const show: { name: string; status: string } | null = locked ? await fetchShow(id) : null;
   return (
     <main className="max-w-3xl mx-auto p-4 md:p-6 space-y-6">
       <div>
@@ -79,7 +80,9 @@ export default async function ShowOfficeLayout({
             >
               {locked ? 'Choose Pro or Pro+' : 'Renew or choose a plan'} on My Organizations
             </Link>
-            {draft && <DeleteDraftShow show={{ id, name: draft.name }} label="Delete this show" then="/admin/shows" />}
+            {show?.status === 'DRAFT' && (
+              <DeleteDraftShow show={{ id, name: show.name }} label="Delete this show" then="/admin/shows" />
+            )}
           </div>
         ) : (
           <p className="text-sm" style={{ color: 'var(--muted)' }}>

@@ -1,7 +1,8 @@
 """Moving down from GaitDesk Pro (the owner, 2026-12-30): a show made on Pro can't be kept
 on Basic. The move waits while a show is published or in progress, and deletes the drafts
-made on Pro once they have been named and confirmed. Where Pro ends on its own, a draft
-made on it is locked until the organization is on Pro again, or it is deleted."""
+made on Pro once they have been named and confirmed. Where Pro ends on its own, a show
+made on it that hasn't started is locked until the organization is on Pro again; a draft
+can be deleted instead."""
 import asyncio
 from datetime import date, timedelta
 from types import SimpleNamespace
@@ -18,14 +19,16 @@ from show_companies import (
     FREE,
     PRO,
     PRO_PLUS,
-    draft_needs_pro,
-    drafts_made_on_pro,
     grant_email,
     grant_reminder_email,
     includes_pro,
+    locked_without_pro,
     plan_confirmation_email,
+    pro_ended_on,
     pro_ends_on,
     renewal_reminder_email,
+    show_needs_pro,
+    shows_made_on_pro,
 )
 from subscription_prices import STARTING_PRICES
 
@@ -82,6 +85,11 @@ def test_a_show_on_its_last_day_is_not_over():
 
 
 def test_moving_up_or_staying_put_touches_nothing():
+    """In the middle of a show as well (the owner, 2026-12-30: "let them upgrade to Pro or
+    Pro+ mid-show, they just can't downgrade")."""
+    running = show("Running", "ACTIVE", on_pro=False, starts=TODAY - timedelta(days=1), days=3)
+    assert moved(company(BASIC), PRO, running) == ([], [])
+    assert moved(company(PRO), BASIC, running) == (["Running"], [])
     shows = [show("Draft"), show("Published", "PUBLISHED")]
     assert moved(company(BASIC), PRO, *shows) == ([], [])
     assert moved(company(PRO), PRO, *shows) == ([], [])
@@ -163,43 +171,93 @@ def test_the_day_pro_ends_on_its_own(org, ends):
     assert pro_ends_on(org, TODAY) == ends
 
 
-class _Answers:
-    """A session whose reads answer these in turn."""
-
-    def __init__(self, *answers):
-        self.answers = list(answers)
-
-    async def execute(self, _statement):
-        answer = self.answers.pop(0)
-        return SimpleNamespace(scalar_one_or_none=lambda: answer, scalar_one=lambda: answer)
+ENDED = company(BASIC, grants=[(PRO, "trial", date(2027, 1, 1), date(2027, 2, 28))])
 
 
-def locked(plan, lapse=None, found=True, org=uuid4()):
-    async def plan_states(_db, ids):
-        return {i: (plan, lapse) for i in ids}
+@pytest.mark.parametrize(
+    "org, ended",
+    [
+        (ENDED, date(2027, 2, 28)),
+        (company(FREE, grants=[(PRO, "trial", date(2027, 1, 1), date(2027, 2, 28))]), date(2027, 2, 28)),
+        # The last of them, and not a trial of Basic since.
+        (company(BASIC, years=[(date(2025, 7, 1), date(2026, 6, 30))]), date(2026, 6, 30)),
+        (
+            company(FREE, years=[(date(2025, 7, 1), date(2026, 6, 30))], grants=[(BASIC, "trial", *TRIAL[2:])]),
+            date(2026, 6, 30),
+        ),
+        (company(BASIC), None),
+    ],
+)
+def test_the_day_a_pro_that_is_over_ended(org, ended):
+    assert pro_ended_on(org, TODAY) == ended
 
-    draft = SimpleNamespace(name="Spring Show", company_id=org) if found else None
-    was, show_companies.plan_states = show_companies.plan_states, plan_states
+
+@pytest.mark.parametrize("status", ["DRAFT", "PUBLISHED", "ACTIVE"])
+def test_a_show_that_has_not_started_when_pro_ends_is_locked_published_or_not(status):
+    later, last_day = date(2027, 5, 7), date(2027, 2, 28)
+    assert locked_without_pro(ENDED, status, later, TODAY)
+    # The day after is after; Pro's last day is not. A draft was never run, whatever its dates.
+    assert locked_without_pro(ENDED, status, date(2027, 3, 1), TODAY)
+    assert locked_without_pro(ENDED, status, last_day, TODAY) == (status == "DRAFT")
+    assert not locked_without_pro(ENDED, "COMPLETED", later, TODAY)
+    # And it stays locked once its first day has come.
+    assert locked_without_pro(ENDED, status, later, later + timedelta(days=1))
+    # On Pro again: chosen, given, or a year.
+    for back in (company(PRO), company(BASIC, grants=[TRIAL]), company(BASIC, years=YEAR)):
+        assert not locked_without_pro(back, status, later, TODAY)
+    # Its Pro+ renewal unpaid, it is frozen instead, and hasn't moved to another plan.
+    lapsed = company(BASIC, renews=True, years=[(date(2026, 1, 1), date(2026, 12, 31))])
+    assert not locked_without_pro(lapsed, status, later, TODAY)
+
+
+def test_a_published_show_is_not_locked_where_no_pro_ended_on_its_own():
+    """Choosing Basic over Pro waits for the published ones, so none is left behind."""
+    assert not locked_without_pro(company(BASIC), "PUBLISHED", date(2027, 5, 7), TODAY)
+    assert locked_without_pro(company(BASIC), "DRAFT", date(2027, 5, 7), TODAY)
+
+
+def why_locked(status, org=ENDED, found=True):
+    company_id = uuid4()
+    org.name = "River City"
+
+    async def plans_as_read(_db, ids):
+        return {i: org for i in ids}
+
+    row = SimpleNamespace(name="Spring Show", status=status, start_date=date(2027, 5, 7), company_id=company_id)
+
+    class _Db:
+        async def execute(self, _statement):
+            return SimpleNamespace(first=lambda: row if found else None)
+
+    was = show_companies.plans_as_read, show_companies.utc_today
+    show_companies.plans_as_read, show_companies.utc_today = plans_as_read, lambda: TODAY
     try:
-        return asyncio.run(draft_needs_pro(_Answers(draft, "River City"), uuid4()))
+        return asyncio.run(show_needs_pro(_Db(), uuid4()))
     finally:
-        show_companies.plan_states = was
+        show_companies.plans_as_read, show_companies.utc_today = was
 
 
-def test_a_draft_made_on_pro_is_locked_off_it_and_says_the_two_ways_out():
-    assert locked(BASIC) == (
+def test_a_locked_draft_says_the_two_ways_out():
+    assert why_locked("DRAFT") == (
         "Spring Show was set up on GaitDesk Pro, and River City is on GaitDesk Basic now. A draft set up on Pro "
         "can't be kept without it. Choose GaitDesk Pro or Pro+ on My Organizations to go on with it, or delete it."
     )
-    assert "River City is on GaitDesk Free now" in locked(FREE)
-    assert [locked(PRO), locked(PRO_PLUS), locked(BASIC, found=False), locked(BASIC, org=None)] == [None] * 4
-    # Its Pro+ renewal is unpaid: frozen, with a message of its own, and not moved down.
-    assert locked(FREE, lapse=date(2027, 1, 1)) is None
+    assert "River City is on GaitDesk Free now" in why_locked("DRAFT", company(FREE))
+    assert [why_locked("DRAFT", company(PRO)), why_locked("DRAFT", found=False)] == [None, None]
 
 
-def test_only_a_draft_made_on_pro_is():
-    asked = str(drafts_made_on_pro().compile(compile_kwargs={"literal_binds": True}))
-    assert "shows.status = 'DRAFT' AND shows.made_on_pro AND NOT shows.is_testing" in " ".join(asked.split())
+def test_a_locked_published_show_says_pro_is_the_way_out_and_its_entries_are_kept():
+    assert why_locked("PUBLISHED") == (
+        "Spring Show was set up on GaitDesk Pro, and River City is on GaitDesk Basic now. Its Pro ended on "
+        "February 28, 2027, before the show started, so the show is locked. Choose GaitDesk Pro or Pro+ on My "
+        "Organizations to go on with it. Its entries are kept, but nobody can sign up or enter a class until you do."
+    )
+    assert "delete" not in why_locked("PUBLISHED")
+
+
+def test_only_a_show_made_on_pro_that_is_not_over_can_be():
+    asked = " ".join(str(shows_made_on_pro().compile(compile_kwargs={"literal_binds": True})).split())
+    assert "shows.status IN ('DRAFT', 'PUBLISHED', 'ACTIVE') AND shows.made_on_pro AND NOT shows.is_testing" in asked
 
 
 def _given(kind):
@@ -207,37 +265,37 @@ def _given(kind):
 
 
 @pytest.mark.parametrize("kind", ["trial", "comp", "upgrade"])
-def test_the_managers_are_told_before_it_ends_which_drafts_it_takes(kind):
+def test_the_managers_are_told_before_it_ends_which_shows_it_locks(kind):
     given = _given(kind)
     _s, first = grant_email("River City", given, BASIC, prices=STARTING_PRICES)
-    assert "still in draft then can't be kept on GaitDesk Basic. Choose GaitDesk Pro or Pro+" in first
-    _s, reminder = grant_reminder_email("River City", given, BASIC, prices=STARTING_PRICES, drafts=["Spring", "Fall"])
-    assert "In draft now:\n  - Spring\n  - Fall\n\n" in reminder and "Nothing is lost" not in reminder
+    assert "hasn't started by then can't be kept on GaitDesk Basic, published or not. Choose GaitDesk Pro" in first
+    _s, reminder = grant_reminder_email("River City", given, BASIC, prices=STARTING_PRICES, shows=["Spring", "Fall"])
+    assert "The ones you have now:\n  - Spring\n  - Fall\n\n" in reminder and "Nothing is lost" not in reminder
     _s, none = grant_reminder_email("River City", given, BASIC, prices=STARTING_PRICES)
-    assert "still in draft then" in none and "In draft now" not in none
+    assert "hasn't started by then" in none and "you have now" not in none
     # Pro follows it: nothing goes.
-    _s, kept = grant_reminder_email("River City", given, PRO, prices=STARTING_PRICES, drafts=["Spring"])
-    assert "in draft" not in kept and "Nothing is lost" in kept
+    _s, kept = grant_reminder_email("River City", given, PRO, prices=STARTING_PRICES, shows=["Spring"])
+    assert "locked" not in kept and "Nothing is lost" in kept
 
 
 def test_a_trial_of_basic_ending_says_nothing_of_pro():
     given = _given("trial")
     given.plan = BASIC
-    _s, body = grant_reminder_email("River City", given, FREE, prices=STARTING_PRICES, drafts=["Spring"])
-    assert "in draft" not in body and "Nothing is lost" in body
+    _s, body = grant_reminder_email("River City", given, FREE, prices=STARTING_PRICES, shows=["Spring"])
+    assert "locked" not in body and "Nothing is lost" in body
 
 
 def test_so_is_a_pro_plus_year_that_basic_follows():
-    year = dict(prices=STARTING_PRICES, drafts=["Spring"])
+    year = dict(prices=STARTING_PRICES, shows=["Spring"])
     _s, body = renewal_reminder_email("River City", date(2027, 3, 31), BASIC, **year)
-    assert "In draft now:\n  - Spring" in body and "Nothing is lost" not in body
+    assert "The ones you have now:\n  - Spring" in body and "Nothing is lost" not in body
     for keeps in (dict(returns_to=PRO), dict(returns_to=BASIC, renews=True)):
         _s, body = renewal_reminder_email("River City", date(2027, 3, 31), **keeps, **year)
-        assert "in draft" not in body and "Nothing is lost" in body
+        assert "locked" not in body and "Nothing is lost" in body
     _s, body = plan_confirmation_email(
         "River City", PRO_PLUS, prices=STARTING_PRICES, term=(TODAY, date(2028, 2, 29)), returns_to=BASIC
     )
-    assert "still in draft then can't be kept on GaitDesk Basic" in body
+    assert "hasn't started by then can't be kept on GaitDesk Basic" in body
 
 
 # ── Being told, and confirming ───────────────────────────────────────────────

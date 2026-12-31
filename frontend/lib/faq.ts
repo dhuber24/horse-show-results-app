@@ -650,7 +650,8 @@ export const FAQ_CATEGORIES: FaqCategory[] = [
         a: [
           'Yes, while none of your shows is published or in progress. Pick Basic on the Subscription tab of My Organizations. A draft show that was set up on Pro can\'t be kept on Basic: moving deletes it, and you set it up again. GaitDesk names each one and asks before it deletes anything.',
           'Draft shows set up on Basic stay, and so do your finished shows, with their results and bills.',
-          'If Pro ends on its own — a trial, a free upgrade, or a Pro+ year followed by Basic — a draft set up on Pro is locked from the next day. Choose Pro or Pro+ to go on with it, or delete it. The Subscription tab lists those drafts before Pro ends and after. A show you had already published keeps running.',
+          'If Pro ends on its own — a trial, a free upgrade, or a Pro+ year followed by Basic — a show set up on Pro that hasn\'t started is locked from the next day, published or not. Choose Pro or Pro+ to go on with it, or delete it if it is still a draft. A published one keeps its entries, but nobody can sign up or enter a class until you do. Exhibitors can still scratch or cancel. The Subscription tab lists those shows before Pro ends and after. A show that has already started keeps running.',
+          'Moving up is different. You can choose Pro, or buy Pro+, at any time, even in the middle of a show or a free trial. Pro\'s features are on straight away, and Pro+ starts when its payment goes through.',
         ],
       },
       {

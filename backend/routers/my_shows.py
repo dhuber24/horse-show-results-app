@@ -61,6 +61,7 @@ from registration_profile import (
     profile_horse_links,
 )
 from show_associations import membership_associations
+from show_companies import signup_paused
 
 router = APIRouter(prefix="/my-shows", tags=["My Shows"])
 
@@ -197,6 +198,8 @@ async def _started_registrations(exhibitor: Exhibitor, db: AsyncSession) -> list
         exhibitor.id, [draft.show_id for draft in drafts], db
     )
 
+    paused = await signup_paused(db, [draft.show for draft in drafts if draft.show])
+
     out = []
     for draft in drafts:
         show = draft.show
@@ -204,8 +207,8 @@ async def _started_registrations(exhibitor: Exhibitor, db: AsyncSession) -> list
         # turns them away, so the bookmark points at nothing -- the same reason
         # the query leaves out a finished show. In Python rather than the query
         # because the deadline counts the day itself, and `signup_open` is the one
-        # place that is written down.
-        if show is None or not signup_open(show.status, show.entry_deadline):
+        # place that is written down. A locked show turns them away too, until it opens.
+        if show is None or show.id in paused or not signup_open(show.status, show.entry_deadline):
             continue
         copy = copies.get(show.id)
         view = ShowExhibitorView(exhibitor, copy)

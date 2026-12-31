@@ -106,7 +106,7 @@ from models import (
 from account_setup import awaiting_confirmation, discard_unconfirmed
 from company_invites import INVITE_TTL_DAYS, invite_email, is_staff_invite
 from mailer import send_email
-from plan_moves import PlanMoveOut, ProDraftsOut, move_down, plan_move_out, pro_drafts
+from plan_moves import PlanMoveOut, ProShowsOut, move_down, plan_move_out, pro_shows
 from routers.show_companies import _assert_name_free, _load, _require_name, close_company
 from subscription_prices import PriceBook, load_prices
 from show_companies import (
@@ -232,9 +232,9 @@ class MyPlanOut(BaseModel):
     # day its last year ended (its unfinished shows frozen since the next).
     renews_pro_plus: bool = False
     pro_plus_ended_on: Optional[date] = None
-    # The drafts made on Pro that it can't keep without it, where its Pro ends on its own
-    # or has (`plan_moves.pro_drafts`).
-    pro_drafts: Optional[ProDraftsOut] = None
+    # The shows made on Pro that it can't go on with without it, where its Pro ends on its own
+    # or has (`plan_moves.pro_shows`).
+    pro_shows: Optional[ProShowsOut] = None
 
 
 class MyCompanyOut(BaseModel):
@@ -523,7 +523,7 @@ class CompanySettingsUpdate(BaseModel):
 
 
 
-def _plan_out(company: ShowCompany, prices: PriceBook, drafts: Optional[ProDraftsOut]) -> MyPlanOut:
+def _plan_out(company: ShowCompany, prices: PriceBook, waiting: Optional[ProShowsOut]) -> MyPlanOut:
     today = utc_today()
     effective = loaded_effective_plan(company, today)
     lapse = loaded_pro_plus_lapse(company, today)
@@ -554,7 +554,7 @@ def _plan_out(company: ShowCompany, prices: PriceBook, drafts: Optional[ProDraft
         pro_plus_requested_at=ask.created_at if ask else None,
         renews_pro_plus=bool(company.renews_pro_plus),
         pro_plus_ended_on=lapse - timedelta(days=1) if lapse else None,
-        pro_drafts=drafts,
+        pro_shows=waiting,
     )
 
 
@@ -590,7 +590,7 @@ def _out(
     prices: PriceBook,
     invites: Sequence[UserInvite] = (),
     associations: Sequence[Association] = (),
-    drafts: Optional[ProDraftsOut] = None,
+    waiting: Optional[ProShowsOut] = None,
 ) -> MyCompanyOut:
     members = sorted(
         (m for m in company.members if m.user is not None),
@@ -641,7 +641,7 @@ def _out(
             if f.key in switched_on
         ],
         self_cancel_days_before=company.self_cancel_days_before or 0,
-        plan=_plan_out(company, prices, drafts),
+        plan=_plan_out(company, prices, waiting),
         crew=sorted(
             (
                 CrewMemberOut(
@@ -698,7 +698,7 @@ async def _full_out(db: AsyncSession, company_id: UUID, caller: UUID) -> MyCompa
         await load_prices(db),
         await _pending_invites(db, company_id),
         await associations_of(db, company_id),
-        await pro_drafts(db, company),
+        await pro_shows(db, company),
     )
 
 
@@ -746,7 +746,7 @@ async def list_my_companies(
     prices = await load_prices(db)
     return [
         _out(
-            c, caller, prices, await _pending_invites(db, c.id), await associations_of(db, c.id), await pro_drafts(db, c)
+            c, caller, prices, await _pending_invites(db, c.id), await associations_of(db, c.id), await pro_shows(db, c)
         )
         for c in companies
     ]

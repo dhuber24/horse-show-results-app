@@ -51,7 +51,11 @@ export default async function ShowSignupPage({ params }: { params: Promise<{ id:
         // would be a form the save turns away.
         <div className="mt-6">
           <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>{data.show.name}</h1>
-          <SignupClosedNotice showId={id} deadline={data.registration.signup_deadline} />
+          <SignupClosedNotice
+            showId={id}
+            deadline={data.registration.signup_deadline}
+            paused={data.registration.signup_paused}
+          />
         </div>
       ) : data.signup && data.show.status === 'ACTIVE' ? (
         /* Signed up at a running show: what they booked is on the office's stall

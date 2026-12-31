@@ -7,16 +7,17 @@ export type MovedShow = {
   name: string;
   start_date: string;
   end_date: string;
+  status?: string;
   /** Exhibitors signed up to it. */
   exhibitors: number;
 };
 
 export type PlanMove = { held_by: MovedShow[]; deletes: MovedShow[] };
 
-/** The drafts made on Pro that an organization can't keep, where its Pro ends on its own
- *  (`plan_moves.pro_drafts`). `locked_after` is Pro's last day, and null once they are
- *  locked. */
-export type ProDrafts = { shows: MovedShow[]; locked_after: string | null };
+/** The shows made on Pro that an organization can't go on with, where its Pro ends on its
+ *  own: drafts, and published ones that start after it (`plan_moves.pro_shows`).
+ *  `locked_after` is Pro's last day, and null once they are locked. */
+export type ProShows = { shows: MovedShow[]; locked_after: string | null };
 
 /** Null where it could not be read. `companyUrl` is the organization's own route, under
  *  My Organization or the admin's. */

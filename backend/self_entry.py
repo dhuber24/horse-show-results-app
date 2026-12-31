@@ -49,6 +49,13 @@ the entry would delete the score with it.
   turns ACTIVE) was the second answer until migration 206 turned it into a
   date; it is no longer offered but is still read.
 
+**A show its office can't work takes nobody new**, whatever those two answers say
+(`show_companies.signup_paused`; the owner, 2026-12-30 and 31): no sign-up, no class
+entry and no futurity entry at one locked because its organization's Pro ended, or
+frozen by an unpaid Pro+ renewal, until that is put right. An entry there would be a
+bill with no office behind it. Cancelling, scratching and withdrawing go on as before.
+The reason given is not a day gone by, and says nothing of the organization's plan.
+
 "The show starts" is the status turning ACTIVE, the same moment the self-cancel
 window reads it as (`cancellations.SELF_CANCEL_STATUSES`) -- not the calendar,
 because the office opens the show on the morning it runs.
@@ -141,15 +148,19 @@ def registration_open(
     return status == "PUBLISHED" or signup_open(status, entry_deadline, as_of)
 
 
-def registration_window(show, as_of: Optional[date] = None) -> dict:
+def registration_window(show, as_of: Optional[date] = None, *, paused: bool = False) -> dict:
     """What the screens print about the two cut-offs, and whether each is open.
 
-    `signup_open`, `registration_open` and `class_entry_open` are the only fields
-    that decide anything; the rest is so a screen can say when and why without
-    recomputing the rule and drifting from it.
+    `signup_open`, `signup_paused`, `registration_open` and `class_entry_open` are
+    the only fields that decide anything; the rest is so a screen can say when and
+    why without recomputing the rule and drifting from it.
+
+    `paused` is a locked or frozen show's (`show_companies.signup_paused`): it shuts sign-up
+    and entering a class, and leaves `class_entry_open` for scratching one.
     """
     return {
-        "signup_open": signup_open(show.status, show.entry_deadline, as_of),
+        "signup_open": not paused and signup_open(show.status, show.entry_deadline, as_of),
+        "signup_paused": paused,
         "registration_open": registration_open(show.status, show.entry_deadline, as_of),
         "signup_deadline": show.entry_deadline,
         "class_entry_open": class_entry_open(
@@ -212,6 +223,17 @@ def signup_closed_refusal(show) -> dict:
     return {
         "code": "SIGNUP_CLOSED",
         "message": f"{closed} Message the show office to ask whether they're still taking entries.",
+    }
+
+
+def signup_paused_refusal() -> dict:
+    """The 403 for a new sign-up, class entry or futurity entry at a locked or frozen show."""
+    return {
+        "code": "SIGNUP_PAUSED",
+        "message": (
+            "This show isn't taking sign-ups or new entries right now. Message the "
+            "show office to ask when it will."
+        ),
     }
 
 

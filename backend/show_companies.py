@@ -69,6 +69,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
+from types import SimpleNamespace
 from typing import Iterable, Sequence
 from uuid import UUID
 
@@ -392,8 +393,9 @@ def covering_grant(grants: Iterable, on: date):
 
 def lifting_grant(plan: str | None, effective: str, grant):
     """The covering grant when it is what puts the company on today's plan, or
-    None: a paid Pro+ year beats it, and an upgrade lifts only a plan below its
-    own that sets up shows (`effective_plan`). What a label or a line names."""
+    None: a paid Pro+ year beats it, and so does a higher plan the company chose;
+    an upgrade lifts only a plan below its own that sets up shows
+    (`effective_plan`). What a label or a line names."""
     if grant is None or effective != grant.plan:
         return None
     if grant.kind == UPGRADE and not upgrade_lifts(plan, grant):
@@ -442,6 +444,10 @@ def effective_plan(
     -- and otherwise its per-exhibitor plan, which is what a company that chose
     one returns to when its year runs out.
 
+    **A plan it chose above its comp or trial's is the one it is on** (the owner,
+    2026-12-31: "get it the minute they upgrade"): Pro during a free Basic is Pro
+    at once, at Pro's price. While Pro+ renews, `plan` is not its choice.
+
     **An upgrade** (migration 188) lifts that last one to its plan's features,
     and only a plan that sets up shows: on Free the company has chosen no price,
     so an upgrade setting up its shows would bill it for one it never agreed to.
@@ -449,11 +455,11 @@ def effective_plan(
     if covering_subscription(subscriptions, on) is not None:
         return PRO_PLUS
     grant = covering_grant(grants, on)
+    base = plan if plan in PLANS else FREE
     if grant is not None and grant.kind != UPGRADE:
-        return grant.plan
+        return base if not renews and PLANS[base].rank > PLANS[grant.plan].rank else grant.plan
     if pro_plus_lapse(renews, subscriptions, on, grants) is not None:
         return FREE
-    base = plan if plan in PLANS else FREE
     if grant is not None and upgrade_lifts(base, grant):
         return grant.plan
     return base
@@ -472,6 +478,18 @@ def pro_ends_on(company, today: date) -> date | None:
         return None
     ends = {row.ends_on for row in (*company.subscriptions, *company.grants) if row.ends_on and row.ends_on >= today}
     return next((day for day in sorted(ends) if not on_pro(day + timedelta(days=1))), None)
+
+
+def pro_ended_on(company, today: date) -> date | None:
+    """The last day of a Pro that ended on its own (`pro_ends_on`), for an organization
+    that isn't on it now. None where it had none: one that chose Basic over Pro was held
+    to its published shows then (`plan_moves.plan_move`)."""
+
+    def on_pro(day: date) -> bool:
+        return includes_pro(effective_plan(company.plan, company.subscriptions, day, grants=company.grants))
+
+    ends = {row.ends_on for row in (*company.subscriptions, *company.grants) if row.ends_on and row.ends_on < today}
+    return next((day for day in sorted(ends, reverse=True) if on_pro(day)), None)
 
 
 def sets_up_shows(plan: str | None) -> bool:
@@ -507,6 +525,16 @@ def show_billing_plan(changes: Iterable, subscriptions: Iterable, start: date, e
     held += [plan for day, plan in ordered if start < day <= end]
     priced = [BASIC if plan in (FREE, PRO_PLUS) or plan not in PLANS else plan for plan in held]
     return max(priced, key=lambda plan: PLANS[plan].rank)
+
+
+def comp_covers_show(grant, changes: Iterable, billed: str, end: date) -> bool:
+    """Whether a comp or trial makes this show free: unless the company had chosen a plan
+    above it by the show's last day, which is then the plan `billed` (`show_billing_plan`).
+    A choice made since doesn't reach back to it, though with nothing chosen before it is
+    the one `billed` names."""
+    if PLANS[grant.plan].rank >= PLANS[billed].rank:
+        return True
+    return not any(_change_day(change) <= end for change in changes)
 
 
 def _change_day(change) -> date:
@@ -1063,50 +1091,46 @@ async def effective_plans(db: AsyncSession, company_ids: Iterable[UUID], on: dat
     return {cid: plan for cid, (plan, _lapse) in (await plan_states(db, company_ids, on)).items()}
 
 
+async def plans_as_read(db: AsyncSession, company_ids: Iterable[UUID]) -> dict[UUID, SimpleNamespace]:
+    """What each company's plan is worked out from, in the shape of a `ShowCompany` with its
+    Pro+ years and grants loaded. Columns alone: reading the row itself again would
+    refresh one the request is changing (docs/design/conventions.md)."""
+    ids = list(company_ids)
+    if not ids:
+        return {}
+    named = select(ShowCompany.id, ShowCompany.name, ShowCompany.plan, ShowCompany.renews_pro_plus)
+    read = {
+        row.id: SimpleNamespace(
+            name=row.name, plan=row.plan, renews_pro_plus=row.renews_pro_plus, subscriptions=[], grants=[]
+        )
+        for row in (await db.execute(named.where(ShowCompany.id.in_(ids)))).all()
+    }
+    years = select(
+        ShowCompanySubscription.company_id, ShowCompanySubscription.starts_on, ShowCompanySubscription.ends_on
+    )
+    for year in (await db.execute(years.where(ShowCompanySubscription.company_id.in_(ids)))).all():
+        read[year.company_id].subscriptions.append(year)
+    given = select(
+        ShowCompanyGrant.company_id,
+        ShowCompanyGrant.plan,
+        ShowCompanyGrant.kind,
+        ShowCompanyGrant.starts_on,
+        ShowCompanyGrant.ends_on,
+    )
+    for grant in (await db.execute(given.where(ShowCompanyGrant.company_id.in_(ids)))).all():
+        read[grant.company_id].grants.append(grant)
+    return read
+
+
 async def plan_states(
     db: AsyncSession, company_ids: Iterable[UUID], on: date | None = None
 ) -> dict[UUID, tuple[str, date | None]]:
     """Each company's effective plan on a day, with the day its Pro+ renewal
     lapsed (`pro_plus_lapse`) or None."""
-    ids = list(company_ids)
-    if not ids:
-        return {}
     on = on or utc_today()
-    rows = (
-        await db.execute(
-            select(ShowCompany.id, ShowCompany.plan, ShowCompany.renews_pro_plus).where(ShowCompany.id.in_(ids))
-        )
-    ).all()
-    terms: dict[UUID, list] = {}
-    for term in (
-        await db.execute(
-            select(
-                ShowCompanySubscription.company_id,
-                ShowCompanySubscription.starts_on,
-                ShowCompanySubscription.ends_on,
-            ).where(ShowCompanySubscription.company_id.in_(ids))
-        )
-    ).all():
-        terms.setdefault(term.company_id, []).append(term)
-    grants: dict[UUID, list] = {}
-    for grant in (
-        await db.execute(
-            select(
-                ShowCompanyGrant.company_id,
-                ShowCompanyGrant.plan,
-                ShowCompanyGrant.kind,
-                ShowCompanyGrant.starts_on,
-                ShowCompanyGrant.ends_on,
-            ).where(ShowCompanyGrant.company_id.in_(ids))
-        )
-    ).all():
-        grants.setdefault(grant.company_id, []).append(grant)
     return {
-        cid: (
-            effective_plan(plan, terms.get(cid, []), on, renews, grants.get(cid, [])),
-            pro_plus_lapse(renews, terms.get(cid, []), on, grants.get(cid, [])),
-        )
-        for cid, plan, renews in rows
+        cid: (loaded_effective_plan(company, on), loaded_pro_plus_lapse(company, on))
+        for cid, company in (await plans_as_read(db, company_ids)).items()
     }
 
 
@@ -1516,51 +1540,116 @@ def require_show_feature(feature: str):
 
 FROZEN_SHOW = (
     "{name}'s GaitDesk Pro+ year ended on {ended}, so this show is frozen until the organization renews "
-    "Pro+ or chooses GaitDesk Pro on My Organizations. Nothing is lost -- its entries and results "
-    "are kept, and exhibitors can still sign up."
+    "Pro+ or chooses GaitDesk Pro on My Organizations. Its entries and results are kept, but nobody can "
+    "sign up or enter a class until then."
 )
 
 
-# What a draft made on Pro is, at an organization that isn't on Pro any more (the owner,
-# 2026-12-30: "They have to either renew at Pro (or Pro+) or lose the show").
+# What a show made on Pro is, at an organization that isn't on Pro any more: a draft (the
+# owner, 2026-12-30: "They have to either renew at Pro (or Pro+) or lose the show"), and
+# one published that hadn't started by the day Pro ended ("lock them", the same day).
 DRAFT_NEEDS_PRO = (
     "{show} was set up on GaitDesk Pro, and {name} is on {plan} now. A draft set up on Pro can't be kept "
     "without it. Choose GaitDesk Pro or Pro+ on My Organizations to go on with it, or delete it."
 )
+PUBLISHED_NEEDS_PRO = (
+    "{show} was set up on GaitDesk Pro, and {name} is on {plan} now. Its Pro ended on {ended}, before the show "
+    "started, so the show is locked. Choose GaitDesk Pro or Pro+ on My Organizations to go on with it. Its "
+    "entries are kept, but nobody can sign up or enter a class until you do."
+)
 
 
-def drafts_made_on_pro():
-    """The shows an organization that isn't on Pro can't keep: drafts made while it was.
-    One that has been published or run stays. A testing-only show is GaitDesk's."""
-    return select(Show).where(Show.status == "DRAFT", Show.made_on_pro, ~Show.is_testing)
+def shows_made_on_pro():
+    """The shows made on Pro that aren't over. Which of them an organization can't keep
+    without it, `waits_for_pro` says. A testing-only show is GaitDesk's."""
+    return select(Show).where(Show.status.in_(("DRAFT", "PUBLISHED", "ACTIVE")), Show.made_on_pro, ~Show.is_testing)
 
 
-async def draft_needs_pro(db: AsyncSession, show_id: UUID) -> str | None:
-    """Why this draft is locked until its organization is on Pro again, or None. It is
+def waits_for_pro(status: str, start_date: date, last_day: date | None) -> bool:
+    """Whether a show made on Pro can't go on past Pro's last day without it: a draft, and
+    one published that starts after that day. By its first day and not by its status, so
+    that publishing it the day before keeps nothing. One that has started runs on."""
+    if status == "DRAFT":
+        return True
+    return status in ("PUBLISHED", "ACTIVE") and last_day is not None and start_date > last_day
+
+
+def locked_without_pro(company, status: str, start_date: date, today: date) -> bool:
+    """Whether a show made on Pro is locked at this organization today. `company` needs its
+    Pro+ years and grants (`plans_as_read`)."""
+    # With its Pro+ renewal unpaid it hasn't moved to another plan: `frozen_since`.
+    if includes_pro(loaded_effective_plan(company, today)) or loaded_pro_plus_lapse(company, today) is not None:
+        return False
+    return waits_for_pro(status, start_date, pro_ended_on(company, today))
+
+
+async def show_needs_pro(db: AsyncSession, show_id: UUID) -> str | None:
+    """Why this show is locked until its organization is on Pro again, or None. A draft is
     deleted by its office, or by the organization choosing Basic (`plan_moves.py`), and
-    never by a date passing."""
-    show = (await db.execute(drafts_made_on_pro().where(Show.id == show_id))).scalar_one_or_none()
-    if show is None or show.company_id is None:
+    never by a date passing. A published one has exhibitors' entries, and is not deleted."""
+    asked = shows_made_on_pro().where(Show.id == show_id, Show.company_id.is_not(None))
+    asked = asked.with_only_columns(Show.name, Show.status, Show.start_date, Show.company_id)
+    show = (await db.execute(asked)).first()
+    if show is None:
         return None
-    plan, lapse = (await plan_states(db, [show.company_id]))[show.company_id]
-    # With its Pro+ renewal unpaid the organization hasn't moved to another plan.
-    if includes_pro(plan) or lapse is not None:
+    company = (await plans_as_read(db, [show.company_id]))[show.company_id]
+    today = utc_today()
+    if not locked_without_pro(company, show.status, show.start_date, today):
         return None
-    name = (await db.execute(select(ShowCompany.name).where(ShowCompany.id == show.company_id))).scalar_one()
-    return DRAFT_NEEDS_PRO.format(show=show.name, name=name, plan=plan_label(plan))
+    said = dict(show=show.name, name=company.name, plan=plan_label(loaded_effective_plan(company, today)))
+    if show.status == "DRAFT":
+        return DRAFT_NEEDS_PRO.format(**said)
+    return PUBLISHED_NEEDS_PRO.format(**said, ended=_day(pro_ended_on(company, today)))
+
+
+async def signup_paused(db: AsyncSession, shows: Iterable[Show]) -> set[UUID]:
+    """Which of these take no sign-up and no new entry because their office can't work them
+    (`show_freeze`): one locked until its organization is on Pro again (the owner,
+    2026-12-30: "block sign ups on locked shows"), and one frozen by an unpaid Pro+ renewal,
+    until it is renewed or a GaitDesk admin extends the year (2026-12-31). What somebody
+    already has there is still theirs to cancel or scratch."""
+    asked = [s for s in shows if s.status in ("PUBLISHED", "ACTIVE") and s.company_id]
+    if not asked:
+        return set()
+    waiting = {s.id for s in asked if s.made_on_pro and not s.is_testing}
+    # Read for every list of shows, so only the organizations that could be short of a plan
+    # cost more than this.
+    could_be = ShowCompany.renews_pro_plus.is_(True)
+    if waiting:
+        could_be |= ShowCompany.plan != PRO
+    short = select(ShowCompany.id).where(ShowCompany.id.in_({s.company_id for s in asked}), could_be)
+    companies = await plans_as_read(db, (await db.execute(short)).scalars().all())
+    today = utc_today()
+
+    def closed(show) -> bool:
+        company = companies.get(show.company_id)
+        if company is None:
+            return False
+        if frozen_since(company.renews_pro_plus, company.subscriptions, show.end_date, today, company.grants):
+            return True
+        return show.id in waiting and locked_without_pro(company, show.status, show.start_date, today)
+
+    return {s.id for s in asked if closed(s)}
 
 
 async def show_freeze(db: AsyncSession, show_id: UUID) -> str | None:
     """Why the office, the gate and the scribes can't work this show, or None.
 
     Frozen while its company's Pro+ renewal is unpaid, if the show had not
-    finished when the year ran out (`frozen_since`), and while it is a draft made
-    on Pro at a company that isn't on it (`draft_needs_pro`). Only a show's own
+    finished when the year ran out (`frozen_since`), and while it was made on Pro
+    and waits for it at a company that isn't on it (`show_needs_pro`). Only a show's own
     company counts: a show from before migration 156 with none is never
     frozen. The caller exempts an ADMIN."""
     row = (
         await db.execute(
-            select(Show.end_date, ShowCompany.id, ShowCompany.name, ShowCompany.renews_pro_plus)
+            select(
+                Show.end_date,
+                Show.made_on_pro,
+                ShowCompany.id,
+                ShowCompany.name,
+                ShowCompany.plan,
+                ShowCompany.renews_pro_plus,
+            )
             .join(ShowCompany, ShowCompany.id == Show.company_id)
             .where(Show.id == show_id)
         )
@@ -1568,7 +1657,10 @@ async def show_freeze(db: AsyncSession, show_id: UUID) -> str | None:
     if row is None:
         return None
     if not row.renews_pro_plus:
-        return await draft_needs_pro(db, show_id)
+        # Asked on every office request, so the ordinary answers read nothing more.
+        if not row.made_on_pro or includes_pro(row.plan):
+            return None
+        return await show_needs_pro(db, show_id)
     terms = (
         await db.execute(
             select(ShowCompanySubscription.starts_on, ShowCompanySubscription.ends_on).where(
@@ -1585,7 +1677,7 @@ async def show_freeze(db: AsyncSession, show_id: UUID) -> str | None:
     ).all()
     since = frozen_since(True, terms, row.end_date, utc_today(), grants)
     if since is None:
-        return await draft_needs_pro(db, show_id)
+        return await show_needs_pro(db, show_id)
     return FROZEN_SHOW.format(name=row.name, ended=_day(since - timedelta(days=1)))
 
 
@@ -1668,6 +1760,16 @@ def grant_plan(
         raise HTTPException(422, "A trial needs an end date.")
     if ends_on is not None and ends_on < starts_on:
         raise HTTPException(422, "It can't end before it starts.")
+    today = utc_today()
+    chosen = PLANS.get(company.plan) or PLANS[FREE]
+    # It would change nothing (`effective_plan`). One that is over covers shows already
+    # run, which may have been on a lower plan.
+    if chosen.rank > PLANS[plan].rank and not company.renews_pro_plus and (ends_on is None or ends_on >= today):
+        raise HTTPException(
+            409,
+            f"{company.name} is on {chosen.label}, so {plan_label(plan)} would change nothing. "
+            f"Give it {chosen.label} instead.",
+        )
     for other in company.grants:
         if (ends_on is None or other.starts_on <= ends_on) and (other.ends_on is None or starts_on <= other.ends_on):
             raise HTTPException(
@@ -1684,7 +1786,6 @@ def grant_plan(
         granted_by_user_id=granted_by,
     )
     company.grants.append(grant)
-    today = utc_today()
     lifts = kind != UPGRADE or upgrade_lifts(company.plan, grant)
     if lifts and starts_on <= today and (ends_on is None or today <= ends_on):
         for request in [r for r in company.upgrade_requests if r.feature in plan_features(plan)]:
@@ -1702,16 +1803,17 @@ def end_grant(company: ShowCompany, grant: ShowCompanyGrant, today: date) -> Non
         grant.ends_on = today - timedelta(days=1)
 
 
-def _drafts_not_kept(follows: str | None, drafts: Sequence[str] = ()) -> str:
+def _shows_not_kept(follows: str | None, shows: Sequence[str] = ()) -> str:
     """What the end of Pro does to the shows made on it, where Pro isn't what follows:
-    `draft_needs_pro`. `drafts` are the ones there are, by name. Nothing on Pro."""
+    `show_needs_pro`. `shows` are the ones there are, by name. Nothing on Pro."""
     if includes_pro(follows):
         return ""
     said = (
-        f"\n\nA show set up on GaitDesk Pro and still in draft then can't be kept on {plan_label(follows)}. Choose "
-        "GaitDesk Pro or Pro+ on My Organizations to keep it. Until you do it is locked, and you can delete it."
+        f"\n\nA show set up on GaitDesk Pro that hasn't started by then can't be kept on {plan_label(follows)}, "
+        "published or not. Choose GaitDesk Pro or Pro+ on My Organizations to keep it. Until you do it is locked: "
+        "your office can't work on it and nobody can sign up for it. You can delete it if it is still a draft."
     )
-    return said + "".join([" In draft now:"] * bool(drafts) + [f"\n  - {name}" for name in drafts])
+    return said + "".join([" The ones you have now:"] * bool(shows) + [f"\n  - {name}" for name in shows])
 
 
 def _nothing_lost(follows: str | None) -> str:
@@ -1781,7 +1883,7 @@ def _upgrade_email(company_name: str, grant, follows: str, prices: PriceBook) ->
             f"{plan_label(BASIC)} while it runs, you keep {label}'s features at {basic}."
         )
     if grant.ends_on and follows == BASIC:
-        lines += ["", _after_upgrade(company_name, grant, prices) + _drafts_not_kept(follows)]
+        lines += ["", _after_upgrade(company_name, grant, prices) + _shows_not_kept(follows)]
     lines += ["", "What it includes:"] + [f"  - {line}" for line in PLANS[grant.plan].includes]
     lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription"]
     return f"{company_name} is upgraded to {label} at no extra charge", "\n".join(lines) + "\n"
@@ -1801,7 +1903,7 @@ def grant_email(company_name: str, grant: ShowCompanyGrant, follows: str, *, pri
         "while it runs.",
     ]
     if grant.ends_on:
-        kept = _drafts_not_kept(follows) if includes_pro(grant.plan) else ""
+        kept = _shows_not_kept(follows) if includes_pro(grant.plan) else ""
         lines += ["", _after_grant(company_name, grant.ends_on, follows, prices) + kept]
     lines += ["", "What it includes:"] + [f"  - {line}" for line in PLANS[grant.plan].includes]
     lines += ["", f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription"]
@@ -1809,11 +1911,11 @@ def grant_email(company_name: str, grant: ShowCompanyGrant, follows: str, *, pri
 
 
 def grant_reminder_email(
-    company_name: str, grant, follows: str, *, prices: PriceBook, drafts: Sequence[str] = ()
+    company_name: str, grant, follows: str, *, prices: PriceBook, shows: Sequence[str] = ()
 ) -> tuple[str, str]:
     """The one reminder a week before a comp, trial or upgrade ends. An upgrade's
     is only sent while it lifts the company's plan (`send_grant_reminders`).
-    `drafts` are the shows in draft that were made on Pro, by name."""
+    `shows` are the ones made on Pro that would be locked, by name."""
     label = plan_label(grant.plan)
     what = f"{GRANT_KINDS[grant.kind]} {'to' if grant.kind == UPGRADE else 'of'} {label}"
     after = (
@@ -1824,7 +1926,7 @@ def grant_reminder_email(
     ends_pro = includes_pro(grant.plan)
     body = (
         f"{company_name}'s {what} ends on {_day(grant.ends_on)}.\n\n"
-        f"{after}{_drafts_not_kept(follows, drafts) if ends_pro else ''}\n\n"
+        f"{after}{_shows_not_kept(follows, shows) if ends_pro else ''}\n\n"
         f"{_nothing_lost(follows if ends_pro else PRO)}\n\n"
         f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription\n"
     )
@@ -1921,6 +2023,52 @@ def record_pro_plus(
         if request.feature in REQUESTABLE:
             company.upgrade_requests.remove(request)
     return term
+
+
+def _last_year(company: ShowCompany, term: ShowCompanySubscription) -> None:
+    """Refuses (409) a year another follows: the next one starts the day after it ends."""
+    if any(other.starts_on > term.starts_on for other in company.subscriptions if other is not term):
+        raise HTTPException(409, "Another Pro+ year follows this one. Extend the last one instead.")
+
+
+def extended_through(ends_on: date, days: int, today: date) -> date:
+    """The last day of a year given this many more days: counted from its last day, or
+    from today where that has gone by, so a frozen company gets every one of them."""
+    return max(ends_on, today - timedelta(days=1)) + timedelta(days=days)
+
+
+def extend_pro_plus(company: ShowCompany, term: ShowCompanySubscription, days: int, today: date) -> None:
+    """Give a Pro+ year more days at no charge, in the caller's transaction (migration 264;
+    the owner, 2026-12-31: "allow the GaitDesk admin to extend their plan by any number of
+    days"). It is the same year running longer: a show that starts in it is covered, the next
+    year starts the day after, and one that had run out unpaid is no longer lapsed
+    (`pro_plus_lapse`), with every day since it ended covered.
+
+    Refused where the company went on to another plan when the year ended: it is on that one,
+    and a comp, trial or upgrade is how GaitDesk gives it more."""
+    _last_year(company, term)
+    if term.ends_on < today and not company.renews_pro_plus:
+        raise HTTPException(
+            409,
+            f"{company.name} moved to {plan_label(company.plan)} when this year ended. "
+            "Give it a comp, trial or upgrade instead.",
+        )
+    if term.extended_from is None:
+        term.extended_from = term.ends_on
+    term.ends_on = extended_through(term.ends_on, days, today)
+    # The email about the extension says when it ends now. Where that is a while off, the
+    # reminder goes again a month before.
+    soon = term.ends_on <= today + timedelta(days=RENEWAL_NOTICE_DAYS)
+    term.renewal_reminder_sent_at = datetime.now(timezone.utc) if soon else None
+
+
+def take_back_extension(company: ShowCompany, term: ShowCompanySubscription) -> None:
+    """A Pro+ year back to its own last day. If that has gone by and the renewal isn't paid,
+    the company is frozen again."""
+    if term.extended_from is None:
+        raise HTTPException(409, "This Pro+ year hasn't been extended.")
+    _last_year(company, term)
+    term.ends_on, term.extended_from = term.extended_from, None
 
 
 SHOW_SETUP_LOCKED = (
@@ -2230,8 +2378,8 @@ def plan_confirmation_email(
         ]
     else:
         lines += ["Choose GaitDesk Basic or Pro on My Organizations when you're ready to set up a show."]
-    if plan == PRO_PLUS and not renews and _drafts_not_kept(returns_to):
-        lines += ["", _drafts_not_kept(returns_to).strip()]
+    if plan == PRO_PLUS and not renews and _shows_not_kept(returns_to):
+        lines += ["", _shows_not_kept(returns_to).strip()]
     elif includes_pro(plan):
         lines += [
             "",
@@ -2264,19 +2412,11 @@ def price_notice_email(
     return f"The price of {label} changes on {_day(effective_on)}", body
 
 
-def renewal_reminder_email(
-    company_name: str,
-    ends_on: date,
-    returns_to: str,
-    renews: bool = False,
-    *,
-    prices: PriceBook,
-    drafts: Sequence[str] = (),
-) -> tuple[str, str]:
-    """The one reminder a month before a Pro+ year ends: what happens without
-    the renewal -- the freeze when the company renews Pro+ (migration 175),
-    else the plan it chose to follow it. `drafts` are the shows in draft that
-    were made on Pro, by name."""
+def _if_not_renewed(
+    company_name: str, ends_on: date, returns_to: str, renews: bool, prices: PriceBook, shows: Sequence[str] = ()
+) -> str:
+    """What follows a Pro+ year nobody renews: the freeze when the company renews Pro+
+    (migration 175), else the plan it chose to follow it."""
     pro_plus = PLANS[PRO_PLUS]
     after = PLANS.get(returns_to) or PLANS[PRO]
     next_day = ends_on + timedelta(days=1)
@@ -2298,24 +2438,71 @@ def renewal_reminder_email(
         consequence = (
             f"{company_name} can't set up a show, and its shows still running or still to come are frozen -- "
             "nobody in its office, at its gate or scribing can work them -- until you renew, or choose "
-            "GaitDesk Basic or Pro on My Organizations. Exhibitors can still sign up."
+            "GaitDesk Basic or Pro on My Organizations. Nobody can sign up for those shows or enter a class until then."
         )
     # A renewing one is frozen, not moved to another plan.
-    kept = _drafts_not_kept(PRO if renews else after.key, drafts)
+    kept = _shows_not_kept(PRO if renews else after.key, shows)
     lost = f"{kept}\n\n{_nothing_lost(after.key)}" if kept else f" {_nothing_lost(PRO)}"
+    return f"If it isn't renewed by {ends_on:%B %-d, %Y}: {consequence}{lost}"
+
+
+def renewal_reminder_email(
+    company_name: str,
+    ends_on: date,
+    returns_to: str,
+    renews: bool = False,
+    *,
+    prices: PriceBook,
+    shows: Sequence[str] = (),
+) -> tuple[str, str]:
+    """The one reminder a month before a Pro+ year ends: what happens without
+    the renewal -- the freeze when the company renews Pro+ (migration 175),
+    else the plan it chose to follow it. `shows` are the ones made on Pro that
+    would be locked, by name."""
+    pro_plus = PLANS[PRO_PLUS]
+    next_day = ends_on + timedelta(days=1)
     body = (
         f"{company_name}'s {pro_plus.label} year ends on {ends_on:%B %-d, %Y}.\n\n"
         f"Renew for another year of unlimited shows and exhibitors for {_dollars(prices.annual(next_day))}: "
         "reply to this email or contact GaitDesk, and the new year starts the day after this one ends.\n\n"
-        f"If it isn't renewed by {ends_on:%B %-d, %Y}: {consequence}{lost}\n\n"
+        f"{_if_not_renewed(company_name, ends_on, returns_to, renews, prices, shows)}\n\n"
         f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription\n"
     )
     return f"{company_name}'s {pro_plus.label} year ends {ends_on:%B %-d}", body
 
 
-async def _pro_draft_names(db: AsyncSession, company_id: UUID) -> list[str]:
-    drafts = drafts_made_on_pro().where(Show.company_id == company_id).order_by(Show.start_date, Show.name)
-    return [show.name for show in (await db.execute(drafts)).scalars()]
+def extension_email(
+    company_name: str,
+    days: int,
+    ends_on: date,
+    returns_to: str,
+    renews: bool,
+    *,
+    was_frozen: bool,
+    prices: PriceBook,
+    shows: Sequence[str] = (),
+) -> tuple[str, str]:
+    """What a company's show managers are sent when GaitDesk extends its Pro+ year."""
+    label = PLANS[PRO_PLUS].label
+    body = (
+        f"GaitDesk has given {company_name} {days} more {'day' if days == 1 else 'days'} of {label} at no charge. "
+        f"It now runs through {_day(ends_on)}.\n\n"
+        + ("Your shows aren't frozen any more, and exhibitors can sign up for them again.\n\n" if was_frozen else "")
+        + f"{_if_not_renewed(company_name, ends_on, returns_to, renews, prices, shows)}\n\n"
+        f"A renewal starts the day after {_day(ends_on)}.\n\n"
+        f"Your plan, any time: {public_app_url()}/admin/my-company?tab=subscription\n"
+    )
+    return f"{company_name} has {label} through {_day(ends_on)}", body
+
+
+async def shows_waiting_for_pro(db: AsyncSession, company_id: UUID, last_day: date | None) -> list[Show]:
+    """The organization's shows that Pro's end on this day locks, or has (`waits_for_pro`)."""
+    made = shows_made_on_pro().where(Show.company_id == company_id).order_by(Show.start_date, Show.name)
+    return [s for s in (await db.execute(made)).scalars() if waits_for_pro(s.status, s.start_date, last_day)]
+
+
+async def _waiting_names(db: AsyncSession, company_id: UUID, last_day: date) -> list[str]:
+    return [show.name for show in await shows_waiting_for_pro(db, company_id, last_day)]
 
 
 async def send_renewal_reminders(db: AsyncSession, today: date | None = None) -> int:
@@ -2375,7 +2562,7 @@ async def send_renewal_reminders(db: AsyncSession, today: date | None = None) ->
             company.plan,
             company.renews_pro_plus,
             prices=prices,
-            drafts=await _pro_draft_names(db, company.id),
+            shows=await _waiting_names(db, company.id, term.ends_on),
         )
         await email_admins(recipients, subject, body)
         sent += 1
@@ -2420,11 +2607,18 @@ async def send_grant_reminders(db: AsyncSession, today: date | None = None) -> i
         recipients = await company_manager_emails(db, grant.company_id)
         if company is None or not recipients:
             continue
-        # An upgrade on Free or on Pro gives nothing, so its end changes nothing.
+        # An upgrade on Free or on Pro gives nothing, and neither does a comp or trial of a plan
+        # below the one it chose, so its end changes nothing.
         if grant.kind == UPGRADE and not upgrade_lifts(company.plan, grant):
             continue
+        if not company.renews_pro_plus and PLANS[company.plan].rank > PLANS[grant.plan].rank:
+            continue
         subject, body = grant_reminder_email(
-            company.name, grant, company.plan, prices=prices, drafts=await _pro_draft_names(db, company.id)
+            company.name,
+            grant,
+            company.plan,
+            prices=prices,
+            shows=await _waiting_names(db, company.id, grant.ends_on),
         )
         await email_admins(recipients, subject, body)
         sent += 1

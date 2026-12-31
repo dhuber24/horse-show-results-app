@@ -85,15 +85,16 @@ export default async function ContactShowPage({
           className="mb-4 rounded-lg border p-3 text-sm"
           style={{ backgroundColor: 'var(--warning-bg)', borderColor: 'var(--border)', color: 'var(--warning)' }}
         >
-          {show.status === 'ACTIVE' ? (
+          {show.status === 'ACTIVE' && !show.signup_paused ? (
             <>
               <strong>This show is under way</strong> and online sign-up has closed.
             </>
           ) : (
-            <strong>{signupClosedText(show.entry_deadline)}</strong>
+            <strong>{signupClosedText(show.entry_deadline, show.signup_paused)}</strong>
           )}{' '}
-          Send the office a message and ask whether they are still taking entries — say which
-          classes and which horse you have in mind.
+          {show.signup_paused
+            ? 'Send the office a message and ask when it will.'
+            : 'Send the office a message and ask whether they are still taking entries — say which classes and which horse you have in mind.'}
         </div>
       )}
 

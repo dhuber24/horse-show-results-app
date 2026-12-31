@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { errorMessage } from '@/lib/api-error';
 import { formatDay, formatRate, type PlanInfo, type ShowCompany, type Subscription } from '@/lib/show-companies';
+import ProPlusExtension from './ProPlusExtension';
 
 type Payment = 'received' | 'owed' | 'complimentary';
 
@@ -20,7 +21,8 @@ const EMPTY_FORM = { starts_on: '', price: '', payment: 'received' as Payment, m
  * or from the day after the current year ends, so a renewal paid early loses
  * nothing -- and the price to the plan's. The company's show managers are
  * emailed, and reminded a month before it ends. A year typed in error is
- * removed with an inline confirm.
+ * removed with an inline confirm. The last one can be run on for a number of
+ * days (`ProPlusExtension`).
  */
 export default function ProPlusYears({
   company,
@@ -143,7 +145,7 @@ export default function ProPlusYears({
               {listPrice !== null ? `${formatRate(listPrice)} a year` : 'A year'} for unlimited shows and exhibitors. Start a year whether or not it has
               been paid for — it is in force straight away, emails the organization&apos;s show managers, and they&apos;re
               reminded a month before it ends. The organization renews Pro+ from then on: a year that runs out unpaid
-              freezes its unfinished shows until the renewal is paid or it moves to Basic or Pro.
+              freezes its unfinished shows until the renewal is paid, you extend the year, or it moves to Basic or Pro.
             </p>
           </div>
           <fieldset className="space-y-1.5">
@@ -237,6 +239,7 @@ export default function ProPlusYears({
                       {year.payment_method ? ` · ${year.payment_method}` : ''}
                       {year.payment_reference ? ` · ${year.payment_reference}` : ''}
                       {year.renewal_reminder_sent_at ? ' · renewal reminder sent' : ''}
+                      {year.extended_from ? ` · extended from ${formatDay(year.extended_from)}` : ''}
                     </span>
                   </div>
                   {confirmRemove === year.id ? (
@@ -269,6 +272,7 @@ export default function ProPlusYears({
                       </button>
                     </span>
                   )}
+                  <ProPlusExtension company={company} year={year} busy={busy} send={send} />
                 </li>
               );
             })}

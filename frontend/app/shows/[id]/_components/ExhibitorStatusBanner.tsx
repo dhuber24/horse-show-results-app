@@ -33,6 +33,7 @@ export default function ExhibitorStatusBanner({
   standing,
   signupOpen,
   classesOfficeOnly = false,
+  entriesPaused = false,
 }: {
   showId: string;
   showStatus: string;
@@ -44,6 +45,8 @@ export default function ExhibitorStatusBanner({
    *  (`self_entry_closes = 'office_only'`, migration 185), so the classes link
    *  only shows what they are entered in. */
   classesOfficeOnly?: boolean;
+  /** A locked show: a class can be dropped and none entered (`signup_paused`). */
+  entriesPaused?: boolean;
 }) {
   // A new sign-up — including signing up again after cancelling, and finishing
   // one the office started — closes on the show's last day to sign up online.
@@ -114,6 +117,7 @@ export default function ExhibitorStatusBanner({
         </div>
         <p className="text-xs mt-1" style={{ color: 'var(--success)' }}>
           {entryCount > 0 ? `Entered in ${classesLabel}.` : 'No classes entered yet.'}
+          {entriesPaused && ' This show isn’t taking new entries right now.'}
           {/* Only while they can still do something about it. The link is the
               point of the sentence — telling someone to enter a number
               without saying where is worse than saying nothing. */}
@@ -153,7 +157,7 @@ export default function ExhibitorStatusBanner({
           {beforeTheShow && (
             <>
               <Link href={classesHref} className="hover:underline" style={{ color: 'var(--accent)' }}>
-                {classesOfficeOnly
+                {classesOfficeOnly || entriesPaused
                   ? 'My classes →'
                   : entryCount > 0
                     ? 'Add or remove classes →'

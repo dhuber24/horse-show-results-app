@@ -114,6 +114,7 @@ from stabling import (
 )
 from stall_groups import group_for, group_mates_booking, leader_pays_refusal, pooled_booking
 from show_associations import membership_associations, registration_associations, show_associations
+from show_companies import signup_paused
 from billing import (
     judges_counted,
     build_bill,
@@ -230,6 +231,7 @@ from self_entry import (
     scratch_refusal,
     signup_closed_refusal,
     signup_open,
+    signup_paused_refusal,
 )
 from side_pot_membership import (
     assert_pots_joinable,
@@ -403,6 +405,13 @@ async def _load_entry_window_show_or_403(show_id: UUID, db: AsyncSession) -> Sho
             403, class_entry_closed_refusal(show.self_entry_closes, show.self_entry_closes_on)
         )
     return show
+
+
+async def _refuse_while_paused(show: Show, db: AsyncSession) -> None:
+    """For what adds somebody or something to a show: nothing new while its organization's
+    plan has it locked or frozen. Never asked of a cancellation, a scratch or a withdrawal."""
+    if show.id in await signup_paused(db, [show]):
+        raise HTTPException(403, signup_paused_refusal())
 
 
 async def _load_registration_show_or_403(show_id: UUID, db: AsyncSession) -> Show:
@@ -755,7 +764,7 @@ async def get_signup(
         ),
         # The show's two registration cut-offs (migration 159). A screen offering
         # sign-up to somebody not on the roster reads `signup_open` first.
-        "registration": registration_window(show),
+        "registration": registration_window(show, paused=show.id in await signup_paused(db, [show])),
     }
 
 
@@ -822,6 +831,8 @@ async def save_signup(
             raise HTTPException(409, bookings_closed_refusal())
     elif not signup_open(show.status, show.entry_deadline):
         raise HTTPException(403, signup_closed_refusal(show))
+    else:
+        await _refuse_while_paused(show, db)
 
     # Step one, and this is the first write in the flow — so this is where it
     # is enforced. Refused rather than flagged: unlike health paperwork, every
@@ -1755,7 +1766,7 @@ async def start_registration_draft(
     # up online (migration 159), or when the show is over, so a draft for anything
     # else would point at a screen that turns them away -- see
     # `self_entry.signup_open`.
-    if show is None or not signup_open(show.status, show.entry_deadline):
+    if show is None or not signup_open(show.status, show.entry_deadline) or await signup_paused(db, [show]):
         return
 
     exhibitor_result = await db.execute(
@@ -2058,7 +2069,7 @@ async def preview_registration(
         # Whether signing up and entering classes are still theirs to do, and
         # until when (migration 159). `class_entry_open` false means the class
         # doors refuse everything, whatever each class's own state says.
-        "registration": registration_window(show),
+        "registration": registration_window(show, paused=show.id in await signup_paused(db, [show])),
         "show": {
             "id": str(show.id),
             "name": show.name,
@@ -2350,6 +2361,7 @@ async def register_for_show(
 
     user_uuid = safe_uuid(x_user_id)
     show = await _load_entry_window_show_or_403(show_id, db)
+    await _refuse_while_paused(show, db)
     exhibitor = await _load_exhibitor_for_user(user_uuid, db)
 
     # Every horse has to be on this show's registration -- the profile's horses
@@ -3196,6 +3208,7 @@ async def enroll_in_futurity(
     show = await _load_published_show_or_403(show_id, db)
     if not futurity_entry_open(show.self_entry_closes):
         raise HTTPException(403, futurity_entry_closed_refusal())
+    await _refuse_while_paused(show, db)
     exhibitor = await _load_exhibitor_for_user(safe_uuid(x_user_id), db)
 
     show_entry = await _load_show_entry(show_id, exhibitor.id, db)

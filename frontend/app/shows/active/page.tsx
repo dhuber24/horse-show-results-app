@@ -21,6 +21,8 @@ interface Show extends ShowBreedFields {
   end_date: string;
   status: string;
   signup_open?: boolean;
+  /** Locked, so taking nobody new (`show_companies.signup_paused`). */
+  signup_paused?: boolean;
 }
 
 export default async function ActiveShowsPage() {
@@ -60,7 +62,7 @@ export default async function ActiveShowsPage() {
       ) : (
         <ul className="space-y-3">
           {active.map((show) => {
-            const signUp = signUpLink(show.id, show.status, show.signup_open);
+            const signUp = signUpLink(show.id, show.status, show.signup_open, show.signup_paused);
             return (
             <li key={show.id} className="rounded-lg border overflow-hidden transition hover:shadow-md"
               style={{ backgroundColor: 'var(--surface)', borderColor: 'var(--border)' }}>

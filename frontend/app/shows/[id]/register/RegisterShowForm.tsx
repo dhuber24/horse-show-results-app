@@ -17,6 +17,7 @@ import ReservationFields, {
 } from '../_components/ReservationFields';
 import { errorMessage } from '@/lib/api-error';
 import { numbersEachHorse } from '@/lib/back-numbers';
+import { SIGNUP_PAUSED } from '@/lib/registration-window';
 import { breedCodes } from '@/lib/show-breed-association';
 import { formatMoney, type PreviewData } from './types';
 
@@ -109,7 +110,9 @@ export default function RegisterShowForm({
   // class page still lists what they are entered in, so the hand-offs to it say
   // "see" rather than "enter".
   const classesOfficeOnly = preview.registration?.class_entry_closes === 'office_only';
-  const classesLabel = classesOfficeOnly ? 'See my classes' : 'Enter classes';
+  // A locked show: a class can be dropped there and none entered.
+  const entriesPaused = preview.registration?.signup_paused === true;
+  const classesLabel = classesOfficeOnly || entriesPaused ? 'See my classes' : 'Enter classes';
   const classesHref = `/shows/${showId}/register/classes`;
 
   // The two halves of the profile, kept apart because they are two steps. Both
@@ -401,7 +404,9 @@ export default function RegisterShowForm({
               : `${
                   classesOfficeOnly
                     ? 'You’re signed up. The show office enters and scratches your classes — send them a message with the ones you want.'
-                    : 'You’re signed up. Enter your classes below.'
+                    : entriesPaused
+                      ? `You’re signed up. ${SIGNUP_PAUSED}`
+                      : 'You’re signed up. Enter your classes below.'
                 } ${
                   running
                     ? 'You can still change your details, memberships and horses here while online sign-up is open.'
@@ -575,6 +580,7 @@ export default function RegisterShowForm({
               horses={horses.map((h) => ({ id: h.id, name: h.name }))}
               signedUp={signedUp}
               officeOnly={classesOfficeOnly}
+              paused={entriesPaused}
             />
           </RegistrationSection>
         </div>
@@ -611,7 +617,7 @@ export default function RegisterShowForm({
             className="text-sm font-medium px-4 py-2 rounded text-white shrink-0"
             style={{ backgroundColor: 'var(--accent)' }}
           >
-            {classesOfficeOnly
+            {classesOfficeOnly || entriesPaused
               ? 'See my classes →'
               : entered.length === 0
                 ? 'Enter classes →'

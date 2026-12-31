@@ -7,7 +7,7 @@ from sqlalchemy import select, func
 from sqlalchemy.orm import aliased, selectinload
 from uuid import UUID
 from datetime import date
-from typing import Optional
+from typing import Optional, Sequence
 
 from backnumbers import (
     PER_EXHIBITOR,
@@ -81,14 +81,18 @@ from show_companies import (
     ASSOCIATION_EXPORT,
     PLANS,
     companies_for_user,
-    draft_needs_pro,
     effective_label,
+    locked_without_pro,
     plan_states,
+    plans_as_read,
     require_show_feature,
     show_company_ids,
     show_features,
     show_freeze,
+    show_needs_pro,
     show_setup_company_for,
+    signup_paused,
+    utc_today,
 )
 
 router = APIRouter(prefix="/shows", tags=["Shows"])
@@ -136,7 +140,9 @@ def _venue_address(venue) -> str | None:
     return ", ".join(parts) or None
 
 
-def _serialize(show: Show) -> dict:
+def _serialize(show: Show, paused: bool = False) -> dict:
+    """`paused`: locked or frozen by its organization's plan, so taking nobody new
+    (`show_companies.signup_paused`). `_payloads` asks."""
     return {
         "id": show.id,
         "name": show.name,
@@ -165,7 +171,8 @@ def _serialize(show: Show) -> dict:
         ),
         # Who a back number belongs to (migration 161): `exhibitor` or `horse`.
         "back_number_per": show.back_number_per or "exhibitor",
-        "signup_open": signup_open(show.status, show.entry_deadline),
+        "signup_open": not paused and signup_open(show.status, show.entry_deadline),
+        "signup_paused": paused,
         "status": show.status,
         # Serialized here because this function builds the payload by hand and
         # ShowOut would otherwise fill the gap with its own default -- and the
@@ -243,6 +250,12 @@ def _serialize(show: Show) -> dict:
         ],
         "created_at": show.created_at,
     }
+
+
+async def _payloads(db: AsyncSession, shows: Sequence[Show]) -> list[dict]:
+    """Every show as it is sent, with whether it takes sign-ups asked once for them all."""
+    paused = await signup_paused(db, shows)
+    return [_serialize(show, show.id in paused) for show in shows]
 
 
 async def _breeds_asked_for(
@@ -344,12 +357,15 @@ async def list_shows(
     shows = result.scalars().all()
     if is_admin:
         # The flag is a GaitDesk admin's alone to read: on nobody else's payload.
-        return [{**_serialize(s), "is_testing": bool(s.is_testing)} for s in shows]
+        return [{**sent, "is_testing": bool(s.is_testing)} for s, sent in zip(shows, await _payloads(db, shows))]
     if office:
         # Whose show each is, for My Shows to pick by: the office's alone to read.
         names = await _company_names(db, {s.company_id for s in shows if s.company_id})
-        return [{**_serialize(s), "company_id": s.company_id, "company_name": names.get(s.company_id)} for s in shows]
-    return [_serialize(s) for s in shows]
+        return [
+            {**sent, "company_id": s.company_id, "company_name": names.get(s.company_id)}
+            for s, sent in zip(shows, await _payloads(db, shows))
+        ]
+    return await _payloads(db, shows)
 
 
 @router.post("/", response_model=ShowOut, status_code=201)
@@ -436,7 +452,7 @@ async def get_show(show_id: UUID, db: AsyncSession = Depends(get_db)):
     show = await _get_show_with_type(db, show_id)
     if not show:
         raise HTTPException(404, "Show not found")
-    return _serialize(show)
+    return (await _payloads(db, [show]))[0]
 
 
 @router.get("/{show_id}/results-index")
@@ -664,6 +680,25 @@ async def _count_show_classes(db: AsyncSession, show_id: UUID) -> int:
     return result.scalar_one()
 
 
+async def _refuse_locking_itself(db: AsyncSession, show: Show, status: str, start_date: date) -> None:
+    """Refuses (409) what would lock a show made on Pro that is running on without it: back
+    in draft, or put off until after Pro ended (`plan_moves.py`)."""
+    if not show.made_on_pro or show.is_testing or show.company_id is None:
+        return
+    company = (await plans_as_read(db, [show.company_id]))[show.company_id]
+    if not locked_without_pro(company, status, start_date, utc_today()):
+        return
+    if status == "DRAFT":
+        said, instead = "a draft set up on Pro can't be kept without it", "leave it published"
+    else:
+        said, instead = "a show set up on Pro can't start after Pro has ended", "keep its first day"
+    raise HTTPException(
+        409,
+        f"{show.name} was set up on GaitDesk Pro, and {said}. "
+        f"Choose GaitDesk Pro or Pro+ on My Organizations first, or {instead}.",
+    )
+
+
 @router.patch("/{show_id}", response_model=ShowOut)
 async def update_show(
     show_id: UUID,
@@ -681,14 +716,8 @@ async def update_show(
     updates = body.model_dump(exclude_unset=True)
     new_status = updates.get("status")
     effective_status = new_status or show.status
-    # Back in draft, a show made on Pro would be locked (`plan_moves.py`).
-    if new_status == "DRAFT" and show.status != "DRAFT" and x_user_role not in ALL_FEATURE_ROLES:
-        if show.made_on_pro and not show.is_testing and not await on_pro(db, show.company_id):
-            raise HTTPException(
-                409,
-                f"{show.name} was set up on GaitDesk Pro, and a draft set up on Pro can't be kept without it. "
-                "Choose GaitDesk Pro or Pro+ on My Organizations first, or leave it published.",
-            )
+    if {"status", "start_date"} & updates.keys() and x_user_role not in ALL_FEATURE_ROLES:
+        await _refuse_locking_itself(db, show, effective_status, updates.get("start_date") or show.start_date)
 
     breeds = await _breeds_asked_for(db, body, show)
     clubs = None if body.club_ids is None else await require_clubs(db, body.club_ids, current=club_ids(show))
@@ -828,7 +857,7 @@ async def update_show(
         await keep_venue(db, show.company_id, show.venue_id)
     await db.commit()
     show = await _get_show_with_type(db, show_id)
-    return _serialize(show)
+    return (await _payloads(db, [show]))[0]
 
 
 @router.get("/{show_id}/testing", response_model=ShowTestingFlag, dependencies=[Depends(require_admin)])
@@ -966,7 +995,7 @@ async def get_show_plan(
         plan=plan.key,
         plan_label=effective_label(best, lapse),
         frozen_message=await show_freeze(db, show_id),
-        draft_needs_pro=await draft_needs_pro(db, show_id) is not None,
+        needs_pro=await show_needs_pro(db, show_id) is not None,
         features=sorted(set(PLANS["pro"].features) if x_user_role in ALL_FEATURE_ROLES else features),
         company_id=own.id if own else None,
         company_name=own.name if own else None,

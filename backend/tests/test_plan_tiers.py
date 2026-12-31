@@ -262,7 +262,7 @@ def test_the_reminder_for_a_company_returning_to_basic_says_pro_features_turn_of
 def test_the_reminder_for_a_company_that_renews_says_its_shows_freeze():
     _subject, body = renewal_reminder_email("Minnesota Paint Club", DEC31, PRO, renews=True, prices=STARTING_PRICES)
     assert "frozen" in body and "choose GaitDesk Basic or Pro" in body
-    assert "Exhibitors can still sign up" in body
+    assert "Nobody can sign up for those shows or enter a class until then" in body
 
 
 # ── Telling the company it is subscribed ──────────────────────────────────────

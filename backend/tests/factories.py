@@ -38,6 +38,8 @@ def make_show(**overrides) -> SimpleNamespace:
         # The day entries close (migration 123). None is the ordinary case --
         # most shows have never set one.
         entry_deadline=None,
+        # Made at an organization not on Pro (migration 260), so never locked for want of it.
+        made_on_pro=False,
         # The association's show number and region (migration 225), and the
         # Judging & Results rules -- all off, as a show that never said.
         show_number=None,

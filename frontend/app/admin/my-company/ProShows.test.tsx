@@ -4,24 +4,27 @@ import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { PlanInfo } from '@/lib/show-companies';
 import PlanBlock from './PlanBlock';
-import { hasLockedDrafts, type MyCompany, type MyPlan } from './types';
+import { hasLockedShows, type MyCompany, type MyPlan } from './types';
 
 declare const jest: typeof import('@jest/globals').jest;
 jest.mock('../../../lib/backend-fetch', () => ({ API_URL: '', readJsonBody: async () => null }));
 jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn(), refresh: jest.fn() }) }));
 
-/** Pro ending on its own (the owner, 2026-12-30): a draft set up on it can't be kept
- *  without Pro. My Organizations says so before it ends, and after it offers both ways out. */
+/** Pro ending on its own (the owner, 2026-12-30): a show set up on it that hasn't started
+ *  can't go on without Pro, published or not. My Organizations says so before it ends, and
+ *  after it offers the ways out. */
 
-const draft = (id: string, name: string) => ({
+const made = (id: string, name: string, status = 'DRAFT', exhibitors = 0) => ({
   id,
   name,
   start_date: '2027-05-07',
   end_date: '2027-05-09',
-  exhibitors: 0,
+  status,
+  exhibitors,
 });
-const SPRING = draft('s1', 'Spring Show');
-const FALL = draft('s2', 'Fall Show');
+const SPRING = made('s1', 'Spring Show');
+const FALL = made('s2', 'Fall Show');
+const SUMMER = made('s3', 'Summer Show', 'PUBLISHED', 12);
 
 const plan = (over: Partial<MyPlan>): MyPlan => ({
   plan: 'basic',
@@ -49,28 +52,32 @@ const show = (its: MyPlan, answer = { ok: true, body: {} as unknown }) => {
   }) as unknown as typeof fetch;
   render(<PlanBlock company={club(its)} plans={PLANS} canBuyOnline={false} onChange={(next) => changed.push(next)} />);
 };
-const said = () => screen.getByRole('region', { name: 'Draft shows set up on GaitDesk Pro' }).textContent;
+const said = () => screen.getByRole('region', { name: 'Shows set up on GaitDesk Pro' }).textContent;
 
 beforeEach(() => {
   sent = [];
   changed = [];
 });
 
-describe('drafts set up on Pro', () => {
+describe('shows set up on Pro', () => {
   it('are named before it ends, with the day and what keeps them', () => {
-    show(plan({ grant_kind: 'trial', pro_drafts: { shows: [SPRING], locked_after: '2027-03-31' } }));
+    show(plan({ grant_kind: 'trial', pro_shows: { shows: [SPRING], locked_after: '2027-03-31' } }));
     expect(said()).toContain('Your GaitDesk Pro ends');
-    expect(said()).toContain('This draft show was set up on GaitDesk Pro and can’t be kept on GaitDesk Basic.');
-    expect(said()).toContain('Choose Pro or Pro+ to keep it. If it is still in draft after that day, it is locked');
+    expect(said()).toContain('This show was set up on GaitDesk Pro and can’t be kept on GaitDesk Basic.');
+    expect(said()).toContain(
+      'Choose Pro or Pro+ to keep it. If it hasn’t started by then, it is locked until you do, published or not, and nobody can sign up.',
+    );
     // It is still theirs to set up and publish: nothing to press here.
     expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull();
     expect(screen.getByRole('button', { name: 'Change plan' })).toBeTruthy();
   });
 
   it('are locked after it, with the plans open and each one theirs to delete', async () => {
-    show(plan({ pro_drafts: { shows: [SPRING, FALL], locked_after: null } }));
-    expect(said()).toContain('2 draft shows are locked.');
+    show(plan({ pro_shows: { shows: [SPRING, FALL], locked_after: null } }));
+    expect(said()).toContain('2 shows are locked.');
     expect(said()).toContain('Choose Pro or Pro+ to go on with them, or delete them.');
+    // Drafts, which nobody could sign up for anyway.
+    expect(said()).not.toContain('sign up');
     expect(screen.queryByRole('button', { name: 'Change plan' })).toBeNull();
 
     await userEvent.click(screen.getByRole('button', { name: 'Delete: Spring Show' }));
@@ -81,18 +88,32 @@ describe('drafts set up on Pro', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Delete: Spring Show' }));
     await userEvent.click(screen.getByRole('button', { name: 'Yes, delete Spring Show' }));
     expect(sent).toEqual(['DELETE /api/shows/s1']);
-    expect(changed.map((c) => c.plan?.pro_drafts?.shows)).toEqual([[FALL]]);
+    expect(changed.map((c) => c.plan?.pro_shows?.shows)).toEqual([[FALL]]);
+  });
+
+  it('that were published say so, with who is entered, and are not deleted', () => {
+    show(plan({ pro_shows: { shows: [SUMMER], locked_after: null } }));
+    expect(said()).toContain('1 show is locked.');
+    expect(said()).toContain('Choose Pro or Pro+ to go on with it. Until you do, nobody can sign up or enter a class.');
+    expect(said()).toContain('Summer Show, May 7–9, 2027 (Published, 12 exhibitors)');
+    expect(screen.queryByRole('button', { name: /^Delete/ })).toBeNull();
+  });
+
+  it('offer Delete on the drafts alone where there are both', () => {
+    show(plan({ pro_shows: { shows: [SPRING, SUMMER], locked_after: null } }));
+    expect(said()).toContain('Choose Pro or Pro+ to go on with them, or delete the draft.');
+    expect(screen.getAllByRole('button', { name: /^Delete/ })).toHaveLength(1);
   });
 
   it('are off the page once the last one is gone', async () => {
-    show(plan({ pro_drafts: { shows: [FALL], locked_after: null } }));
+    show(plan({ pro_shows: { shows: [FALL], locked_after: null } }));
     await userEvent.click(screen.getByRole('button', { name: 'Delete: Fall Show' }));
     await userEvent.click(screen.getByRole('button', { name: 'Yes, delete Fall Show' }));
-    expect(changed.map((c) => c.plan?.pro_drafts)).toEqual([null]);
+    expect(changed.map((c) => c.plan?.pro_shows)).toEqual([null]);
   });
 
   it('say why one could not be deleted, and stay', async () => {
-    show(plan({ pro_drafts: { shows: [FALL], locked_after: null } }), { ok: false, body: { detail: 'Not today.' } });
+    show(plan({ pro_shows: { shows: [FALL], locked_after: null } }), { ok: false, body: { detail: 'Not today.' } });
     await userEvent.click(screen.getByRole('button', { name: 'Delete: Fall Show' }));
     await userEvent.click(screen.getByRole('button', { name: 'Yes, delete Fall Show' }));
     expect(screen.getByRole('alert').textContent).toBe('Not today.');
@@ -100,10 +121,10 @@ describe('drafts set up on Pro', () => {
   });
 
   it('are not mentioned where Pro does not end, and mark the tab only once locked', () => {
-    show(plan({ pro_drafts: null }));
+    show(plan({ pro_shows: null }));
     expect(screen.queryByRole('region')).toBeNull();
-    const at = (locked_after: string | null) => hasLockedDrafts(plan({ pro_drafts: { shows: [FALL], locked_after } }));
-    expect([at(null), at('2027-03-31'), hasLockedDrafts(plan({})), hasLockedDrafts(null)]).toEqual([
+    const at = (locked_after: string | null) => hasLockedShows(plan({ pro_shows: { shows: [FALL], locked_after } }));
+    expect([at(null), at('2027-03-31'), hasLockedShows(plan({})), hasLockedShows(null)]).toEqual([
       true,
       false,
       false,

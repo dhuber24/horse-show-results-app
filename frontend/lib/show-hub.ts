@@ -41,6 +41,8 @@ export type HubShow = {
   /** `self_entry.signup_open`: somebody not yet signed up may sign up online
    *  today. Decided on the server; read through `signupIsOpen`. */
   signup_open?: boolean;
+  /** A locked show: nobody new and no new entries (`signup_paused`). */
+  signup_paused?: boolean;
   /** The last day to sign up online, `YYYY-MM-DD` (migration 159). */
   entry_deadline?: string | null;
   self_entry_closes?: string | null;
@@ -149,9 +151,20 @@ export function buildShowHub(showId: string, show: HubShow, viewer: HubViewer): 
   // The class doors shut by the server's answer: office-only, or past the last
   // day an `on_date` show named (migration 206).
   const classesShut = officeOnly || show.class_entry_open === false;
+  // A locked show takes no new entry, and a class can still be dropped.
+  const onlyDropping: HubTile | null =
+    show.signup_paused && !classesShut
+      ? {
+          href: `/shows/${showId}/register/classes`,
+          icon: '📝',
+          title: 'My Classes',
+          description: 'What you’re entered in. You can drop a class, but not enter one right now.',
+        }
+      : null;
   if (signedUp && show.status === 'PUBLISHED') {
     mine.push(
-      classesShut
+      onlyDropping ??
+      (classesShut
         ? {
             href: `/shows/${showId}/register/classes`,
             icon: '📝',
@@ -163,7 +176,7 @@ export function buildShowHub(showId: string, show: HubShow, viewer: HubViewer): 
             icon: '📝',
             title: 'Add/Drop Classes',
             description: 'Enter or drop classes, and ask for your back number.',
-          },
+          }),
       {
         href: `/shows/${showId}/register`,
         icon: '🗂️',
@@ -177,7 +190,8 @@ export function buildShowHub(showId: string, show: HubShow, viewer: HubViewer): 
     // Under way: the class doors stay open (`backend/self_entry.py`) unless the
     // office's last day for class changes has passed, or they are always its.
     mine.push(
-      show.self_entry_closes === 'show_start' || classesShut
+      onlyDropping ??
+      (show.self_entry_closes === 'show_start' || classesShut
         ? {
             href: `/shows/${showId}/register/classes`,
             icon: '📝',
@@ -189,7 +203,7 @@ export function buildShowHub(showId: string, show: HubShow, viewer: HubViewer): 
             icon: '📝',
             title: 'Add/Drop Classes',
             description: 'Enter or scratch a class that hasn’t started.',
-          },
+          }),
     );
     // While the show still takes sign-ups, a horse forgotten at sign-up can be
     // added. Stalls already booked are the office's now.
@@ -278,7 +292,7 @@ function wayIn(
   show: HubShow,
   me: { exhibitor: boolean; signedUp: boolean; cancelled: boolean; entryCount: number },
 ): SignUpLink | null {
-  const link = signUpLink(showId, show.status, show.signup_open);
+  const link = signUpLink(showId, show.status, show.signup_open, show.signup_paused);
   if (!link) return null;
   const signupOpen = signupIsOpen(show);
 

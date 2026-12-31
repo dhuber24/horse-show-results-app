@@ -1,3 +1,5 @@
+import { SIGNUP_PAUSED } from './registration-window';
+
 /**
  * Whether somebody not yet signed up can sign up for this show online today.
  *
@@ -27,6 +29,8 @@ export function signupIsOpen(show: { status: string; signup_open?: boolean | nul
  *     office may still take a late entry. So the link is to the show's contact
  *     form, which opens with the subject filled in and a line saying why they
  *     are there, rather than a dead button.
+ *   * **Locked** (`paused`) — the contact form too, to ask when it takes
+ *     sign-ups again. The office can't take an entry there either.
  *   * Anything else — a finished show — has nothing to sign up for.
  */
 export type SignUpLink = { href: string; label: string; hint: string };
@@ -37,6 +41,7 @@ export function signUpLink(
   showId: string,
   status: string,
   signupOpen?: boolean,
+  paused?: boolean,
 ): SignUpLink | null {
   if (signupIsOpen({ status, signup_open: signupOpen })) {
     return {
@@ -48,6 +53,13 @@ export function signUpLink(
         status === 'ACTIVE'
           ? 'This show is under way and still taking sign-ups.'
           : 'Profile, horses and any stalls, then classes.',
+    };
+  }
+  if (paused && (status === 'PUBLISHED' || status === 'ACTIVE')) {
+    return {
+      href: `/shows/${showId}/contact?about=${ENTERING_TOPIC}`,
+      label: 'Message the show office',
+      hint: `${SIGNUP_PAUSED} Ask the office when it will.`,
     };
   }
   if (status === 'PUBLISHED' || status === 'ACTIVE') {

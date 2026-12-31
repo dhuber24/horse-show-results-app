@@ -302,6 +302,7 @@ def test_the_window_reports_both_answers_and_whether_each_is_open():
     window = registration_window(make_show(status="ACTIVE"), as_of=date(2026, 10, 3))
     assert window == {
         "signup_open": False,
+        "signup_paused": False,
         "registration_open": False,
         "signup_deadline": DEADLINE,
         "class_entry_open": False,
@@ -314,6 +315,12 @@ def test_the_window_reports_both_answers_and_whether_each_is_open():
 def test_a_running_shows_window_is_open_through_its_last_day_to_sign_up():
     window = registration_window(make_show(status="ACTIVE"), as_of=DEADLINE)
     assert window["signup_open"] and window["registration_open"]
+
+
+def test_a_locked_shows_window_takes_nobody_new_and_still_lets_them_scratch():
+    window = registration_window(make_show(self_entry_closes=CLASS_START), as_of=date(2026, 9, 1), paused=True)
+    assert window["signup_paused"] and not window["signup_open"]
+    assert window["class_entry_open"] and window["registration_open"]
 
 
 def test_the_window_reads_an_unanswered_show_as_class_start_and_says_so():

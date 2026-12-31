@@ -467,7 +467,7 @@ class _QueueDb:
 def _online(monkeypatch, *, div, born, copy=None):
     from routers import show_registration as door
 
-    show = SimpleNamespace(id=SHOW, start_date=MARCH_SHOW, status="PUBLISHED")
+    show = SimpleNamespace(id=SHOW, start_date=MARCH_SHOW, status="PUBLISHED", company_id=None)
     cls = SimpleNamespace(
         id=CLASS, show_id=SHOW, status="OPEN", class_number="5", class_name="Youth Trail",
         division=div, discipline_id=None, entered_by_qualification=False,

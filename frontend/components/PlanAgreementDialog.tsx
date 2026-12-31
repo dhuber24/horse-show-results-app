@@ -20,6 +20,7 @@ export default function PlanAgreementDialog({
   plan,
   organization,
   move = null,
+  endsFreeShows = false,
   busy,
   error,
   onAccept,
@@ -30,6 +31,8 @@ export default function PlanAgreementDialog({
   organization: string | null;
   /** What the plan does to the shows there are, moving down. */
   move?: PlanMove | null;
+  /** It is on a free Basic, whose shows cost nothing. On Pro they do. */
+  endsFreeShows?: boolean;
   busy: boolean;
   error: string | null;
   onAccept: () => void;
@@ -49,6 +52,12 @@ export default function PlanAgreementDialog({
           {plan.upcoming_cents != null &&
             ` The price is ${formatRate(plan.upcoming_cents)} for a show starting from ${formatDay(plan.upcoming_on)}.`}
         </p>
+        {endsFreeShows && (
+          <p>
+            You will be on Pro right away. GaitDesk gave you Basic free, not Pro, so a show running now or still to come is
+            billed at this price.
+          </p>
+        )}
         <p>
           I agree that GaitDesk bills my organization, after each show, for every exhibitor registered to it at the
           plan&apos;s price, and that each show is paid for before my organization sets up its next one.

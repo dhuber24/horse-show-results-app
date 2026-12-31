@@ -28,6 +28,12 @@ def api_key(monkeypatch):
     monkeypatch.setattr(testing_visibility, "INTERNAL_API_KEY", KEY)
     monkeypatch.setattr(shows_router, "INTERNAL_API_KEY", KEY)
 
+    # Whether each takes sign-ups is `test_signups_at_a_locked_show.py`'s.
+    async def none_paused(_db, _shows):
+        return set()
+
+    monkeypatch.setattr(shows_router, "signup_paused", none_paused)
+
 
 def a_show(company_id=None) -> Show:
     return Show(

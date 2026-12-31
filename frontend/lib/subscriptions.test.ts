@@ -5,10 +5,12 @@ declare const jest: typeof import('@jest/globals').jest;
 jest.mock('./backend-fetch', () => ({ API_URL: '', readJsonBody: async () => null }));
 
 import {
+  canExtend,
   companyChips,
   companyMoneyLine,
   companyPlanLine,
   companySubscriptionHref,
+  extendedThrough,
   listedPlan,
   liftingGrant,
   parseDollars,
@@ -20,7 +22,7 @@ import {
   type CompanyMoney,
   type TrainerSubscription,
 } from './subscriptions';
-import { formatRate, type ShowCompany } from './show-companies';
+import { formatRate, type ShowCompany, type Subscription } from './show-companies';
 
 const MONEY: CompanyMoney = {
   company_id: 'c1',
@@ -199,6 +201,17 @@ describe('the plan buttons', () => {
     expect(planChoiceTitle(onTrial, 'free', 'Free')).toBe('Paint Club is on GaitDesk Free when its comp or trial ends');
   });
 
+  it('say Pro over a free Basic moves it now (the owner, 2026-12-31)', () => {
+    const basic = { grants: [{ id: 'g1', plan: 'basic', kind: 'trial' }], active_grant_id: 'g1' };
+    const free = company({ ...basic, effective_plan: 'basic' } as Partial<ShowCompany>);
+    expect(planChoiceTitle(free, 'pro', 'Pro')).toBe('Move Paint Club to GaitDesk Pro');
+    expect(planChoiceTitle(free, 'basic', 'Basic')).toBe("Follow Paint Club's comp or trial with GaitDesk Basic");
+    const chosen = company({ ...basic, plan: 'pro', effective_plan: 'pro' } as Partial<ShowCompany>);
+    expect(planChoiceTitle(chosen, 'pro', 'Pro')).toBe('Paint Club is on GaitDesk Pro');
+    expect(companyPlanLine(chosen)).toBeNull();
+    expect(planOnToday(chosen)).toBe('pro');
+  });
+
   it('say how a frozen company gets out', () => {
     expect(planChoiceTitle(lapsed, 'basic', 'Basic')).toContain('unfreeze');
     expect(planChoiceTitle(lapsed, 'pro_plus', 'Pro+')).toContain('renewal');
@@ -296,6 +309,28 @@ describe('how long a plan runs', () => {
 
   it('has nothing to say of a plan that simply runs', () => {
     expect(companyPlanLine(company({ effective_plan: 'basic' }))).toBeNull();
+  });
+});
+
+describe('running a Pro+ year on (migration 264)', () => {
+  const TODAY = '2027-01-20';
+  const year = (starts_on: string, ends_on: string) => ({ starts_on, ends_on }) as Subscription;
+  const ended = year('2026-01-01', '2026-12-31');
+
+  it('counts from its last day, or from today once that has gone by', () => {
+    expect(extendedThrough('2027-03-01', 10, TODAY)).toBe('2027-03-11');
+    expect(extendedThrough('2026-12-31', 14, TODAY)).toBe('2027-02-02');
+    expect(extendedThrough('2026-12-31', 1, TODAY)).toBe(TODAY);
+    // Over the change of the clocks.
+    expect(extendedThrough('2027-03-10', 7, TODAY)).toBe('2027-03-17');
+  });
+
+  it('is offered on the last year, unless the company has moved to another plan', () => {
+    const next = year('2027-01-01', '2027-12-31');
+    expect(canExtend(company({ subscriptions: [ended], renews_pro_plus: true }), ended, TODAY)).toBe(true);
+    expect(canExtend(company({ subscriptions: [ended], renews_pro_plus: false }), ended, TODAY)).toBe(false);
+    expect(canExtend(company({ subscriptions: [ended, next], renews_pro_plus: true }), ended, TODAY)).toBe(false);
+    expect(canExtend(company({ subscriptions: [ended, next], renews_pro_plus: false }), next, TODAY)).toBe(true);
   });
 });
 

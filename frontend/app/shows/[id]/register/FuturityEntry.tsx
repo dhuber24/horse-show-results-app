@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { SIGNUP_PAUSED } from '@/lib/registration-window';
 
 /**
  * The exhibitor's own door into a show's futurities.
@@ -30,7 +31,8 @@ import { useState } from 'react';
  * **Withdrawing scratches the horse's futurity classes too**
  * (`show_registration.withdraw_from_futurity`), so the confirmation names them.
  * And at a show whose office makes every class change (`office_only`) the card
- * is read-only: the office files futurity entries with the classes.
+ * is read-only: the office files futurity entries with the classes. A locked show
+ * (`paused`) takes no new one and still lets one be withdrawn.
  *
  * A futurity entry is not a nomination — that is the futurity's own
  * eligibility process, outside any show, and GaitDesk never takes one.
@@ -143,6 +145,7 @@ export default function FuturityEntry({
   horses,
   signedUp,
   officeOnly = false,
+  paused = false,
 }: {
   showId: string;
   futurities: ExhibitorFuturity[];
@@ -151,6 +154,8 @@ export default function FuturityEntry({
   /** The show office makes every class change, futurity entries included
    *  (`self_entry_closes = 'office_only'`): show what is filed, change nothing. */
   officeOnly?: boolean;
+  /** A locked show, taking nothing new (`signup_paused`). */
+  paused?: boolean;
 }) {
   if (futurities.length === 0) return null;
 
@@ -167,6 +172,7 @@ export default function FuturityEntry({
           horses={horses}
           signedUp={signedUp}
           officeOnly={officeOnly}
+          paused={paused}
         />
       ))}
     </div>
@@ -202,12 +208,14 @@ function FuturityCard({
   horses,
   signedUp,
   officeOnly,
+  paused,
 }: {
   showId: string;
   futurity: ExhibitorFuturity;
   horses: { id: string; name: string }[];
   signedUp: boolean;
   officeOnly: boolean;
+  paused: boolean;
 }) {
   const router = useRouter();
   const [horseId, setHorseId] = useState('');
@@ -383,6 +391,10 @@ function FuturityCard({
         <p className="text-xs mt-2" style={{ color: 'var(--muted)' }}>
           At this show the show office enters futurity classes and files the futurity entry with
           them. Send them a message with the horse and its category.
+        </p>
+      ) : paused ? (
+        <p className="text-xs mt-2" style={{ color: 'var(--muted)' }}>
+          {SIGNUP_PAUSED}
         </p>
       ) : futurity.fee_tiers.length === 0 ? (
         <p className="text-xs mt-2" style={{ color: 'var(--muted)' }}>

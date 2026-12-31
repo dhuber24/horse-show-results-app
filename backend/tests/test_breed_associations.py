@@ -167,7 +167,7 @@ def _saved(monkeypatch, show, **sent):
 
     monkeypatch.setattr(shows, "_assert_show_access", allowed)
     monkeypatch.setattr(shows, "_get_show_with_type", same_object)
-    monkeypatch.setattr(shows, "_serialize", lambda s: s)
+    monkeypatch.setattr(shows, "_serialize", lambda s, _paused: s)
     return asyncio.run(
         shows.update_show(
             show.id, ShowUpdate(**sent), x_api_key="k", x_user_id="u", x_user_role="SHOW_MANAGER",

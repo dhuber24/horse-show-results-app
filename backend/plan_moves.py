@@ -15,11 +15,14 @@ A show counts by the plan it would have on the day it starts. During a Pro+ year
 GaitDesk is giving them Pro, that is one that starts after it ends: the choice is about
 what follows.
 
-**Pro running out on its own keeps no draft either** (a trial, an upgrade, a year followed
-by Basic): "They have to either renew at Pro (or Pro+) or lose the show". But no date
-deletes a show. A draft made on Pro is locked (`show_companies.draft_needs_pro`), and
-listed on My Organizations before and after it is (`pro_drafts`), until the organization
-is on Pro again, chooses Basic, or deletes it. A show published by then runs on.
+**Pro running out on its own keeps no show that hasn't started** (a trial, an upgrade, a
+year followed by Basic): "They have to either renew at Pro (or Pro+) or lose the show", and
+of the published ones, "lock them". But no date deletes a show. A draft made on Pro, and a
+published show whose first day is after Pro's last, are locked
+(`show_companies.show_needs_pro`), and listed on My Organizations before and after they are
+(`pro_shows`), until the organization is on Pro again. A draft can be deleted instead, by
+itself or by choosing Basic; a published one has exhibitors' entries. One that has started
+by then runs on.
 
 A testing-only show is GaitDesk's, and is not counted or named.
 """
@@ -36,13 +39,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from models import Show, ShowCompany, ShowEntry
 from show_companies import (
     PRO_PLUS,
-    drafts_made_on_pro,
     effective_plan,
     effective_plans,
     includes_pro,
     loaded_effective_plan,
     plan_label,
+    pro_ended_on,
     pro_ends_on,
+    shows_waiting_for_pro,
     utc_today,
 )
 from show_deletion import load_to_delete
@@ -55,6 +59,7 @@ class MovedShowOut(BaseModel):
     name: str
     start_date: date
     end_date: date
+    status: str = "DRAFT"
     # Exhibitors signed up to it.
     exhibitors: int = 0
 
@@ -123,7 +128,12 @@ async def _named_out(db: AsyncSession, shows: Iterable) -> list[MovedShowOut]:
     signed_up = dict((await db.execute(counted)).all())
     return [
         MovedShowOut(
-            id=s.id, name=s.name, start_date=s.start_date, end_date=s.end_date, exhibitors=signed_up.get(s.id, 0)
+            id=s.id,
+            name=s.name,
+            start_date=s.start_date,
+            end_date=s.end_date,
+            status=s.status,
+            exhibitors=signed_up.get(s.id, 0),
         )
         for s in shows
     ]
@@ -134,23 +144,22 @@ async def plan_move_out(db: AsyncSession, company: ShowCompany, plan: str) -> Pl
     return PlanMoveOut(held_by=await _named_out(db, move.held_by), deletes=await _named_out(db, move.deletes))
 
 
-class ProDraftsOut(BaseModel):
-    """The drafts made on Pro that the organization can't keep without it."""
+class ProShowsOut(BaseModel):
+    """The shows made on Pro that the organization can't go on with without it."""
     shows: list[MovedShowOut] = []
     # The last day of its Pro, which they are locked after; None once they are.
     locked_after: date | None = None
 
 
-async def pro_drafts(db: AsyncSession, company: ShowCompany) -> ProDraftsOut | None:
-    """What My Organizations says of the drafts Pro's own end takes, before it and after.
+async def pro_shows(db: AsyncSession, company: ShowCompany) -> ProShowsOut | None:
+    """What My Organizations says of the shows Pro's own end locks, before it and after.
     None where there are none, or where Pro is not about to end on its own."""
     today = utc_today()
     ends = pro_ends_on(company, today)
     if ends is None and (company.renews_pro_plus or includes_pro(loaded_effective_plan(company, today))):
         return None
-    drafts = drafts_made_on_pro().where(Show.company_id == company.id).order_by(Show.start_date, Show.name)
-    shows = await _named_out(db, (await db.execute(drafts)).scalars())
-    return ProDraftsOut(shows=shows, locked_after=ends) if shows else None
+    shows = await shows_waiting_for_pro(db, company.id, ends or pro_ended_on(company, today))
+    return ProShowsOut(shows=await _named_out(db, shows), locked_after=ends) if shows else None
 
 
 def _named(shows: list) -> str:

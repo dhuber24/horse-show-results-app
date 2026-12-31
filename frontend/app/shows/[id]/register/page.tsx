@@ -137,7 +137,11 @@ export default async function RegisterShowPage({
         // gets the form: they are amending a registration, not making one.
         <div className="mt-6">
           <h1 className="text-2xl font-bold" style={{ color: 'var(--foreground)' }}>{data.show.name}</h1>
-          <SignupClosedNotice showId={id} deadline={data.registration.signup_deadline} />
+          <SignupClosedNotice
+            showId={id}
+            deadline={data.registration.signup_deadline}
+            paused={data.registration.signup_paused}
+          />
         </div>
       ) : (
         <RegisterShowForm

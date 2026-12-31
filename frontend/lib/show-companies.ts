@@ -63,6 +63,8 @@ export interface Subscription {
   plan: string;
   starts_on: string;
   ends_on: string;
+  /** Its own last day, where a GaitDesk admin has extended it (migration 264). */
+  extended_from?: string | null;
   price_cents: number;
   payment_method: string | null;
   payment_reference: string | null;
@@ -138,9 +140,9 @@ export interface ShowPlan {
   /** Set while the show is frozen by its company's unpaid Pro+ renewal
    *  (migration 175): what its pages say in place of the page. */
   frozen_message?: string | null;
-  /** That is because it is a draft made on Pro, at an organization that isn't on Pro any
-   *  more: it can be deleted. */
-  draft_needs_pro?: boolean;
+  /** That is because it was made on Pro, at an organization that isn't on Pro any more, and
+   *  hadn't started by then. A draft can be deleted instead. */
+  needs_pro?: boolean;
 }
 
 /** One show's line on a company's GaitDesk usage statement. */

@@ -7,7 +7,7 @@ import type { GaitDeskInvoice, SettleUp } from '@/lib/payments';
 import { fetchMyFeatures } from '@/lib/show-companies';
 import type { OnlinePayments } from './CompanyBilling';
 import MyCompanyTabs, { type CompanyExtras } from './MyCompanyTabs';
-import { MY_COMPANY_TABS, hasLockedDrafts, type MyCompany, type MyCompanyTab, type ShowDefaults } from './types';
+import { MY_COMPANY_TABS, hasLockedShows, type MyCompany, type MyCompanyTab, type ShowDefaults } from './types';
 
 /**
  * My Organizations — the caller's show company, run by its own managers and
@@ -92,7 +92,7 @@ export default async function MyCompanyPage({
     !!company &&
     ((company.plan?.plan === 'free' && !company.plan?.pro_plus && !company.plan?.grant_kind) ||
       Boolean(company.plan?.pro_plus_ended_on) ||
-      hasLockedDrafts(company.plan) ||
+      hasLockedShows(company.plan) ||
       Boolean(extra?.settleUp?.blocked));
   const initialTab: MyCompanyTab = MY_COMPANY_TABS.includes(tabParam as MyCompanyTab)
     ? (tabParam as MyCompanyTab)

@@ -189,6 +189,21 @@ def test_a_company_is_on_its_grant_then_back_on_what_it_chose():
     assert effective_plan(PRO, [], TODAY + timedelta(days=31), grants=[trial]) == PRO
 
 
+def test_choosing_pro_during_a_free_basic_is_pro_the_same_day():
+    """The owner, 2026-12-31: "get it the minute they upgrade"."""
+    trial = grant(BASIC)
+    assert effective_plan(PRO, [], TODAY, grants=[trial]) == PRO
+    assert lifting_grant(PRO, PRO, trial) is None
+    # Choosing the plan it was given, or a lower one, still leaves it on what it was given.
+    assert effective_plan(BASIC, [], TODAY, grants=[grant(PRO)]) == PRO
+    assert lifting_grant(BASIC, BASIC, trial) is trial
+
+
+def test_pro_from_before_a_pro_plus_nobody_renewed_is_not_a_choice():
+    ended = [year(date(2025, 1, 1), date(2025, 12, 31))]
+    assert effective_plan(PRO, ended, TODAY, True, [grant(BASIC)]) == BASIC
+
+
 def test_a_paid_pro_plus_year_beats_a_grant():
     assert effective_plan(FREE, [year(TODAY, TODAY)], TODAY, grants=[grant(BASIC)]) == PRO_PLUS
 
@@ -211,7 +226,9 @@ def test_the_label_says_a_plan_was_given_and_a_paid_year_does_not_mention_it():
 
 
 def _company(**extra):
-    defaults = dict(id=uuid4(), name="Minnesota Paint Club", grants=[], upgrade_requests=[])
+    defaults = dict(
+        id=uuid4(), name="Minnesota Paint Club", plan=FREE, renews_pro_plus=False, grants=[], upgrade_requests=[]
+    )
     return SimpleNamespace(**{**defaults, **extra})
 
 
@@ -225,6 +242,18 @@ def test_giving_a_plan_leaves_the_companys_own_choice_alone():
     assert company.plan == FREE
     assert company.grants == [given]
     assert given.note == "a club we like"
+
+
+def test_basic_is_not_given_to_a_company_on_pro_which_it_would_change_nothing_for(monkeypatch):
+    monkeypatch.setattr("show_companies.utc_today", lambda: TODAY)
+    with pytest.raises(HTTPException) as refused:
+        _give(_company(plan=PRO), plan=BASIC)
+    assert refused.value.status_code == 409
+    assert "is on GaitDesk Pro, so GaitDesk Basic would change nothing" in refused.value.detail
+    # Over already, it comps a show run before the company moved to Pro.
+    ran = dict(plan=BASIC, kind="comp", starts=TODAY - timedelta(days=60), ends=TODAY - timedelta(days=30))
+    assert _give(_company(plan=PRO), **ran)
+    assert _give(_company(plan=PRO, renews_pro_plus=True), plan=BASIC)
 
 
 def test_a_trial_needs_an_end_and_a_comp_does_not():
@@ -429,7 +458,7 @@ def _show(start, end=None):
     )
 
 
-def _usage(company_grants, show, plan=PRO, book=BOOK, monkeypatch=None):
+def _usage(company_grants, show, plan=PRO, book=BOOK, chosen=date(2020, 1, 1)):
     registered = datetime(2026, 1, 1, tzinfo=timezone.utc)
     entries = [SimpleNamespace(show_id=show.id, registered_at=registered, cancelled_at=None) for _ in range(10)]
     company = SimpleNamespace(
@@ -438,7 +467,7 @@ def _usage(company_grants, show, plan=PRO, book=BOOK, monkeypatch=None):
         plan=plan,
         grants=company_grants,
         subscriptions=[],
-        plan_changes=[(datetime(2020, 1, 1, tzinfo=timezone.utc), plan)],
+        plan_changes=[(chosen, plan)],
     )
     return asyncio.run(usage_statement(_UsageDb([show], entries), company, book))
 
@@ -472,6 +501,21 @@ def test_a_show_starting_inside_a_grant_costs_nothing_and_says_why(nothing_invoi
 def test_a_show_starting_after_a_grant_ends_is_billed(nothing_invoiced):
     line = _usage([grant(BASIC, "trial")], _show(TODAY + timedelta(days=31)), plan=BASIC).shows[0]
     assert line.rate_cents == 200 and line.amount_cents == 2000
+
+
+def test_a_show_on_pro_during_a_free_basic_is_billed_as_pro(nothing_invoiced):
+    """The company chose Pro, and agreed to its price; what it was given was Basic."""
+    line = _usage([grant(BASIC, "trial")], _show(TODAY), plan=PRO).shows[0]
+    assert line.rate_cents == 400 and line.amount_cents == 4000
+    assert line.billing_plan_label == "GaitDesk Pro"
+
+
+@pytest.mark.parametrize("chose_pro, rate", [(-1, 400), (0, 400), (2, 400), (3, 0)])
+def test_choosing_pro_bills_the_show_under_way_and_never_one_already_over(nothing_invoiced, chose_pro, rate):
+    """A three-day show in a trial of Basic. The company had chosen no plan before."""
+    show = _show(TODAY, TODAY + timedelta(days=2))
+    line = _usage([grant(BASIC, "trial")], show, plan=PRO, chosen=TODAY + timedelta(days=chose_pro)).shows[0]
+    assert line.rate_cents == rate
 
 
 def test_a_show_after_a_trial_on_free_is_billed_as_basic(nothing_invoiced):

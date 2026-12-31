@@ -4,7 +4,15 @@
  * out by the backend (`gaitdesk_invoices.company_money`, `subscription_prices`);
  * this only decides which ones need somebody's attention and how they read.
  */
-import { PRO_PLUS, formatDay, formatRate, type CompanyGrant, type PlanKey, type ShowCompany } from './show-companies';
+import {
+  PRO_PLUS,
+  formatDay,
+  formatRate,
+  type CompanyGrant,
+  type PlanKey,
+  type ShowCompany,
+  type Subscription,
+} from './show-companies';
 import type { ProPlan } from './trainer-registry';
 
 /** How a trainer's Pro, or a company's plan, was given. */
@@ -225,7 +233,8 @@ export function planChoiceIsNoChange(company: ShowCompany, key: PlanKey): boolea
 }
 
 /** What pressing a plan's button does, for its `title`. During a Pro+ year or a
- *  comp or trial, Free, Basic and Pro say what follows it rather than moving it now. */
+ *  comp or trial, Free, Basic and Pro say what follows it rather than moving it now, but
+ *  for Pro over a free Basic, which it is on at once. */
 export function planChoiceTitle(company: ShowCompany, key: PlanKey, label: string): string {
   const name = company.name;
   const full = `GaitDesk ${label}`;
@@ -243,7 +252,10 @@ export function planChoiceTitle(company: ShowCompany, key: PlanKey, label: strin
       : `Follow ${name}'s Pro+ year with ${full}${company.renews_pro_plus ? ' instead of renewing Pro+' : ''}`;
   }
   const given = activeGrant(company);
-  if (given && given.kind !== 'upgrade') {
+  // Pro chosen above a free Basic is the plan it is on, and pressing it moves it now
+  // (`effective_plan`).
+  const free = liftingGrant(company);
+  if (free && free.kind !== 'upgrade' && !(key === 'pro' && free.plan === 'basic')) {
     return planChoiceIsNoChange(company, key)
       ? `${name} is on ${full} when its comp or trial ends`
       : `Follow ${name}'s comp or trial with ${full}`;
@@ -255,6 +267,27 @@ export function planChoiceTitle(company: ShowCompany, key: PlanKey, label: strin
   }
   if (given && key === 'basic') return `Move ${name} to ${full}: its free upgrade gives it Pro's features`;
   return `Move ${name} to ${full}`;
+}
+
+/** The most days added to a Pro+ year at once: the backend's `ProPlusExtendIn`. */
+export const MOST_DAYS_TO_ADD = 3650;
+
+const utcToday = () => new Date().toISOString().slice(0, 10);
+
+/** Whether a GaitDesk admin may run this Pro+ year on (the backend's `extend_pro_plus`): the
+ *  last one, unless the company moved to another plan when it ended. */
+export function canExtend(company: ShowCompany, year: Subscription, today = utcToday()): boolean {
+  if (company.subscriptions?.some((other) => other.starts_on > year.starts_on)) return false;
+  return year.ends_on >= today || company.renews_pro_plus === true;
+}
+
+/** The day a Pro+ year given this many more days runs through (`extended_through`): counted
+ *  from its last day, or from today where that has gone by. */
+export function extendedThrough(endsOn: string, days: number, today = utcToday()): string {
+  const day = (value: string) => new Date(`${value}T00:00:00Z`).getTime();
+  const oneDay = 24 * 60 * 60 * 1000;
+  const from = Math.max(day(endsOn), day(today) - oneDay);
+  return new Date(from + days * oneDay).toISOString().slice(0, 10);
 }
 
 export function trainerChips(trainer: TrainerSubscription): Chip[] {

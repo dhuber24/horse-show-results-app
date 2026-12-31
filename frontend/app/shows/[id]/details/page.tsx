@@ -45,7 +45,8 @@ function formatMoney(cents: number): string {
 
 /** The status in words. Published past its last day to sign up online
  *  (migration 159) is still taking entries, through the office. */
-function statusText(show: { status: string; signup_open?: boolean }): string {
+function statusText(show: { status: string; signup_open?: boolean; signup_paused?: boolean }): string {
+  if (show.status === 'PUBLISHED' && show.signup_paused) return 'Not taking sign-ups right now';
   if (show.status === 'PUBLISHED') {
     return show.signup_open === false
       ? 'Online sign-up closed — entries through the show office'
@@ -154,10 +155,16 @@ export default async function ShowDetailsPage({ params }: { params: Promise<{ id
             that has gone. */}
         {(show.status === 'PUBLISHED' || show.status === 'ACTIVE') && show.entry_deadline && (
           <Row label="Online entries">
-            {show.signup_open === false
-              ? signupClosedText(show.entry_deadline)
-              : signupDeadlineText(show.entry_deadline)}{' '}
-            {classEntryText(show.self_entry_closes, show.self_entry_closes_on)}
+            {show.signup_paused ? (
+              signupClosedText(show.entry_deadline, true)
+            ) : (
+              <>
+                {show.signup_open === false
+                  ? signupClosedText(show.entry_deadline)
+                  : signupDeadlineText(show.entry_deadline)}{' '}
+                {classEntryText(show.self_entry_closes, show.self_entry_closes_on)}
+              </>
+            )}
           </Row>
         )}
         <Row label={showBreeds(show).length > 1 ? 'Breed associations' : 'Breed association'}>{breedLabel(show)}</Row>

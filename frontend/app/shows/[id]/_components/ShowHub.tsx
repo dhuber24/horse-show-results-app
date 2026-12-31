@@ -39,6 +39,8 @@ export default function ShowHub({
     /** The show office's two registration answers (migrations 159 and 185), and whether
      *  sign-up is still open today — decided on the server. */
     signup_open?: boolean;
+    /** Locked, so taking nobody new and no new entries. */
+    signup_paused?: boolean;
     entry_deadline?: string | null;
     self_entry_closes?: string | null;
     /** Exhibitors may change their own classes today (migration 206 adds a
@@ -65,6 +67,7 @@ export default function ShowHub({
           standing={standing}
           signupOpen={signupIsOpen(show)}
           classesOfficeOnly={show.self_entry_closes === 'office_only' || show.class_entry_open === false}
+          entriesPaused={show.signup_paused === true}
         />
       )}
 

@@ -4,7 +4,7 @@ import { useState } from 'react';
 import GrantTermPicker from '@/components/GrantTermPicker';
 import { errorMessage } from '@/lib/api-error';
 import { formatDay, formatRate, type CompanyGrant, type ShowCompany } from '@/lib/show-companies';
-import { GRANT_LABELS, type CompanyGrantKind } from '@/lib/subscriptions';
+import { GRANT_LABELS, liftingGrant, type CompanyGrantKind } from '@/lib/subscriptions';
 
 const inputStyle = { borderColor: 'var(--border)', backgroundColor: 'var(--background)' } as const;
 
@@ -117,6 +117,8 @@ export default function CompanyGrants({
         <ul className="space-y-1.5">
           {grants.map((grant) => {
             const active = grant.id === company.active_grant_id;
+            // It chose Pro since, and is on that.
+            const passedBy = active && grant.plan === 'basic' && company.effective_plan === 'pro' && !liftingGrant(company);
             const ended = !active && grant.ends_on !== null && grant.starts_on <= new Date().toISOString().slice(0, 10);
             return (
               <li key={grant.id} className="text-sm flex flex-wrap items-center justify-between gap-2" style={{ color: 'var(--text-deep)' }}>
@@ -125,7 +127,8 @@ export default function CompanyGrants({
                     {grantLine(grant)}
                   </span>
                   {' '}{formatDay(grant.starts_on)}{grant.ends_on ? ` to ${formatDay(grant.ends_on)}` : ', no end date'}
-                  {active && <span style={{ color: 'var(--success-strong)' }}> · running</span>}
+                  {active && !passedBy && <span style={{ color: 'var(--success-strong)' }}> · running</span>}
+                  {passedBy && <span style={{ color: 'var(--muted)' }}> · not in use: on {company.plan_label}</span>}
                   {ended && <span style={{ color: 'var(--muted)' }}> · ended</span>}
                   {grant.note && <span style={{ color: 'var(--muted)' }}> · {grant.note}</span>}
                 </span>

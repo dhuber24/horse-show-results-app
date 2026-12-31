@@ -2338,7 +2338,8 @@ class ShowCompanySubscription(Base):
     `starts_on` whether or not it is paid for -- `payment_received_on` is the
     day it was, NULL while it is owed (migration 171); a complimentary year is
     a price of 0. `renewal_reminder_sent_at` marks the one reminder sent a
-    month before `ends_on`."""
+    month before `ends_on`. `extended_from` is the last day it had before a
+    GaitDesk admin extended it (migration 264), NULL if none has."""
     __tablename__ = "show_company_subscriptions"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
@@ -2346,6 +2347,7 @@ class ShowCompanySubscription(Base):
     plan = Column(Text, nullable=False, server_default="pro_plus", default="pro_plus")
     starts_on = Column(Date, nullable=False)
     ends_on = Column(Date, nullable=False)
+    extended_from = Column(Date, nullable=True)
     price_cents = Column(Integer, nullable=False)
     payment_method = Column(Text, nullable=True)
     payment_reference = Column(Text, nullable=True)
@@ -2360,6 +2362,10 @@ class ShowCompanySubscription(Base):
 
     __table_args__ = (
         CheckConstraint("ends_on >= starts_on", name="ck_show_company_subscriptions_dates"),
+        CheckConstraint(
+            "extended_from IS NULL OR (extended_from >= starts_on AND ends_on > extended_from)",
+            name="ck_show_company_subscriptions_extended",
+        ),
         Index(
             "uq_show_company_subscriptions_payment_intent",
             "stripe_payment_intent_id",
